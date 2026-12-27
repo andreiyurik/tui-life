@@ -241,18 +241,24 @@ impl Store {
     }
 
     pub fn redo(&mut self, author: Author) -> Result<Option<Reverted>> {
-        self.revert(author, |store| {
-            store
-                .own_events()
-                .rev()
-                .take_while(|event| event.is_undo())
-                .filter(|event| !store.undone.contains(&event.id))
-                .find_map(|event| match &event.action {
-                    Action::Undo { target } if !store.events.get(target).is_some_and(Event::is_undo) => {
-                        Some((event.id.clone(), target.clone()))
-                    }
-                    _ => None,
-                })
+        self.revert(author, Self::last_undo)
+    }
+
+    pub fn can_undo(&self) -> bool {
+        self.last_change().is_some()
+    }
+
+    pub fn can_redo(&self) -> bool {
+        self.last_undo().is_some()
+    }
+
+    fn last_undo(&self) -> Option<(Stamp, Stamp)> {
+        let undone = self.own_events().rev().take_while(|event| event.is_undo());
+        undone.filter(|event| !self.undone.contains(&event.id)).find_map(|event| match &event.action {
+            Action::Undo { target } if !self.events.get(target).is_some_and(Event::is_undo) => {
+                Some((event.id.clone(), target.clone()))
+            }
+            _ => None,
         })
     }
 

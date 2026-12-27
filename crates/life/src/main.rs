@@ -30,6 +30,7 @@ fn print_json(value: &Value) -> Result<(), Box<dyn Error>> {
 }
 
 const GUIDE: &str = include_str!("guide.md");
+const MOST_FOUND: usize = 30;
 
 fn changes_from(text: &str) -> Result<Vec<Change>, String> {
     let lines = text.lines().enumerate().filter(|(_, line)| !line.trim().is_empty());
@@ -73,10 +74,7 @@ fn run(command: Command, author: Author, wants_json: bool) -> Result<ExitCode, B
     match command {
         Command::Add(lines) => {
             let known = Snapshot::of(&store, day, day).known;
-            let captures = lines
-                .iter()
-                .map(|line| capture::parse(line, day, &known).ok_or_else(|| format!("\"{line}\" is empty")))
-                .collect::<Result<Vec<_>, _>>()?;
+            let captures = capture::parse_lines(lines.iter().map(String::as_str), day, known)?;
             let added: Vec<(String, usize)> = captures
                 .iter()
                 .map(|capture| {
@@ -100,6 +98,16 @@ fn run(command: Command, author: Author, wants_json: bool) -> Result<ExitCode, B
         }
         Command::Show { area, which } => {
             print_json(&exchange::show(&Snapshot::of(&store, day, day), &area, which.as_deref())?)?;
+        }
+        Command::Find(words) => {
+            let snapshot = Snapshot::of(&store, day, day);
+            let most = if wants_json { usize::MAX } else { MOST_FOUND };
+            let findings = exchange::find(&store, &snapshot, &words, most);
+            if wants_json {
+                print_json(&serde_json::to_value(&findings)?)?;
+            } else {
+                println!("{}", findings.told(day));
+            }
         }
         Command::Due { notify: wants_notification } => {
             let needs = Snapshot::of(&store, day, day).needs;

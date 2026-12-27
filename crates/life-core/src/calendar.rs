@@ -4,10 +4,11 @@ use crate::goal::GoalNow;
 use crate::layout::on_us_layout;
 use crate::money::{Bill, amount_text};
 use crate::occurrence::occurrence_ref;
+use crate::repeat::weekday_named;
 use crate::schema::MOST_DAYS_LONG;
 use crate::series::days_between;
 use crate::today::{Entry, EntryState, EntryType, Priority};
-use jiff::civil::Date;
+use jiff::civil::{Date, Weekday};
 use jiff::{Span, ToSpan};
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -16,7 +17,20 @@ const YEAR_AHEAD: i64 = 366;
 const TOLD_BACK: i64 = 7;
 const TOLD_AHEAD: i64 = 60;
 const MOST_DAYS_SHOWN: i64 = 92;
-const MONTHS: &[&str] = &["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+const MONTHS: &[&str] = &[
+    "january",
+    "february",
+    "march",
+    "april",
+    "may",
+    "june",
+    "july",
+    "august",
+    "september",
+    "october",
+    "november",
+    "december",
+];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -202,6 +216,9 @@ fn read_day(typed: &str, shown: Date, today: Date) -> Option<Date> {
     if typed == "yesterday" {
         return today.yesterday().ok();
     }
+    if let Some(name) = typed.strip_prefix("next ") {
+        return next_named(name.trim(), today);
+    }
     if let Some(count) = typed.strip_prefix(['+', '-']) {
         let days = Span::new().try_days(count.parse::<i64>().ok()?).ok()?;
         return if typed.starts_with('+') { today.checked_add(days) } else { today.checked_sub(days) }.ok();
@@ -233,8 +250,16 @@ fn read_day(typed: &str, shown: Date, today: Date) -> Option<Date> {
     in_year(today.year()).filter(|day| *day >= today).or_else(|| in_year(today.year().checked_add(1)?))
 }
 
+fn next_named(name: &str, today: Date) -> Option<Date> {
+    match name {
+        "week" => today.nth_weekday(1, Weekday::Monday).ok(),
+        "month" => Some(today.first_of_month().saturating_add(1.month())),
+        name => weekday_named(name).and_then(|weekday| today.nth_weekday(1, weekday).ok()),
+    }
+}
+
 fn month_named(word: &str) -> Option<i8> {
-    let place = MONTHS.iter().position(|month| word.len() >= 3 && word.starts_with(month))?;
+    let place = MONTHS.iter().position(|month| word.len() >= 3 && month.starts_with(word))?;
     i8::try_from(place + 1).ok()
 }
 
@@ -310,6 +335,9 @@ mod tests {
         for (typed, day) in [
             ("today", TODAY),
             ("yesterday", date(2026, 12, 26)),
+            ("next friday", date(2027, 1, 1)),
+            ("next week", date(2026, 12, 28)),
+            ("next month", date(2027, 1, 1)),
             ("fri", date(2027, 1, 1)),
             ("акш", date(2027, 1, 1)),
             ("+10", date(2027, 1, 6)),

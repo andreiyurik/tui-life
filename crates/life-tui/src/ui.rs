@@ -2,6 +2,8 @@ mod act;
 mod calendar;
 mod carry;
 mod choose;
+mod filters;
+mod find;
 mod focus;
 mod lanes;
 mod lists;
@@ -24,6 +26,8 @@ use crate::screen::{Message, RowId, Screen};
 use crate::suggestions::SuggestionList;
 use crate::theme::Palette;
 use choose::Chooser;
+use filters::{Draft, FilterStep};
+use find::Finder;
 use jiff::civil::Date;
 use jiff::{Timestamp, Zoned};
 use life_core::action;
@@ -101,6 +105,7 @@ enum Typing {
     Naming(Naming),
     Choosing,
     Writing,
+    Finding,
 }
 
 struct Inner {
@@ -110,6 +115,7 @@ struct Inner {
     capture: CapturePanel,
     chat: Chat,
     chooser: Chooser,
+    finder: Finder,
     writer: Writer,
     typing: RefCell<Typing>,
     form: RefCell<Option<Rc<Form>>>,
@@ -126,6 +132,9 @@ struct Inner {
     tick: Cell<Option<TimerId>>,
     asked_about: Cell<Option<Timestamp>>,
     focus_note: RefCell<Option<String>>,
+    filter_note: RefCell<Option<String>>,
+    filter_draft: RefCell<Option<Draft>>,
+    filter_step: Cell<Option<FilterStep>>,
     options: Options,
 }
 
@@ -158,6 +167,7 @@ impl Ui {
         app.root().add(chat.view()).add(&capture.panel);
         let chooser = Chooser::new(app, palette);
         let overlay = Overlay::new(app, palette);
+        let finder = Finder::new(app, palette);
         let is_new = store.event_count() == 0 && !options.is_demo;
 
         let ui = Self(Rc::new(Inner {
@@ -167,6 +177,7 @@ impl Ui {
             capture,
             chat,
             chooser,
+            finder,
             writer,
             typing: RefCell::new(Typing::Nothing),
             form: RefCell::new(None),
@@ -183,6 +194,9 @@ impl Ui {
             tick: Cell::new(None),
             asked_about: Cell::new(None),
             focus_note: RefCell::default(),
+            filter_note: RefCell::default(),
+            filter_draft: RefCell::default(),
+            filter_step: Cell::new(None),
             options,
         }));
         ui.apply_palette(palette);
@@ -295,6 +309,7 @@ impl Ui {
         self.0.screen.on_mouse(move |_, event| {
             if event.kind == MouseEventKind::Down(MouseButton::Left) {
                 ui.leave_chat_for(&ui.0.screen);
+                ui.close_finder();
                 ui.close_chooser();
                 ui.finish_writing();
             }
@@ -315,6 +330,7 @@ impl Ui {
         self.listen_to_chat();
         self.listen_to_sheet();
         self.listen_to_chooser();
+        self.listen_to_finder();
         self.listen_to_writer();
     }
 
@@ -364,12 +380,15 @@ impl Ui {
 
     fn try_commit(&self, changes: Vec<Change>) -> Result<Vec<String>, String> {
         self.0.focus_note.take();
+        self.0.filter_note.take();
+        let watched = self.watch_the_filter();
         if let Some(finished) = self.commit_and_tell_timer(changes.clone()) {
             return finished;
         }
         let result = self.0.store.borrow_mut().commit(Author::Me, changes);
         let references = result.map_err(|error| error.to_string())?;
         self.reload();
+        self.tell_what_left_the_filter(watched, &references);
         Ok(references)
     }
 
@@ -392,6 +411,7 @@ impl Ui {
         self.settle_focus();
         self.place_writer();
         self.forget_answered_reminders();
+        self.renew_finder();
     }
 
     fn refresh(&self) {
@@ -430,6 +450,7 @@ impl Ui {
         self.0.chat.apply_palette(palette);
         self.0.overlay.apply_palette(palette);
         self.0.chooser.apply_palette(palette);
+        self.0.finder.apply_palette(palette);
         self.0.writer.apply_palette(palette);
         if let Some(form) = &*self.0.form.borrow() {
             form.apply_palette(palette);
@@ -461,6 +482,7 @@ impl Ui {
         }
         self.place_sheet();
         self.place_chooser();
+        self.place_finder();
         self.place_writer();
     }
 
@@ -594,7 +616,7 @@ impl Ui {
         let typing = self.0.typing.replace(Typing::Nothing);
         self.close_capture();
         let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
-        if text.is_empty() {
+        if text.is_empty() && typing != Typing::Naming(Naming::Filter) {
             return;
         }
         match typing {
@@ -624,7 +646,7 @@ impl Ui {
             }
             Typing::Naming(naming) => self.give_name(naming, &text),
             Typing::New | Typing::TapeRound => self.add(understood, &text, typing == Typing::TapeRound),
-            Typing::Nothing | Typing::Choosing | Typing::Writing => {}
+            Typing::Nothing | Typing::Choosing | Typing::Writing | Typing::Finding => {}
         }
     }
 
@@ -787,7 +809,8 @@ impl Ui {
     }
 
     fn say(&self, text: &str) {
-        self.show_message(Message { text: text.to_owned(), is_problem: false });
+        let text = self.with_filter_note(text);
+        self.show_message(Message { text, is_problem: false });
     }
 
     fn complain(&self, text: &str) {
@@ -885,6 +908,7 @@ fn row_for(change: &Change, reference: &str) -> Option<RowId> {
         "transaction" => RowId::Transaction(reference),
         "item" => RowId::Item(reference),
         "list" => RowId::List(Filter::List(reference)),
+        "filter" => RowId::List(Filter::Own(reference)),
         "account" | "target" => RowId::Account(reference),
         "balance" => RowId::Account(fields.get("account")?.as_str()?.to_owned()),
         "measure" => RowId::Measure(fields.get("name")?.as_str()?.to_owned()),

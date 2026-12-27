@@ -1,4 +1,4 @@
-use crate::event::Change;
+use crate::event::{Change, Fields, Value};
 use crate::fields;
 use crate::goal::GoalNow;
 use crate::money::{
@@ -298,6 +298,45 @@ impl Known {
         known
     }
 
+    pub fn learn(&mut self, changes: &[Change]) {
+        for change in changes {
+            let Change::Set { kind, fields, .. } = change else { continue };
+            let Some(reference) = change.reference() else { continue };
+            match kind.as_str() {
+                "list" => self.learn_list(reference, fields),
+                "account" => self.learn_account(reference, fields),
+                _ => {}
+            }
+        }
+    }
+
+    fn learn_list(&mut self, reference: String, fields: &Fields) {
+        let known = self.lists.iter().position(|list| list.reference == reference);
+        let before = known.and_then(|at| serde_json::to_value(&self.lists[at]).ok());
+        let mut written = match before {
+            Some(Value::Object(written)) => written,
+            _ => Fields::new(),
+        };
+        written.extend(fields.clone());
+        let Ok(list) = serde_json::from_value::<List>(Value::Object(written)) else { return };
+        let list = List { reference, ..list };
+        match known {
+            Some(at) => self.lists[at] = list,
+            None => self.lists.push(list),
+        }
+    }
+
+    fn learn_account(&mut self, name: String, fields: &Fields) {
+        let text = |field: &str| fields.get(field).and_then(Value::as_str).map(str::to_owned);
+        if self.accounts.iter().any(|account| account.name == name) {
+            return;
+        }
+        if let (Some(title), Some(currency)) = (text("title"), text("currency")) {
+            let is_for_spending = guessed_type(&name).is_for_spending();
+            self.accounts.push(KnownAccount { name, title, currency, is_for_spending, balance: 0.0 });
+        }
+    }
+
     pub fn account(&self, typed: &str) -> Option<&KnownAccount> {
         let typed = slug(typed);
         if typed.is_empty() {
@@ -362,7 +401,7 @@ pub struct Target {
     pub minutes: Option<u32>,
     pub list: Option<String>,
     pub section: Option<String>,
-    pub tag: Option<String>,
+    pub tags: Vec<String>,
     pub month: Option<String>,
     pub priority: Option<Priority>,
     pub is_top: bool,
@@ -466,6 +505,20 @@ pub fn parse(input: &str, today: Date, known: &Known) -> Option<Capture> {
 
 pub fn parse_for(input: &str, planned: Date, today: Date, known: &Known) -> Option<Capture> {
     parse_in(input, Context { today, planned, known, parent: None, target: None })
+}
+
+pub fn parse_lines<'a>(
+    lines: impl IntoIterator<Item = &'a str>,
+    today: Date,
+    mut known: Known,
+) -> Result<Vec<Capture>, String> {
+    let mut captures = Vec::new();
+    for line in lines {
+        let capture = parse(line, today, &known).ok_or_else(|| format!("\"{line}\" is empty"))?;
+        known.learn(&capture.changes);
+        captures.push(capture);
+    }
+    Ok(captures)
 }
 
 pub fn parse_into(input: &str, target: &Target, today: Date, known: &Known) -> Option<Capture> {
@@ -1049,6 +1102,7 @@ mod tests {
     use crate::timer::Subject;
     use jiff::civil::date;
     use serde_json::Value;
+    use serde_json::json;
 
     const SUNDAY: Date = date(2026, 12, 27);
 
@@ -1342,6 +1396,31 @@ mod tests {
         assert_eq!((text(&fields, "goal"), text(&fields, "text")), ("g1", "Write the page"));
         assert_eq!(captured_with("Fix issue #42", &known()).1["text"], "Fix issue #42");
         assert_eq!(captured("Renew the passport @2027-03").1["month"], "2027-03");
+    }
+
+    #[test]
+    fn every_line_knows_what_the_lines_before_it_made() {
+        let lines = [
+            "list Work: To do, Waiting",
+            "Write ~work/waiting",
+            "Call ~work/later",
+            "Send ~work/later",
+            "balance spanish-bank 100 eur",
+            "coffee 4 eur @spanish",
+        ];
+        let captures = parse_lines(lines, SUNDAY, Known::default()).unwrap();
+        let changes: Vec<&Change> = captures.iter().flat_map(|capture| &capture.changes).collect();
+        let sections = |change: &&Change| match change {
+            Change::Set { kind, fields, .. } if kind == "list" => fields.get("sections").cloned(),
+            _ => None,
+        };
+        let written: Vec<Value> = changes.iter().filter_map(sections).collect();
+        assert_eq!(written, [json!(["To do", "Waiting"]), json!(["To do", "Waiting", "Later"])]);
+        let last = captures.last().unwrap();
+        assert!(
+            matches!(&last.changes[..], [Change::Set { fields, .. }] if fields["account"] == "spanish-bank")
+        );
+        assert_eq!(parse_lines(["Call", " "], SUNDAY, Known::default()).unwrap_err(), "\" \" is empty");
     }
 
     #[test]

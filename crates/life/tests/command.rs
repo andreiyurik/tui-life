@@ -35,6 +35,19 @@ fn one_sentence_per_line_becomes_records_and_one_undo_reverts_them() {
 }
 
 #[test]
+fn a_task_added_after_its_list_in_one_command_keeps_the_other_sections() {
+    let folder = TempDir::new().unwrap();
+    let added = life(folder.path(), &["add", "list Work: To do, Waiting", "Write ~work/waiting"]);
+    assert!(added.status.success(), "{added:?}");
+    let list: serde_json::Value =
+        serde_json::from_slice(&life(folder.path(), &["list", "list"]).stdout).unwrap();
+    assert_eq!(list["sections"], serde_json::json!(["To do", "Waiting"]));
+    let task: serde_json::Value =
+        serde_json::from_slice(&life(folder.path(), &["list", "entry"]).stdout).unwrap();
+    assert_eq!((&task["list"], &task["section"]), (&"work".into(), &"Waiting".into()));
+}
+
+#[test]
 fn a_mistake_is_explained_and_changes_nothing() {
     let folder = TempDir::new().unwrap();
     let wrong = life(folder.path(), &["set", "habit", "new", "title=Run", "per_week=9"]);
@@ -344,4 +357,51 @@ fn focus_time_is_added_and_shown_by_period() {
     }
     let wrong = life(folder.path(), &["show", "focus", "sometimes"]);
     assert!(String::from_utf8_lossy(&wrong.stderr).contains("last week"), "{wrong:?}");
+}
+
+#[test]
+fn find_prints_everything_that_matches_with_its_ref() {
+    let folder = tempfile::tempdir().unwrap();
+    life(
+        folder.path(),
+        &["add", "list Work: To do", "Call Anna ~work #calls", "- Anna likes tea", "book Dune"],
+    );
+    let found = text(&life(folder.path(), &["find", "anna"]));
+    let lines: Vec<&str> = found.lines().collect();
+    assert_eq!(lines.len(), 2, "{found}");
+    assert!(lines[0].starts_with("Anna likes tea: note, today (entry "), "{found}");
+    assert!(lines[1].starts_with("Call Anna: task, Work, today (entry "), "{found}");
+    assert_eq!(text(&life(folder.path(), &["find", "dune"])).matches("(item ").count(), 1);
+    assert_eq!(text(&life(folder.path(), &["find", "work"])).lines().next(), Some("Work: list (list work)"));
+    let json = text(&life(folder.path(), &["find", "call", "anna", "--json"]));
+    let json: serde_json::Value = serde_json::from_str(&json).unwrap();
+    assert_eq!((&json["count"], &json["things"][0]["kind"]), (&1.into(), &"entry".into()));
+    assert_eq!(text(&life(folder.path(), &["find", "xyzzy"])).trim(), "nothing found for \"xyzzy\"");
+}
+
+#[test]
+fn a_saved_filter_is_made_on_the_command_line_and_shown_by_its_name() {
+    let folder = tempfile::tempdir().unwrap();
+    let run = |arguments: &[&str]| life(folder.path(), arguments);
+    run(&["add", "list Work: To do", "Call Anna ~work !high", "Write ~work", "Buy milk !high"]);
+    let made = run(&[
+        "set",
+        "--llm",
+        "filter",
+        "urgent-work",
+        "title=Urgent work",
+        "lists=work",
+        "priorities=high,top",
+    ]);
+    assert!(made.status.success(), "{made:?}");
+    for area in ["tasks", "board", "matrix"] {
+        let shown = text(&run(&["show", area, "urgent work"]));
+        let has = |title: &str| shown.contains(title);
+        assert!(has("Call Anna") && !has("Write") && !has("Buy milk"), "{area}: {shown}");
+    }
+    assert!(text(&run(&["show", "tasks", "Urgent work"])).contains("in Work; high priority or the top task"));
+    assert!(text(&run(&["find", "urgent"])).contains("(filter urgent-work)"));
+    let refused = run(&["set", "--llm", "filter", "new", "title=Everything"]);
+    assert!(!refused.status.success());
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("filter"), "{refused:?}");
 }

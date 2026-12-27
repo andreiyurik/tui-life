@@ -5,12 +5,14 @@ use opentui::input::{KeyCode, KeyEvent};
 
 const RUSSIAN_QUESTION_MARK_KEY: char = ',';
 const RUSSIAN_HASH_KEY: char = '№';
+const RUSSIAN_SLASH_KEY: char = '.';
 
 pub fn on_us_layout(key: &KeyEvent) -> KeyEvent {
     let KeyCode::Char(typed) = key.code else { return *key };
     let us = match typed {
         RUSSIAN_QUESTION_MARK_KEY => Some('?'),
         RUSSIAN_HASH_KEY => Some('#'),
+        RUSSIAN_SLASH_KEY => Some('/'),
         typed => us_key(typed),
     };
     us.map_or(*key, |us| KeyEvent { code: KeyCode::Char(us), base_layout: None, ..*key })
@@ -40,6 +42,7 @@ pub enum Act {
     Open,
     Add,
     AddList,
+    AddFilter,
     AddSubtask,
     Chat,
     Settings,
@@ -75,9 +78,40 @@ pub enum Act {
     OpenLink,
     Undo,
     Redo,
+    Find,
     Help,
     Close,
     Quit,
+}
+
+impl Act {
+    pub fn is_a_step(self) -> bool {
+        matches!(
+            self,
+            Self::Down
+                | Self::Up
+                | Self::First
+                | Self::Last
+                | Self::Left
+                | Self::Right
+                | Self::NextPane
+                | Self::PreviousPane
+                | Self::NextPage
+                | Self::PreviousPage
+                | Self::NextGroup
+                | Self::PreviousGroup
+                | Self::PreviousPeriod
+                | Self::NextPeriod
+                | Self::MoveDown
+                | Self::MoveUp
+                | Self::Longer
+                | Self::Shorter
+                | Self::Closer
+                | Self::Farther
+                | Self::Find
+                | Self::Close
+        )
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -120,6 +154,7 @@ pub struct Shortcut {
     pub keys: &'static [&'static str],
     pub shown: &'static str,
     pub does: &'static str,
+    pub is_told_with_next: bool,
 }
 
 const fn shortcut(
@@ -128,7 +163,7 @@ const fn shortcut(
     shown: &'static str,
     does: &'static str,
 ) -> Shortcut {
-    Shortcut { told: Where::Everywhere, act, keys, shown, does }
+    Shortcut { told: Where::Everywhere, act, keys, shown, does, is_told_with_next: false }
 }
 
 const fn hidden(act: Act, keys: &'static [&'static str]) -> Shortcut {
@@ -153,6 +188,10 @@ const fn on_other_views(act: Act, shown: &'static str, does: &'static str) -> Sh
 
 const fn in_focus(act: Act, shown: &'static str, does: &'static str) -> Shortcut {
     told(Where::InFocus, shortcut(act, &[], shown, does))
+}
+
+const fn with_next(shortcut: Shortcut) -> Shortcut {
+    Shortcut { is_told_with_next: true, ..shortcut }
 }
 
 const fn outside(shortcut: Shortcut) -> Shortcut {
@@ -198,7 +237,8 @@ pub const SHORTCUTS: &[Shortcut] = &[
     told(Where::OnTasks, shortcut(Act::NextView, &[], "v", "next view: board, matrix")),
     told(Where::Elsewhere, shortcut(Act::PreviousPeriod, &["["], "[ ]", "previous and next month")),
     on_calendar(Act::PreviousPeriod, "[ ]", "previous and next period"),
-    on_timeline(Act::PreviousPeriod, "[ ] gd", "turn, go to a day"),
+    with_next(on_timeline(Act::PreviousPeriod, "[ ]", "turn")),
+    on_timeline(Act::GoToDay, "gd", "go to a day"),
     told(Where::OnTimeline, shortcut(Act::Farther, &[")"], "( )", "days, weeks, months")),
     hidden(Act::Closer, &["("]),
     hidden(Act::NextPeriod, &["]"]),
@@ -215,43 +255,63 @@ pub const SHORTCUTS: &[Shortcut] = &[
     on_timeline(Act::MoveDown, "J K", "a day later, earlier"),
     on_timeline(Act::Longer, "+ -", "a day longer, shorter"),
     on_timeline(Act::PickUp, "w", "carry it to another day"),
-    on_timeline(Act::NoDay, "< P", "no day, tasks to plan"),
+    with_next(on_timeline(Act::NoDay, "<", "no day")),
+    on_timeline(Act::ToPlan, "P", "tasks to plan"),
     on_other_views(Act::PickUp, "w", "carry it to another place"),
     on_calendar(Act::Fold, "z", "show the night hours"),
     outside(shortcut(Act::Focus, &["f"], "f", "focus, with a timer")),
     shortcut(Act::Add, &["a"], "a", "add anything"),
-    told(Where::OnOtherViews, shortcut(Act::AddList, &["o"], "o", "new list, among the lists")),
+    with_next(told(Where::OnOtherViews, shortcut(Act::AddList, &["o"], "o", "new list"))),
+    told(Where::OnOtherViews, shortcut(Act::AddFilter, &["shift+o"], "O", "new filter")),
     shortcut(Act::AddSubtask, &["shift+a"], "A", "add a subtask"),
     shortcut(Act::Chat, &["c"], "c", "talk with your assistant"),
     shortcut(Act::Toggle, &["space", "x"], "Space", "done, open or update"),
     told(Where::OnTasks, shortcut(Act::Open, &["return"], "Enter", "open, or edit in place")),
-    shortcut(Act::Edit, &["i"], "i e", "edit, edit every field"),
-    hidden(Act::EditAll, &["e"]),
+    with_next(shortcut(Act::Edit, &["i"], "i", "edit")),
+    shortcut(Act::EditAll, &["e"], "e", "edit every field"),
     shortcut(Act::Drop, &["dd"], "dd", "drop"),
     shortcut(Act::Undo, &["u"], "u", "undo"),
     shortcut(Act::Redo, &["ctrl+r"], "Ctrl+r", "redo"),
-    shortcut(Act::Tomorrow, &[">"], "> t", "to tomorrow, to today"),
-    hidden(Act::Today, &["t"]),
+    with_next(shortcut(Act::Tomorrow, &[">"], ">", "to tomorrow")),
+    shortcut(Act::Today, &["t"], "t", "to today"),
     shortcut(Act::Move, &["m"], "m", "move to another day"),
-    shortcut(Act::Star, &["!"], "! p", "top task, priority"),
-    hidden(Act::Priority, &["p"]),
-    shortcut(Act::PutInList, &["shift+m", "~"], "M #", "another list, tags"),
-    hidden(Act::Tag, &["#"]),
+    with_next(shortcut(Act::Star, &["!"], "!", "top task")),
+    shortcut(Act::Priority, &["p"], "p", "priority"),
+    with_next(shortcut(Act::PutInList, &["shift+m", "~"], "M", "another list")),
+    shortcut(Act::Tag, &["#"], "#", "tags"),
     told(Where::OnOtherViews, shortcut(Act::MoveDown, &["shift+j"], "J K", "order by hand")),
     hidden(Act::MoveUp, &["shift+k"]),
     told(Where::OnTasks, shortcut(Act::Mark, &["shift+v"], "V", "mark several tasks")),
-    told(Where::OnTasks, shortcut(Act::Fold, &["z"], "z Z", "fold one or all, show done")),
-    hidden(Act::FoldAll, &["shift+z"]),
+    with_next(told(Where::OnTasks, shortcut(Act::Fold, &["z"], "z", "fold, show done"))),
+    told(Where::OnTasks, shortcut(Act::FoldAll, &["shift+z"], "Z", "fold all")),
     told(Where::OnTasks, shortcut(Act::Arrange, &["shift+s"], "S", "group and sort, rules")),
     outside(shortcut(Act::Skip, &["n"], "n", "skip a repeating one once")),
     told(Where::Elsewhere, shortcut(Act::ClearLeftovers, &["shift+c"], "C", "drop everything left over")),
     told(Where::Elsewhere, shortcut(Act::Rate, &["r"], "r", "rate a book or film")),
     told(Where::Elsewhere, shortcut(Act::OpenLink, &["gx"], "gx", "open the link")),
     outside(shortcut(Act::Settings, &["s"], "s", "settings")),
-    shortcut(Act::Help, &["?"], "?", "this help"),
+    with_next(shortcut(Act::Find, &["/"], "/", "find anything")),
+    shortcut(Act::Find, &["ctrl+k"], "^k", "any command"),
+    shortcut(Act::Help, &["?"], "?", "all keys"),
     shortcut(Act::Close, &["escape"], "Esc", "back"),
     shortcut(Act::Quit, &["q"], "q", "quit"),
 ];
+
+pub fn help_lines(is_told: impl Fn(Where) -> bool) -> Vec<(String, String)> {
+    let mut lines: Vec<(String, String)> = Vec::new();
+    let mut joins = false;
+    for shortcut in SHORTCUTS.iter().filter(|shortcut| !shortcut.shown.is_empty() && is_told(shortcut.told)) {
+        match lines.last_mut().filter(|_| joins) {
+            Some((shown, does)) => {
+                *shown = format!("{shown} {}", shortcut.shown);
+                *does = format!("{does}, {}", shortcut.does);
+            }
+            None => lines.push((shortcut.shown.to_owned(), shortcut.does.to_owned())),
+        }
+        joins = shortcut.is_told_with_next;
+    }
+    lines
+}
 
 #[cfg(test)]
 mod tests {
@@ -263,10 +323,20 @@ mod tests {
         for typed in ('a'..='z')
             .chain('A'..='Z')
             .chain('0'..='9')
-            .chain(['!', '>', '<', '+', '-', '?', ' ', '#', '{', '}', '(', ')'])
+            .chain(['!', '>', '<', '+', '-', '?', ' ', '#', '{', '}', '(', ')', '/'])
         {
             let key = KeyEvent::new(KeyCode::Char(typed), Modifiers::NONE);
             assert_eq!(on_us_layout(&key).code, key.code);
         }
+    }
+
+    #[test]
+    fn two_keys_that_belong_together_are_told_in_one_line() {
+        let lines = help_lines(|told| told.holds(Page::Tasks, false, TasksView::List));
+        let line = |shown: &str| lines.iter().find(|(keys, _)| keys == shown).map(|(_, does)| does.as_str());
+        assert_eq!(line("> t"), Some("to tomorrow, to today"));
+        assert_eq!(line("M #"), Some("another list, tags"));
+        assert_eq!(line("/ ^k"), Some("find anything, any command"));
+        assert_eq!(line("m"), Some("move to another day"));
     }
 }

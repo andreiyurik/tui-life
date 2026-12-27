@@ -24,6 +24,8 @@ use std::sync::Arc;
 use std::time::Duration;
 use tempfile::TempDir;
 
+mod find;
+
 const TODAY: Date = date(2026, 12, 27);
 
 fn long_ago() -> Timestamp {
@@ -396,6 +398,8 @@ fn every_hotkey_does_the_same_on_a_russian_layout() {
         (Page::Cockpit, "", "M", "Ь"),
         (Page::Cockpit, "", "p", "з"),
         (Page::Cockpit, "", "#", "№"),
+        (Page::Tasks, "", "/", "."),
+        (Page::Tasks, "h", "O", "Щ"),
         (Page::Tasks, "", "z", "я"),
         (Page::Tasks, "", "Z", "Я"),
         (Page::Tasks, "", "S", "Ы"),
@@ -408,6 +412,8 @@ fn every_hotkey_does_the_same_on_a_russian_layout() {
         (Page::Tasks, "hG", "o", "щ"),
         (Page::Tasks, "hjjjjjj", "J", "О"),
         (Page::Tasks, "hjjjjjjj", "K", "Л"),
+        (Page::Tasks, "hjjjjjjjj", "J", "О"),
+        (Page::Tasks, "hjjjjjjjjj", "K", "Л"),
         (Page::Tasks, "", "v", "м"),
         (Page::Tasks, "", "w", "ц"),
         (Page::Tasks, "v", "wl", "цд"),

@@ -6,10 +6,11 @@ use crate::theme::{Palette, Rgb};
 use life_core::arrange::{Grouping, Sorting};
 use life_core::layout::on_us_layout;
 use life_core::matrix::{Level, Near, Quarter};
+use life_core::own_filter::{Part, TagsMatch, When};
 use life_core::timeline::Scale;
 use life_core::timer::{Kept, Subject};
 use life_core::today::Priority;
-use life_core::views::Layer;
+use life_core::views::{Layer, Shelf, Showing};
 use opentui::prelude::{Component, Painter};
 
 const REVEALED: f32 = 1.0;
@@ -35,6 +36,22 @@ pub enum RuleValue {
 }
 
 #[derive(Clone, Debug, PartialEq)]
+pub enum Asked {
+    Part(Part),
+    List(String),
+    Folder(String),
+    Tag(String),
+    TagsMatch(TagsMatch),
+    Level(Level),
+    When(When),
+    Words(Option<String>),
+    Repeats(Option<bool>),
+    Length(Option<bool>),
+    Save,
+    StartOver,
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub enum Pick {
     Place { list: Option<String>, section: Option<String> },
     NewList(String),
@@ -49,6 +66,12 @@ pub enum Pick {
     Scale(Scale),
     Rule(Quarter, RulePart),
     RuleValue(Quarter, RuleValue),
+    Asked(Asked),
+    Filter(String),
+    FilterColor(String, &'static str),
+    Shelf(Shelf),
+    Shelves,
+    Showing(Shelf, Showing),
     Field(Detail),
     Act(Act),
     Show(Layer),
@@ -162,6 +185,10 @@ impl ChoiceList {
 
     pub fn picked(&self) -> Option<Pick> {
         self.shown.get(self.at).map(|choice| choice.pick.clone())
+    }
+
+    pub fn label(&self) -> Option<String> {
+        self.shown.get(self.at).map(|choice| choice.label.clone())
     }
 
     pub fn numbered(&self, digit: char) -> Option<Pick> {

@@ -243,7 +243,7 @@ impl Ui {
         }
     }
 
-    fn zoom_into(&self, day: Date) {
+    pub(super) fn zoom_into(&self, day: Date) {
         let from = self.0.screen.with(|screen| screen.calendar.view());
         let into = match from {
             CalendarView::Year => CalendarView::Month,

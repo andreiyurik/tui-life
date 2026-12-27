@@ -17,6 +17,7 @@ life show calendar [days]         what is planned on some days and the free time
                                   2026-12-28..2027-01-03; without days, the next 60
 life show focus [period]          where focused time went, by list, tag and task: today, week, month, year,
                                   \"last week\" or \"week 2026-12-20\"; without a period, this week
+life find <words> [--json]        look everywhere: tasks, notes, events, lists, goals, books, money, reviews
 life due [--notify]               rare things that wait for you, also as a desktop notification
 life remind [--once]              stay and send each reminder as a desktop notification, or look once
 life remind --service             print a systemd user service that does this while Life is closed
@@ -45,6 +46,7 @@ pub enum Command {
     Add(Vec<String>),
     Today,
     Show { area: String, which: Option<String> },
+    Find(String),
     Due { notify: bool },
     Remind(Reminding),
     Apply,
@@ -91,6 +93,7 @@ pub fn parse(mut words: Vec<String>) -> Result<Arguments, String> {
             let which = rest.split_off(1).join(" ");
             Command::Show { area: rest.remove(0), which: Some(which) }
         }
+        ("find", 1..) => Command::Find(rest.join(" ")),
         ("due", 0) => Command::Due { notify },
         ("remind", 0) => Command::Remind(match (is_once, is_service) {
             (_, true) => Reminding::Service,
@@ -190,13 +193,19 @@ mod tests {
             show("focus", Some("last week"))
         );
         assert!(parsed(&["show", "money", "food"]).is_err());
+        assert_eq!(parsed(&["find", "call", "anna"]).unwrap().command, Command::Find("call anna".to_owned()));
     }
 
     #[test]
     fn unknown_or_partial_commands_are_refused() {
-        for line in
-            [&["fly"][..], &["add"], &["set", "goal"], &["drop", "goal"], &["set", "goal", "x", "title"]]
-        {
+        for line in [
+            &["fly"][..],
+            &["add"],
+            &["find"],
+            &["set", "goal"],
+            &["drop", "goal"],
+            &["set", "goal", "x", "title"],
+        ] {
             assert!(parsed(line).is_err(), "{line:?}");
         }
     }

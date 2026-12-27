@@ -72,7 +72,7 @@ pub fn paint(canvas: &mut Canvas<'_, '_>, line: Area, screen: &Screen, has_lists
         x = canvas.text(x, line.y, "‹ ", Ink::new(palette.muted));
     }
     let (mark, color) = mark_of(&page.which, palette, screen);
-    if matches!(page.which, Filter::List(_)) {
+    if matches!(page.which, Filter::List(_) | Filter::Own(_)) {
         x = canvas.text(x, line.y, mark, Ink::new(color)) + 1;
     }
     let title = page.which.title(&screen.data.tasks);

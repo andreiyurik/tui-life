@@ -2,6 +2,7 @@ use crate::error::Result;
 use crate::event::{Author, Change, Fields};
 use crate::fields;
 use crate::occurrence::occurrence_ref;
+use crate::schema::slug;
 use crate::store::Store;
 use jiff::ToSpan;
 use jiff::civil::{Date, Time, Weekday, time};
@@ -275,7 +276,18 @@ fn lists() -> Vec<Change> {
         list("work", "Work", "blue", &["Website", "Clients"]),
         list("home", "Home", "green", &[]),
         list("groceries", "Groceries", "orange", &[]),
+        filter(
+            "Work this week",
+            fields! { "lists": ["work"], "dates": ["late", "next 7 days"], "color": "purple" },
+        ),
+        filter("House, no date", fields! { "folders": ["House"], "dates": ["no date"] }),
     ]
+}
+
+fn filter(title: &str, more: Fields) -> Change {
+    let mut fields = fields! { "title": title };
+    fields.extend(more);
+    Change::set("filter", slug(title), fields)
 }
 
 fn waiting(text: &str, more: Fields) -> Change {

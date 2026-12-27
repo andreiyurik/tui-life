@@ -1,6 +1,7 @@
 use super::matrix::fields_told;
 use super::{Typing, Ui};
 use crate::choices::{Choice, Maker, Pick};
+use crate::commands::{title_of_grouping, title_of_sorting};
 use crate::details::{Detail, missing};
 use crate::keys::Act;
 use crate::page::Page;
@@ -23,7 +24,7 @@ use life_core::{Change, Fields, fields};
 const BY_HAND_ONLY: &str = "It is sorted here. Press S to order by hand";
 const BY_DAY_DONE: &str = "Finished tasks stand by their day";
 
-fn day_of(fields: &Fields) -> Option<Date> {
+pub(super) fn day_of(fields: &Fields) -> Option<Date> {
     fields.get("day").and_then(Value::as_str).and_then(|day| day.parse().ok())
 }
 
@@ -165,8 +166,9 @@ impl Ui {
             },
             Act::EditAll => match selected {
                 Some(RowId::List(Filter::List(list))) => self.open_form("list", Some(list)),
+                Some(RowId::List(Filter::Own(own))) => self.change_a_filter(&own),
                 Some(RowId::List(_) | RowId::Folder(_) | RowId::Group(_)) => {
-                    self.say("Only your own lists and tasks have fields");
+                    self.say("Only your own lists, filters and tasks have fields");
                 }
                 _ => match self.targets().into_iter().next() {
                     Some(task) => self.open_form("entry", Some(task)),
@@ -179,6 +181,7 @@ impl Ui {
                 _ => return false,
             },
             Act::AddList if column == Column::Lists => self.name_a_list(),
+            Act::AddFilter if column == Column::Lists => self.draft_a_filter(),
             Act::Fold => self.fold(),
             Act::FoldAll => self.fold_all(),
             Act::MoveDown => self.move_by_hand(1),
@@ -263,7 +266,18 @@ impl Ui {
                 };
                 Target { list: Some(list.clone()), section, ..Target::default() }
             }
-            Filter::Tag(tag) => Target { tag: Some(tag.clone()), ..Target::default() },
+            Filter::Tag(tag) => Target { tags: vec![tag.clone()], ..Target::default() },
+            Filter::Own(own) => tasks.filter(own).map_or_else(Target::default, |filter| {
+                let (priority, is_top) = filter.priority_of_new();
+                Target {
+                    day: filter.day_of_new(task.and_then(|task| task.day), today),
+                    list: filter.list_of_new().map(str::to_owned),
+                    tags: filter.tags_of_new().to_vec(),
+                    priority,
+                    is_top,
+                    ..Target::default()
+                }
+            }),
         };
         match page.view() {
             TasksView::List => usual,
@@ -557,18 +571,10 @@ impl Ui {
             let tasks = &screen.data.tasks;
             let now = screen.tasks.arrangement(tasks);
             let group = |group: Grouping| {
-                let title = match group {
-                    Grouping::None => "Do not group".to_owned(),
-                    group => format!("Group by {}", group.title().to_lowercase()),
-                };
-                Choice::new(title, Pick::Group(group)).current(now.group == group)
+                Choice::new(title_of_grouping(group), Pick::Group(group)).current(now.group == group)
             };
             let sort = |sort: Sorting| {
-                let title = match sort {
-                    Sorting::Hand => "Order by hand".to_owned(),
-                    sort => format!("Sort by {}", sort.title().to_lowercase()),
-                };
-                Choice::new(title, Pick::Sort(sort)).current(now.sort == sort)
+                Choice::new(title_of_sorting(sort), Pick::Sort(sort)).current(now.sort == sort)
             };
             let mut groups = Grouping::offered(&screen.tasks.which, tasks);
             groups.retain(|group| view != TasksView::Board || *group != Grouping::None);
@@ -641,6 +647,12 @@ impl Ui {
             }
             Pick::Group(group) => self.arrange(|now| Arrangement { group, ..now }),
             Pick::Sort(sort) => self.arrange(|now| Arrangement { sort, ..now }),
+            Pick::Asked(asked) => self.follow_asked(asked),
+            Pick::Filter(own) => self.change_a_filter(&own),
+            Pick::FilterColor(own, color) => self.color_filter(&own, color),
+            Pick::Shelf(shelf) => self.choose_showing(&shelf),
+            Pick::Shelves => self.choose_shelf(),
+            Pick::Showing(shelf, showing) => self.show_shelf(&shelf, showing),
             Pick::Field(detail) => self.change_detail(&detail),
             Pick::Act(act) => self.perform(act),
             Pick::Show(layer) => self.turn_layer(layer),
@@ -955,8 +967,7 @@ impl Ui {
     pub(super) fn show_in_list_of(&self, task: &str) {
         self.go(Page::Tasks);
         self.0.screen.update(|screen| {
-            let list = screen.entry(task).and_then(|entry| entry.list.clone());
-            let filter = list.map_or(Filter::Inbox, Filter::List);
+            let filter = screen.tasks.home_of(task, &screen.data);
             screen.tasks.go_to(filter, task, &screen.data);
         });
     }
@@ -1031,11 +1042,12 @@ impl Ui {
                 self.change_tasks(&entries, tags, &format!("Tagged #{tag}"), false);
             }
             Filter::Done => self.finish_tasks(targets),
+            Filter::Own(own) => self.drop_on_filter(targets, own),
             Filter::NextDays | Filter::All => self.say("Drop it on a list, a tag, Today or Tomorrow"),
         }
     }
 
-    fn taken_out_of_its_task(&self, entry: &Entry) -> Fields {
+    pub(super) fn taken_out_of_its_task(&self, entry: &Entry) -> Fields {
         let Some(parent) = &entry.parent else { return Fields::new() };
         let (list, section) = self.0.screen.with(|screen| {
             let whole = screen.entry(parent);

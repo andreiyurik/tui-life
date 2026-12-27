@@ -4,9 +4,11 @@ use life_core::fields;
 use life_core::matrix::{INBOX_NAME, Matrix, Near, Quarter};
 use life_core::money::capitalized;
 use life_core::occurrence::series_and_day;
+use life_core::own_filter::Conditions;
 use life_core::remind::{Reminder, moment_from_text, reminders_told};
 use life_core::repeat::Repeat;
 use life_core::schema::{self, Field, FieldType};
+use life_core::tasks::Tasks;
 use life_core::text::length_text;
 use life_core::{Change, Store};
 
@@ -35,6 +37,9 @@ pub fn describe(change: &Change, store: &Store) -> String {
             edits(kind, &planned, fields, store)
         );
     }
+    if kind == "filter" {
+        return filter(change, known, store);
+    }
     match (change, known) {
         (Change::Drop { .. }, Some(fields)) => {
             format!("Remove {}", with_details(kind, fields, store, false))
@@ -49,6 +54,32 @@ pub fn describe(change: &Change, store: &Store) -> String {
         (Change::Set { fields, .. }, Some(known)) => {
             let edits = edits(kind, known, fields, store);
             format!("{} {}: {edits}", capitalized(&noun(kind, known)), title(kind, known, store))
+        }
+    }
+}
+
+fn filter(change: &Change, known: Option<&Fields>, store: &Store) -> String {
+    let tasks = Tasks::of(store, &[]);
+    let asks = |fields: &Fields| Conditions::read(fields).unwrap_or_default().told(&tasks);
+    let title = |fields: &Fields| title("filter", fields, store);
+    let is_told_apart = |name: &str| matches!(name, "title" | "color" | "order");
+    match (change, known) {
+        (Change::Drop { reference, .. }, None) => format!("Remove filter {reference}"),
+        (Change::Drop { .. }, Some(known)) => format!("Remove filter: {}, {}", title(known), asks(known)),
+        (Change::Set { fields, .. }, None) => format!("New filter: {}, {}", title(fields), asks(fields)),
+        (Change::Set { fields, .. }, Some(known)) => {
+            let mut wanted = known.clone();
+            wanted.extend(fields.clone());
+            wanted.retain(|_, value| !value.is_null());
+            let (before, after) = (asks(known), asks(&wanted));
+            let others = fields.iter().filter(|(name, _)| is_told_apart(name));
+            let others: Fields = others.map(|(name, value)| (name.clone(), value.clone())).collect();
+            let told = match (before == after, others.is_empty()) {
+                (true, _) => edits("filter", known, &others, store),
+                (false, true) => format!("{before} → {after}"),
+                (false, false) => format!("{}, {before} → {after}", edits("filter", known, &others, store)),
+            };
+            format!("Filter {}: {told}", title(known))
         }
     }
 }
@@ -68,7 +99,12 @@ fn day_text(day: Date) -> String {
 
 fn edit(kind: &str, name: &str, before: Option<&Value>, after: &Value, store: &Store) -> String {
     if name == PLACE_BY_HAND {
-        return format!("another place in {}", if kind == "list" { "the lists" } else { "its list" });
+        let among = match kind {
+            "list" => "the lists",
+            "filter" => "the filters",
+            _ => "its list",
+        };
+        return format!("another place in {among}");
     }
     let field = field(kind, name);
     let shown = |value: &Value| match shown(field, value, store) {
@@ -358,6 +394,47 @@ mod tests {
             "Field of the matrix Important, not urgent: title Plan it, \
              date not within 7 days → within 1 day, priorities high, top → any"
         );
+    }
+
+    #[test]
+    fn a_filter_is_told_as_what_it_asks_for() {
+        let (_folder, mut store) = store();
+        let fields = fields! {
+            "title": "Calls", "lists": ["work", "inbox"], "folders": ["House"], "tags": ["calls"],
+            "priorities": ["high", "top"], "dates": ["late", "next 3 days"], "words": "bank", "repeats": false,
+        };
+        let calls = Change::set("filter", "calls", fields);
+        assert_eq!(
+            describe(&calls, &store),
+            "New filter: Calls, in Work, Inbox or the folder House; #calls; high priority or the top task; \
+             late or in the next 3 days; \"bank\" in the title; does not repeat"
+        );
+        store.commit(Author::Me, vec![calls]).unwrap();
+        store
+            .commit(
+                Author::Me,
+                vec![Change::set("filter", "tea", fields! { "title": "Tea", "words": "tea" })],
+            )
+            .unwrap();
+        for (change, told) in [
+            (
+                Change::set(
+                    "filter",
+                    "tea",
+                    fields! { "words": Value::Null, "tags": ["tea", "home"], "title": "Hot" },
+                ),
+                "Filter Tea: title Tea → Hot, \"tea\" in the title → #tea or #home",
+            ),
+            (Change::set("filter", "tea", fields! { "color": "red" }), "Filter Tea: color red"),
+            (
+                Change::set("filter", "tea", fields! { "order": "0jq5k" }),
+                "Filter Tea: another place in the filters",
+            ),
+            (Change::set("filter", "tea", fields! { "words": "tea" }), "Filter Tea: stays as it is"),
+            (Change::drop("filter", "tea"), "Remove filter: Tea, \"tea\" in the title"),
+        ] {
+            assert_eq!(describe(&change, &store), told);
+        }
     }
 
     #[test]

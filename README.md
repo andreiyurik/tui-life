@@ -32,6 +32,16 @@ An empty Life starts with a few questions: your main goal, a habit, your body, y
 
 `f` shows only one task and times the work on it. `a` adds anything: `Call Anna tomorrow`, `weight 82.4`, `coffee 4 usd #food`, `book Dune`. While you type, Life suggests commands, days, accounts, categories, goals and past expenses: `Tab` takes the first one, `Down` and `Up` pick another, and `Tab` on an empty line lists every command. A command typed on the Russian layout by mistake, such as `цушпре 82`, is offered as `weight 82`. `Space` does the main action for the selected line, `i` edits it, `u` undoes the last change. Hotkeys follow the position of the key, so they work the same on a Russian layout.
 
+## Find anything
+
+`/` or `Ctrl+K` opens one window over any page. Type a few letters and choose with the arrows:
+
+- **Things**: tasks open and done, subtasks, details, notes, events, lists, sections, folders, filters, tags, goals, habits, books, accounts, bills, payments, reviews. `Enter` goes to the thing itself, wherever it is, also when it is folded, done or archived.
+- **Commands**: everything that works at this moment, with its key at the right, and every page, view and setting.
+- **Days**: `12 jan`, `tomorrow` or `next friday` opens that day in the Calendar or the Journal.
+
+Words may come in any order and in parts. Typing mistakes are forgiven when nothing fits better, and so is the wrong keyboard layout: `цщкл` finds Work. `Tab` or a right click shows what else you can do with a thing, `Ctrl+D` finishes a task and `Ctrl+T` plans it for today without leaving the window. An empty field shows what you opened lately. `Esc` brings you back to where you were.
+
 ## Tasks
 
 One line sets everything about a task: `Write the report ~work/website #writing !high for 45m tomorrow`.
@@ -50,7 +60,7 @@ One line sets everything about a task: `Write the report ~work/website #writing 
 
 ## The Tasks page
 
-The left column has Today, Tomorrow, Next 7 days, Inbox, All and Done, then your lists in their folders and your tags. The middle column has the tasks of the chosen one, the right column has everything about the selected task. `h` `l`, `Tab` and a click move between them. `Enter` goes in, `Esc` goes back. A window narrower than 118 columns shows two of the three, and one narrower than 86 shows one.
+The left column has Today, Tomorrow, Next 7 days, Inbox, All and Done, then your filters, your lists in their folders and your tags. The middle column has the tasks of the chosen one, the right column has everything about the selected task. `h` `l`, `Tab` and a click move between them. `Enter` goes in, `Esc` goes back. A window narrower than 118 columns shows two of the three, and one narrower than 86 shows one.
 
 `a` adds to what is chosen: to the list and the section of the selected task, to today, or with the tag. The line below says where it goes. Paste several lines to add several tasks at once.
 
@@ -80,11 +90,26 @@ With a list selected in the left column:
 | `J` `K` | Moves the list up and down |
 | `dd` | Archives the list, or deletes it and moves its tasks to the Inbox |
 
+### Your own filters
+
+A filter is a smart list you make yourself, such as "Work this week": it shows every open task that fits all you chose. Press `O` among the lists, or click `+ Filter`. Then choose lists or folders, tags, a priority, dates, words in the title, whether it repeats and whether it has a length. The title of the window counts the tasks that fit. "Save this search as a filter" in the search window makes one of what you typed, with `#tag`, `~list` and `!high` as its parts.
+
+All four views, groups and sorting work on a filter like on a list, and it remembers its own. A task added there gets what the filter asks for when that is clear: its one list, its tag, a priority, today. A task dropped on a filter is changed as little as possible to fit. When something can't fit, the line at the bottom says why. A filter whose list is gone shows `!` and no tasks, never all of them.
+
+| Key | What it does |
+| --- | --- |
+| `O` | New filter |
+| `e` | Changes what it asks for |
+| `i` `p` `J` `K` | New name, color, place |
+| `dd` | Removes the filter, its tasks stay |
+
+`dd` or a right click on Today, Tomorrow, Next 7 days, Inbox, All, Done or a tag chooses whether it stands there always, only when it is not empty, or never. Search still finds what is hidden.
+
 | Mouse | What it does |
 | --- | --- |
 | Click the box | Finishes the task |
 | Click a task, then click it again | Selects it, then opens it |
-| Drag a task | To another place, a section, a day, a list or a tag |
+| Drag a task | To another place, a section, a day, a list, a filter or a tag |
 | `Ctrl`+click, `Shift`+click | Marks one more, or everything between. Many terminals keep `Shift`+click for themselves |
 | Right click | Shows what you can do |
 
@@ -314,6 +339,8 @@ With the Claude API, Life uses Claude Opus 5.6 unless you choose another model. 
 life today
 life show money
 life show tasks ~work
+life show tasks "Work this week"
+life find anna call
 life show board ~work
 life show matrix
 life show timeline 2027-01
@@ -326,7 +353,7 @@ life ledger > life.journal
 life guide
 ```
 
-`life show tasks` prints the tasks of one list: `today`, `tomorrow`, `next`, `inbox`, `all`, `done`, `~work` or `#calls`. `life show board ~work by priority` prints the columns of a board, `life show matrix` the four fields with their rules, and `life show timeline` the tasks from their first to their last day, for the days you name. `life show calendar` prints some days with their things, how long they take and the free time between 7:00 and 21:00: `2026-12-28..2027-01-03`, `mon..fri`, `tomorrow`, `next` or `2027-01`. `life show focus` prints the focused time of `today`, `week`, `month`, `year` or `"last week"` by list, tag and task. `life due --notify` sends a desktop notification only when something is due: a bill, a deadline, the weekly review, a tape measurement or old account balances. `life remind` waits for reminders and sends each one on time; `life remind --once` sends what is due now and ends. `life ledger` exports the money as an hledger journal. `life guide` prints the instructions for an LLM assistant, and `life apply` lets it write many changes at once, all or nothing.
+`life show tasks` prints the tasks of one list: `today`, `tomorrow`, `next`, `inbox`, `all`, `done`, `~work`, `#calls` or the name of a filter. `life find` looks for words in everything and prints each match with its kind and ref. `life show board ~work by priority` prints the columns of a board, `life show matrix` the four fields with their rules, and `life show timeline` the tasks from their first to their last day, for the days you name. `life show calendar` prints some days with their things, how long they take and the free time between 7:00 and 21:00: `2026-12-28..2027-01-03`, `mon..fri`, `tomorrow`, `next` or `2027-01`. `life show focus` prints the focused time of `today`, `week`, `month`, `year` or `"last week"` by list, tag and task. `life due --notify` sends a desktop notification only when something is due: a bill, a deadline, the weekly review, a tape measurement or old account balances. `life remind` waits for reminders and sends each one on time; `life remind --once` sends what is due now and ends. `life ledger` exports the money as an hledger journal. `life guide` prints the instructions for an LLM assistant, and `life apply` lets it write many changes at once, all or nothing.
 
 ## Parts
 
@@ -357,7 +384,9 @@ Finished focus time is a `focus` record: `day`, `minutes`, the `time` it began, 
 
 A changed field of the matrix is a `matrix` record, such as `"place": "important", "priorities": ["high"], "date": "later than 7 days"`. What it leaves out follows the usual rule, and all devices share it.
 
-The view of each list, how it is grouped, sorted and folded, and what the Calendar shows, is kept on this computer in `~/.local/state/life/views.json`. Which reminders were already shown is kept on this computer in `~/.local/state/life/reminders.json`, and what the timer runs now in `~/.local/state/life/focus.json`. All three are outside the data.
+A filter is a `filter` record, such as `"title": "Work this week", "lists": ["work"], "dates": ["late", "next 7 days"]`. A task fits when it fits every part, and a part that is left out does not matter. All devices share your filters.
+
+The view of each list, how it is grouped, sorted and folded, what the Calendar shows, which smart lists stand beside your tasks and what you opened lately from the search window, is kept on this computer in `~/.local/state/life/views.json`. Which reminders were already shown is kept on this computer in `~/.local/state/life/reminders.json`, and what the timer runs now in `~/.local/state/life/focus.json`. All three are outside the data.
 
 ## Test
 

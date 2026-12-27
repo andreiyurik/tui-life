@@ -14,6 +14,14 @@ pub fn on_us_layout(typed: &str) -> String {
     marked.chars().map(|character| us_key(character).unwrap_or(character)).collect()
 }
 
+pub fn on_russian_layout(typed: &str) -> String {
+    let russian = |typed: char| US_KEYS.chars().position(|us| us == typed);
+    typed
+        .chars()
+        .map(|typed| russian(typed).and_then(|key| RUSSIAN_KEYS.chars().nth(key)).unwrap_or(typed))
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -34,5 +42,7 @@ mod tests {
         assert_eq!(on_us_layout("\"ещьщккщц"), "@tomorrow");
         assert_eq!(on_us_layout("№ащщв"), "#food");
         assert_eq!(on_us_layout("weight"), "weight");
+        assert_eq!(on_russian_layout("hf,jnf"), "работа");
+        assert_eq!(on_russian_layout("Работа 24"), "Работа 24");
     }
 }

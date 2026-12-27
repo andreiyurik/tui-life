@@ -1,5 +1,6 @@
 use super::{Typing, Ui};
 use crate::choices::{Choice, ChoiceList, Maker, Pick};
+use crate::keys::on_us_layout;
 use crate::theme::Palette;
 use opentui::prelude::*;
 use std::cell::RefCell;
@@ -81,6 +82,7 @@ impl Ui {
                 MouseEventKind::ScrollUp => list.update(|list| list.step(-1)),
                 MouseEventKind::ScrollDown => list.update(|list| list.step(1)),
                 MouseEventKind::Down(MouseButton::Left) => {
+                    ui.close_finder();
                     let rect = list.rect();
                     let row = (f64::from(event.y) - rect.screen_y).max(0.0) as usize;
                     let pick = list.update(|list| list.point_at(row, rect.height as usize));
@@ -100,6 +102,7 @@ impl Ui {
         choices: Vec<Choice>,
         maker: Option<Maker>,
     ) {
+        self.0.filter_step.take();
         let chooser = &self.0.chooser;
         chooser.title.set_text(title);
         let hint = if maker.is_some() { "Enter picks, or type a new name" } else { HINT };
@@ -129,6 +132,10 @@ impl Ui {
         self.place_chooser();
     }
 
+    pub(super) fn stand_first_in_chooser(&self) {
+        self.0.chooser.list.update(ChoiceList::stand_first);
+    }
+
     pub(super) fn stand_in_chooser(&self, pick: &Pick) {
         self.0.chooser.list.update(|list| list.stand_on(pick));
     }
@@ -136,6 +143,10 @@ impl Ui {
     pub fn offered(&self) -> Vec<String> {
         let labels = |list: &ChoiceList| list.labels().into_iter().map(str::to_owned).collect();
         if self.is_choosing() { self.0.chooser.list.with(labels) } else { Vec::new() }
+    }
+
+    pub fn offered_now(&self) -> Option<String> {
+        self.0.chooser.list.with(ChoiceList::label).filter(|_| self.is_choosing())
     }
 
     pub(super) fn place_chooser(&self) {
@@ -155,6 +166,10 @@ impl Ui {
             .height(tall as u32)
             .position(Edge::Left, ((width - own) / 2).max(0) as u32)
             .position(Edge::Top, ((height - tall) / 3).max(0) as u32);
+    }
+
+    pub(super) fn focus_chooser(&self) {
+        self.0.chooser.input.focus();
     }
 
     pub(super) fn is_choosing(&self) -> bool {
@@ -179,7 +194,11 @@ impl Ui {
             _ => None,
         };
         match () {
-            () if key.matches("escape") || key.matches("ctrl+c") => self.close_chooser(),
+            () if key.matches("escape") || key.matches("ctrl+c") => {
+                self.close_chooser();
+                self.step_back_in_draft();
+            }
+            () if on_us_layout(key).matches("ctrl+k") => self.open_finder(),
             () if numbered.is_some() => self.finish_choice(numbered),
             () if key.matches("return") => self.finish_choice(list.with(ChoiceList::picked)),
             () if key.matches("down") || key.matches("ctrl+n") || key.matches("tab") => {

@@ -3,7 +3,8 @@ use life_core::occurrence::origin;
 use life_core::{Change, Store};
 
 const MOST_SAVED_AT_ONCE: usize = 12;
-const FREE_TO_CREATE: &[&str] = &["entry", "list", "item", "measure", "check", "review", "habit", "focus"];
+const FREE_TO_CREATE: &[&str] =
+    &["entry", "list", "filter", "item", "measure", "check", "review", "habit", "focus"];
 const FREE_TO_CHANGE: &[(&str, &[&str])] = &[
     (
         "entry",
@@ -13,6 +14,7 @@ const FREE_TO_CHANGE: &[(&str, &[&str])] = &[
         ],
     ),
     ("list", &["sections", "folder", "color", "order"]),
+    ("filter", &["color", "order"]),
     ("item", &["state", "rating", "finished"]),
     ("check", &["habit", "day", "done"]),
     ("focus", &["entry", "habit"]),
@@ -117,6 +119,24 @@ mod tests {
         let round = fields! { "name": "focus-round", "value": "50m" };
         assert!(needs_consent(&[Change::create("setting", round)], &home.store));
         assert!(may_undo(["focus"]));
+    }
+
+    #[test]
+    fn a_new_filter_is_free_and_another_meaning_of_an_old_one_is_not() {
+        let mut home = home();
+        let set = |fields: Fields| Change::set("filter", "soon", fields);
+        let new = set(fields! { "title": "Soon", "dates": ["next 3 days"] });
+        assert!(!needs_consent(std::slice::from_ref(&new), &home.store));
+        home.store.commit(Author::Me, vec![new]).unwrap();
+        for (change, waits) in [
+            (set(fields! { "color": "red", "order": "m" }), false),
+            (set(fields! { "dates": ["next 7 days"] }), true),
+            (set(fields! { "title": "Later" }), true),
+            (Change::drop("filter", "soon"), true),
+        ] {
+            assert_eq!(needs_consent(std::slice::from_ref(&change), &home.store), waits, "{change:?}");
+        }
+        assert!(may_undo(["filter"]));
     }
 
     #[test]

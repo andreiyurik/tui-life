@@ -468,7 +468,7 @@ impl Ui {
         }
     }
 
-    fn show_statistics(&self) {
+    pub(super) fn show_statistics(&self) {
         self.0.screen.update(|screen| {
             screen.focus.view = FocusView::Statistics;
             screen.choose_something();

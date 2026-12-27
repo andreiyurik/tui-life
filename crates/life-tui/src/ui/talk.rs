@@ -174,7 +174,7 @@ impl Ui {
         self.place_windows();
     }
 
-    fn focus_chat(&self) {
+    pub(super) fn focus_chat(&self) {
         self.0.chat.panel.input.focus();
         self.show_chat_state();
     }
@@ -195,6 +195,7 @@ impl Ui {
         let is_asking = !chat.proposals.borrow().is_empty();
         let text = chat.panel.input.text();
         match () {
+            () if key.matches("ctrl+k") && text.is_empty() => self.open_finder(),
             () if key.matches("ctrl+c") && chat.is_busy() => self.stop_chat(),
             () if key.matches("ctrl+c") && !text.is_empty() => self.write_in_chat(""),
             () if key.matches("escape") && is_asking => self.refuse(""),
@@ -695,6 +696,7 @@ fn noun(id: &RowId) -> &'static str {
     match id {
         RowId::Calendar => "day",
         RowId::Entry(_) | RowId::Leftover(_) | RowId::Detail(_) => "entry",
+        RowId::List(Filter::Own(_)) => "filter",
         RowId::List(_) => "list",
         RowId::Folder(_) => "folder of lists",
         RowId::Group(_) => "group of tasks",
@@ -714,7 +716,7 @@ fn noun(id: &RowId) -> &'static str {
 
 fn reference(id: &RowId) -> String {
     match id {
-        RowId::List(Filter::List(list)) => format!(", ref {list}"),
+        RowId::List(Filter::List(own) | Filter::Own(own)) => format!(", ref {own}"),
         RowId::Calendar | RowId::List(_) | RowId::Folder(_) | RowId::Group(_) | RowId::Detail(_) => {
             String::new()
         }

@@ -2,7 +2,7 @@ use crate::calendar::{CalendarPage, Draft, Way};
 use crate::canvas::{Area, Canvas, Ink};
 use crate::details::{self, Detail, Room};
 use crate::focus::{FocusPage, Stage};
-use crate::keys::{Act, SHORTCUTS, Where};
+use crate::keys::{Act, Where, help_lines};
 use crate::list::nested;
 use crate::page::Page;
 use crate::pages;
@@ -30,6 +30,8 @@ use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 
 const ROOM_FOR_STOPS: i32 = 40;
+const FOR_ALL_KEYS: &str = "?";
+const TO_FIND: &str = "/";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RowId {
@@ -592,7 +594,7 @@ impl Screen {
         found.unwrap_or_default()
     }
 
-    fn space_does(&self) -> &'static str {
+    pub fn space_does(&self) -> &'static str {
         let Some(id) = self.selected() else { return "done" };
         match id {
             RowId::Calendar if self.is_on_calendar() => "add here",
@@ -765,10 +767,22 @@ impl Screen {
                 ("dd", "archive or drop"),
                 ("o", "new list"),
             ]),
+            Some(RowId::List(Filter::Own(_))) => hints.extend([
+                ("Enter", "open"),
+                ("e", "change it"),
+                ("i", "rename"),
+                ("p", "color"),
+                ("J K", "order"),
+                ("dd", "remove"),
+                ("O", "new filter"),
+            ]),
             Some(RowId::Folder(_)) => hints.extend([("Enter", "fold"), ("i", "rename"), ("o", "new list")]),
-            Some(RowId::List(_)) => {
-                hints.extend([("Enter", "open"), ("o", "new list"), ("S", "group and sort")])
-            }
+            Some(RowId::List(_)) => hints.extend([
+                ("Enter", "open"),
+                ("o", "new list"),
+                ("O", "new filter"),
+                ("S", "group and sort"),
+            ]),
             Some(RowId::Group(GroupKey::Section(Some(_)))) => hints.extend([
                 ("z", "fold"),
                 ("i", "rename"),
@@ -966,6 +980,7 @@ impl Screen {
             Some(Spot::On(id)) => format!("Move to {}: {title}{keys}", self.title_of(id)),
             Some(Spot::Before(id) | Spot::After(id)) => match &carrying.what {
                 Carried::List(_) => format!("Move the list {title} here"),
+                Carried::Filter(_) => format!("Move the filter {title} here"),
                 Carried::Section(_) => format!("Move the column {title} here"),
                 Carried::Tasks(_) => match lane(id) {
                     Some(lane) => format!("Move to {lane}: {title}{keys}"),
@@ -1022,13 +1037,24 @@ impl Screen {
             canvas.text(area.x, area.y, &canvas.fit(&text, room), Ink::new(palette.warn));
             return;
         }
+        let mut hints = self.hints();
+        if hints.first().is_some_and(|(key, _)| *key == FOR_ALL_KEYS) {
+            hints.insert(1, (TO_FIND, "find"));
+        }
         let mut x = area.x;
-        for (key, does) in self.hints() {
+        for (key, does) in hints {
             if x + canvas.width_of(key) + canvas.width_of(does) + 1 > end {
                 break;
             }
+            let start = x;
             x = canvas.text(x, area.y, key, Ink::new(palette.text)) + 1;
             x = canvas.text(x, area.y, does, Ink::new(palette.muted)) + 3;
+            let act = match key {
+                FOR_ALL_KEYS => Act::Help,
+                TO_FIND => Act::Find,
+                _ => continue,
+            };
+            self.mark(Area::new(start, area.y, x - 3 - start, 1), Hit::Act(act));
         }
     }
 
@@ -1040,11 +1066,7 @@ impl Screen {
         const KEYS_WIDTH: i32 = 34;
         const RECIPES_WIDTH: i32 = 50;
         let palette = canvas.palette;
-        let keys: Vec<(&str, &str)> = SHORTCUTS
-            .iter()
-            .filter(|shortcut| !shortcut.shown.is_empty() && self.is_told(shortcut.told))
-            .map(|shortcut| (shortcut.shown, shortcut.does))
-            .collect();
+        let keys = help_lines(|told| self.is_told(told));
         let recipes: Vec<(&str, &str)> =
             RECIPES.iter().map(|recipe| (recipe.makes, recipe.example)).collect();
         let columns = ((area.width - 6) / KEYS_WIDTH).clamp(1, 2);
@@ -1123,7 +1145,7 @@ impl Component for Screen {
     }
 }
 
-fn can_be_skipped(entry: &Entry) -> bool {
+pub fn can_be_skipped(entry: &Entry) -> bool {
     entry.comes_from_a_series() && entry.state == EntryState::Open
 }
 

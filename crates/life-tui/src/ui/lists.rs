@@ -6,13 +6,12 @@ use life_core::arrange::{Arrangement, GroupKey, Grouping};
 use life_core::event::Value;
 use life_core::filter::Filter;
 use life_core::lists::{
-    add_section, drop_list, list_named, move_section, put_in_state, remove_section, rename_section,
+    self, add_section, drop_list, list_named, move_section, put_in_state, remove_section, rename_section,
 };
 use life_core::matrix::{self, Quarter};
-use life_core::rank;
 use life_core::schema::LIST_COLORS;
 use life_core::tasks::{List, ListState};
-use life_core::views::TasksView;
+use life_core::views::{Shelf, TasksView};
 use life_core::{Change, fields};
 
 const ONLY_LISTS: &str = "That works on your own lists. Press o to make one";
@@ -25,6 +24,8 @@ pub(super) enum Naming {
     RenamedSection { list: String, section: String },
     RenamedFolder(String),
     Field(Quarter),
+    Filter,
+    RenamedFilter(String),
 }
 
 impl Ui {
@@ -67,6 +68,10 @@ impl Ui {
                 let title = self.list(&list).map(|list| list.title).unwrap_or_default();
                 (Naming::RenamedList(list), title)
             }
+            RowId::List(Filter::Own(own)) => {
+                let title = self.own_filter(&own).map(|filter| filter.title).unwrap_or_default();
+                (Naming::RenamedFilter(own), title)
+            }
             RowId::Folder(name) if name != ARCHIVED => (Naming::RenamedFolder(name.clone()), name),
             RowId::Group(GroupKey::Section(Some(section))) => {
                 let Some(list) = self.own_list() else { return };
@@ -77,7 +82,7 @@ impl Ui {
                 (Naming::Field(quarter), title)
             }
             _ => {
-                self.say("This name is fixed. Your own lists, folders and sections can be renamed");
+                self.say("This name is fixed. Your own lists, filters, folders and sections can be renamed");
                 return;
             }
         };
@@ -92,9 +97,14 @@ impl Ui {
             Naming::RenamedSection { .. } => {
                 "New name of the section, its tasks stay in it. Enter saves, Esc cancels".to_owned()
             }
-            Naming::RenamedList(_) | Naming::RenamedFolder(_) | Naming::Field(_) => {
-                "New name. Enter saves, Esc leaves it as it was".to_owned()
+            Naming::Filter => {
+                let name = self.suggested_name_of_draft();
+                format!("Name the filter, or press Enter for \"{name}\"")
             }
+            Naming::RenamedList(_)
+            | Naming::RenamedFolder(_)
+            | Naming::RenamedFilter(_)
+            | Naming::Field(_) => "New name. Enter saves, Esc leaves it as it was".to_owned(),
         }
     }
 
@@ -142,6 +152,8 @@ impl Ui {
                     self.say(&format!("Renamed to {name}. Its tasks stay in it"));
                 }
             }
+            Naming::Filter => self.name_draft(name),
+            Naming::RenamedFilter(own) => self.rename_filter(&own, name),
             Naming::Field(quarter) => {
                 let change = matrix::changed(quarter, fields! { "title": name });
                 if self.commit(vec![change]).is_some() {
@@ -184,10 +196,11 @@ impl Ui {
     }
 
     fn in_folder(&self, folder: &str, to: &Value) -> Vec<Change> {
-        self.0.screen.with(|screen| {
+        let lists: Vec<Change> = self.0.screen.with(|screen| {
             let inside = screen.data.tasks.lists.iter().filter(|list| list.folder.as_deref() == Some(folder));
             inside.map(|list| Change::set("list", &list.reference, fields! { "folder": to })).collect()
-        })
+        });
+        self.filters_after_folder(folder, to.as_str()).into_iter().chain(lists).collect()
     }
 
     fn show_list(&self, list: &str) {
@@ -203,6 +216,9 @@ impl Ui {
     }
 
     pub(super) fn choose_color(&self) {
+        if let Some(RowId::List(Filter::Own(own))) = self.selected() {
+            return self.choose_color_of_a_filter(&own);
+        }
         let Some(list) = self.own_list() else { return };
         let palette = self.0.screen.with(|screen| screen.palette);
         let choices = LIST_COLORS.iter().zip(palette.lists).map(|(name, color)| {
@@ -236,6 +252,11 @@ impl Ui {
 
     pub(super) fn let_go_of_a_list(&self) {
         match self.selected() {
+            Some(RowId::List(Filter::Own(own))) => self.remove_filter(&own),
+            Some(RowId::List(Filter::Tag(_))) => self.choose_showing(&Shelf::Tags),
+            Some(RowId::List(smart)) if Filter::SMART.contains(&smart) => {
+                self.choose_showing(&Shelf::Smart(smart));
+            }
             Some(RowId::Folder(name)) if name != ARCHIVED => {
                 let changes = self.in_folder(&name, &Value::Null);
                 if self.commit(changes).is_some() {
@@ -323,7 +344,8 @@ impl Ui {
                 let beside = to.map(|to| shown[to].clone()).ok_or("It is at the end already")?;
                 Ok(self.list_moved(&own, &beside, by > 0))
             }
-            _ => Err("Only your own lists and sections can be moved".to_owned()),
+            Some(RowId::List(Filter::Own(own))) => self.step_filter(&own, by),
+            _ => Err("Only your own lists, filters and sections can be moved".to_owned()),
         }
     }
 
@@ -338,18 +360,14 @@ impl Ui {
 
     pub(super) fn list_moved(&self, own: &str, beside: &str, is_after: bool) -> Vec<Change> {
         self.0.screen.with(|screen| {
-            let lists: Vec<&List> =
-                screen.data.tasks.lists.iter().filter(|list| list.reference != own).collect();
-            let Some(at) = lists.iter().position(|list| list.reference == beside) else { return Vec::new() };
-            let place = at + usize::from(is_after);
-            let order = |index: usize| lists.get(index).map(|list| list.order.as_str());
-            let above = place.checked_sub(1).and_then(order);
-            let rank = match order(place) {
-                Some(below) => rank::between(above, Some(below), own),
-                None => rank::at_the_end(above, own),
-            };
-            let mut fields = fields! { "order": rank };
-            let folder = &lists[at].folder;
+            let lists = &screen.data.tasks.lists;
+            let places: Vec<(&str, &str)> =
+                lists.iter().map(|list| (list.reference.as_str(), list.order.as_str())).collect();
+            let order = lists::beside(&places, own, beside, is_after);
+            let near = screen.data.tasks.list(beside);
+            let Some((order, near)) = order.zip(near) else { return Vec::new() };
+            let mut fields = fields! { "order": order };
+            let folder = &near.folder;
             if screen.data.tasks.list(own).is_some_and(|list| list.folder != *folder) {
                 fields.extend(fields! { "folder": folder });
             }

@@ -1,3 +1,4 @@
+use life_core::own_filter::OwnFilter;
 use life_core::schema::LIST_COLORS;
 use life_core::tasks::List;
 use life_core::today::Priority;
@@ -142,8 +143,16 @@ impl Palette {
     }
 
     pub fn of_list(&self, list: &List) -> Rgb {
-        let chosen = LIST_COLORS.iter().position(|name| list.color.as_deref() == Some(name));
-        let letters = || list.reference.bytes().map(usize::from).sum::<usize>();
+        self.color_named(list.color.as_deref(), &list.reference)
+    }
+
+    pub fn of_filter(&self, filter: &OwnFilter) -> Rgb {
+        self.color_named(filter.color.as_deref(), &filter.reference)
+    }
+
+    fn color_named(&self, color: Option<&str>, reference: &str) -> Rgb {
+        let chosen = LIST_COLORS.iter().position(|name| color == Some(name));
+        let letters = || reference.bytes().map(usize::from).sum::<usize>();
         self.lists[chosen.unwrap_or_else(|| letters() % LIST_COLORS.len())]
     }
 

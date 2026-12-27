@@ -8,7 +8,7 @@ use life_core::arrange::{Arrangement, Group, GroupKey, Span, columns, groups};
 use life_core::filter::Filter;
 use life_core::tasks::Tasks;
 use life_core::today::Entry;
-use life_core::views::{TasksView, Views};
+use life_core::views::{Shelf, Showing, TasksView, Views};
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -101,6 +101,7 @@ pub enum Spot {
 pub enum Carried {
     Tasks(Vec<String>),
     List(String),
+    Filter(String),
     Section(String),
 }
 
@@ -290,8 +291,23 @@ impl TasksPage {
             let count = if filter == Filter::Done { 0 } else { filter.tasks(tasks, today).len() };
             ListRow::Choice { title: filter.title(tasks), count, is_inside, filter }
         };
-        let mut rows: Vec<ListRow> =
-            Filter::SMART.into_iter().map(|filter| choice(filter, false)).chain([ListRow::Gap]).collect();
+        let stands_beside = |filter: &Filter| match self.views.showing(&Shelf::Smart(filter.clone())) {
+            _ if self.which == *filter => true,
+            Showing::Always => true,
+            Showing::WhenNotEmpty => !filter.tasks(tasks, today).is_empty(),
+            Showing::Never => false,
+        };
+        let smart = Filter::SMART.into_iter().filter(stands_beside);
+        let mut rows: Vec<ListRow> = smart.map(|filter| choice(filter, false)).collect();
+        if !rows.is_empty() {
+            rows.push(ListRow::Gap);
+        }
+        if !tasks.filters.is_empty() {
+            rows.push(ListRow::Heading("Filters"));
+            let own = tasks.filters.iter().map(|filter| Filter::Own(filter.reference.clone()));
+            rows.extend(own.map(|filter| choice(filter, false)));
+            rows.push(ListRow::Gap);
+        }
         let active = || tasks.lists.iter().filter(|list| list.is_active());
         if active().next().is_some() {
             rows.push(ListRow::Heading("Lists"));
@@ -313,8 +329,11 @@ impl TasksPage {
             rows.extend(self.folder(folder, inside));
         }
         rows.push(ListRow::New);
+        let shows_tags = self.views.showing(&Shelf::Tags) != Showing::Never;
+        let tags = tasks.tags.keys().map(|tag| Filter::Tag(tag.clone()));
+        let tags = tags.filter(|tag| shows_tags || self.which == *tag);
         let tags: Vec<ListRow> =
-            tasks.tags.keys().map(|tag| choice(Filter::Tag(tag.clone()), false)).filter(is_used).collect();
+            tags.map(|tag| choice(tag, false)).filter(|row| !shows_tags || is_used(row)).collect();
         if !tags.is_empty() {
             rows.extend([ListRow::Gap, ListRow::Heading("Tags")]);
             rows.extend(tags);
@@ -341,7 +360,7 @@ impl TasksPage {
     }
 
     fn holds_dated_subtasks(&self) -> bool {
-        matches!(self.which, Filter::Inbox | Filter::List(_) | Filter::Tag(_))
+        self.which.has_finished_ones()
     }
 
     fn task_rows(&self, data: &Snapshot) -> Vec<TaskRow> {
@@ -543,6 +562,9 @@ impl TasksPage {
             return;
         }
         self.which = filter;
+        if self.views.hides_some() {
+            self.lists = self.list_rows(data);
+        }
         self.kept = None;
         self.shelves = Shelves::default();
         self.unmark();
@@ -581,6 +603,24 @@ impl TasksPage {
         let task = task.to_owned();
         let task = if shown(&task) { task } else { parent.filter(shown).unwrap_or(task) };
         self.select(RowId::Entry(task), data);
+    }
+
+    pub fn home_of(&self, task: &str, data: &Snapshot) -> Filter {
+        let entry = self.entry(data, task);
+        let whole = entry.and_then(|entry| self.entry(data, entry.parent.as_deref()?)).or(entry);
+        whole.and_then(|whole| whole.list.clone()).map_or(Filter::Inbox, Filter::List)
+    }
+
+    pub fn uncover(&mut self, filter: &Filter, data: &Snapshot) {
+        if self.is_stale {
+            self.learn(data);
+        }
+        let Some(list) = filter.list(&data.tasks) else { return };
+        let folder = if list.is_active() { list.folder.as_deref().unwrap_or_default() } else { ARCHIVED };
+        if !folder.is_empty() {
+            self.views.fold_folder(folder, folder == ARCHIVED);
+            self.lists = self.list_rows(data);
+        }
     }
 
     pub fn follow(&self, column: Column) {

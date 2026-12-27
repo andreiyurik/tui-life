@@ -2,6 +2,7 @@ use crate::capture::clock_time;
 use crate::event::Fields;
 use crate::matrix::{LEVELS, Near, QUARTERS};
 use crate::money::parse_amount;
+use crate::own_filter::{Conditions, TAGS_MATCH, When};
 use crate::rank::is_rank;
 use crate::remind::{Reminder, moment_from_text, moment_text};
 use crate::repeat::Repeat;
@@ -33,6 +34,7 @@ pub enum FieldType {
     OneOf(&'static [&'static str]),
     SomeOf(&'static [&'static str]),
     Nearness,
+    Dates,
     Range(f64, f64),
     RefTo(&'static str),
 }
@@ -105,6 +107,24 @@ pub const KINDS: &[Kind] = &[
             must("state", FieldType::OneOf(&["active", "archived"])),
             may("sections", FieldType::Names),
             may("folder", FieldType::Text),
+            may("color", FieldType::OneOf(LIST_COLORS)),
+            may("order", FieldType::Rank),
+        ],
+    },
+    Kind {
+        name: "filter",
+        about: "A saved filter: a smart list the person made, such as Work this week. It shows every open task that fits all of its parts; a part that is not set does not matter, and at least one must be set. lists are refs of lists, with inbox for tasks without a list, and folders are names of folders, which count as all their lists: a task fits when it is in one of them. A list or tag that is gone matches nothing. Its ref is made from its title",
+        fields: &[
+            must("title", FieldType::Text),
+            may("lists", FieldType::Slugs),
+            may("folders", FieldType::Names),
+            may("tags", FieldType::Slugs),
+            may("tags_match", FieldType::OneOf(TAGS_MATCH)),
+            may("priorities", FieldType::SomeOf(LEVELS)),
+            may("dates", FieldType::Dates),
+            may("words", FieldType::Text),
+            may("repeats", FieldType::Flag),
+            may("has_length", FieldType::Flag),
             may("color", FieldType::OneOf(LIST_COLORS)),
             may("order", FieldType::Rank),
         ],
@@ -368,6 +388,10 @@ fn rule_problems(kind: &str, fields: &Fields) -> Vec<String> {
             let moves = number("start").zip(number("target")).is_none_or(|(start, target)| start != target);
             require(moves, "goal.target must differ from goal.start");
         }
+        "filter" => require(
+            Conditions::read(fields).is_none_or(|asks| !asks.is_empty()),
+            "a filter must ask for something: set lists, folders, tags, tags_match none, priorities, dates, words, repeats or has_length",
+        ),
         "transaction" if text("type") == Some("transfer") => {
             let both = text("account").is_some() && text("to").is_some();
             require(both, "a transfer needs \"account\" and \"to\"");
@@ -465,6 +489,7 @@ pub fn coerce(kind_name: &str, fields: &mut Fields) {
                 | FieldType::Slugs
                 | FieldType::SomeOf(_)
                 | FieldType::Nearness
+                | FieldType::Dates
                 | FieldType::Minutes
                 | FieldType::Repeat
                 | FieldType::Reminders
@@ -549,6 +574,16 @@ pub fn value_from_text(field_type: FieldType, text: &str) -> Value {
         }
         FieldType::Names => json!(names_from_text(text)),
         FieldType::Nearness => Near::parse(text).map_or_else(|| json!(text), |near| json!(near)),
+        FieldType::Dates => {
+            let mut dates: Vec<String> = Vec::new();
+            for typed in names_from_text(text) {
+                let written = When::parse(&typed).map_or(typed, |when| when.to_string());
+                if !dates.contains(&written) {
+                    dates.push(written);
+                }
+            }
+            json!(dates)
+        }
         FieldType::Slugs | FieldType::SomeOf(_) => {
             let mut slugs: Vec<String> = Vec::new();
             for slug in names_from_text(text).iter().map(|name| slug(name)) {
@@ -596,6 +631,7 @@ pub fn accepts(field_type: FieldType, value: &Value) -> bool {
         FieldType::OneOf(options) => text.is_some_and(|text| options.contains(&text)),
         FieldType::SomeOf(options) => all(&|text| options.contains(&text)),
         FieldType::Nearness => text.is_some_and(|text| Near::parse(text).is_some()),
+        FieldType::Dates => all(&|text| When::parse(text).is_some()),
         FieldType::Range(low, high) => value.as_f64().is_some_and(|number| (low..=high).contains(&number)),
         FieldType::RefTo(_) => text.is_some_and(|text| !text.is_empty()),
     }
@@ -626,6 +662,7 @@ pub fn describe(field_type: FieldType) -> String {
             format!("a list of some of {}, like [\"{}\"]; an empty list means any", options.join(", "), options[0])
         }
         FieldType::Nearness => "\"within 2 days\", where late and today count too, \"later than 2 days\", where no date counts too, or \"any\"".into(),
+        FieldType::Dates => "a list of some of \"late\", \"today\", \"next 7 days\" (today and the 6 days after it, any number works), \"after 7 days\" (every date later than the next 7 days) and \"no date\", like [\"late\", \"next 7 days\"]; one of them is enough".into(),
         FieldType::Range(low, high) => format!("a number from {low} to {high}"),
         FieldType::RefTo(kind) => format!("the ref of a {kind}"),
     }

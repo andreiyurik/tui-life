@@ -103,6 +103,7 @@ impl Ui {
         self.0.screen.update(|screen| {
             if screen.tasks.carrying.is_none() {
                 screen.tasks.carrying = lifted(screen, from);
+                screen.message = None;
             }
             let Some(carrying) = &screen.tasks.carrying else { return };
             let spot = match over {
@@ -136,7 +137,7 @@ impl Ui {
         let first = match &what {
             Carried::Tasks(tasks) => tasks.first().cloned().map(RowId::Entry),
             Carried::Section(section) => Some(RowId::Group(GroupKey::Section(Some(section.clone())))),
-            Carried::List(_) => None,
+            Carried::List(_) | Carried::Filter(_) => None,
         };
         match (what, spot) {
             (Carried::Section(section), Spot::Before(RowId::Group(GroupKey::Section(Some(beside))))) => {
@@ -155,6 +156,12 @@ impl Ui {
             }
             (Carried::List(list), Spot::After(RowId::List(Filter::List(beside)))) => {
                 self.commit(self.list_moved(&list, &beside, true));
+            }
+            (Carried::Filter(own), Spot::Before(RowId::List(Filter::Own(beside)))) => {
+                self.commit(self.filter_moved(&own, &beside, false));
+            }
+            (Carried::Filter(own), Spot::After(RowId::List(Filter::Own(beside)))) => {
+                self.commit(self.filter_moved(&own, &beside, true));
             }
             (Carried::Tasks(tasks), Spot::On(RowId::List(filter))) => self.drop_on_list(&tasks, &filter),
             (Carried::Tasks(tasks), Spot::On(RowId::Group(key))) => self.join_group(&tasks, &key, None),
@@ -279,6 +286,19 @@ impl Ui {
                 act("Move down", "J", Act::MoveDown),
                 act("Archive or delete", "dd", Act::Drop),
             ],
+            RowId::List(Filter::Own(_)) => vec![
+                act("Change what it asks for", "e", Act::EditAll),
+                act("Rename", "i", Act::Edit),
+                act("Color", "p", Act::Priority),
+                act("Move up", "K", Act::MoveUp),
+                act("Move down", "J", Act::MoveDown),
+                act("Remove, its tasks stay", "dd", Act::Drop),
+            ],
+            RowId::List(_) => vec![
+                act("Show or hide it", "dd", Act::Drop),
+                act("New list", "o", Act::AddList),
+                act("New filter", "O", Act::AddFilter),
+            ],
             RowId::Folder(name) if name != ARCHIVED => {
                 vec![act("Rename", "i", Act::Edit), act("Take the lists out of it", "dd", Act::Drop)]
             }
@@ -325,7 +345,7 @@ fn spot_in_lanes(screen: &Screen, what: &Carried, over: &Spot) -> Option<Option<
                 Ordering::Greater => Some(Spot::After(id)),
             })
         }
-        (Carried::List(_), _) => Some(None),
+        (Carried::List(_) | Carried::Filter(_), _) => Some(None),
     }
 }
 
@@ -346,6 +366,7 @@ fn lifted(screen: &Screen, from: &Hit) -> Option<Carrying> {
             (Carried::Tasks(vec![task.clone()]), screen.title_of(id))
         }
         Hit::Row(id @ RowId::List(Filter::List(list))) => (Carried::List(list.clone()), screen.title_of(id)),
+        Hit::Row(id @ RowId::List(Filter::Own(own))) => (Carried::Filter(own.clone()), screen.title_of(id)),
         Hit::Row(RowId::Group(GroupKey::Section(Some(section)))) if page.view() == TasksView::Board => {
             (Carried::Section(section.clone()), section.clone())
         }
@@ -373,6 +394,10 @@ fn spot_at(screen: &Screen, what: &Carried, over: &RowId) -> Option<Spot> {
         (Carried::List(list), RowId::List(Filter::List(_))) => {
             let places: Vec<RowId> = page.lists.iter().filter_map(|row| row.id()).collect();
             beside(&places, &[RowId::List(Filter::List(list.clone()))], over)
+        }
+        (Carried::Filter(own), RowId::List(Filter::Own(_))) => {
+            let places: Vec<RowId> = page.lists.iter().filter_map(|row| row.id()).collect();
+            beside(&places, &[RowId::List(Filter::Own(own.clone()))], over)
         }
         (Carried::Tasks(_), RowId::List(filter)) => {
             let takes = !matches!(filter, Filter::All | Filter::NextDays);

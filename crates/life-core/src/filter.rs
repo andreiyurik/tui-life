@@ -1,3 +1,4 @@
+use crate::own_filter::OwnFilter;
 use crate::tasks::{INBOX, List, Tasks};
 use crate::today::{Entry, EntryState};
 use jiff::ToSpan;
@@ -16,12 +17,14 @@ pub enum Filter {
     Done,
     List(String),
     Tag(String),
+    Own(String),
 }
 
 impl Filter {
     pub const SMART: [Self; 6] =
         [Self::Today, Self::Tomorrow, Self::NextDays, Self::Inbox, Self::All, Self::Done];
-    pub const NAMES: &str = "today, tomorrow, next, inbox, all, done, a list like ~work or a tag like #calls";
+    pub const NAMES: &str = "today, tomorrow, next, inbox, all, done, a list like ~work, a tag like #calls or the name of a saved filter";
+    const OWN: &str = "filter ";
 
     pub fn read(text: &str, tasks: &Tasks) -> Option<Self> {
         let text = text.trim();
@@ -29,13 +32,23 @@ impl Filter {
             let tag = crate::schema::slug(tag);
             return tasks.tags.contains_key(&tag).then_some(Self::Tag(tag));
         }
+        let own = |typed: &str| {
+            let own = tasks.filters.iter().find(|filter| filter.is_named(typed))?;
+            Some(Self::Own(own.reference.clone()))
+        };
+        let named_as_filter =
+            text.get(..Self::OWN.len()).filter(|start| start.eq_ignore_ascii_case(Self::OWN));
+        if let Some(filter) = named_as_filter.and_then(|_| own(&text[Self::OWN.len()..])) {
+            return Some(filter);
+        }
         let smart = Self::SMART.into_iter().find(|filter| filter.name().eq_ignore_ascii_case(text));
-        smart.or_else(|| {
+        let list = || {
             let typed = text.strip_prefix('~').unwrap_or(text);
             let named = || tasks.lists.iter().filter(|list| list.is_named(typed));
             let list = named().find(|list| list.is_active()).or_else(|| named().next())?;
             Some(Self::List(list.reference.clone()))
-        })
+        };
+        smart.or_else(list).or_else(|| own(text).filter(|_| !text.starts_with('~')))
     }
 
     pub fn name(&self) -> String {
@@ -48,6 +61,7 @@ impl Filter {
             Self::Done => "done".to_owned(),
             Self::List(list) => format!("~{list}"),
             Self::Tag(tag) => format!("#{tag}"),
+            Self::Own(filter) => format!("{}{filter}", Self::OWN),
         }
     }
 
@@ -61,7 +75,17 @@ impl Filter {
             Self::Done => "Done".to_owned(),
             Self::List(list) => tasks.list(list).map_or_else(|| list.clone(), |list| list.title.clone()),
             Self::Tag(tag) => format!("#{tag}"),
+            Self::Own(own) => tasks.filter(own).map_or_else(|| own.clone(), |filter| filter.title.clone()),
         }
+    }
+
+    pub fn own<'a>(&self, tasks: &'a Tasks) -> Option<&'a OwnFilter> {
+        let Self::Own(own) = self else { return None };
+        tasks.filter(own)
+    }
+
+    pub fn has_finished_ones(&self) -> bool {
+        matches!(self, Self::Inbox | Self::List(_) | Self::Tag(_) | Self::Own(_))
     }
 
     pub fn list<'a>(&self, tasks: &'a Tasks) -> Option<&'a List> {
@@ -73,6 +97,7 @@ impl Filter {
         match self {
             Self::List(list) => tasks.list(list).is_some(),
             Self::Tag(tag) => tasks.tags.contains_key(tag),
+            Self::Own(own) => tasks.filter(own).is_some(),
             _ => true,
         }
     }
@@ -81,7 +106,7 @@ impl Filter {
         matches!(self, Self::Today | Self::Tomorrow | Self::NextDays)
     }
 
-    pub fn holds(&self, entry: &Entry, today: Date) -> bool {
+    pub fn holds(&self, entry: &Entry, tasks: &Tasks, today: Date) -> bool {
         match self {
             Self::Done => entry.state == EntryState::Done,
             Self::Today => is_for(entry, today),
@@ -94,19 +119,20 @@ impl Filter {
             Self::All => true,
             Self::List(list) => entry.list.as_ref() == Some(list),
             Self::Tag(tag) => entry.tags.contains(tag),
+            Self::Own(own) => tasks.filter(own).is_some_and(|filter| filter.holds(entry, today)),
         }
     }
 
     pub fn tasks<'a>(&self, tasks: &'a Tasks, today: Date) -> Vec<&'a Entry> {
         let from = if *self == Self::Done { &tasks.done } else { &tasks.open };
-        self.among(from, EntryState::Open, today)
+        self.among(from, EntryState::Open, tasks, today)
     }
 
     pub fn finished<'a>(&self, tasks: &'a Tasks, today: Date) -> Vec<&'a Entry> {
         match self {
             Self::Today => tasks.done.iter().filter(|entry| entry.is_on(today)).collect(),
-            Self::Inbox | Self::List(_) | Self::Tag(_) => {
-                let mut finished = self.among(&tasks.done, EntryState::Done, today);
+            Self::Inbox | Self::List(_) | Self::Tag(_) | Self::Own(_) => {
+                let mut finished = self.among(&tasks.done, EntryState::Done, tasks, today);
                 finished.sort_by_key(|entry| std::cmp::Reverse(entry.day));
                 finished
             }
@@ -114,20 +140,31 @@ impl Filter {
         }
     }
 
-    fn among<'a>(&self, from: &'a [Entry], state: EntryState, today: Date) -> Vec<&'a Entry> {
-        let mut found: Vec<&Entry> = from.iter().filter(|entry| self.holds(entry, today)).collect();
-        if !matches!(self, Self::Inbox | Self::List(_) | Self::Tag(_)) {
-            return found;
+    fn among<'a>(&self, from: &'a [Entry], state: EntryState, tasks: &Tasks, today: Date) -> Vec<&'a Entry> {
+        let holds = |entry: &Entry| self.holds(entry, tasks, today);
+        if !self.has_finished_ones() {
+            return from.iter().filter(|entry| holds(entry)).collect();
         }
-        if matches!(self, Self::Tag(_)) {
-            let is_hidden = |subtask: &&Entry| !subtask.has_date() && subtask.state == state;
-            let inside = from.iter().flat_map(|entry| &entry.subtasks).filter(is_hidden);
-            found.extend(inside.filter(|subtask| self.holds(subtask, today)));
-        }
-        let shown: BTreeSet<&str> = found.iter().map(|entry| entry.reference.as_str()).collect();
-        found.retain(|entry| entry.parent.as_deref().is_none_or(|parent| !shown.contains(parent)));
-        found
+        let wants_steps = self.own(tasks).is_some_and(OwnFilter::wants_steps_too);
+        gathered(from, state, wants_steps || matches!(self, Self::Tag(_)), holds)
     }
+}
+
+pub(crate) fn gathered(
+    from: &[Entry],
+    state: EntryState,
+    wants_steps: bool,
+    holds: impl Fn(&Entry) -> bool,
+) -> Vec<&Entry> {
+    let mut found: Vec<&Entry> = from.iter().filter(|entry| holds(entry)).collect();
+    if wants_steps {
+        let is_hidden = |subtask: &&Entry| !subtask.has_date() && subtask.state == state;
+        let inside = from.iter().flat_map(|entry| &entry.subtasks).filter(is_hidden);
+        found.extend(inside.filter(|subtask| holds(subtask)));
+    }
+    let shown: BTreeSet<&str> = found.iter().map(|entry| entry.reference.as_str()).collect();
+    found.retain(|entry| entry.parent.as_deref().is_none_or(|parent| !shown.contains(parent)));
+    found
 }
 
 fn is_for(entry: &Entry, today: Date) -> bool {

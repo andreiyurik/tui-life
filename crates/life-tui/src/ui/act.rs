@@ -20,6 +20,10 @@ impl Ui {
             }
         }
         self.forget_pointer();
+        if act == Act::Find {
+            self.open_finder();
+            return;
+        }
         if self.steer_picker(act) {
             return;
         }
@@ -65,7 +69,7 @@ impl Ui {
             Act::PreviousPage => self.go(self.page().beside(-1)),
             Act::Focus => self.open_focus(),
             Act::Toggle | Act::Open => self.toggle(),
-            Act::Add | Act::AddList => {
+            Act::Add | Act::AddList | Act::AddFilter => {
                 let words = if self.is_focused() { "" } else { self.page().first_words() };
                 self.open_capture(Typing::New, words);
             }
@@ -85,6 +89,7 @@ impl Ui {
             Act::OpenLink => self.open_link(),
             Act::Undo => self.step_history(false),
             Act::Redo => self.step_history(true),
+            Act::Find => self.open_finder(),
             Act::Help => self.0.screen.update(|screen| screen.help = true),
             Act::Close => self.back(),
             Act::Quit => self.0.app.quit(),
@@ -270,16 +275,23 @@ impl Ui {
         }
     }
 
-    pub(super) fn finish_reminded(&self, reminded: &Entry) {
+    pub(super) fn finish_named(&self, reference: &str) {
         let day = self.today();
-        let Some(entry) = self.entry_now(&reminded.reference) else { return };
-        let is_left_over = entry.final_day().is_some_and(|planned| planned < day);
+        let Some(entry) = self.entry_now(reference) else { return };
+        let is_done = entry.state == EntryState::Done;
+        let is_left_over = !is_done && entry.final_day().is_some_and(|planned| planned < day);
         let changes = if is_left_over {
             action::finish_leftover(&entry, day)
         } else {
             action::finish_or_reopen(&entry, day)
         };
-        if self.commit(changes).is_some() {
+        if changes.is_empty() {
+            self.say("It can be finished on its day");
+        } else if self.commit(changes).is_some() {
+            if is_done {
+                self.say(&format!("Open again: {}", entry.text));
+                return;
+            }
             let after = if entry.is_repeating() {
                 self.what_comes_after(&entry)
             } else {
@@ -576,7 +588,12 @@ impl Ui {
     }
 
     fn edit_every_field(&self) {
-        let Some(id) = self.selected() else { return };
+        if let Some(id) = self.selected() {
+            self.edit_fields_of(id);
+        }
+    }
+
+    pub(super) fn edit_fields_of(&self, id: RowId) {
         match id {
             RowId::Entry(reference) | RowId::Leftover(reference) => self.open_form("entry", Some(reference)),
             RowId::Habit(reference) => self.open_form("habit", Some(reference)),

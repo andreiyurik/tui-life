@@ -37,7 +37,7 @@ pub(super) fn fields_told(screen: &Screen, fields: &Fields) -> Vec<String> {
     told
 }
 
-fn turned<T: Clone + PartialEq>(all: &[T], one: &T) -> Vec<T> {
+pub(super) fn turned<T: Clone + PartialEq>(all: &[T], one: &T) -> Vec<T> {
     let mut all = all.to_vec();
     let count = all.len();
     all.retain(|own| own != one);

@@ -15,6 +15,7 @@ use std::path::PathBuf;
 pub const DESK_VARIABLE: &str = "LIFE_DESK";
 pub const CAUTION_VARIABLE: &str = "LIFE_ASK_ALWAYS";
 const MOST_LISTED: usize = 100;
+const MOST_FOUND: usize = 20;
 const NOBODY_TO_ASK: &str =
     "This change needs the person's consent, and no Life window is open to ask them. Nothing was saved.";
 
@@ -50,6 +51,20 @@ pub const TOOLS: &[Tool] = &[
                     "which": { "type": "string", "description": "For tasks, to read less: today, tomorrow, next (7 days), inbox, all, done, a list like ~work or a tag like #calls. Tasks come in their groups and in their order. For matrix, one of these lists, to see what is important and what is urgent in it. For board, one of these lists, if needed with its columns: ~work by priority (section, date, priority, list or tag). For timeline, some days. For calendar, some days with their things, how long they take and the free time between them: 2026-12-28..2027-01-03, mon..fri, tomorrow or next (7 days). For focus, how much time went into focused work and into what: today, week, month, year, last week, or week 2026-12-20" },
                 }),
                 &["area"],
+            )
+        },
+    },
+    Tool {
+        name: "find",
+        about: "Look everywhere at once by words: tasks open and done, subtasks, notes, events, details, lists, sections, tags, goals, habits, books and films, accounts, bills, transactions and reviews. Gives kind, ref, title, state, place and day, the best first. Use it to turn what the person says into a ref.",
+        only_reads: true,
+        takes: || {
+            object(
+                json!({
+                    "words": { "type": "string", "description": "Words in any order, also only parts of them: pric page, #calls anna" },
+                    "limit": { "type": "integer", "description": "At most this many, 20 unless you say otherwise" },
+                }),
+                &["words"],
             )
         },
     },
@@ -162,6 +177,14 @@ impl Tools {
                 self.tell(Note::Looked(area.to_owned()));
                 Ok(shown.to_string())
             }
+            "find" => {
+                let words = text(given, "words").ok_or("find needs words")?;
+                let most =
+                    given.get("limit").and_then(Value::as_u64).map_or(MOST_FOUND, |most| most as usize);
+                let found = exchange::find(&store, &Snapshot::of(&store, day, day), words, most);
+                self.tell(Note::Looked(format!("\"{words}\"")));
+                serde_json::to_string(&found).map_err(|error| error.to_string())
+            }
             "list" => self.list(&store, given),
             "schema" => {
                 let kind = text(given, "kind").ok_or("schema needs a kind")?;
@@ -170,13 +193,13 @@ impl Tools {
             "add" => {
                 let lines = given.get("lines").and_then(Value::as_array).ok_or("add needs lines")?;
                 let known = Snapshot::of(&store, day, day).known;
-                let mut changes = Vec::new();
-                for line in lines {
-                    let line = line.as_str().map(str::trim).filter(|line| !line.is_empty());
-                    let line = line.ok_or("every line needs text")?;
-                    let capture = capture::parse(line, day, &known);
-                    changes.extend(capture.ok_or_else(|| format!("\"{line}\" is empty"))?.changes);
+                let text = |line: &'_ Value| line.as_str().map(str::trim).unwrap_or_default().to_owned();
+                let lines: Vec<String> = lines.iter().map(text).collect();
+                if lines.iter().any(String::is_empty) {
+                    return Err("every line needs text".to_owned());
                 }
+                let captures = capture::parse_lines(lines.iter().map(String::as_str), day, known)?;
+                let changes = captures.into_iter().flat_map(|capture| capture.changes).collect();
                 self.save(&mut store, changes)
             }
             "change" => {

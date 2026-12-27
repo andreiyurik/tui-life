@@ -198,14 +198,17 @@ fn one_list_is_shown_in_its_groups_and_an_unknown_one_is_explained() {
 fn some_days_are_shown_with_their_free_time() {
     let home = home();
     let show = |which: &str| home.tools.call("show", &json!({ "area": "calendar", "which": which }));
-    let days: Value = serde_json::from_str(&show("2026-12-28..2026-12-29").unwrap()).unwrap();
+    let tomorrow = jiff::Zoned::now().date().tomorrow().unwrap();
+    let days: Value =
+        serde_json::from_str(&show(&format!("{tomorrow}..{}", tomorrow.tomorrow().unwrap())).unwrap())
+            .unwrap();
     assert_eq!(days["days"].as_array().unwrap().len(), 2);
-    let monday = &days["days"][0];
+    let next_day = &days["days"][0];
     let names: Vec<&Value> =
-        monday["things"].as_array().unwrap().iter().map(|thing| &thing["text"]).collect();
+        next_day["things"].as_array().unwrap().iter().map(|thing| &thing["text"]).collect();
     assert_eq!(names, ["Planning with Olga", "Order the test prints", "Call with the bank"]);
     let free: Vec<[&Value; 2]> =
-        monday["free"].as_array().unwrap().iter().map(|free| [&free["from"], &free["until"]]).collect();
+        next_day["free"].as_array().unwrap().iter().map(|free| [&free["from"], &free["until"]]).collect();
     assert_eq!(free, [["07:00", "11:00"], ["11:30", "14:00"], ["15:30", "21:00"]]);
     assert!(show("whenever").unwrap_err().contains("mon..fri"));
 }
@@ -222,4 +225,40 @@ fn focus_time_can_be_read_and_added_and_nothing_else_is_offered_for_the_timer() 
     let today: Value = serde_json::from_str(&show("today").unwrap()).unwrap();
     assert!(today["tasks"].as_array().unwrap().iter().any(|share| share["title"] == "Book the dentist"));
     assert!(TOOLS.iter().all(|tool| !tool.name.contains("timer")));
+}
+
+#[test]
+fn everything_is_found_by_words_with_its_ref() {
+    let home = home();
+    let found = home.tools.call("find", &json!({ "words": "pricing page" })).unwrap();
+    let found: Value = serde_json::from_str(&found).unwrap();
+    let first = &found["things"][0];
+    assert_eq!((&first["kind"], &first["title"]), (&json!("entry"), &json!("Finish the pricing page")));
+    let task = home.store().record("entry", first["ref"].as_str().unwrap()).cloned();
+    assert_eq!(task.unwrap().fields["text"], "Finish the pricing page");
+    let few = home.tools.call("find", &json!({ "words": "a", "limit": 2 })).unwrap();
+    let few: Value = serde_json::from_str(&few).unwrap();
+    assert!(few["things"].as_array().unwrap().len() == 2 && few["count"].as_u64() > Some(2));
+    assert!(home.tools.call("find", &json!({})).unwrap_err().contains("needs words"));
+}
+
+#[test]
+fn a_filter_is_made_at_once_shown_by_name_and_changed_only_with_consent() {
+    let home = home();
+    let fields = json!({ "title": "Late work", "lists": ["work"], "dates": ["late", "today"] });
+    let made = home.tools.call(
+        "change",
+        &json!({ "changes": [{ "do": "set", "kind": "filter", "ref": "late-work", "fields": fields }] }),
+    );
+    assert!(made.is_ok(), "{made:?}");
+    let shown = home.tools.call("show", &json!({ "area": "tasks", "which": "late work" })).unwrap();
+    assert!(shown.contains("Finish the pricing page") && !shown.contains("Back up the photos"), "{shown}");
+    let fields = json!({ "dates": ["no date"] });
+    let changed = home.tools.call(
+        "change",
+        &json!({ "changes": [{ "do": "set", "kind": "filter", "ref": "late-work", "fields": fields }] }),
+    );
+    assert!(changed.is_err(), "nobody was there to agree");
+    let kept = home.store().record("filter", "late-work").cloned().unwrap();
+    assert_eq!(kept.fields["dates"], json!(["late", "today"]));
 }

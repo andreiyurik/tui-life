@@ -69,7 +69,7 @@ impl Level {
         }
     }
 
-    fn of(priority: Option<Priority>) -> Self {
+    pub fn of(priority: Option<Priority>) -> Self {
         match priority {
             Some(Priority::High) => Self::High,
             Some(Priority::Medium) => Self::Medium,
@@ -78,7 +78,7 @@ impl Level {
         }
     }
 
-    fn priority(self) -> Option<Priority> {
+    pub fn priority(self) -> Option<Priority> {
         match self {
             Self::High => Some(Priority::High),
             Self::Medium => Some(Priority::Medium),

@@ -231,7 +231,7 @@ impl GroupKey {
     pub fn target(&self, base: Target, tasks: &Tasks, today: Date) -> Target {
         let blank = serde_json::from_value::<Entry>(serde_json::json!({
             "type": "task", "text": "", "state": "open", "day": base.day, "list": base.list,
-            "section": base.section, "tags": base.tag.iter().collect::<Vec<_>>(),
+            "section": base.section, "tags": base.tags,
         }));
         let joined = blank.ok().and_then(|blank| self.joining(&blank, tasks, today));
         let Some(joined) = joined else { return base };
@@ -239,8 +239,10 @@ impl GroupKey {
             Some(value) => value.as_str().map(str::to_owned),
             None => usual,
         };
-        let tags = joined.get("tags").and_then(Value::as_array);
-        let new_tag = tags.and_then(|tags| tags.last()).and_then(Value::as_str).map(str::to_owned);
+        let tags = joined.get("tags").map(|tags| {
+            let names = tags.as_array().into_iter().flatten().filter_map(Value::as_str);
+            names.map(str::to_owned).collect::<Vec<_>>()
+        });
         Target {
             day: match joined.get("day") {
                 Some(day) => day.as_str().and_then(|day| day.parse().ok()),
@@ -253,7 +255,7 @@ impl GroupKey {
                 Priority::ALL.into_iter().find(|priority| priority.name() == name).or(base.priority)
             }),
             is_top: joined.get("top").and_then(Value::as_bool).unwrap_or(base.is_top),
-            tag: new_tag.or(base.tag),
+            tags: tags.unwrap_or(base.tags),
             ..Target::default()
         }
     }
@@ -601,7 +603,7 @@ mod tests {
         assert_eq!(into(GroupKey::Span(Span::Tomorrow)).day, Some(jiff::civil::date(2026, 12, 28)));
         assert_eq!(into(GroupKey::Span(Span::ThisMonth)).month.as_deref(), Some("2026-12"));
         assert_eq!(into(GroupKey::Priority(Some(Priority::Low))).priority, Some(Priority::Low));
-        assert_eq!(into(GroupKey::Tag(Some("calls".into()))).tag.as_deref(), Some("calls"));
+        assert_eq!(into(GroupKey::Tag(Some("calls".into()))).tags, ["calls"]);
         assert_eq!(into(GroupKey::List(None)).list, None);
         assert_eq!(into(GroupKey::Finished), base());
         let first = into(GroupKey::Quarter(Some(Quarter::ImportantUrgent)));

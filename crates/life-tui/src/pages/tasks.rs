@@ -15,6 +15,7 @@ use crate::theme::{Palette, Rgb};
 use life_core::arrange::{GroupKey, Span};
 use life_core::filter::Filter;
 use life_core::matrix::Quarter;
+use life_core::money::capitalized;
 use life_core::series::days_between;
 use life_core::today::{Entry, EntryState, EntryType};
 use life_core::views::TasksView;
@@ -156,6 +157,10 @@ pub fn mark_of(filter: &Filter, palette: Palette, screen: &Screen) -> (&'static 
             _ => ("●", palette.muted),
         },
         Filter::Tag(_) => ("#", palette.muted),
+        Filter::Own(_) => match filter.own(&screen.data.tasks) {
+            Some(own) => ("○", palette.of_filter(own)),
+            None => ("○", palette.muted),
+        },
     }
 }
 
@@ -194,7 +199,14 @@ fn paint_lists(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
                 let x = line.x + if *is_inside { 2 } else { 0 };
                 let (mark, color) = mark_of(filter, palette, screen);
                 let is_shown = screen.tasks.which == *filter;
-                let end = count(canvas, *inside);
+                let is_broken = filter
+                    .own(&screen.data.tasks)
+                    .is_some_and(|own| !own.gone(&screen.data.tasks).is_empty());
+                let end = if is_broken {
+                    canvas.right(line.right(), y, "!", Ink::new(palette.warn).bold()) - 1
+                } else {
+                    count(canvas, *inside)
+                };
                 canvas.text(x, y, mark, Ink::new(color));
                 let ink = Ink::new(if is_shown { palette.bright } else { palette.text });
                 let title = canvas.fit(title.trim_start_matches('#'), end - x - 3);
@@ -202,8 +214,10 @@ fn paint_lists(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
             }
             ListRow::New => {
                 canvas.text(line.x, y, "+", Ink::new(palette.muted));
-                canvas.text(line.x + 2, y, "New list", Ink::new(palette.muted));
-                screen.mark(Area::new(line.x - 2, y, line.width + 4, 1), Hit::Act(Act::AddList));
+                let after = canvas.text(line.x + 2, y, "New list", Ink::new(palette.muted));
+                let start = canvas.right(line.right(), y, "+ Filter", Ink::new(palette.muted));
+                screen.mark(Area::new(line.x - 2, y, after - line.x + 3, 1), Hit::Act(Act::AddList));
+                screen.mark(Area::new(start - 1, y, line.right() + 3 - start, 1), Hit::Act(Act::AddFilter));
             }
         }
         if let Some(id) = id {
@@ -236,6 +250,15 @@ pub(super) fn nothing_here(screen: &Screen) -> [String; 2] {
         Filter::Inbox => ("Your Inbox is empty.", "Press a to write down what comes to mind."),
         Filter::All => ("No open tasks at all.", "Press a to add one."),
         Filter::Done => ("Nothing is finished yet.", "What you finish is kept here."),
+        Filter::Own(_) => {
+            let tasks = &screen.data.tasks;
+            let gone = screen.tasks.which.own(tasks).map(|own| own.gone(tasks)).unwrap_or_default();
+            if let [first, ..] = &gone[..] {
+                let verb = if gone.len() == 1 { "is" } else { "and more are" };
+                return [format!("{} {verb} gone.", capitalized(first)), "Press e to change it.".to_owned()];
+            }
+            ("Nothing fits this filter now.", "Press a to add a task, e to change it.")
+        }
         Filter::List(_) | Filter::Tag(_) => {
             return [format!("Nothing to do in {title}."), "Press a to add a task.".to_owned()];
         }

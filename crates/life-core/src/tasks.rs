@@ -1,6 +1,7 @@
 use crate::event::Change;
 use crate::fields;
 use crate::matrix::Matrix;
+use crate::own_filter::OwnFilter;
 use crate::rank;
 use crate::schema::slug;
 use crate::store::{Record, Store};
@@ -63,6 +64,8 @@ pub fn new_list(title: &str, sections: &[String]) -> Change {
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Tasks {
     pub lists: Vec<List>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub filters: Vec<OwnFilter>,
     pub tags: BTreeMap<String, usize>,
     pub open: Vec<Entry>,
     #[serde(skip)]
@@ -83,7 +86,8 @@ impl Tasks {
         };
         let mut lists: Vec<List> = store.records("list").filter_map(read).collect();
         lists.sort_by(|one, other| (&one.order, &one.reference).cmp(&(&other.order, &other.reference)));
-        let mut tasks = Self { lists, matrix: Matrix::of(store), ..Self::default() };
+        let filters = OwnFilter::every(store, &lists);
+        let mut tasks = Self { lists, filters, matrix: Matrix::of(store), ..Self::default() };
         for entry in entries {
             if entry.state == EntryState::Dropped {
                 continue;
@@ -141,6 +145,10 @@ impl Tasks {
 
     pub fn list(&self, reference: &str) -> Option<&List> {
         self.lists.iter().find(|list| list.reference == reference)
+    }
+
+    pub fn filter(&self, reference: &str) -> Option<&OwnFilter> {
+        self.filters.iter().find(|filter| filter.reference == reference)
     }
 
     pub fn place_of(&self, entry: &Entry) -> Option<String> {

@@ -10,6 +10,7 @@ use crate::text::length_text;
 use crate::today::Priority;
 use jiff::ToSpan;
 use jiff::civil::{Date, Time};
+use std::borrow::Cow;
 
 const MOST_TEXTS_TOLD: usize = 3;
 const ONE_DAY_EACH_TIME: &str = "one day each time";
@@ -272,9 +273,9 @@ pub(super) fn task_or_event(line: &Line<'_>, context: Context<'_>) -> Option<Cap
     } else if parts.place.is_none() {
         parts.place = Place::of_target(context);
     }
-    if let Some(tag) = context.target.and_then(|target| target.tag.clone()) {
-        parts.tags.retain(|typed| *typed != tag);
-        parts.tags.insert(0, tag);
+    if let Some(target) = context.target {
+        parts.tags.retain(|typed| !target.tags.contains(typed));
+        parts.tags.splice(0..0, target.tags.iter().cloned());
     }
     if let Some(target) = context.target.filter(|_| context.parent.is_none()) {
         parts.priority = parts.priority.or(target.priority);
@@ -381,10 +382,15 @@ pub(super) fn task_or_event(line: &Line<'_>, context: Context<'_>) -> Option<Cap
 
 pub(super) fn several<'a>(lines: impl IntoIterator<Item = &'a str>, context: Context<'_>) -> Option<Capture> {
     let mut found: Vec<(String, Capture)> = Vec::new();
+    let mut known = Cow::Borrowed(context.known);
     for line in lines {
         let (text, is_done) = without_marks(line);
         let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        let context = Context { known: &known, ..context };
         let Some(mut capture) = task_or_event(&Line::read(&text, context), context) else { continue };
+        if capture.changes.len() > 1 {
+            known.to_mut().learn(&capture.changes);
+        }
         let Some(Change::Set { fields, .. }) = capture.changes.last_mut() else { continue };
         if is_done {
             fields.extend(fields! { "state": "done" });
@@ -919,7 +925,7 @@ mod tests {
             day,
             list: list.map(str::to_owned),
             section: section.map(str::to_owned),
-            tag: tag.map(str::to_owned),
+            tags: tag.map(str::to_owned).into_iter().collect(),
             ..Target::default()
         };
         let work = target(Some("work"), Some("Waiting"), None, None);
@@ -961,6 +967,16 @@ mod tests {
         let fields = saved(&capture)[0];
         assert_eq!((&fields["priority"], &fields["day"]), (&json!("low"), &json!("2026-12-28")));
         assert!(!fields.contains_key("month"));
+    }
+
+    #[test]
+    fn several_lines_keep_every_new_section_of_a_list() {
+        let text = "Order prints ~work/later\nPay the printer ~work/money\nCall ~work/later";
+        let capture = parse_several(text.lines(), &Target::default(), SUNDAY, &known()).unwrap();
+        let written: Vec<_> =
+            saved(&capture).into_iter().filter_map(|fields| fields.get("sections")).collect();
+        let both = [&json!(["To do", "Waiting", "Later"]), &json!(["To do", "Waiting", "Later", "Money"])];
+        assert_eq!((capture.count, &written[..]), (3, &both[..]));
     }
 
     #[test]

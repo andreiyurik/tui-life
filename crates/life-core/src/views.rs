@@ -11,6 +11,7 @@ use std::fs;
 use std::path::PathBuf;
 
 const NOTHING_IN_GROUPS: &str = "everything";
+const MOST_RECENT: usize = 40;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -151,6 +152,34 @@ impl CalendarChoices {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum Showing {
+    #[default]
+    #[serde(rename = "always")]
+    Always,
+    #[serde(rename = "when not empty")]
+    WhenNotEmpty,
+    #[serde(rename = "never")]
+    Never,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Shelf {
+    Smart(Filter),
+    Tags,
+}
+
+impl Shelf {
+    pub const TAGS: &str = "tags";
+
+    fn name(&self) -> String {
+        match self {
+            Self::Smart(filter) => filter.name(),
+            Self::Tags => Self::TAGS.to_owned(),
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 struct Saved {
     #[serde(default)]
@@ -167,6 +196,10 @@ struct Saved {
     shown: BTreeMap<String, TasksView>,
     #[serde(default)]
     timeline: TimelineChoices,
+    #[serde(default)]
+    beside: BTreeMap<String, Showing>,
+    #[serde(default)]
+    recent: Vec<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -240,6 +273,32 @@ impl Views {
         &mut self.saved.calendar
     }
 
+    pub fn showing(&self, shelf: &Shelf) -> Showing {
+        self.saved.beside.get(&shelf.name()).copied().unwrap_or_default()
+    }
+
+    pub fn show_beside(&mut self, shelf: &Shelf, showing: Showing) {
+        if showing == Showing::Always {
+            self.saved.beside.remove(&shelf.name());
+        } else {
+            self.saved.beside.insert(shelf.name(), showing);
+        }
+    }
+
+    pub fn hides_some(&self) -> bool {
+        !self.saved.beside.is_empty()
+    }
+
+    pub fn recent(&self) -> &[String] {
+        &self.saved.recent
+    }
+
+    pub fn chose(&mut self, name: String) {
+        self.saved.recent.retain(|recent| *recent != name);
+        self.saved.recent.insert(0, name);
+        self.saved.recent.truncate(MOST_RECENT);
+    }
+
     pub fn is_group_folded(&self, filter: &Filter, group: &GroupKey) -> bool {
         let is_turned = self.saved.turned.get(&filter.name()).is_some_and(|all| all.contains(&group.name()));
         group.name() != NOTHING_IN_GROUPS && is_turned != group.is_usually_folded()
@@ -272,6 +331,27 @@ impl Views {
 mod tests {
     use super::*;
     use crate::arrange::Sorting;
+
+    #[test]
+    fn a_smart_list_is_shown_always_when_not_empty_or_never() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut views = Views::in_folder(folder.path());
+        assert_eq!(
+            (views.showing(&Shelf::Smart(Filter::Tomorrow)), views.hides_some()),
+            (Showing::Always, false)
+        );
+        views.show_beside(&Shelf::Smart(Filter::Tomorrow), Showing::WhenNotEmpty);
+        views.show_beside(&Shelf::Tags, Showing::Never);
+        views.save().unwrap();
+        let text = fs::read_to_string(folder.path().join("views.json")).unwrap();
+        assert!(text.contains("\"tomorrow\": \"when not empty\""), "{text}");
+        let mut views = Views::in_folder(folder.path());
+        assert_eq!(views.showing(&Shelf::Smart(Filter::Tomorrow)), Showing::WhenNotEmpty);
+        assert_eq!(views.showing(&Shelf::Tags), Showing::Never);
+        views.show_beside(&Shelf::Smart(Filter::Tomorrow), Showing::Always);
+        views.show_beside(&Shelf::Tags, Showing::Always);
+        assert!(!views.hides_some());
+    }
 
     #[test]
     fn choices_are_kept_for_each_list_and_only_when_they_differ_from_the_usual() {
@@ -360,6 +440,22 @@ mod tests {
         assert_eq!(views.saved.shown.len(), 2);
         let names: Vec<&str> = TasksView::ALL.map(|view| view.next().name()).to_vec();
         assert_eq!(names, ["Board", "Matrix", "Timeline", "List"]);
+    }
+
+    #[test]
+    fn what_was_chosen_last_comes_first_and_only_once() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut views = Views::in_folder(folder.path());
+        for name in ["entry a", "list work", "entry a"] {
+            views.chose(name.to_owned());
+        }
+        views.save().unwrap();
+        let mut views = Views::in_folder(folder.path());
+        assert_eq!(views.recent(), ["entry a", "list work"]);
+        for number in 0..2 * MOST_RECENT {
+            views.chose(format!("entry {number}"));
+        }
+        assert_eq!((views.recent().len(), views.recent()[0].as_str()), (MOST_RECENT, "entry 79"));
     }
 
     #[test]

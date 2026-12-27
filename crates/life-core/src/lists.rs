@@ -1,6 +1,7 @@
 use crate::event::{Change, Value};
 use crate::fields;
 use crate::money::capitalized;
+use crate::rank;
 use crate::schema::slug;
 use crate::store::{Record, Store};
 use crate::tasks::{List, ListState, Tasks, new_list};
@@ -23,6 +24,17 @@ pub fn list_named(title: &str, tasks: &Tasks) -> Option<(String, Vec<Change>)> {
         change @ Change::Drop { .. } => change,
     };
     Some((reference, vec![change]))
+}
+
+pub fn beside(places: &[(&str, &str)], own: &str, target: &str, is_after: bool) -> Option<String> {
+    let others: Vec<&(&str, &str)> = places.iter().filter(|(name, _)| *name != own).collect();
+    let place = others.iter().position(|(name, _)| *name == target)? + usize::from(is_after);
+    let order = |index: usize| others.get(index).map(|(_, order)| *order);
+    let above = place.checked_sub(1).and_then(order);
+    Some(match order(place) {
+        Some(below) => rank::between(above, Some(below), own),
+        None => rank::at_the_end(above, own),
+    })
 }
 
 pub fn put_in_state(list: &str, state: ListState) -> Change {

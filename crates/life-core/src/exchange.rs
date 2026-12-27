@@ -2,12 +2,13 @@ use crate::arrange::{Arrangement, Group, GroupKey, Grouping, columns, groups};
 use crate::calendar::{Plan, day_to_go, period_from_text};
 use crate::event::Fields;
 use crate::filter::Filter;
+use crate::find::{DayTyped, Index, State, Thing, day_told};
 use crate::focus::{Period, Share};
 use crate::hours::{EVENING, LEAST_FREE, MORNING, UNKNOWN_LENGTH, clock, free_on};
 use crate::matrix::Quarter;
 use crate::series::days_between;
 use crate::snapshot::Snapshot;
-use crate::store::Record;
+use crate::store::{Record, Store};
 use crate::text::length_text;
 use crate::today::Entry;
 use crate::views::TasksView;
@@ -82,12 +83,19 @@ pub fn tasks(snapshot: &Snapshot, which: &str) -> Option<Value> {
             title => json!({ "group": title, "tasks": group.tasks }),
         })
         .collect();
-    Some(json!({ "which": filter.name(), "title": filter.title(tasks), "groups": groups }))
+    let mut shown = json!({ "which": filter.name(), "title": filter.title(tasks), "groups": groups });
+    if let Some(own) = filter.own(tasks) {
+        shown["asks_for"] = json!(own.asks.told(tasks));
+    }
+    Some(shown)
 }
 
 pub fn board(snapshot: &Snapshot, which: &str) -> Option<Value> {
     let (tasks, day) = (&snapshot.tasks, snapshot.today.day);
-    let (which, by) = which.rsplit_once(" by ").map_or((which, None), |(which, by)| (which, Some(by.trim())));
+    let (which, by) = match which.rsplit_once(" by ") {
+        Some((which, by)) if Grouping::named(by.trim()).is_some() => (which, Some(by.trim())),
+        _ => (which, None),
+    };
     let filter = Filter::read(which.trim(), tasks)?;
     let usual = TasksView::Board.arranged(Arrangement::usual(&filter, tasks));
     let group = match by {
@@ -226,6 +234,90 @@ pub fn focus(snapshot: &Snapshot, which: &str) -> Option<Value> {
     }))
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Found {
+    pub kind: &'static str,
+    #[serde(rename = "ref")]
+    pub reference: String,
+    pub title: String,
+    pub sort: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub state: Option<&'static str>,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub place: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub day: Option<Date>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub line: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Findings {
+    pub words: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub day: Option<Date>,
+    pub is_only_close: bool,
+    pub count: usize,
+    pub things: Vec<Found>,
+}
+
+pub fn find(store: &Store, snapshot: &Snapshot, words: &str, most: usize) -> Findings {
+    let index = Index::of(store, snapshot);
+    let (typed, matches) = index.find(words, most);
+    let found = |thing: &Thing| Found {
+        kind: thing.what.kind(),
+        reference: thing.what.reference(),
+        title: thing.title.clone(),
+        sort: thing.sort,
+        state: match thing.state {
+            State::Open => None,
+            State::Closed(told) => Some(told),
+        },
+        place: thing.place.clone(),
+        day: thing.day,
+        line: thing.line_found(&typed).map(|(line, _)| line),
+    };
+    Findings {
+        words: words.trim().to_owned(),
+        day: DayTyped::read(words, snapshot.today.day).filter(|day| day.is_clear).map(|day| day.day),
+        is_only_close: typed.is_corrected() && matches.count > 0,
+        count: matches.count,
+        things: matches.best.into_iter().map(|(_, thing)| found(thing)).collect(),
+    }
+}
+
+impl Found {
+    pub fn told(&self, today: Date) -> String {
+        let day = self.day.map(|day| day_told(day, today));
+        let place = Some(self.place.clone()).filter(|place| !place.is_empty());
+        let state = self.state.map(str::to_owned);
+        let about = [Some(self.sort.to_owned()), state, place, day].into_iter().flatten();
+        let about = about.collect::<Vec<_>>().join(", ");
+        let line = self.line.as_ref().map(|line| format!("\n    {line}")).unwrap_or_default();
+        format!("{}: {about} ({} {}){line}", self.title, self.kind, self.reference)
+    }
+}
+
+impl Findings {
+    pub fn told(&self, today: Date) -> String {
+        let words = &self.words;
+        let mut lines = Vec::new();
+        if let Some(day) = self.day {
+            lines.push(day.strftime("%A, %-d %B %Y: a day (calendar %Y-%m-%d)").to_string());
+        }
+        match (self.count, self.is_only_close) {
+            (0, _) if self.day.is_none() => lines.push(format!("nothing found for \"{words}\"")),
+            (_, true) => lines.push(format!("nothing has exactly \"{words}\", this is close:")),
+            _ => {}
+        }
+        lines.extend(self.things.iter().map(|thing| thing.told(today)));
+        if self.count > self.things.len() {
+            lines.push(format!("{} more, add a word to see less", self.count - self.things.len()));
+        }
+        lines.join("\n")
+    }
+}
+
 pub fn today(snapshot: &Snapshot) -> Value {
     let mut today = as_json(&snapshot.today);
     today["needs"] = as_json(&snapshot.needs);
@@ -246,7 +338,7 @@ fn as_json(view: &impl Serialize) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Author, Change, Store, demo, fields};
+    use crate::{Author, Change, demo, fields};
     use jiff::civil::date;
 
     #[test]
@@ -305,6 +397,43 @@ mod tests {
             let problem = show(&snapshot, area, Some(which)).unwrap_err();
             assert!(problem.contains(told), "{problem}");
         }
+    }
+
+    #[test]
+    fn everything_is_found_with_its_ref_and_told_in_one_line() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut store = Store::open(folder.path(), "desktop").unwrap();
+        let day = date(2026, 12, 27);
+        demo::fill(&mut store, day).unwrap();
+        let snapshot = Snapshot::of(&store, day, day);
+        let found = find(&store, &snapshot, "work", 3);
+        let list = Found {
+            kind: "list",
+            reference: "work".to_owned(),
+            title: "Work".to_owned(),
+            sort: "list",
+            state: None,
+            place: String::new(),
+            day: None,
+            line: None,
+        };
+        assert_eq!((found.things.len(), &found.things[0]), (3, &list));
+        let told = found.told(day);
+        assert!(told.starts_with("Work: list (list work)\n"), "{told}");
+        assert!(told.ends_with(&format!("\n{} more, add a word to see less", found.count - 3)), "{told}");
+        let close = find(&store, &snapshot, "pricng", 10).told(day);
+        assert!(
+            close.starts_with(
+                "nothing has exactly \"pricng\", this is close:\nFinish the pricing page: task, "
+            )
+        );
+        assert_eq!(
+            find(&store, &snapshot, "12 jan", 10).told(day),
+            "Tuesday, 12 January 2027: a day (calendar 2027-01-12)"
+        );
+        assert_eq!(find(&store, &snapshot, "xyzzy", 10).told(day), "nothing found for \"xyzzy\"");
+        let shown = as_json(&find(&store, &snapshot, "back up", 10));
+        assert_eq!((&shown["things"][0]["kind"], &shown["count"]), (&json!("entry"), &json!(1)));
     }
 
     #[test]

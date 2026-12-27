@@ -1,3 +1,4 @@
+mod filters;
 mod views;
 
 use jiff::civil::{Date, DateTime, date};
@@ -7,6 +8,7 @@ use life_agent::agent::Standing;
 use life_agent::keys::Keys;
 use life_core::event::Value;
 use life_core::filter::Filter;
+use life_core::find::Index;
 use life_core::remind::Told;
 use life_core::timer::Keeper;
 use life_core::views::Views;
@@ -289,6 +291,9 @@ fn three_columns_show_lists_tasks_and_details_at_once() {
         "Inbox 6",
         "All 17",
         "Done 0",
+        "[Filters]",
+        "Work this week 4",
+        "House, no date 3",
         "[Lists]",
         "Work 6",
         "v House 5",
@@ -354,6 +359,8 @@ fn moving_through_the_lists_shows_their_tasks_at_once() {
     };
     assert_eq!(groups(stage.rows()), inbox);
     stage.press(&["j", "j", "j"]);
+    assert_eq!(groups(stage.rows()), ["v Today 2", "v Tomorrow 1", "v Next 7 days 1"]);
+    stage.press(&["j", "j"]);
     assert_eq!(groups(stage.rows()), ["v Website 3", "v Clients 3", "> Done 5"]);
     stage.press(&["l"]);
     assert_eq!(stage.selected_title(), "Finish the pricing page");
@@ -1006,17 +1013,17 @@ fn lists_are_made_renamed_colored_and_put_in_folders() {
     stage.app.type_text("house");
     stage.press(&["enter"]);
     assert_eq!(stage.selected(), RowId::List(list("garden")));
-    assert_eq!(stage.lists()[8..12], ["v House 5", "  Home 3", "  Groceries 2", "  Garden and yard 0"]);
+    assert_eq!(stage.lists()[11..15], ["v House 5", "  Home 3", "  Groceries 2", "  Garden and yard 0"]);
     stage.press(&["shift+k", "shift+k"]);
-    assert_eq!(stage.lists()[9], "  Garden and yard 0");
+    assert_eq!(stage.lists()[12], "  Garden and yard 0");
     stage.drag(&Hit::Row(RowId::List(list("garden"))), &Hit::Row(RowId::List(list("groceries"))));
-    assert_eq!(stage.lists()[11], "  Garden and yard 0");
+    assert_eq!(stage.lists()[14], "  Garden and yard 0");
     stage.ui.screen().update(|screen| screen.select(RowId::Folder("House".to_owned())));
     stage.press(&["i", "ctrl+u"]);
     stage.enter("At home");
-    assert_eq!(stage.lists()[8], "v At home 5");
+    assert_eq!(stage.lists()[11], "v At home 5");
     stage.press(&["d", "d"]);
-    assert_eq!(stage.lists()[7..11], ["Work 6", "Home 3", "Groceries 2", "Garden and yard 0"]);
+    assert_eq!(stage.lists()[10..14], ["Work 6", "Home 3", "Groceries 2", "Garden and yard 0"]);
 }
 
 #[test]
@@ -1260,4 +1267,61 @@ fn five_thousand_tasks_stay_smooth() {
         stage.app.press("!");
         stage.app.render();
     });
+}
+
+fn several_years_of_records() -> Vec<Change> {
+    let words = ["coffee", "bread and milk", "taxi home", "new shoes", "lunch with Olga", "pharmacy"];
+    let day = |back: usize| TODAY.saturating_sub((back as i64).days());
+    let spent = (0..3000).map(|number| {
+        let fields = fields! {
+            "type": "expense", "text": words[number % words.len()], "amount": "4.50", "currency": "USD",
+            "account": "bank", "category": "food", "day": day(number / 3),
+        };
+        Change::set("transaction", format!("spent-{number}"), fields)
+    });
+    let notes = (0..1500).map(|number| {
+        let text = format!("Thought {number} about {}", words[number % words.len()]);
+        Change::set(
+            "entry",
+            format!("note-{number}"),
+            fields! { "type": "note", "text": text, "state": "open", "day": day(number) },
+        )
+    });
+    let account = Change::set(
+        "account",
+        "bank",
+        fields! { "name": "bank", "type": "bank", "currency": "USD", "state": "open" },
+    );
+    std::iter::once(account).chain(spent).chain(notes).collect()
+}
+
+#[test]
+#[ignore = "measures speed on this computer"]
+fn searching_five_thousand_tasks_and_years_of_records_is_instant() {
+    let stage = five_thousand_tasks();
+    stage.store().commit(Author::Me, several_years_of_records()).unwrap();
+    stage.app.idle(Duration::from_secs(3));
+    let (store, data) = (stage.store(), Snapshot::of(&stage.store(), TODAY, TODAY));
+    println!("things: {}", Index::of(&store, &data).len());
+    timed("making the index", &|| drop(Index::of(&store, &data)));
+    timed("opening the window and closing it, painted", &|| {
+        stage.app.press("/");
+        stage.app.render();
+        stage.app.press("escape");
+    });
+    stage.app.press("/");
+    stage.app.idle(Duration::from_millis(1));
+    for typed in ["t", "ta", "task 12", "coffee", "milk 14", "цщкл", "tsak 77", "zzzzzz", "thuoght abuot"]
+    {
+        let letters: Vec<String> = typed.chars().map(String::from).collect();
+        let mut slowest = std::time::Duration::ZERO;
+        for letter in &letters {
+            let start = std::time::Instant::now();
+            stage.app.type_text(letter);
+            stage.app.render();
+            slowest = slowest.max(start.elapsed());
+        }
+        println!("typing {typed:?}, the slowest key, painted: {slowest:?}, found {}", stage.ui.found().len());
+        stage.app.press("ctrl+u");
+    }
 }

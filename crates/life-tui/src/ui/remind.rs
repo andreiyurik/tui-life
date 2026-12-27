@@ -79,7 +79,7 @@ impl Ui {
     pub(super) fn answer(&self, answer: Answer) {
         let Some(alert) = self.0.reminders.borrow_mut().pop_front() else { return };
         match answer {
-            Answer::Done if alert.can_be_finished() => self.finish_reminded(&alert.entry),
+            Answer::Done if alert.can_be_finished() => self.finish_named(&alert.entry.reference),
             Answer::Snooze(snooze) => {
                 let until = snooze.until(&self.now());
                 let snoozed = fields! { "snooze": moment_text(until) };

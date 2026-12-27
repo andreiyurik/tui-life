@@ -10,6 +10,16 @@ pub enum ItemType {
     Article,
 }
 
+impl ItemType {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Book => "book",
+            Self::Film => "film",
+            Self::Article => "article",
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ItemState {
