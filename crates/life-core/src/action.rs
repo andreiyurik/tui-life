@@ -2,7 +2,10 @@ use crate::event::{Change, Fields, Value};
 use crate::fields;
 use crate::library::{Item, ItemState};
 use crate::money::Bill;
-use crate::today::{Entry, EntryState, EntryType, HabitToday};
+use crate::occurrence::{following_ref, occurrence_ref, same_distance, series_and_day};
+use crate::repeat::Repeat;
+use crate::store::{Record, Store};
+use crate::today::{Entry, EntryState, EntryType, HabitToday, every_entry};
 use jiff::civil::Date;
 
 pub fn on_day(day: Date) -> Fields {
@@ -10,10 +13,13 @@ pub fn on_day(day: Date) -> Fields {
 }
 
 pub fn finish_or_reopen(entry: &Entry, today: Date) -> Vec<Change> {
-    if entry.entry_type == EntryType::Note {
+    if entry.entry_type == EntryType::Note || is_too_early(entry, today) {
         return Vec::new();
     }
     let done = entry.state != EntryState::Done;
+    if let Some(changes) = finish_occurrence(entry, entry.day.unwrap_or(today).min(today), today) {
+        return changes;
+    }
     let mut fields = fields! { "state": if done { "done" } else { "open" } };
     let is_only_a_step = !entry.stands_alone();
     if done && !is_only_a_step && entry.day.is_none_or(|planned| planned > today) {
@@ -24,12 +30,226 @@ pub fn finish_or_reopen(entry: &Entry, today: Date) -> Vec<Change> {
     changes
 }
 
+pub fn is_too_early(entry: &Entry, today: Date) -> bool {
+    let is_event_ahead = entry.entry_type == EntryType::Event && entry.day.is_some_and(|day| day > today);
+    entry.expected || (entry.is_repeating() && is_event_ahead)
+}
+
 pub fn finish_leftover(entry: &Entry, today: Date) -> Vec<Change> {
+    if let Some(changes) = finish_occurrence(entry, today, today) {
+        return changes;
+    }
     let mut fields = on_day(today);
     fields.extend(fields! { "state": "done" });
     let mut changes = finish_subtasks(entry);
     changes.push(Change::set("entry", &entry.reference, fields));
     changes
+}
+
+fn series_of(entry: &Entry) -> Option<(&Repeat, Date)> {
+    entry.repeat.as_ref().zip(entry.day).filter(|_| entry.is_repeating())
+}
+
+fn finish_occurrence(entry: &Entry, finished: Date, today: Date) -> Option<Vec<Change>> {
+    let (repeat, day) = series_of(entry)?;
+    let done = Change::set("entry", occurrence_ref(&entry.reference, day), fields! { "state": "done" });
+    if entry.entry_type == EntryType::Event {
+        return Some(vec![done]);
+    }
+    let next = repeat.after_finishing(day, finished, today)?;
+    let mut changes = vec![done];
+    if let Some(Change::Set { fields, .. }) = changes.first_mut().filter(|_| finished != day) {
+        fields.extend(fields! { "day": finished });
+    }
+    changes.extend(move_on(entry, day, next));
+    Some(changes)
+}
+
+fn move_on(entry: &Entry, day: Date, (next, repeat): (Date, Repeat)) -> Vec<Change> {
+    let mut changes = Vec::new();
+    for subtask in &entry.subtasks {
+        let mut fields = Fields::new();
+        if subtask.state != EntryState::Open {
+            fields.extend(fields! { "state": "open" });
+        }
+        if let Some(planned) = subtask.day {
+            fields.extend(fields! { "day": same_distance(planned, day, next) });
+        }
+        if !fields.is_empty() {
+            changes.push(Change::set("entry", &subtask.reference, fields));
+        }
+    }
+    let mut fields = fields! { "day": next };
+    if entry.repeat.as_ref() != Some(&repeat) {
+        fields.extend(fields! { "repeat": repeat });
+    }
+    if entry.snooze.is_some() {
+        fields.extend(fields! { "snooze": Value::Null });
+    }
+    changes.push(Change::set("entry", &entry.reference, fields));
+    changes
+}
+
+pub fn skip(entry: &Entry, today: Date) -> Vec<Change> {
+    let dropped = |reference: &str| vec![Change::set("entry", reference, fields! { "state": "dropped" })];
+    match series_of(entry) {
+        Some((_, day)) if entry.entry_type == EntryType::Event => {
+            dropped(&occurrence_ref(&entry.reference, day))
+        }
+        Some((repeat, day)) => match repeat.after_skipping(day, today) {
+            Some(next) => move_on(entry, day, next),
+            None => dropped(&entry.reference),
+        },
+        None if entry.series.is_some() && entry.state == EntryState::Open => dropped(&entry.reference),
+        None => Vec::new(),
+    }
+}
+
+pub fn move_this_one(entry: &Entry, to: Date, today: Date) -> Vec<Change> {
+    let here = || vec![Change::set("entry", &entry.reference, on_day(to))];
+    let Some((repeat, day)) = series_of(entry) else { return here() };
+    if to == day {
+        return Vec::new();
+    }
+    let is_event = entry.entry_type == EntryType::Event;
+    if to > day && repeat.falls_on(day, to) {
+        return if is_event { skip(entry, today) } else { here() };
+    }
+    if repeat.is_after_finishing() && !is_event {
+        return here();
+    }
+    change_this_one(entry, fields! { "day": to }, today)
+}
+
+pub fn change_this_one(entry: &Entry, mut fields: Fields, today: Date) -> Vec<Change> {
+    let Some((repeat, day)) = series_of(entry) else {
+        return vec![Change::set("entry", &entry.reference, fields)];
+    };
+    let own = occurrence_ref(&entry.reference, day);
+    if entry.entry_type == EntryType::Event {
+        return vec![Change::set("entry", own, fields)];
+    }
+    match repeat.after_skipping(day, today) {
+        Some(next) => {
+            std::iter::once(Change::set("entry", own, fields)).chain(move_on(entry, day, next)).collect()
+        }
+        None => {
+            fields.extend(fields! { "repeat": Value::Null });
+            vec![Change::set("entry", &entry.reference, fields)]
+        }
+    }
+}
+
+pub fn move_every_one(store: &Store, series: &Entry, from: Date, to: Date) -> Vec<Change> {
+    let Some((_, day)) = series_of(series).filter(|_| from != to) else { return Vec::new() };
+    change_every_one(store, series, on_day(same_distance(day, from, to)))
+}
+
+pub fn change_every_one(store: &Store, series: &Entry, mut fields: Fields) -> Vec<Change> {
+    let has_other_dates = fields.contains_key("day") || fields.contains_key("repeat");
+    let Some((repeat, day)) = series_of(series).filter(|_| has_other_dates) else {
+        return vec![Change::set("entry", &series.reference, fields)];
+    };
+    let named = |name: &str| fields.get(name).and_then(Value::as_str).map(str::to_owned);
+    let (wanted_day, wanted_rule) = (named("day"), named("repeat"));
+    if !fields.contains_key("repeat")
+        && let Some(wanted) = wanted_day.and_then(|wanted| wanted.parse().ok())
+    {
+        fields.extend(fields! { "repeat": repeat.shifted(day, wanted) });
+    }
+    if !fields.contains_key("day") {
+        let rule = wanted_rule.and_then(|rule| Repeat::parse(&rule));
+        fields.extend(fields! { "day": rule.map_or(day, |rule| rule.first_on_or_after(day)) });
+    }
+    if series.snooze.is_some() {
+        fields.extend(fields! { "snooze": Value::Null });
+    }
+    let keeps_its_past = series.entry_type == EntryType::Event && series.has_passed_before();
+    let Some(record) = store.record("entry", &series.reference).filter(|_| keeps_its_past) else {
+        let mut changes = changed_ones_ahead(store, &series.reference, day);
+        changes.push(Change::set("entry", &series.reference, fields));
+        return changes;
+    };
+    let mut following = record.fields.clone();
+    following.extend(fields! { "repeat": repeat });
+    following.extend(fields);
+    following.retain(|_, value| !value.is_null());
+    let mut changes = stop(store, series);
+    changes.push(Change::set("entry", following_ref(&series.reference, day), following));
+    changes
+}
+
+fn changed_ones_ahead(store: &Store, series: &str, from: Date) -> Vec<Change> {
+    let is_open = |record: &&Record| record.fields.get("state").and_then(Value::as_str) == Some("open");
+    let is_ahead = |record: &&Record| {
+        series_and_day(&record.reference).is_some_and(|(name, day)| name == series && day >= from)
+    };
+    let changed = store.records("entry").filter(is_open).filter(is_ahead);
+    changed.map(|record| Change::set("entry", &record.reference, fields! { "state": "dropped" })).collect()
+}
+
+pub fn stop(store: &Store, series: &Entry) -> Vec<Change> {
+    let mut changes = match series_of(series) {
+        Some((_, day)) => changed_ones_ahead(store, &series.reference, day),
+        None => Vec::new(),
+    };
+    let past =
+        series_of(series).filter(|_| series.entry_type == EntryType::Event && series.has_passed_before());
+    let fields = match past.and_then(|(repeat, day)| Some(repeat.until(day.yesterday().ok()?))) {
+        Some(until) => fields! { "repeat": until, "day": series.first_day() },
+        None => fields! { "state": "dropped" },
+    };
+    changes.push(Change::set("entry", &series.reference, fields));
+    changes
+}
+
+pub fn as_meant(store: &Store, changes: Vec<Change>, today: Date) -> Vec<Change> {
+    let is_about_an_entry =
+        |change: &Change| matches!(change, Change::Set { kind, reference: Some(_), .. } if kind == "entry");
+    if !changes.iter().any(is_about_an_entry) {
+        return changes;
+    }
+    let entries = every_entry(store, today);
+    let find = |reference: &str| entries.iter().find(|entry| entry.reference == reference);
+    let meant = |change: Change| {
+        let Change::Set { reference: Some(reference), fields, .. } = &change else { return vec![change] };
+        if !is_about_an_entry(&change) {
+            return vec![change];
+        }
+        let finishes = fields.get("state").and_then(Value::as_str) == Some("done");
+        if finishes && !fields.contains_key("repeat") {
+            let current = find(reference).or_else(|| {
+                let (series, day) = series_and_day(reference)?;
+                find(series).filter(|series| series.day == Some(day))
+            });
+            return current.and_then(|series| finish_with(series, fields, today)).unwrap_or(vec![change]);
+        }
+        let has_other_dates = |series: &&Entry| {
+            let is_event = series.entry_type == EntryType::Event;
+            let has_other_dates = fields.contains_key("repeat") || (is_event && fields.contains_key("day"));
+            has_other_dates && !fields.contains_key("state")
+        };
+        match find(reference).filter(|series| series.is_repeating()).filter(has_other_dates) {
+            Some(series) => change_every_one(store, series, fields.clone()),
+            None => vec![change],
+        }
+    };
+    changes.into_iter().flat_map(meant).collect()
+}
+
+fn finish_with(series: &Entry, fields: &Fields, today: Date) -> Option<Vec<Change>> {
+    let (_, day) = series_of(series)?;
+    let named = fields.get("day").and_then(Value::as_str).and_then(|day| day.parse::<Date>().ok());
+    let finished = named.unwrap_or(day).min(today);
+    let Some(mut changes) = finish_occurrence(series, finished, today) else {
+        return Some(vec![Change::set("entry", &series.reference, fields.clone())]);
+    };
+    if let Some(Change::Set { fields: own, .. }) = changes.first_mut() {
+        let more = fields.iter().filter(|(name, _)| !own.contains_key(*name));
+        let more: Fields = more.map(|(name, value)| (name.clone(), value.clone())).collect();
+        own.extend(more);
+    }
+    Some(changes)
 }
 
 fn finish_subtasks(entry: &Entry) -> Vec<Change> {

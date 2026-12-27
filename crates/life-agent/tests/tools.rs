@@ -159,3 +159,25 @@ fn wrong_requests_are_explained_and_save_nothing() {
     }
     assert_eq!(home.store().next_undo().map(|(by, _)| by), Some(Author::Me));
 }
+
+#[test]
+fn a_repeating_task_is_finished_once_and_its_rule_is_explained_when_it_is_wrong() {
+    let home = home();
+    let today = jiff::Zoned::now().date();
+    let change = |reference: &str, fields: Value| {
+        let change = json!({ "do": "set", "kind": "entry", "ref": reference, "fields": fields });
+        home.tools.call("change", &json!({ "changes": [change] }))
+    };
+    let task =
+        json!({ "type": "task", "text": "Stretch", "state": "open", "day": today, "repeat": "every day" });
+    let told = change("stretch", task).unwrap();
+    assert!(told.contains("New task: Stretch") && told.contains("every day"), "{told}");
+    let told = change("stretch", json!({ "state": "done" })).unwrap();
+    assert!(told.contains("Task Stretch on ") && told.contains("state open → done"), "{told}");
+    assert!(told.contains(&format!("(ref stretch/{today})")) && told.contains("(ref stretch)"), "{told}");
+    let store = home.store();
+    assert_eq!(store.record("entry", &format!("stretch/{today}")).unwrap().fields["state"], "done");
+    assert_eq!(store.record("entry", "stretch").unwrap().fields["state"], "open");
+    let problem = change("stretch", json!({ "repeat": "now and then" })).unwrap_err();
+    assert!(problem.contains("every 2 weeks") && problem.contains("repeat"), "{problem}");
+}

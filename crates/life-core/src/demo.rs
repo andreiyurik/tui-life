@@ -1,6 +1,7 @@
 use crate::error::Result;
 use crate::event::{Author, Change, Fields};
 use crate::fields;
+use crate::occurrence::occurrence_ref;
 use crate::store::Store;
 use jiff::ToSpan;
 use jiff::civil::Date;
@@ -109,14 +110,20 @@ pub fn fill(store: &mut Store, today: Date) -> Result<()> {
             today,
             fields! { "list": "home", "tags": ["calls"], "minutes": 10 },
         ),
-        entry("task", "Water the plants", today, fields! { "state": "done" }),
+        Change::set("entry", occurrence_ref(PLANTS, today), plants(today, fields! { "state": "done" })),
+        Change::set("entry", PLANTS, plants(ahead(4), fields! { "repeat": "every 4 days" })),
         entry("note", "The onboarding text is too long, cut it in half", today, Fields::new()),
         entry("task", "Send the draft to Olga", ago(5), fields! { "state": "done", "goal": goals[1] }),
         entry("task", "Write the pricing outline", ago(4), fields! { "state": "done", "goal": goals[1] }),
         entry("task", "Fix the signup form", ago(4), fields! { "state": "done", "goal": goals[1] }),
         entry("task", "Buy running shoes", ago(2), fields! { "state": "done", "goal": goals[0] }),
         entry("task", "Reply to the landlord", ago(1), fields! { "state": "done" }),
-        entry("event", "Planning with Olga", ahead(1), fields! { "time": "11:00" }),
+        entry(
+            "event",
+            "Planning with Olga",
+            ahead(1),
+            fields! { "time": "11:00", "repeat": "every week", "remind": ["10m"] },
+        ),
         entry("task", "Order the test prints", ahead(1), fields! { "goal": goals[1] }),
         entry("event", "Dentist", ahead(4), fields! { "time": "09:30" }),
         entry("task", "Renew the domain", ahead(9), Fields::new()),
@@ -144,6 +151,13 @@ pub fn fill(store: &mut Store, today: Date) -> Result<()> {
 }
 
 const PRICING_PAGE: &str = "pricing-page";
+const PLANTS: &str = "water-plants";
+
+fn plants(day: Date, more: Fields) -> Fields {
+    let mut fields = fields! { "type": "task", "text": "Water the plants", "state": "open", "day": day };
+    fields.extend(more);
+    fields
+}
 
 fn lists() -> Vec<Change> {
     let list = |reference: &str, title: &str, color: &str, sections: &[&str]| {

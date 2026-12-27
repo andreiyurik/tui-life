@@ -1,13 +1,16 @@
 mod arguments;
+mod remind;
 mod report;
 
-use arguments::{Command, USAGE};
+use arguments::{Command, Reminding, USAGE};
 use jiff::Zoned;
+use life_core::action::as_meant;
 use life_core::capture;
 use life_core::exchange::{self, HELP_GUIDE, LINES_GUIDE};
 use life_core::ledger::hledger_journal;
 use life_core::location::Location;
 use life_core::money::Book;
+use life_core::remind::notify_desktop;
 use life_core::{Author, Change, Snapshot, Store, schema};
 use serde_json::Value;
 use std::error::Error;
@@ -40,15 +43,6 @@ fn changes_from(text: &str) -> Result<Vec<Change>, String> {
         .collect()
 }
 
-fn notify(text: &str) -> Result<(), Box<dyn Error>> {
-    let status = process::Command::new("notify-send").args(["--app-name=Life", "Life", text]).status();
-    match status {
-        Ok(status) if status.success() => Ok(()),
-        Ok(status) => Err(format!("notify-send ended with {status}").into()),
-        Err(error) => Err(format!("could not start notify-send: {error}").into()),
-    }
-}
-
 fn run(command: Command, author: Author, wants_json: bool) -> Result<ExitCode, Box<dyn Error>> {
     match command {
         Command::Interface(arguments) => {
@@ -65,6 +59,10 @@ fn run(command: Command, author: Author, wants_json: bool) -> Result<ExitCode, B
         }
         Command::Help => {
             println!("{USAGE}");
+            return Ok(ExitCode::SUCCESS);
+        }
+        Command::Remind(Reminding::Service) => {
+            print!("{}", remind::service()?);
             return Ok(ExitCode::SUCCESS);
         }
         _ => {}
@@ -114,13 +112,15 @@ fn run(command: Command, author: Author, wants_json: bool) -> Result<ExitCode, B
                 println!("{line}");
             }
             if wants_notification && !lines.is_empty() {
-                notify(&lines.join("\n"))?;
+                notify_desktop("Life", &lines.join("\n"))?;
             }
         }
+        Command::Remind(Reminding::Once) => remind::once(&store)?,
+        Command::Remind(_) => remind::stay(&mut store),
         Command::Apply => {
             let mut text = String::new();
             io::stdin().read_to_string(&mut text)?;
-            let count = store.commit(author, changes_from(&text)?)?.len();
+            let count = store.commit(author, as_meant(&store, changes_from(&text)?, day))?.len();
             println!("saved {count} changes");
         }
         Command::Ledger => print!("{}", hledger_journal(&Book::of(&store))),
@@ -135,7 +135,7 @@ fn run(command: Command, author: Author, wants_json: bool) -> Result<ExitCode, B
         Command::Set { kind, reference, mut fields } => {
             schema::coerce(&kind, &mut fields);
             let change = Change::Set { kind, reference, fields };
-            for reference in store.commit(author, vec![change])? {
+            for reference in store.commit(author, as_meant(&store, vec![change], day))? {
                 println!("saved {reference}");
             }
         }

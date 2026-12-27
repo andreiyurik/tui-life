@@ -83,7 +83,8 @@ fn paint_date(canvas: &mut Canvas<'_, '_>, page: Area, screen: &Screen) {
         days => format!("{} days ago", -days),
     };
     canvas.right(page.right(), page.y, &distance, Ink::new(palette.muted));
-    let tasks = screen.data.journal.entries.iter().filter(|entry| entry.entry_type == EntryType::Task);
+    let is_planned = |entry: &&Entry| entry.entry_type == EntryType::Task && !entry.expected;
+    let tasks = screen.data.journal.entries.iter().filter(is_planned);
     let (done, total) = tasks.fold((0, 0), |(done, total), entry| {
         (done + usize::from(entry.state == EntryState::Done), total + 1)
     });
@@ -155,7 +156,10 @@ fn later_items(screen: &Screen) -> Vec<Item<'_>> {
             {
                 end = canvas.right(end, line.y, &place, ink) - 2;
             }
-            canvas.text(x, line.y, &canvas.fit(&entry.text, end - x), Ink::new(palette.text));
+            let repeats = if entry.comes_from_a_series() { list::REPEATS } else { "" };
+            let room = end - x - if repeats.is_empty() { 0 } else { 3 };
+            let x = canvas.text(x, line.y, &canvas.fit(&entry.text, room), Ink::new(palette.text));
+            canvas.text(x + 2, line.y, repeats, Ink::new(palette.muted));
         }));
     }
     items

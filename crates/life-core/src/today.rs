@@ -2,12 +2,15 @@ use crate::goal::{self, GoalNow};
 use crate::habit;
 use crate::library::{ItemState, Library};
 use crate::money::{Book, TransactionType};
+use crate::occurrence::{Course, series_and_day, settle};
+use crate::remind::{Reminder, moment_text};
+use crate::repeat::Repeat;
 use crate::series::{self, Series};
 use crate::store::{Record, Store};
 use jiff::ToSpan;
-use jiff::civil::{Date, Time};
+use jiff::civil::{Date, DateTime, Time};
 use rust_decimal::Decimal;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, Serializer};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub const RECENT_DAYS: i64 = 14;
@@ -80,15 +83,39 @@ pub struct Entry {
     pub parent: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub details: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repeat: Option<Repeat>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub remind: Vec<Reminder>,
+    #[serde(default, skip_serializing_if = "Option::is_none", serialize_with = "as_moment")]
+    pub snooze: Option<DateTime>,
+    #[serde(default, skip_deserializing, skip_serializing_if = "Option::is_none")]
+    pub series: Option<String>,
+    #[serde(default, skip_deserializing, skip_serializing_if = "std::ops::Not::not")]
+    pub expected: bool,
+    #[serde(skip)]
+    pub(crate) course: Option<Course>,
     #[serde(default)]
     pub moves: u32,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub subtasks: Vec<Entry>,
 }
 
+fn as_moment<S: Serializer>(moment: &Option<DateTime>, serializer: S) -> Result<S::Ok, S::Error> {
+    moment.map(moment_text).serialize(serializer)
+}
+
 impl Entry {
     pub fn is_open_task(&self) -> bool {
         self.entry_type == EntryType::Task && self.state == EntryState::Open
+    }
+
+    pub fn is_repeating(&self) -> bool {
+        self.repeat.is_some() && self.day.is_some() && self.state == EntryState::Open
+    }
+
+    pub fn comes_from_a_series(&self) -> bool {
+        self.is_repeating() || self.series.is_some()
     }
 
     pub fn has_date(&self) -> bool {
@@ -104,20 +131,23 @@ impl Entry {
         (done.count(), self.subtasks.len())
     }
 
+    pub fn starts_at(&self) -> Option<Time> {
+        self.time.as_deref()?.parse().ok()
+    }
+
     pub fn ends_at(&self) -> Option<String> {
-        let start: Time = self.time.as_deref()?.parse().ok()?;
-        let end = start.wrapping_add(i64::from(self.minutes?).minutes());
+        let end = self.starts_at()?.wrapping_add(i64::from(self.minutes?).minutes());
         Some(end.strftime("%H:%M").to_string())
     }
 }
 
-pub fn every_entry(store: &Store) -> Vec<Entry> {
+pub fn every_entry(store: &Store, today: Date) -> Vec<Entry> {
     let mut records: Vec<&Record> = store.records("entry").collect();
     records.sort_by(|left, right| left.created.cmp(&right.created));
     let read = |record: &Record| {
         Some(Entry { reference: record.reference.clone(), moves: record.moves, ..record.read()? })
     };
-    let mut entries: Vec<Entry> = records.into_iter().filter_map(read).collect();
+    let mut entries = settle(records.into_iter().filter_map(read).collect(), today);
     let parents: BTreeMap<String, Option<String>> =
         entries.iter().map(|entry| (entry.reference.clone(), entry.parent.clone())).collect();
     let mut subtasks: BTreeMap<String, Vec<Entry>> = BTreeMap::new();
@@ -131,6 +161,20 @@ pub fn every_entry(store: &Store) -> Vec<Entry> {
         entry.subtasks = subtasks.remove(&entry.reference).unwrap_or_default();
     }
     entries
+}
+
+pub fn find_entry(store: &Store, reference: &str, today: Date) -> Option<Entry> {
+    let entries = every_entry(store, today);
+    if let Some(entry) = entries.iter().find(|entry| entry.reference == reference) {
+        return Some(entry.clone());
+    }
+    let (series, day) = series_and_day(reference)?;
+    let series = entries.iter().find(|entry| entry.reference == series)?;
+    if series.day == Some(day) {
+        return Some(series.clone());
+    }
+    let is_ahead = series.dates_between(day, day).contains(&day);
+    is_ahead.then(|| series.occurrence_on(day, today))
 }
 
 fn topmost_parent(reference: &str, parents: &BTreeMap<String, Option<String>>) -> Option<String> {
@@ -200,15 +244,20 @@ pub struct Today {
 
 impl Today {
     pub fn of(store: &Store, day: Date) -> Self {
-        Self::with(store, &series::measures(store), &Book::of(store), day)
+        Self::with(store, &every_entry(store, day), &series::measures(store), &Book::of(store), day)
     }
 
-    pub fn with(store: &Store, measures: &BTreeMap<String, Series>, book: &Book, day: Date) -> Self {
-        let (entries, leftovers) = entries(store, day);
+    pub fn with(
+        store: &Store,
+        entries: &[Entry],
+        measures: &BTreeMap<String, Series>,
+        book: &Book,
+        day: Date,
+    ) -> Self {
         Self {
             day,
-            entries,
-            leftovers,
+            entries: entries_on(entries, day, day),
+            leftovers: leftovers(entries, day),
             goals: goal::active(store, measures, book, day),
             habits: habits(store, day),
             reading: Library::of(store, day)
@@ -231,26 +280,32 @@ impl Today {
     }
 }
 
-pub(crate) fn entries(store: &Store, day: Date) -> (Vec<Entry>, Vec<Entry>) {
-    let mut entries = Vec::new();
-    let mut leftovers = Vec::new();
-    for entry in every_entry(store) {
-        let month_has_come =
-            entry.month.as_deref().is_some_and(|month| *month <= *day.strftime("%Y-%m").to_string());
-        match entry.day {
-            _ if entry.state == EntryState::Dropped => {}
-            Some(planned) if planned == day => entries.push(entry),
-            Some(planned) if planned < day && entry.is_open_task() => leftovers.push(entry),
-            None if month_has_come && entry.state == EntryState::Open => leftovers.push(entry),
-            _ => {}
+pub(crate) fn entries_on(entries: &[Entry], day: Date, today: Date) -> Vec<Entry> {
+    let mut found = Vec::new();
+    for entry in entries.iter().filter(|entry| entry.state != EntryState::Dropped) {
+        if entry.day == Some(day) {
+            found.push(entry.clone());
         }
+        let others = entry.other_days(day, day, today);
+        found.extend(others.into_iter().map(|day| entry.occurrence_on(day, today)));
     }
-    entries.sort_by(|left, right| rank(left).cmp(&rank(right)));
-    leftovers.sort_by_key(|entry| entry.day);
-    (entries, leftovers)
+    found.sort_by(|left, right| rank(left).cmp(&rank(right)));
+    found
 }
 
-pub(crate) fn rank(entry: &Entry) -> (EntryType, bool, &str, u8, &str) {
+fn leftovers(entries: &[Entry], day: Date) -> Vec<Entry> {
+    let this_month = day.strftime("%Y-%m").to_string();
+    let is_left = |entry: &&Entry| match (entry.day, &entry.month) {
+        (Some(planned), _) => planned < day && entry.is_open_task(),
+        (None, Some(month)) => *month <= this_month && entry.state == EntryState::Open,
+        (None, None) => false,
+    };
+    let mut found: Vec<Entry> = entries.iter().filter(is_left).cloned().collect();
+    found.sort_by_key(|entry| entry.day);
+    found
+}
+
+pub(crate) fn rank(entry: &Entry) -> (EntryType, bool, bool, &str, u8, &str) {
     let time = entry.time.as_deref().unwrap_or("99:99");
     let (event_time, task_time) = match entry.entry_type {
         EntryType::Event => (time, ""),
@@ -258,7 +313,8 @@ pub(crate) fn rank(entry: &Entry) -> (EntryType, bool, &str, u8, &str) {
         EntryType::Note => ("", ""),
     };
     let priority = entry.priority.map_or(u8::MAX, |priority| priority as u8);
-    (entry.entry_type, !entry.top, event_time, priority, task_time)
+    let comes_last = entry.expected && entry.entry_type == EntryType::Task;
+    (entry.entry_type, comes_last, !entry.top, event_time, priority, task_time)
 }
 
 fn habits(store: &Store, day: Date) -> Vec<HabitToday> {

@@ -1,7 +1,9 @@
 use jiff::civil::{Date, date};
+use jiff::tz::TimeZone;
 use life_agent::agent::{Agent, Connector, Standing};
 use life_agent::keys::{Keys, Secret};
 use life_agent::preferences::Preferences;
+use life_core::remind::Told;
 use life_core::{Snapshot, Store, demo};
 use life_tui::page::Page;
 use life_tui::sheet::{Row, Spot, StepState};
@@ -46,9 +48,11 @@ impl Stage {
         let state = folder.path().join("state");
         let connector = Connector { folder: state.clone(), keys: keys.clone() };
         let options = Options {
-            clock: Box::new(|| TODAY.at(12, 40, 0, 0)),
+            clock: Box::new(|| TODAY.at(12, 40, 0, 0).to_zoned(TimeZone::UTC).unwrap()),
             palette: Box::new(Palette::default),
             open_link: Box::new(|_| Ok(())),
+            notify: Box::new(|_, _| {}),
+            told: Told::in_folder(folder.path().join("state")),
             page: Page::Cockpit,
             is_demo,
             assistant: Assistant {

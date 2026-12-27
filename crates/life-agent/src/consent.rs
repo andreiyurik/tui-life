@@ -1,4 +1,5 @@
 use life_core::event::{Fields, Value};
+use life_core::occurrence::origin;
 use life_core::{Change, Store};
 
 const MOST_SAVED_AT_ONCE: usize = 12;
@@ -8,7 +9,7 @@ const FREE_TO_CHANGE: &[(&str, &[&str])] = &[
         "entry",
         &[
             "state", "day", "month", "time", "minutes", "top", "priority", "list", "section", "tags", "goal",
-            "parent",
+            "parent", "repeat", "remind", "snooze",
         ],
     ),
     ("list", &["sections", "folder", "color"]),
@@ -29,7 +30,9 @@ pub fn may_undo<'a>(kinds: impl IntoIterator<Item = &'a str>) -> bool {
 fn is_small(change: &Change, store: &Store) -> bool {
     let Change::Set { kind, fields, .. } = change else { return false };
     let removes = fields.get("state").and_then(Value::as_str) == Some("dropped");
-    let known = change.reference().and_then(|reference| store.record(kind, &reference));
+    let known = change.reference().and_then(|reference| {
+        store.record(kind, &reference).or_else(|| store.record(kind, origin(&reference)?))
+    });
     match known {
         _ if removes => false,
         None => FREE_TO_CREATE.contains(&kind.as_str()),
@@ -92,6 +95,24 @@ mod tests {
             Change::create("measure", fields! { "name": "waist", "day": "2026-12-27", "value": 90 }),
         ] {
             assert!(!needs_consent(std::slice::from_ref(&change), &home.store), "{change:?}");
+        }
+    }
+
+    #[test]
+    fn repeats_and_reminders_are_free_and_new_words_for_one_date_are_not() {
+        let mut home = home();
+        let set = |reference: &str, fields: Fields| Change::set("entry", reference, fields);
+        let one_date = format!("{}/2026-12-28", home.task);
+        let repeats = set(&home.task, fields! { "repeat": "every day", "remind": ["09:00"] });
+        assert!(!needs_consent(std::slice::from_ref(&repeats), &home.store));
+        home.store.commit(Author::Me, vec![repeats]).unwrap();
+        for (fields, waits) in [
+            (fields! { "time": "10:00", "state": "done" }, false),
+            (fields! { "day": "2026-12-30" }, false),
+            (fields! { "text": "Something else" }, true),
+            (fields! { "state": "dropped" }, true),
+        ] {
+            assert_eq!(needs_consent(&[set(&one_date, fields.clone())], &home.store), waits, "{fields:?}");
         }
     }
 

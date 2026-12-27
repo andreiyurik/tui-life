@@ -2,11 +2,16 @@ use super::{Capture, CaptureKind, Context, Known, KnownGoal, Line};
 use crate::event::{Change, Fields};
 use crate::fields;
 use crate::money::capitalized;
+use crate::remind::{MORNING, Reminder, reminders_told};
+use crate::repeat::{Phrase, Repeat};
 use crate::schema::{MOST_MINUTES, is_clock_time, minutes_from_text, slug};
 use crate::tasks::{INBOX, List, new_list};
 use crate::text::length_text;
 use crate::today::Priority;
-use jiff::civil::Time;
+use jiff::ToSpan;
+use jiff::civil::{Date, Time};
+
+const NEVER_AFTER_A_LEADING_REPEAT: &[&str] = &["of", "is"];
 
 struct Place {
     list: Option<(String, String)>,
@@ -74,12 +79,26 @@ struct Parts<'a> {
     priority: Option<Priority>,
     time: Option<String>,
     minutes: Option<u32>,
+    repeat: Option<Phrase>,
+    remind: Vec<Reminder>,
+    day: Option<Date>,
     is_event: bool,
     is_top: bool,
 }
 
+#[derive(Clone, Copy)]
+struct Setting<'a> {
+    known: &'a Known,
+    today: Date,
+    has_day: bool,
+    is_subtask: bool,
+    is_led_by_time: bool,
+    follows_a_phrase: bool,
+}
+
 impl<'a> Parts<'a> {
-    fn read(line: &Line<'a>, known: &'a Known, is_subtask: bool) -> Self {
+    fn read(line: &Line<'a>, context: Context<'a>) -> Self {
+        let is_subtask = context.parent.is_some();
         let mut words = line.words.clone();
         let mut parts = Self::default();
         if let Some(first) = words.first().copied()
@@ -95,10 +114,15 @@ impl<'a> Parts<'a> {
         let is_mark = |word: &&&str| word.starts_with(['~', '#', '!']);
         let is_led_by_time =
             words.iter().find(|word| !is_mark(word)).is_some_and(|word| span(word).is_some());
-        let mut at = 0;
-        while at < words.len() {
-            at += parts.take(&words[at..], known, is_led_by_time);
-        }
+        let setting = Setting {
+            known: context.known,
+            today: context.today,
+            has_day: line.day.is_some() || line.month.is_some() || line.is_undated,
+            is_subtask,
+            is_led_by_time,
+            follows_a_phrase: false,
+        };
+        parts.take_all(&words, setting);
         if parts.words.len() > 1
             && let Some((time, minutes)) = span(parts.words[0])
         {
@@ -110,8 +134,87 @@ impl<'a> Parts<'a> {
         parts
     }
 
-    fn take(&mut self, words: &[&'a str], known: &'a Known, is_led_by_time: bool) -> usize {
+    fn take_all(&mut self, words: &[&'a str], setting: Setting<'a>) {
+        let mut at = 0;
+        while at < words.len() {
+            at += self.take(&words[at..], setting);
+        }
+    }
+
+    fn has_no_words(words: &[&'a str], setting: Setting<'a>) -> bool {
+        let mut rest = Self::default();
+        let mut at = 0;
+        while at < words.len() && rest.words.is_empty() {
+            at += rest.take(&words[at..], Setting { follows_a_phrase: true, ..setting });
+        }
+        rest.words.is_empty()
+    }
+
+    fn repeat(&self, words: &[&'a str], setting: Setting<'a>) -> Option<Phrase> {
+        if self.repeat.is_some() || setting.is_subtask {
+            return None;
+        }
+        let day_named = |word: &str| super::day_from_text(word, setting.today);
+        let phrase = Repeat::read(words, &day_named)?;
+        let rest = &words[phrase.words..];
+        let is_leading = !setting.follows_a_phrase && self.words.len() == usize::from(setting.is_led_by_time);
+        let fits = if is_leading {
+            let next = rest.first().map(|word| word.to_lowercase()).unwrap_or_default();
+            !NEVER_AFTER_A_LEADING_REPEAT.contains(&next.as_str()) && !Self::has_no_words(rest, setting)
+        } else {
+            Self::has_no_words(rest, setting)
+        };
+        fits.then_some(phrase)
+    }
+
+    fn reminders(&self, words: &[&'a str], setting: Setting<'a>) -> Option<(Vec<Reminder>, usize)> {
+        let is_first = self.words.is_empty() && !setting.follows_a_phrase;
+        if is_first || !words[0].eq_ignore_ascii_case("remind") {
+            return None;
+        }
+        let is_next =
+            |at: usize, wanted: &str| words.get(at).is_some_and(|word| word.eq_ignore_ascii_case(wanted));
+        let mut at = 1 + usize::from(is_next(1, "me"));
+        let mut found = Vec::new();
+        loop {
+            let skipped = usize::from(!found.is_empty() && is_next(at, "and"));
+            let rest = words.get(at + skipped..).unwrap_or_default();
+            let Some((reminder, used)) = Reminder::read(rest, &clock_time) else { break };
+            at += skipped + used;
+            if !found.contains(&reminder) {
+                found.push(reminder);
+            }
+        }
+        (!found.is_empty() && Self::has_no_words(&words[at..], setting)).then_some((found, at))
+    }
+
+    fn day(&self, words: &[&'a str], setting: Setting<'a>) -> Option<Date> {
+        let is_named = ["today", "tomorrow"].contains(&words[0].to_lowercase().as_str());
+        let is_first = self.words.is_empty() && !setting.follows_a_phrase;
+        if !is_named || is_first || setting.has_day || self.day.is_some() {
+            return None;
+        }
+        super::day_from_text(words[0], setting.today).filter(|_| Self::has_no_words(&words[1..], setting))
+    }
+
+    fn take(&mut self, words: &[&'a str], setting: Setting<'a>) -> usize {
+        let Setting { known, is_led_by_time, .. } = setting;
         let word = words[0];
+        if let Some(phrase) = self.repeat(words, setting) {
+            let used = phrase.words;
+            self.repeat = Some(phrase);
+            return used;
+        }
+        if self.remind.is_empty()
+            && let Some((reminders, used)) = self.reminders(words, setting)
+        {
+            self.remind = reminders;
+            return used;
+        }
+        if let Some(day) = self.day(words, setting) {
+            self.day = Some(day);
+            return 1;
+        }
         if self.place.is_none()
             && let Some(place) = Place::read(word, known)
         {
@@ -154,22 +257,30 @@ impl<'a> Parts<'a> {
 }
 
 pub(super) fn task_or_event(line: &Line<'_>, context: Context<'_>) -> Option<Capture> {
-    let mut parts = Parts::read(line, context.known, context.parent.is_some());
+    let mut parts = Parts::read(line, context);
     if context.parent.is_some() {
         parts.place = None;
     }
+    let day = line.day.or(parts.day);
     let text = parts.words.join(" ");
     if text.is_empty() {
         return None;
     }
     let mut fields: Fields = fields! { "text": text, "state": "open" };
     let mut when = None;
-    if let Some(month) = line.month.as_ref().filter(|_| line.day.is_none()) {
+    let mut told_repeat = None;
+    if let Some(phrase) = parts.repeat.take() {
+        let month = line.month.as_ref().and_then(|month| format!("{month}-01").parse().ok());
+        let (first, repeat) = phrase.starting(day.or(month).unwrap_or(context.planned));
+        told_repeat = Some(repeat.told());
+        fields.extend(fields! { "day": first, "repeat": repeat });
+        when = Some(first);
+    } else if let Some(month) = line.month.as_ref().filter(|_| day.is_none()) {
         fields.extend(fields! { "month": month });
-    } else if line.day.is_some() || parts.is_event || !(line.is_undated || context.parent.is_some()) {
-        let day = line.day.unwrap_or(context.planned);
-        fields.extend(fields! { "day": day });
-        when = Some(day);
+    } else if day.is_some() || parts.is_event || !(line.is_undated || context.parent.is_some()) {
+        let planned = day.unwrap_or(context.planned);
+        fields.extend(fields! { "day": planned });
+        when = Some(planned);
     }
     let mut told = vec![match (&parts.time, parts.minutes) {
         (Some(time), Some(minutes)) => format!("{time} {text}, {}", length_text(minutes)),
@@ -184,6 +295,14 @@ pub(super) fn task_or_event(line: &Line<'_>, context: Context<'_>) -> Option<Cap
     }
     if let Some(minutes) = parts.minutes {
         fields.extend(fields! { "minutes": minutes });
+    }
+    let repeats = told_repeat.is_some();
+    told.extend(told_repeat);
+    if !parts.remind.is_empty() {
+        let remind: Vec<Reminder> =
+            parts.remind.iter().map(|reminder| at_a_clear_time(*reminder, parts.time.is_some())).collect();
+        told.push(format!("reminds {}", reminders_told(&remind)));
+        fields.extend(fields! { "remind": remind });
     }
     if let Some(place) = &parts.place {
         told.extend(place.told());
@@ -219,7 +338,7 @@ pub(super) fn task_or_event(line: &Line<'_>, context: Context<'_>) -> Option<Cap
     }
     let mut changes: Vec<Change> = parts.place.and_then(|place| place.change).into_iter().collect();
     changes.push(Change::create("entry", fields));
-    Some(Capture { kind, summary: told.join(", "), when, changes })
+    Some(Capture { kind, summary: told.join(", "), when, repeats, changes })
 }
 
 pub(super) fn list(rest: &[&str], context: Context<'_>) -> Option<Capture> {
@@ -251,6 +370,16 @@ pub(super) fn list(rest: &[&str], context: Context<'_>) -> Option<Capture> {
         None => new_list(&capitalized(title), &sections),
     };
     Some(Capture::one(CaptureKind::List, summary, None, change))
+}
+
+fn at_a_clear_time(reminder: Reminder, has_time: bool) -> Reminder {
+    match reminder {
+        Reminder::Before { days, minutes } if !has_time => {
+            let time = MORNING.saturating_sub(i64::from(minutes).minutes());
+            Reminder::At { days, time }
+        }
+        reminder => reminder,
+    }
 }
 
 fn tag(word: &str) -> Option<String> {
@@ -291,7 +420,7 @@ fn minute_of(time: Time) -> u32 {
     (i32::from(time.hour()) * 60 + i32::from(time.minute())) as u32
 }
 
-fn clock_time(word: &str) -> Option<String> {
+pub(crate) fn clock_time(word: &str) -> Option<String> {
     let typed = word.to_lowercase();
     let half = [("am", 0), ("pm", 12)]
         .into_iter()
@@ -351,6 +480,10 @@ mod tests {
             }],
             ..Known::default()
         }
+    }
+
+    fn fields_of(input: &str) -> Fields {
+        captured(input).1
     }
 
     fn captured(input: &str) -> (Capture, Fields) {
@@ -462,6 +595,185 @@ mod tests {
                 assert!(text.starts_with("Book"), "{text}: {:?}", capture.kind);
             }
         }
+    }
+
+    #[test]
+    fn a_task_repeats_from_the_first_day_that_fits() {
+        for (typed, repeat, day, told) in [
+            (
+                "Water the plants every 3 days",
+                "every 3 days",
+                "2026-12-27",
+                "task: Water the plants, every 3 days, from today",
+            ),
+            (
+                "Pay rent every month on 5",
+                "every month on 5",
+                "2027-01-05",
+                "task: Pay rent, every month on the 5th, from Tuesday 5 January 2027",
+            ),
+            (
+                "Train every mon, thu",
+                "every mon, thu",
+                "2026-12-28",
+                "task: Train, every Monday and Thursday, from tomorrow",
+            ),
+            (
+                "Read the news every weekday",
+                "every weekday",
+                "2026-12-28",
+                "task: Read the news, every weekday, from tomorrow",
+            ),
+            (
+                "Team drinks every last fri",
+                "every month on last fri",
+                "2027-01-29",
+                "task: Team drinks, every month on the last Friday, from Friday 29 January 2027",
+            ),
+            (
+                "Pay the cleaner every 2 weeks until 06-01",
+                "every 2 weeks until 2027-06-01",
+                "2026-12-27",
+                "task: Pay the cleaner, every 2 weeks until 1 June 2027, from today",
+            ),
+            (
+                "Course every week 10 times @01-15",
+                "every week for 10 times",
+                "2027-01-15",
+                "task: Course, every week, 10 times, from Friday 15 January 2027",
+            ),
+            (
+                "Take the pills every day for 10 days",
+                "every day until 2027-01-05",
+                "2026-12-27",
+                "task: Take the pills, every day until 5 January 2027, from today",
+            ),
+            (
+                "Clean the filter every 2 months after finishing",
+                "every 2 months after finishing",
+                "2026-12-27",
+                "task: Clean the filter, again 2 months after you finish it, from today",
+            ),
+            (
+                "Every mon Plan the week ~work",
+                "every mon",
+                "2026-12-28",
+                "task: Plan the week, every Monday, in Work, from tomorrow",
+            ),
+            (
+                "Полить цветы every other day tomorrow",
+                "every 2 days",
+                "2026-12-28",
+                "task: Полить цветы, every 2 days, from tomorrow",
+            ),
+            (
+                "Back up every month @01-31",
+                "every month on 31",
+                "2027-01-31",
+                "task: Back up, every month on the 31st, from Sunday 31 January 2027",
+            ),
+        ] {
+            let (capture, fields) = captured(typed);
+            assert_eq!((&fields["repeat"], &fields["day"]), (&json!(repeat), &json!(day)), "{typed}");
+            assert_eq!(capture.told(SUNDAY), told);
+        }
+    }
+
+    #[test]
+    fn an_event_repeats_with_its_time_and_its_reminders() {
+        for typed in [
+            "10:00-10:30 Team call every tue remind 10m",
+            "10:00-10:30 every tue Team call remind 10m before",
+            "10:00-10:30 Team call remind me 10 min before every tue",
+        ] {
+            let (capture, fields) = captured(typed);
+            assert_eq!((capture.kind, &fields["text"]), (CaptureKind::Event, &json!("Team call")), "{typed}");
+            assert_eq!((&fields["repeat"], &fields["day"]), (&json!("every tue"), &json!("2026-12-29")));
+            assert_eq!((&fields["remind"], &fields["minutes"]), (&json!(["10m"]), &json!(30)));
+            assert!(capture.told(SUNDAY).contains("every Tuesday, reminds 10 min before, from Tuesday 29"));
+        }
+    }
+
+    #[test]
+    fn a_day_may_stand_before_a_time_a_length_or_a_reminder() {
+        for line in [
+            "Call Olga tomorrow at 15:00 remind 10m",
+            "Call Olga at 15:00 tomorrow remind 10m",
+            "Call Olga at 15:00 remind 10m tomorrow",
+            "Call Olga @tomorrow at 15:00 remind 10m",
+        ] {
+            let fields = fields_of(line);
+            assert_eq!(fields["text"], "Call Olga", "{line}");
+            assert_eq!(fields["day"], "2026-12-28", "{line}");
+            assert_eq!(fields["time"], "15:00", "{line}");
+            assert_eq!(fields["remind"], json!(["10m"]), "{line}");
+        }
+        assert_eq!(fields_of("Water it every 3 days tomorrow remind 9:00")["day"], "2026-12-28");
+        assert_eq!(fields_of("Plan tomorrow with Anna at 15:00")["text"], "Plan tomorrow with Anna");
+        assert_eq!(fields_of("Tomorrow at 15:00")["text"], "Tomorrow");
+    }
+
+    #[test]
+    fn a_long_line_of_repeated_words_is_read_at_once() {
+        let line = format!("Sing {}end", "every day tomorrow remind 10m ".repeat(60));
+        assert_eq!(fields_of(&line)["text"], line.as_str());
+    }
+
+    #[test]
+    fn reminders_are_a_length_before_or_a_clock_time() {
+        for (typed, remind, told) in [
+            ("Call Olga at 15:00 remind 10m", json!(["10m"]), "reminds 10 min before"),
+            ("Call Olga at 15:00 remind on time", json!(["on time"]), "reminds on time"),
+            (
+                "Fly to Rome at 15:00 remind 1d, 2h",
+                json!(["1d", "2h"]),
+                "reminds 1 day before and 2 h before",
+            ),
+            (
+                "Fly to Rome at 15:00 @fri remind 1d at 18:00 and 1h30m before",
+                json!(["1d 18:00", "1h30m"]),
+                "reminds 1 day before at 18:00 and 1 h 30 min before",
+            ),
+            ("Buy milk remind 18:00", json!(["18:00"]), "reminds at 18:00"),
+            ("Buy milk remind me at 6pm", json!(["18:00"]), "reminds at 18:00"),
+            ("Renew the visa @fri remind 1 week", json!(["7d 09:00"]), "reminds 7 days before at 09:00"),
+        ] {
+            let (capture, fields) = captured(typed);
+            assert_eq!(fields["remind"], remind, "{typed}");
+            assert!(capture.told(SUNDAY).contains(told), "{}", capture.told(SUNDAY));
+            assert!(!fields["text"].as_str().unwrap().contains("emind"), "{typed}");
+        }
+    }
+
+    #[test]
+    fn sentences_about_repeating_and_reminding_stay_ordinary() {
+        for text in [
+            "Read every page",
+            "Call every client",
+            "Buy every sun cream they have",
+            "Plan every day of the trip",
+            "Every day of the trip needs a plan",
+            "Water it every day until the frost",
+            "Ask why every week is late",
+            "every day",
+            "Remind Olga about the photo",
+            "Remind 10 people about the party",
+            "Remind me to call Olga",
+            "Ask Olga to remind Anna",
+            "Learn to remind 2h of work",
+            "Check every 0 days",
+        ] {
+            let (capture, fields) = captured(text);
+            assert_eq!((capture.kind, &fields["text"]), (CaptureKind::Task, &json!(text)), "{text}");
+            assert_eq!((fields.get("repeat"), fields.get("remind")), (None, None), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_subtask_cannot_repeat_on_its_own() {
+        let capture = parse_subtask("Buy soil every week", "trip", SUNDAY, &known()).unwrap();
+        let Some(Change::Set { fields, .. }) = capture.changes.last() else { unreachable!() };
+        assert_eq!((&fields["text"], fields.get("repeat")), (&json!("Buy soil every week"), None));
     }
 
     #[test]

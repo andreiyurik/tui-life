@@ -4,10 +4,11 @@ use crate::page::Page;
 use crate::screen::{DayRow, RowId, Screen};
 use jiff::ToSpan;
 use jiff::civil::Date;
-use life_core::action::{self, on_day};
+use life_core::action;
 use life_core::library::ItemState;
 use life_core::need::NeedType;
-use life_core::today::{EntryState, EntryType};
+use life_core::occurrence::occurrence_ref;
+use life_core::today::{Entry, EntryState, EntryType};
 use life_core::{Author, Change, Fields, fields};
 
 impl Ui {
@@ -34,6 +35,7 @@ impl Ui {
             Act::NextMonth => self.step_month(1),
             Act::GoToDay => self.open_capture(Typing::GoToDay, ""),
             Act::Move => self.open_picker(),
+            Act::Skip => self.skip(),
             Act::Down => self.step(1),
             Act::Up => self.step(-1),
             Act::First => self.select(self.lines().into_iter().next()),
@@ -188,26 +190,87 @@ impl Ui {
 
     fn finish(&self, id: RowId) {
         let day = self.today();
-        let change = self.0.screen.with(|screen| match screen.day_row(&id)? {
+        let row = self.0.screen.with(|screen| match screen.day_row(&id)? {
             DayRow::Entry(entry) => {
-                Some((action::finish_or_reopen(entry, day), entry.state != EntryState::Done))
+                let changes = action::finish_or_reopen(entry, day);
+                Some((changes, entry.state != EntryState::Done, Some(entry.clone())))
             }
-            DayRow::Leftover(entry) => Some((action::finish_leftover(entry, day), true)),
-            DayRow::Habit(habit) => Some((vec![action::check_or_uncheck(habit, day)], !habit.done_today)),
+            DayRow::Leftover(entry) => Some((action::finish_leftover(entry, day), true, Some(entry.clone()))),
+            DayRow::Habit(habit) => {
+                Some((vec![action::check_or_uncheck(habit, day)], !habit.done_today, None))
+            }
         });
-        let Some((changes, done)) = change.filter(|(changes, _)| !changes.is_empty()) else {
-            self.say("A note has nothing to finish");
+        let Some((changes, done, entry)) = row else { return };
+        if changes.is_empty() {
+            let ahead = entry.filter(|entry| action::is_too_early(entry, day)).and_then(|entry| entry.day);
+            self.say(&match ahead {
+                Some(day) => format!("Too early: this one comes on {}", day.strftime("%A, %-d %B")),
+                None => "A note has nothing to finish".to_owned(),
+            });
             return;
-        };
+        }
         if self.commit(changes).is_some() && done {
-            let id = match id {
-                RowId::Leftover(reference) => RowId::Entry(reference),
-                id => id,
+            let id = match (id, entry) {
+                (_, Some(entry)) => {
+                    if entry.is_repeating() {
+                        self.say(&format!("Done: {}. {}", entry.text, self.what_comes_after(&entry)));
+                    }
+                    self.finished_row(&entry)
+                }
+                (id, None) => id,
             };
             if self.rows().contains(&id) {
                 self.select(Some(id.clone()));
                 self.sweep(id);
             }
+        }
+    }
+
+    fn finished_row(&self, entry: &Entry) -> RowId {
+        let own = entry.day.map(|day| RowId::Entry(occurrence_ref(&entry.reference, day)));
+        own.filter(|own| self.rows().contains(own)).unwrap_or(RowId::Entry(entry.reference.clone()))
+    }
+
+    fn what_comes_after(&self, entry: &Entry) -> String {
+        let next =
+            self.entry_now(&entry.reference).filter(|next| next.is_repeating() && next.day != entry.day);
+        match next.and_then(|next| next.day) {
+            Some(day) => format!("Next on {}", day.strftime("%A, %-d %B")),
+            None => "That was the last one".to_owned(),
+        }
+    }
+
+    pub(super) fn finish_reminded(&self, reminded: &Entry) {
+        let day = self.today();
+        let Some(entry) = self.entry_now(&reminded.reference) else { return };
+        let is_left_over = entry.day.is_some_and(|planned| planned < day);
+        let changes = if is_left_over {
+            action::finish_leftover(&entry, day)
+        } else {
+            action::finish_or_reopen(&entry, day)
+        };
+        if self.commit(changes).is_some() {
+            let after = if entry.is_repeating() {
+                self.what_comes_after(&entry)
+            } else {
+                "Press u to undo".to_owned()
+            };
+            self.say(&format!("Done: {}. {after}", entry.text));
+        }
+    }
+
+    fn skip(&self) {
+        let Some(reference) = self.entry_reference() else { return };
+        let Some(entry) = self.entry_now(&reference) else { return };
+        let changes = action::skip(&entry, self.today());
+        if changes.is_empty() {
+            self.say("Only something that repeats can be skipped");
+        } else if self.commit(changes).is_some() {
+            let after = match entry.day.filter(|_| !entry.is_repeating()) {
+                Some(day) => format!("The one on {} is gone", day.strftime("%A, %-d %B")),
+                None => self.what_comes_after(&entry),
+            };
+            self.say(&format!("Skipped: {}. {after}", entry.text));
         }
     }
 
@@ -315,7 +378,8 @@ impl Ui {
     fn start_subtask(&self) {
         let parent = self.0.screen.with(|screen| match screen.selected_day_row() {
             Some(DayRow::Entry(entry) | DayRow::Leftover(entry)) if entry.entry_type == EntryType::Task => {
-                Some(entry.parent.clone().unwrap_or_else(|| entry.reference.clone()))
+                let whole = entry.series.clone().filter(|_| entry.expected);
+                Some(whole.or(entry.parent.clone()).unwrap_or_else(|| entry.reference.clone()))
             }
             _ => None,
         });
@@ -344,12 +408,29 @@ impl Ui {
     }
 
     fn move_to(&self, day: Date, said: &str) {
-        self.change_entry(on_day(day), said);
+        let Some(reference) = self.entry_reference() else { return };
+        self.move_one(&reference, day, said);
+    }
+
+    pub(super) fn move_one(&self, reference: &str, day: Date, said: &str) {
+        let Some(entry) = self.entry_now(reference) else { return };
+        let changes = action::move_this_one(&entry, day, self.today());
+        let is_only_this_one = entry.expected
+            || matches!(changes.first(), Some(Change::Set { reference: Some(own), .. }) if *own != entry.reference);
+        if changes.is_empty() {
+            self.say(&format!("{} is already planned for this day", entry.text));
+        } else if self.commit(changes).is_some() {
+            let only = if is_only_this_one { ", only this one" } else { "" };
+            self.say(&format!("{said}{only}: {}. Press u to undo", entry.text));
+        }
     }
 
     fn drop_selected(&self) {
         let Some(id) = self.selected() else { return };
         let title = self.title_of(&id);
+        if self.stop_repeating(&id) {
+            return;
+        }
         let (change, said) = match id {
             RowId::Entry(reference) | RowId::Leftover(reference) => {
                 (Change::set("entry", reference, fields! { "state": "dropped" }), "Dropped")
@@ -393,6 +474,16 @@ impl Ui {
         }
     }
 
+    fn stop_repeating(&self, id: &RowId) -> bool {
+        let (RowId::Entry(reference) | RowId::Leftover(reference)) = id else { return false };
+        let Some(series) = self.entry_now(reference).filter(Entry::is_repeating) else { return false };
+        let changes = action::stop(&self.0.store.borrow(), &series);
+        if self.commit(changes).is_some() {
+            self.say(&format!("No longer repeats: {}. Press u to undo, n skips just one", series.text));
+        }
+        true
+    }
+
     fn star(&self) {
         let is_top = self.0.screen.with(|screen| match screen.selected_day_row() {
             Some(DayRow::Entry(entry) | DayRow::Leftover(entry)) => entry.top,
@@ -402,12 +493,14 @@ impl Ui {
     }
 
     fn clear_leftovers(&self) {
-        let changes: Vec<Change> = self.0.screen.with(|screen| {
-            let leftovers = screen.data.today.leftovers.iter();
-            leftovers
-                .map(|entry| Change::set("entry", &entry.reference, fields! { "state": "dropped" }))
-                .collect()
-        });
+        let let_go = |entry: &Entry| {
+            if entry.is_repeating() {
+                return action::skip(entry, self.today());
+            }
+            vec![Change::set("entry", &entry.reference, fields! { "state": "dropped" })]
+        };
+        let leftovers = self.0.screen.with(|screen| screen.data.today.leftovers.clone());
+        let changes: Vec<Change> = leftovers.iter().flat_map(let_go).collect();
         if changes.is_empty() {
             self.say("Nothing is left over");
         } else if self.commit(changes).is_some() {

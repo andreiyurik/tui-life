@@ -1,3 +1,6 @@
+use jiff::ToSpan;
+use life_core::remind::moment_text;
+use life_core::{Author, Change, Store, fields};
 use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
@@ -107,7 +110,7 @@ fn due_things_are_printed_and_sent_as_one_notification() {
     let tools = TempDir::new().unwrap();
     let sent = tools.path().join("sent");
     let fake = tools.path().join("notify-send");
-    std::fs::write(&fake, format!("#!/bin/sh\nprintf '%s' \"$3\" >> {}\n", sent.display())).unwrap();
+    std::fs::write(&fake, format!("#!/bin/sh\nprintf '%s' \"$4\" >> {}\n", sent.display())).unwrap();
     std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
     let due = || {
         Command::new(env!("CARGO_BIN_EXE_life"))
@@ -143,9 +146,125 @@ fn the_guide_only_shows_lines_the_app_understands() {
         ("bill Rent 800 usd monthly @01-05", "bill"),
         ("rate eur 1.08 usd", "exchange rate"),
         ("book Dune by Frank Herbert", "book"),
+        ("Water the plants every 3 days", "task"),
+        ("Pay rent every month on 5", "task"),
+        ("Yoga at 19:00 every mon, thu", "task"),
+        ("Send the report every last fri", "task"),
+        ("Clean the filter every 2 months after finishing", "task"),
+        ("Take the pills every day for 10 times", "task"),
+        ("Course every tue until 2027-06-01", "task"),
+        ("Call Olga at 15:00 remind 10m", "task"),
+        ("Pay the tax @fri remind 1d, 9:00", "task"),
     ] {
         assert!(guide.contains(&format!("`{example}`")), "{example}");
         let added = text(&life(folder.path(), &["add", example]));
         assert!(added.starts_with(&format!("added {kind}:")), "{example}: {added}");
+        if kind == "task" {
+            assert!(!added.contains("every") || added.contains(", every"), "{example}: {added}");
+            assert!(!added.contains("remind ") && !added.contains(" for "), "{example}: {added}");
+        }
     }
+}
+
+struct Desktop {
+    folder: TempDir,
+    tools: TempDir,
+}
+
+impl Desktop {
+    fn new() -> Self {
+        let desktop = Self { folder: TempDir::new().unwrap(), tools: TempDir::new().unwrap() };
+        let fake = desktop.tools.path().join("notify-send");
+        let sent = desktop.sent();
+        std::fs::write(&fake, format!("#!/bin/sh\necho \"$3: $4\" >> {}\n", sent.display())).unwrap();
+        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        desktop
+    }
+
+    fn sent(&self) -> std::path::PathBuf {
+        self.tools.path().join("sent")
+    }
+
+    fn command(&self, arguments: &[&str]) -> Command {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_life"));
+        command
+            .args(arguments)
+            .env("LIFE_DIR", self.folder.path().join("data"))
+            .env("LIFE_DEVICE", "desktop")
+            .env("XDG_STATE_HOME", self.tools.path().join("state"))
+            .env("PATH", self.tools.path());
+        command
+    }
+
+    fn remind_about(&self, text: &str, missed: jiff::Span) {
+        let two_days_ago = || jiff::Timestamp::now() - jiff::SignedDuration::from_hours(48);
+        let store = Store::open(self.folder.path().join("data"), "phone").unwrap();
+        let now = jiff::Zoned::now();
+        let snooze = moment_text(now.checked_sub(missed).unwrap().datetime());
+        let task =
+            fields! { "type": "task", "text": text, "state": "open", "day": now.date(), "snooze": snooze };
+        store.with_clock(two_days_ago).commit(Author::Me, vec![Change::create("entry", task)]).unwrap();
+    }
+}
+
+#[test]
+fn a_missed_reminder_is_sent_once_and_only_while_it_matters() {
+    let desktop = Desktop::new();
+    desktop.remind_about("Call Olga", 1.hour());
+    desktop.remind_about("Long gone", 25.hours());
+    for _ in 0..2 {
+        assert!(desktop.command(&["remind", "--once"]).status().unwrap().success());
+    }
+    assert_eq!(std::fs::read_to_string(desktop.sent()).unwrap(), "Call Olga: Today\n");
+}
+
+#[test]
+fn a_reminder_that_could_not_be_sent_is_tried_again() {
+    let desktop = Desktop::new();
+    desktop.remind_about("Call Olga", 1.hour());
+    let failed = desktop.command(&["remind", "--once"]).env("PATH", "/nowhere").output().unwrap();
+    assert!(!failed.status.success() && String::from_utf8_lossy(&failed.stderr).contains("notify-send"));
+    assert!(desktop.command(&["remind", "--once"]).status().unwrap().success());
+    assert!(desktop.sent().exists());
+}
+
+#[test]
+fn staying_in_the_background_sends_at_once_what_was_missed() {
+    let desktop = Desktop::new();
+    desktop.remind_about("Call Olga", 1.hour());
+    let mut staying = desktop.command(&["remind"]).spawn().unwrap();
+    let started = std::time::Instant::now();
+    while !desktop.sent().exists() && started.elapsed().as_secs() < 10 {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let is_staying = staying.try_wait().unwrap().is_none();
+    staying.kill().unwrap();
+    staying.wait().unwrap();
+    assert!(is_staying && desktop.sent().exists());
+}
+
+#[test]
+fn the_service_is_only_printed() {
+    let desktop = Desktop::new();
+    let unit =
+        text(&desktop.command(&["remind", "--service"]).env("LIFE_DIR", "/my life/100%").output().unwrap());
+    assert!(unit.contains(&format!("ExecStart=\"{}\" remind\n", env!("CARGO_BIN_EXE_life"))), "{unit}");
+    assert!(unit.contains("Environment=\"LIFE_DIR=/my life/100%%\"\n"), "{unit}");
+    assert!(unit.contains("WantedBy=graphical-session.target"));
+    assert!(!desktop.folder.path().join("data").exists() && !desktop.tools.path().join("state").exists());
+}
+
+#[test]
+fn done_from_the_command_line_moves_a_repeating_task_on() {
+    let folder = TempDir::new().unwrap();
+    life(folder.path(), &["add", "Water the plants every 3 days remind 9:00"]);
+    let today = text(&life(folder.path(), &["today"]));
+    assert!(today.contains("every 3 days, reminds at 09:00"), "{today}");
+    let reference = today.split("(ref ").nth(1).unwrap().split(',').next().unwrap();
+    assert!(life(folder.path(), &["set", "entry", reference, "state=done"]).status.success());
+    let today = text(&life(folder.path(), &["today"]));
+    assert!(today.contains("- [x] Water the plants") && !today.contains("- [ ]"), "{today}");
+    let wrong = life(folder.path(), &["set", "entry", reference, "repeat=sometimes"]);
+    let problem = String::from_utf8_lossy(&wrong.stderr).into_owned();
+    assert!(!wrong.status.success() && problem.contains("every 3 days"), "{problem}");
 }

@@ -1,5 +1,8 @@
+use crate::capture::clock_time;
 use crate::event::Fields;
 use crate::money::parse_amount;
+use crate::remind::{Reminder, moment_from_text, moment_text};
+use crate::repeat::Repeat;
 use jiff::civil::{Date, Time, Weekday};
 use rust_decimal::Decimal;
 use serde_json::{Value, json};
@@ -15,6 +18,9 @@ pub enum FieldType {
     Month,
     ClockTime,
     Minutes,
+    Repeat,
+    Reminders,
+    Moment,
     Number,
     Money,
     Balance,
@@ -52,11 +58,12 @@ pub const ACCOUNT_TYPES: &[&str] = &["bank", "cash", "card", "savings", "investm
 pub const LIST_COLORS: &[&str] = &["red", "orange", "yellow", "green", "teal", "blue", "purple", "pink"];
 pub const PRIORITIES: &[&str] = &["high", "medium", "low"];
 pub const MOST_MINUTES: u32 = 24 * 60;
+const REPEAT_EXAMPLES: &str = "a rule like \"every day\", \"every 3 days\", \"every weekday\", \"every mon, thu\", \"every 2 weeks on fri\", \"every month on 5\", \"every month on last day\", \"every month on last fri\", \"every month on 2nd tue\" or \"every year on 03-08\", with \"after finishing\" at the end of a plain interval to count from the day it was done, and \"until 2027-06-01\" or \"for 10 times\" to end";
 
 pub const KINDS: &[Kind] = &[
     Kind {
         name: "entry",
-        about: "A task, event or note. A task without day and month waits without a date; a task with a parent is its subtask; minutes is how long it takes; dropped means it won't be done",
+        about: "A task, event or note. A task without day and month waits without a date; a task with a parent is its subtask; minutes is how long it takes; dropped means it won't be done. A repeating entry is one record whose day is its next date; one of its dates alone is the ref with the day, like water/2026-12-27: set state done or dropped there to finish or skip it, or set another day, time or text there to change only that one",
         fields: &[
             must("type", FieldType::OneOf(&["task", "event", "note"])),
             must("text", FieldType::Text),
@@ -73,6 +80,9 @@ pub const KINDS: &[Kind] = &[
             may("goal", FieldType::RefTo("goal")),
             may("parent", FieldType::RefTo("entry")),
             may("details", FieldType::LongText),
+            may("repeat", FieldType::Repeat),
+            may("remind", FieldType::Reminders),
+            may("snooze", FieldType::Moment),
         ],
     },
     Kind {
@@ -344,6 +354,22 @@ fn rule_problems(kind: &str, fields: &Fields) -> Vec<String> {
     found
 }
 
+pub fn unclear_parts(kind: &str, fields: &Fields) -> Vec<String> {
+    let has = |name: &str| fields.contains_key(name);
+    if kind != "entry" || !has("repeat") {
+        return Vec::new();
+    }
+    let rules = [
+        (has("day"), "entry.repeat needs a \"day\": the next date of the task or event"),
+        (
+            fields.get("type").and_then(Value::as_str) != Some("note"),
+            "a note cannot repeat: only a task or an event has a \"repeat\"",
+        ),
+        (!has("parent"), "a subtask cannot have its own \"repeat\": it comes back with its task"),
+    ];
+    rules.into_iter().filter(|(met, _)| !met).map(|(_, problem)| problem.to_owned()).collect()
+}
+
 pub fn coerce(kind_name: &str, fields: &mut Fields) {
     let Some(kind) = kind(kind_name) else { return };
     for field in kind.fields {
@@ -355,8 +381,15 @@ pub fn coerce(kind_name: &str, fields: &mut Fields) {
         if !is_number && value.is_number() {
             *value = Value::String(value.to_string());
         }
-        let is_read_from_text =
-            matches!(field.field_type, FieldType::Names | FieldType::Slugs | FieldType::Minutes);
+        let is_read_from_text = matches!(
+            field.field_type,
+            FieldType::Names
+                | FieldType::Slugs
+                | FieldType::Minutes
+                | FieldType::Repeat
+                | FieldType::Reminders
+                | FieldType::Moment
+        );
         if is_read_from_text && let Some(text) = value.as_str() {
             *value = value_from_text(field.field_type, text);
         }
@@ -419,6 +452,21 @@ pub fn value_from_text(field_type: FieldType, text: &str) -> Value {
             let minutes = text.parse::<u32>().ok().or_else(|| minutes_from_text(text));
             minutes.map_or_else(|| json!(text), |minutes| json!(minutes))
         }
+        FieldType::Repeat => Repeat::parse(text).map_or_else(|| json!(text), |repeat| json!(repeat)),
+        FieldType::Reminders => {
+            let mut reminders: Vec<String> = Vec::new();
+            for typed in names_from_text(text) {
+                let written = Reminder::parse_typed(&typed).map_or(typed, |reminder| reminder.to_string());
+                if !reminders.contains(&written) {
+                    reminders.push(written);
+                }
+            }
+            json!(reminders)
+        }
+        FieldType::ClockTime => json!(clock_time(text).unwrap_or_else(|| text.to_owned())),
+        FieldType::Moment => {
+            moment_from_text(text).map_or_else(|| json!(text), |moment| json!(moment_text(moment)))
+        }
         FieldType::Names => json!(names_from_text(text)),
         FieldType::Slugs => {
             let mut slugs: Vec<String> = Vec::new();
@@ -447,6 +495,9 @@ fn accepts(field_type: FieldType, value: &Value) -> bool {
         FieldType::Minutes => {
             value.as_u64().is_some_and(|minutes| (1..=u64::from(MOST_MINUTES)).contains(&minutes))
         }
+        FieldType::Repeat => text.is_some_and(|text| Repeat::parse(text).is_some()),
+        FieldType::Reminders => all(&|text| Reminder::parse(text).is_some()),
+        FieldType::Moment => text.is_some_and(|text| moment_from_text(text).is_some()),
         FieldType::Slug => text.is_some_and(is_slug),
         FieldType::Day => text.is_some_and(|text| text.len() == 10 && text.parse::<Date>().is_ok()),
         FieldType::Month => {
@@ -473,6 +524,9 @@ pub fn describe(field_type: FieldType) -> String {
         FieldType::Names => "a list of names like [\"To do\", \"Waiting\"]".into(),
         FieldType::Slugs => "a list of short names like [\"home\", \"deep-work\"]".into(),
         FieldType::Minutes => format!("whole minutes from 1 to {MOST_MINUTES}"),
+        FieldType::Repeat => REPEAT_EXAMPLES.into(),
+        FieldType::Reminders => "a list like [\"on time\", \"10m\", \"1h\", \"1d\"] of how long before it starts, or \"09:00\" and \"1d 18:00\" for a clock time that day or a day before".into(),
+        FieldType::Moment => "a moment like 2026-12-27T15:30".into(),
         FieldType::Slug => "a short name like weight or body-fat".into(),
         FieldType::Day => "a day like 2026-12-27".into(),
         FieldType::Month => "a month like 2027-01".into(),
@@ -635,6 +689,37 @@ mod tests {
         let loose =
             fields! { "type": "note", "text": "Idea", "state": "open", "section": "A", "parent": "t1" };
         assert_eq!(problems("entry", &loose).len(), 2);
+    }
+
+    #[test]
+    fn a_repeating_task_needs_a_day_and_a_rule_that_can_be_read() {
+        let mut task = fields! {
+            "type": "task", "text": "Water it", "state": "open", "day": "2026-12-27",
+            "repeat": "every 3 days", "remind": ["1d 18:00", "10m"], "snooze": "2026-12-27T15:30",
+        };
+        assert_eq!(problems("entry", &task), Vec::<String>::new());
+        task.extend(fields! { "repeat": "every blue moon", "remind": ["soon"], "snooze": "later" });
+        let found = problems("entry", &task).join("\n");
+        assert!(found.contains("every 3 days"), "{found}");
+        assert!(found.contains("\"10m\""), "{found}");
+        assert!(found.contains("2026-12-27T15:30"), "{found}");
+        let unclear = |fields: &Fields| unclear_parts("entry", fields).len();
+        assert_eq!(
+            unclear(&fields! { "type": "task", "day": "2026-12-27", "repeat": "every day", "parent": "t1" }),
+            1
+        );
+        assert_eq!(unclear(&fields! { "type": "note", "repeat": "every day" }), 2);
+        assert_eq!(unclear(&fields! { "type": "note" }), 0);
+    }
+
+    #[test]
+    fn rules_and_reminders_are_saved_in_one_spelling() {
+        assert_eq!(value_from_text(FieldType::Repeat, "every Mon and Thu"), json!("every mon, thu"));
+        assert_eq!(value_from_text(FieldType::Reminders, "10 min, 9:00, 10m"), json!(["10m", "09:00"]));
+        assert_eq!(value_from_text(FieldType::Moment, "2026-12-27 15:30"), json!("2026-12-27T15:30"));
+        assert_eq!(value_from_text(FieldType::ClockTime, "9:30"), json!("09:30"));
+        assert_eq!(value_from_text(FieldType::ClockTime, "6pm"), json!("18:00"));
+        assert_eq!(value_from_text(FieldType::ClockTime, "noon"), json!("noon"));
     }
 
     #[test]

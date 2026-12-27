@@ -4,6 +4,18 @@ use std::env;
 use std::fs;
 use std::path::PathBuf;
 
+pub fn own_folder(variable: &str, usual: &str) -> PathBuf {
+    env::var_os(variable)
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .unwrap_or_else(|| PathBuf::from(env::var_os("HOME").unwrap_or_default()).join(usual))
+        .join("life")
+}
+
+pub fn state_folder() -> PathBuf {
+    own_folder("XDG_STATE_HOME", ".local/state")
+}
+
 pub struct Location {
     pub root: PathBuf,
     pub device: String,

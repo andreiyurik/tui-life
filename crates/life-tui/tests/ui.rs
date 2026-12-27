@@ -1,12 +1,15 @@
-use jiff::ToSpan;
 use jiff::civil::{Date, DateTime, date};
+use jiff::tz::TimeZone;
+use jiff::{Timestamp, ToSpan};
 use life_agent::agent::Standing;
 use life_agent::keys::Keys;
 use life_core::capture::RECIPES;
 use life_core::library::ItemState;
+use life_core::remind::{Snooze, Told};
 use life_core::{Author, Change, Snapshot, Store, demo, fields};
 use life_tui::keys::{Act, SHORTCUTS};
 use life_tui::page::Page;
+use life_tui::reminder::Answer;
 use life_tui::screen::{Hit, RowId};
 use life_tui::theme::Palette;
 use life_tui::ui::{Assistant, Options, Ui};
@@ -20,32 +23,45 @@ use tempfile::TempDir;
 
 const TODAY: Date = date(2026, 12, 27);
 
+fn long_ago() -> Timestamp {
+    "2026-12-01T08:00:00Z".parse().unwrap()
+}
+
 struct Stage {
     app: TestApp,
     ui: Ui,
     folder: TempDir,
     clock: Rc<Cell<DateTime>>,
     opened: Rc<RefCell<Vec<String>>>,
+    notified: Rc<RefCell<Vec<String>>>,
 }
 
 impl Stage {
     fn new(width: u16, height: u16, page: Page, fill: bool) -> Self {
         let folder = TempDir::new().unwrap();
-        let mut store = Store::open(folder.path(), "desktop").unwrap();
+        let mut store = Store::open(folder.path(), "desktop").unwrap().with_clock(long_ago);
         if fill {
             demo::fill(&mut store, TODAY).unwrap();
         }
+        Self::with(folder, store, (width, height), page, fill)
+    }
+
+    fn with(folder: TempDir, store: Store, (width, height): (u16, u16), page: Page, fill: bool) -> Self {
+        let is_new = store.event_count() == 0;
         let app = TestApp::new(width, height);
         let clock = Rc::new(Cell::new(TODAY.at(12, 40, 0, 0)));
         let opened = Rc::new(RefCell::new(Vec::new()));
-        let (shown, links) = (clock.clone(), opened.clone());
+        let notified = Rc::new(RefCell::new(Vec::new()));
+        let (shown, links, sent) = (clock.clone(), opened.clone(), notified.clone());
         let options = Options {
-            clock: Box::new(move || shown.get()),
+            clock: Box::new(move || shown.get().to_zoned(TimeZone::UTC).unwrap()),
             palette: Box::new(Palette::default),
             open_link: Box::new(move |link| {
                 links.borrow_mut().push(link.to_owned());
                 Ok(())
             }),
+            notify: Box::new(move |title, text| sent.borrow_mut().push(format!("{title}, {text}"))),
+            told: Told::in_folder(folder.path().join("state")),
             page,
             is_demo: fill,
             assistant: Assistant {
@@ -57,9 +73,9 @@ impl Stage {
             },
         };
         let ui = Ui::new(&app, store, options);
-        let stage = Self { app, ui, folder, clock, opened };
+        let stage = Self { app, ui, folder, clock, opened, notified };
         stage.settle();
-        if !fill {
+        if is_new {
             stage.press(&["escape"]);
         }
         stage
@@ -367,6 +383,8 @@ fn every_hotkey_does_the_same_on_a_russian_layout() {
         (Page::Cockpit, "", "C", "С"),
         (Page::Library, "G", "r", "к"),
         (Page::Library, "", "gx", "пч"),
+        (Page::Cockpit, "aWalk every day\r", "n", "т"),
+        (Page::Cockpit, "aWalk every day\rml", "e", "у"),
         (Page::Cockpit, "", "?", ","),
     ] {
         let (untouched, expected) = after(page, before, english);
@@ -745,6 +763,24 @@ fn the_task_form_fits_a_small_window() {
     stage.select(RowId::Entry("pricing-page".to_owned()));
     stage.press(&["e"]);
     for label in ["Type", "Details", "Tab next, Enter save"] {
+        assert!(stage.shows(label), "no {label:?} in\n{}", stage.app.text());
+    }
+}
+
+#[test]
+fn a_long_explanation_never_hides_a_field_of_a_small_form() {
+    let stage = Stage::new(80, 24, Page::Cockpit, true);
+    stage.add("Call Olga every day");
+    stage.press(&["e"]);
+    while !stage.ui.form_hint().unwrap().contains("every 3 days") {
+        stage.press(&["tab"]);
+    }
+    stage.press(&["ctrl+u"]);
+    stage.app.type_text("every 2 months on last fri until 2028-06-01");
+    let labels = ["Type", "Text", "Day", "Month", "Time", "How long", "Most important", "Priority", "List"];
+    let more =
+        ["Section", "Tags", "Goal", "Details", "Repeats", "Remind me", "until 1 June 2028", "Tab next"];
+    for label in labels.iter().chain(&more) {
         assert!(stage.shows(label), "no {label:?} in\n{}", stage.app.text());
     }
 }
@@ -1262,4 +1298,313 @@ fn the_calendar_and_the_move_window_paint_at_every_size() {
         stage.app.resize(200, 60);
         stage.settle();
     }
+}
+
+fn after_a_pause(stage: &Stage) {
+    stage.app.idle(Duration::from_secs(3));
+}
+
+fn at(stage: &Stage, hour: i8, minute: i8) {
+    stage.clock.set(TODAY.at(hour, minute, 0, 0));
+    after_a_pause(stage);
+}
+
+fn alone(texts: &[&str]) -> Stage {
+    let stage = Stage::empty(Page::Journal);
+    for text in texts {
+        stage.add(text);
+    }
+    stage
+}
+
+fn on(stage: &Stage, day: Date) -> Vec<String> {
+    let store = Store::open(stage.folder.path(), "desktop").unwrap();
+    let entries = Snapshot::of(&store, TODAY, day).journal.entries;
+    entries.iter().map(|entry| format!("{} {:?}", entry.text, entry.state)).collect()
+}
+
+#[test]
+fn a_repeating_task_is_finished_for_today_and_comes_back() {
+    let stage = alone(&["Water the plants every 3 days"]);
+    assert!(stage.line_with("•  Water the plants").contains('↻'));
+    stage.press(&["space"]);
+    assert!(stage.shows("Done: Water the plants. Next on Wednesday, 30 December"));
+    assert!(stage.line_with("×  Water the plants").contains('↻'));
+    assert_eq!(stage.tasks(), (1, 1));
+    assert_eq!(on(&stage, date(2026, 12, 30)), ["Water the plants Open"]);
+    stage.press(&["space"]);
+    assert_eq!(stage.tasks(), (0, 1), "the same key opens it again");
+    stage.press(&["u", "u"]);
+    assert_eq!(stage.tasks(), (0, 1));
+    assert!(on(&stage, date(2026, 12, 30)) == ["Water the plants Open"] && stage.shows("Undone"));
+}
+
+#[test]
+fn the_last_time_of_a_repeating_task_says_so() {
+    let stage = alone(&["Take the pills every day for 2 times"]);
+    stage.press(&["space"]);
+    assert!(stage.shows("Next on Monday, 28 December"));
+    stage.press(&["l", "space"]);
+    assert!(stage.shows("Done: Take the pills. That was the last one"), "{}", stage.app.text());
+}
+
+#[test]
+fn n_skips_one_time_and_dd_ends_all_of_them() {
+    let stage = alone(&["Stretch every day", "Buy milk"]);
+    stage.press(&["n"]);
+    assert!(stage.shows("Only something that repeats can be skipped"));
+    stage.press(&["g", "g", "n"]);
+    assert!(stage.shows("Skipped: Stretch. Next on Monday, 28 December"), "{}", stage.app.text());
+    assert_eq!(on(&stage, TODAY), ["Buy milk Open"]);
+    stage.press(&["u", "g", "g", "d", "d"]);
+    assert!(stage.shows("No longer repeats: Stretch"));
+    assert_eq!((on(&stage, TODAY).len(), on(&stage, date(2026, 12, 29)).len()), (1, 0));
+    stage.press(&["u"]);
+    assert_eq!(on(&stage, date(2026, 12, 29)), ["Stretch Open"]);
+}
+
+#[test]
+fn a_time_ahead_is_shown_quietly_and_waits_for_its_day() {
+    let stage = alone(&["Yoga at 19:00 every sun"]);
+    stage.press(&["g", "d"]);
+    stage.enter("2027-01-03");
+    assert!(stage.line_with("Yoga").contains("19:00"));
+    stage.press(&["space"]);
+    assert!(stage.shows("Too early: this one comes on Sunday, 3 January"));
+    stage.press(&["n"]);
+    assert!(stage.shows("Skipped: Yoga. The one on Sunday, 3 January is gone"));
+    assert!(on(&stage, date(2027, 1, 3)).is_empty());
+    assert_eq!(on(&stage, date(2027, 1, 10)), ["Yoga Open"]);
+}
+
+#[test]
+fn one_time_or_every_time_moves_with_keys_and_with_the_mouse() {
+    let friday = date(2027, 1, 1);
+    let stage = alone(&["Yoga every wed @2026-12-30"]);
+    stage.press(&["g", "d"]);
+    stage.enter("2026-12-30");
+    stage.press(&["m"]);
+    assert!(stage.shows("Enter this one") && stage.shows("e every one"));
+    stage.press(&["l", "l", "enter"]);
+    assert!(stage.shows("Moved to Friday, 1 January, only this one: Yoga"), "{}", stage.app.text());
+    assert_eq!(on(&stage, friday), ["Yoga Open"]);
+    assert_eq!(on(&stage, date(2027, 1, 6)), ["Yoga Open"]);
+    stage.press(&["u", "m", "l", "l", "e"]);
+    assert!(stage.shows("Every one moved: Yoga, every Friday"), "{}", stage.app.text());
+    assert_eq!((on(&stage, date(2027, 1, 8)).len(), on(&stage, date(2027, 1, 6)).len()), (1, 0));
+    stage.press(&["u", "m"]);
+    stage.click(&Hit::Day(date(2026, 12, 31)));
+    assert!(stage.shows("Move: Yoga"), "a click only chooses the day");
+    stage.click(&Hit::Act(Act::EditAll));
+    assert!(stage.shows("every Thursday"));
+    assert_eq!(on(&stage, date(2027, 1, 7)), ["Yoga Open"]);
+}
+
+#[test]
+fn an_expected_time_can_be_dragged_in_the_month() {
+    let stage = alone(&["Yoga at 19:00 every wed @2026-12-30"]);
+    stage.press(&["v"]);
+    let RowId::Entry(yoga) = stage.entry("Yoga") else { unreachable!() };
+    let january = date(2027, 1, 6);
+    let one = Hit::Plan(format!("{yoga}/{january}"), january);
+    stage.drag(&one, &Hit::Day(date(2027, 1, 5)));
+    assert!(stage.shows("Moved to Tuesday, 5 January, only this one: Yoga"), "{}", stage.app.text());
+    assert_eq!((on(&stage, date(2027, 1, 5)).len(), on(&stage, january).len()), (1, 0));
+    assert_eq!(on(&stage, date(2026, 12, 30)), ["Yoga Open"]);
+}
+
+#[test]
+fn the_form_changes_one_time_or_every_time() {
+    let stage = alone(&["19:00 Yoga every mon @2026-12-14"]);
+    stage.press(&["g", "d"]);
+    stage.enter("2026-12-28");
+    stage.press(&["e"]);
+    assert!(
+        stage.line_with("Repeats").contains("every mon") && stage.line_with("Day").contains("2026-12-28")
+    );
+    assert!(stage.shows("Ctrl+o saves only this one"));
+    stage.press(&["tab", "end"]);
+    stage.app.type_text(" with Olga");
+    stage.press(&["ctrl+o"]);
+    assert!(stage.shows("Saved only this one"), "{}", stage.app.text());
+    assert_eq!(on(&stage, date(2026, 12, 28)), ["Yoga with Olga Open"]);
+    assert_eq!(on(&stage, date(2027, 1, 4)), ["Yoga Open"]);
+    stage.press(&["u", "e"]);
+    while !stage.ui.form_hint().unwrap().contains("every 3 days") {
+        stage.press(&["tab"]);
+    }
+    stage.press(&["ctrl+u"]);
+    stage.app.type_text("every month on last mon");
+    assert!(stage.ui.form_hint().unwrap().starts_with("Every month on the last Monday"));
+    stage.press(&["enter"]);
+    assert!(!stage.ui.is_typing(), "{:?}", stage.ui.form_hint());
+    for (day, count) in
+        [(date(2026, 12, 21), 1), (date(2026, 12, 28), 1), (date(2027, 1, 4), 0), (date(2027, 1, 25), 1)]
+    {
+        assert_eq!(on(&stage, day).len(), count, "{day}");
+    }
+}
+
+#[test]
+fn the_form_makes_a_plain_task_repeat_and_explains_a_mistake() {
+    let stage = Stage::empty(Page::Journal);
+    stage.add("Pay rent @someday");
+    stage.press(&["e"]);
+    while !stage.ui.form_hint().unwrap().contains("every 3 days") {
+        stage.press(&["tab"]);
+    }
+    stage.enter("sometimes");
+    assert!(stage.ui.form_hint().unwrap().starts_with("Repeats is not clear"), "{:?}", stage.ui.form_hint());
+    stage.press(&["ctrl+u"]);
+    stage.enter("every month on 5");
+    assert_eq!(on(&stage, date(2027, 1, 5)), ["Pay rent Open"]);
+}
+
+#[test]
+fn a_fresh_start_only_skips_what_repeats() {
+    let stage = alone(&["Water the plants every 3 days @2026-12-20", "Old thing @2026-12-20"]);
+    assert!(stage.line_with("7 days ago").contains("Water the plants  ↻"));
+    stage.press(&["shift+c"]);
+    assert!(stage.saved().today.leftovers.is_empty());
+    assert_eq!(on(&stage, date(2026, 12, 29)), ["Water the plants Open"]);
+}
+
+#[test]
+fn a_reminder_opens_a_window_and_done_finishes_the_task() {
+    let stage = alone(&["Call Olga at 15:00 remind 10m"]);
+    assert!(stage.line_with("Call Olga").contains('♪'));
+    at(&stage, 14, 49);
+    assert!(!stage.shows("Reminder"));
+    at(&stage, 14, 50);
+    assert!(stage.shows("♪ Reminder") && stage.shows("15:00, in 10 min"), "{}", stage.app.text());
+    at(&stage, 14, 51);
+    assert!(stage.shows("15:00, in 9 min"));
+    stage.press(&["j", "a"]);
+    assert!(stage.shows("♪ Reminder") && !stage.ui.is_typing(), "other keys wait");
+    stage.press(&["space"]);
+    assert!(!stage.shows("♪ Reminder") && stage.shows("Done: Call Olga. Press u to undo"));
+    assert_eq!(stage.tasks(), (1, 1));
+}
+
+#[test]
+fn a_reminder_waits_until_nobody_is_typing() {
+    let stage = alone(&["Call Olga at 15:00 remind 10m"]);
+    stage.press(&["a"]);
+    stage.app.type_text("Buy 1 bre");
+    at(&stage, 14, 50);
+    assert!(!stage.shows("♪ Reminder") && stage.shows("♪ Call Olga: 15:00, in 10 min"));
+    stage.app.type_text("ad");
+    stage.press(&["enter"]);
+    assert!(stage.shows("Buy 1 bread") && !stage.shows("♪ Reminder"), "a key was pressed just now");
+    after_a_pause(&stage);
+    assert!(stage.shows("♪ Reminder"));
+    stage.press(&["escape", "e"]);
+    assert!(stage.ui.form_hint().is_some() && !stage.shows("♪ Reminder"));
+}
+
+#[test]
+fn a_reminder_never_covers_a_form() {
+    let stage = alone(&["Call Olga at 15:00 remind 10m"]);
+    stage.press(&["e"]);
+    at(&stage, 14, 50);
+    assert!(stage.ui.form_hint().is_some() && !stage.shows("♪ Reminder"));
+    assert!(stage.shows("♪ Call Olga: 15:00, in 10 min"));
+    stage.press(&["escape"]);
+    after_a_pause(&stage);
+    assert!(stage.shows("♪ Reminder"));
+}
+
+#[test]
+fn a_reminder_is_put_off_with_a_key_or_a_click_and_comes_again() {
+    let stage = alone(&["Call Olga at 15:00 remind on time"]);
+    at(&stage, 15, 0);
+    assert!(stage.shows("15:00, now"));
+    stage.press(&["2"]);
+    assert!(stage.shows("Reminds you again at 15:15: Call Olga"));
+    assert!(stage.line_with("•").contains("♪ 15:15"), "{}", stage.app.text());
+    at(&stage, 15, 14);
+    assert!(!stage.shows("♪ Reminder"));
+    at(&stage, 15, 15);
+    assert!(stage.shows("♪ Reminder") && stage.shows("15:00, 15 min ago"));
+    stage.click(&Hit::Answer(Answer::Snooze(Snooze::Tomorrow)));
+    assert!(stage.shows("Reminds you again tomorrow at 09:00"));
+    at(&stage, 23, 59);
+    assert!(!stage.shows("♪ Reminder"));
+    stage.clock.set(date(2026, 12, 28).at(9, 0, 0, 0));
+    after_a_pause(&stage);
+    assert!(stage.shows("♪ Reminder") && stage.shows("Yesterday at 15:00"), "{}", stage.app.text());
+    stage.click(&Hit::Answer(Answer::Dismiss));
+    after_a_pause(&stage);
+    assert!(!stage.shows("♪ Reminder"));
+}
+
+#[test]
+fn several_reminders_are_handled_one_after_another() {
+    let texts =
+        ["One at 15:00 remind on time", "9:00-16:00 Two remind 9:00", "Three at 14:00 remind on time"];
+    let stage = alone(&texts);
+    at(&stage, 15, 0);
+    assert!(stage.shows("2 more") && stage.shows("dismiss all 3"), "{}", stage.app.text());
+    stage.press(&["escape"]);
+    assert!(stage.shows("♪ Reminder") && stage.shows("1 more"));
+    stage.press(&["0"]);
+    assert!(!stage.shows("♪ Reminder"));
+    after_a_pause(&stage);
+    assert!(!stage.shows("♪ Reminder"));
+}
+
+#[test]
+fn a_missed_reminder_is_told_once_when_life_opens() {
+    let stage = alone(&["Call Olga at 15:00 remind 10m"]);
+    let open = |stage: Stage| {
+        let store = Store::open(stage.folder.path(), "desktop").unwrap().with_clock(long_ago);
+        Stage::with(stage.folder, store, (130, 44), Page::Cockpit, false)
+    };
+    let folder = stage.folder.path().to_owned();
+    let is_told = |stage: &Stage| {
+        at(stage, 16, 0);
+        stage.shows("♪ Reminder")
+    };
+    let second = open(stage);
+    assert!(is_told(&second), "{folder:?}");
+    assert!(!is_told(&open(second)));
+}
+
+#[test]
+fn a_reminder_answered_on_another_device_goes_away() {
+    let stage = alone(&["Call Olga at 15:00 remind 10m", "Buy milk"]);
+    at(&stage, 14, 50);
+    assert!(stage.shows("♪ Reminder"));
+    let RowId::Entry(call) = stage.entry("Call Olga") else { unreachable!() };
+    let mut phone = Store::open(stage.folder.path(), "phone").unwrap();
+    phone.commit(Author::Me, vec![Change::set("entry", call, fields! { "state": "done" })]).unwrap();
+    after_a_pause(&stage);
+    assert!(!stage.shows("♪ Reminder") && stage.tasks() == (1, 2));
+}
+
+#[test]
+fn a_window_in_the_background_also_sends_a_notification() {
+    let stage = alone(&["One at 15:00 remind on time", "Two at 15:05 remind on time"]);
+    at(&stage, 15, 0);
+    assert!(stage.notified.borrow().is_empty());
+    stage.press(&["escape"]);
+    stage.app.feed(b"\x1b[O");
+    at(&stage, 15, 5);
+    assert_eq!(*stage.notified.borrow(), ["Two, 15:05, now"]);
+    assert!(stage.shows("♪ Reminder"));
+}
+
+#[test]
+fn the_reminder_window_paints_at_every_size() {
+    let stage =
+        alone(&["Call Olga about the photo for the new pricing page and the headline at 15:00 remind 10m"]);
+    at(&stage, 14, 50);
+    for (width, height) in [(200, 60), (80, 24), (60, 20), (40, 12), (24, 8), (12, 5), (1, 1), (130, 44)] {
+        stage.app.resize(width, height);
+        stage.settle();
+    }
+    stage.place_of(&Hit::Answer(Answer::Snooze(Snooze::Minutes(5))));
+    stage.app.resize(24, 20);
+    stage.settle();
+    stage.place_of(&Hit::Answer(Answer::Done));
 }

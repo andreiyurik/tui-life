@@ -1,5 +1,6 @@
 use crate::capture::{CURRENCIES, Known, KnownAccount, MEASURES, RECIPES, day_from_text, decimal, trimmed};
 use crate::layout::on_us_layout;
+use crate::repeat::{Repeat, weekday_named};
 use crate::schema::slug;
 use crate::today::Priority;
 use jiff::ToSpan;
@@ -10,6 +11,38 @@ const LEAST_FOR_FIRST_WORD: usize = 2;
 const LEAST_FOR_LAST_WORD: usize = 3;
 const PERIODS: &[(&str, &str)] =
     &[("monthly", "every month"), ("weekly", "every week"), ("yearly", "every year")];
+const REPEATS: &[(&str, &str)] = &[
+    ("day", "every day"),
+    ("weekday", "Monday to Friday"),
+    ("week", "once a week"),
+    ("month", "once a month"),
+    ("2 weeks", "every other week"),
+    ("last fri", "the last Friday of the month"),
+    ("mon", "every Monday"),
+    ("tue", "every Tuesday"),
+    ("wed", "every Wednesday"),
+    ("thu", "every Thursday"),
+    ("fri", "every Friday"),
+    ("sat", "every Saturday"),
+    ("sun", "every Sunday"),
+    ("weekend", "Saturday and Sunday"),
+    ("year", "once a year"),
+];
+const MONTH_DAYS: &[(&str, &str)] = &[
+    ("1", "on the 1st"),
+    ("5", "on the 5th"),
+    ("15", "on the 15th"),
+    ("last day", "the 28th, 30th or 31st"),
+    ("last fri", "the last Friday"),
+];
+const REMINDERS: &[(&str, &str)] = &[
+    ("10m", "10 minutes before"),
+    ("1h", "an hour before"),
+    ("1d", "a day before"),
+    ("9:00", "at 9:00 that day"),
+    ("on time", "when it starts"),
+];
+const PHRASES: &[&str] = &["every", "remind"];
 const FREE_TEXT: &[&str] =
     &["goal", "habit", "book", "film", "movie", "article", "paper", "note", "-", "–", "target"];
 
@@ -64,6 +97,9 @@ pub fn complete(input: &str, today: Date, known: &Known) -> Completion {
     if let Some(line) = retyped(input, known) {
         return Completion { start: 0, suggestions: vec![line] };
     }
+    if let Some(completion) = retyped_phrase(input, today, known) {
+        return completion;
+    }
     let start = input.rfind(' ').map_or(0, |space| space + 1);
     let before: Vec<&str> = input[..start].split_whitespace().collect();
     let typed = &input[start..];
@@ -102,6 +138,24 @@ fn retyped(input: &str, known: &Known) -> Option<Suggestion> {
     })
 }
 
+fn retyped_phrase(input: &str, today: Date, known: &Known) -> Option<Completion> {
+    let is_mistyped = |word: &str| {
+        let intended = on_us_layout(word).to_lowercase();
+        PHRASES.contains(&intended.as_str()) && intended != word.to_lowercase()
+    };
+    let mut starts = input.match_indices(' ').map(|(space, _)| space + 1);
+    let start = starts.rfind(|start| input[*start..].split(' ').next().is_some_and(is_mistyped))?;
+    let phrase = on_us_layout(&input[start..]);
+    let intended = complete(&format!("{}{phrase}", &input[..start]), today, known);
+    let kept = phrase.get(..intended.start.checked_sub(start)?)?;
+    let suggestions = intended
+        .suggestions
+        .into_iter()
+        .map(|more| Suggestion { text: format!("{kept}{}", more.text), ..more })
+        .collect();
+    Some(Completion { start, suggestions })
+}
+
 fn intended_word(typed: &str, known: &Known) -> String {
     let intended = on_us_layout(typed);
     let name = intended.trim_start_matches(['@', '#']).to_lowercase();
@@ -126,6 +180,9 @@ fn matching(before: &[&str], typed: &str, today: Date, known: &Known) -> Vec<Sug
 }
 
 fn choices(before: &[&str], typed: &str, today: Date, known: &Known) -> Choices {
+    if let Some(choices) = phrase_choices(before, typed, today) {
+        return choices;
+    }
     let Some((command, rest)) = before.split_first() else {
         return match typed.chars().next() {
             Some('#' | '@' | '!') => Choices::from(0, []),
@@ -160,8 +217,74 @@ fn choices(before: &[&str], typed: &str, today: Date, known: &Known) -> Choices 
         (_, command) if is_after_amount && !FREE_TEXT.contains(&command) && !is_measure(command, known) => {
             Choices { least: 1, ..currencies(typed, known) }
         }
-        _ => Choices::from(LEAST_FOR_LAST_WORD, days(today).take(2).map(without_mark)),
+        (_, command) => {
+            let phrases = phrase_starts().filter(|_| is_about_a_task(command));
+            Choices::from(LEAST_FOR_LAST_WORD, days(today).take(2).map(without_mark).chain(phrases))
+        }
     }
+}
+
+fn is_about_a_task(first_word: &str) -> bool {
+    !FREE_TEXT.contains(&first_word) && !RECIPES.iter().any(|recipe| recipe.word == first_word)
+}
+
+fn told((text, about): &(&str, &str)) -> Suggestion {
+    suggestion(*text, *about)
+}
+
+fn phrase_starts() -> impl Iterator<Item = Suggestion> {
+    let repeats = REPEATS.iter().take(4).map(|(text, about)| suggestion(format!("every {text}"), *about));
+    let reminders = REMINDERS.iter().map(|(text, about)| suggestion(format!("remind {text}"), *about));
+    repeats.chain(reminders)
+}
+
+fn phrase_choices(before: &[&str], typed: &str, today: Date) -> Option<Choices> {
+    if typed.starts_with(['#', '~', '!', '@']) || !is_about_a_task(&before.first()?.to_lowercase()) {
+        return None;
+    }
+    let is = |word: &&str, wanted: &str| word.eq_ignore_ascii_case(wanted);
+    let at = before.iter().rposition(|word| is(word, "every") || is(word, "remind"))?;
+    let (first, phrase) = before[at..].split_first()?;
+    if is(first, "remind") {
+        return (at > 0 && phrase.is_empty()).then(|| Choices::from(0, REMINDERS.iter().map(told)));
+    }
+    let last = phrase.last().map(|word| word.to_lowercase()).unwrap_or_default();
+    match phrase {
+        [] => return Some(Choices::from(0, REPEATS.iter().map(told))),
+        [_] if last.parse::<u32>().is_ok() => {
+            let units = ["days", "weeks", "months", "years"];
+            return Some(Choices::from(
+                0,
+                units.map(|unit| suggestion(unit, format!("every {last} {unit}"))),
+            ));
+        }
+        [.., period, _] if last == "on" => match period.to_lowercase().as_str() {
+            "month" | "months" => return Some(Choices::from(0, MONTH_DAYS.iter().map(told))),
+            "week" | "weeks" => {
+                let weekdays = REPEATS.iter().filter(|(day, _)| weekday_named(day).is_some());
+                return Some(Choices::from(0, weekdays.map(told)));
+            }
+            _ => {}
+        },
+        _ if last == "until" => return Some(Choices::from(0, days(today).skip(2).map(without_mark))),
+        _ => {}
+    }
+    let rule = Repeat::parse_on(&before[at..].join(" "), today)?;
+    let mut more = Vec::new();
+    match last.as_str() {
+        "month" | "months" => {
+            more.extend([("on 5", "on the 5th"), ("on last day", "the 28th, 30th or 31st")]);
+        }
+        "weeks" => more.push(("on mon", "on Mondays")),
+        _ => {}
+    }
+    if rule.can_follow_finishing() && !rule.is_after_finishing() {
+        more.push(("after finishing", "counted from the day you did it"));
+    }
+    if rule.is_endless() {
+        more.extend([("until", "ends on a day"), ("10 times", "ends after 10 times")]);
+    }
+    Some(Choices::from(0, more.iter().map(told)))
 }
 
 fn is_amount(word: &str) -> bool {
@@ -352,8 +475,9 @@ fn phrases(input: &str, known: &Known) -> Vec<Suggestion> {
 mod tests {
     use super::*;
     use crate::capture::{CaptureKind, parse};
-    use crate::{Snapshot, Store, demo};
+    use crate::{Change, Snapshot, Store, demo};
     use jiff::civil::date;
+    use serde_json::Value;
 
     const SUNDAY: Date = date(2026, 12, 27);
 
@@ -437,6 +561,58 @@ mod tests {
         assert_eq!(offered("Write it #ca"), ["#calls"]);
         assert_eq!(offered("Write it @som"), ["@someday"]);
         assert_eq!(offered("~ho"), ["~home"]);
+    }
+
+    #[test]
+    fn repeating_and_reminders_are_offered_step_by_step() {
+        assert_eq!(offered("Water it eve")[..2], ["every day", "every weekday"]);
+        assert_eq!(offered("Water it every 3 "), ["days", "weeks", "months", "years"]);
+        assert_eq!(offered("Water it every 3 days "), ["after finishing", "until", "10 times"]);
+        assert_eq!(offered("Pay it every month on "), ["1", "5", "15", "last day", "last fri"]);
+        assert_eq!(offered("Train every 2 weeks on t"), ["tue", "thu"]);
+        assert_eq!(offered("Call Olga remind 1"), ["10m", "1h", "1d"]);
+        assert_eq!(offered("Remind Olga about "), Vec::<String>::new());
+        assert_eq!(offered("Read every p"), Vec::<String>::new());
+        assert_eq!(offered("weight every "), Vec::<String>::new());
+    }
+
+    fn task_from(line: &str) -> (String, String) {
+        let capture = parse(line, SUNDAY, &known()).unwrap();
+        let Some(Change::Set { fields, .. }) = capture.changes.into_iter().next_back() else {
+            unreachable!()
+        };
+        let text = |name: &str| fields.get(name).and_then(Value::as_str).unwrap_or_default().to_owned();
+        (text("text"), text("repeat"))
+    }
+
+    #[test]
+    fn repeating_and_reminders_are_offered_on_the_russian_layout() {
+        assert_eq!(offered("Полить цветы уму")[0], "every day");
+        let typed = "Полить цветы умукн 3 вф";
+        let line = complete(typed, SUNDAY, &known()).apply(typed, 0).unwrap();
+        assert_eq!(line, "Полить цветы every 3 days ");
+        assert_eq!(task_from(&line), ("Полить цветы".to_owned(), "every 3 days".to_owned()));
+        let typed = "Позвонить Юле куьштв 1";
+        let line = complete(typed, SUNDAY, &known()).apply(typed, 0).unwrap();
+        assert_eq!(line, "Позвонить Юле remind 10m ");
+    }
+
+    #[test]
+    fn every_offered_rule_is_understood_when_accepted() {
+        let known = known();
+        let starts =
+            ["Do it every ", "Do it every 2 weeks ", "Do it every month on ", "Do it every week on "];
+        for start in starts {
+            for index in 0..offered(start).len() {
+                let line = complete(start, SUNDAY, &known).apply(start, index).unwrap();
+                if line.ends_with("until ") {
+                    continue;
+                }
+                let (text, rule) = task_from(&line);
+                assert_eq!(text, "Do it", "{line}");
+                assert!(!rule.is_empty(), "{line}");
+            }
+        }
     }
 
     #[test]

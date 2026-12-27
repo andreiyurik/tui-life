@@ -8,6 +8,8 @@ life add \"text\" [\"text\" ...]      add tasks, events, notes, weight, books, e
 life today [--json]               show today and what needs you
 life show <area>                  goals, health, money, library, review, journal or needs, as JSON
 life due [--notify]               rare things that wait for you, also as a desktop notification
+life remind [--once]              stay and send each reminder as a desktop notification, or look once
+life remind --service             print a systemd user service that does this while Life is closed
 life list <kind>                  one JSON record per line
 life set <kind> <ref|new> k=v ... change or create a record
 life drop <kind> <ref>            remove a record
@@ -21,12 +23,20 @@ life guide                        instructions for an assistant such as Claude
 --llm marks a change as made by an assistant";
 
 #[derive(Debug, PartialEq)]
+pub enum Reminding {
+    Stay,
+    Once,
+    Service,
+}
+
+#[derive(Debug, PartialEq)]
 pub enum Command {
     Interface(Vec<String>),
     Add(Vec<String>),
     Today,
     Show(String),
     Due { notify: bool },
+    Remind(Reminding),
     Apply,
     Ledger,
     Guide,
@@ -59,6 +69,7 @@ pub fn parse(mut words: Vec<String>) -> Result<Arguments, String> {
     let author = if take_flag("--llm") { Author::Llm } else { Author::Me };
     let wants_json = take_flag("--json");
     let notify = take_flag("--notify");
+    let (is_once, is_service) = (take_flag("--once"), take_flag("--service"));
     let mut words = words.into_iter();
     let name = words.next().unwrap_or_default();
     let mut rest: Vec<String> = words.collect();
@@ -67,6 +78,11 @@ pub fn parse(mut words: Vec<String>) -> Result<Arguments, String> {
         ("today", 0) => Command::Today,
         ("show", 1) => Command::Show(rest.remove(0)),
         ("due", 0) => Command::Due { notify },
+        ("remind", 0) => Command::Remind(match (is_once, is_service) {
+            (_, true) => Reminding::Service,
+            (true, false) => Reminding::Once,
+            (false, false) => Reminding::Stay,
+        }),
         ("apply", 0) => Command::Apply,
         ("ledger", 0) => Command::Ledger,
         ("guide", 0) => Command::Guide,

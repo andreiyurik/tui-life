@@ -3,6 +3,10 @@ use jiff::civil::Date;
 use life_core::capture::{Known, day_from_text, trimmed};
 use life_core::event::json;
 use life_core::goal::GoalNow;
+use life_core::money::capitalized;
+use life_core::occurrence::series_and_day;
+use life_core::remind::{Reminder, reminders_told};
+use life_core::repeat::Repeat;
 use life_core::schema::{self, Field, FieldType, slug, value_from_text};
 use life_core::tasks::{INBOX, new_list};
 use life_core::text::short_length;
@@ -13,6 +17,8 @@ use std::cell::Cell;
 const WIDTH: i32 = 84;
 const LABEL_WIDTH: u32 = 24;
 const KEYS: &str = "Tab next, Enter save, Esc cancel";
+const KEYS_FOR_A_SERIES: &str = "Tab next, Enter save every one";
+const ONLY_THIS_ONE: &str = "Ctrl+o saves only this one";
 const NEW_LINE: &str = " ⏎ ";
 
 struct Line {
@@ -25,6 +31,8 @@ struct Line {
 pub struct Form {
     panel: View,
     title: Text,
+    aside: Text,
+    is_series: bool,
     hint: Text,
     lines: Vec<Line>,
     kind: &'static str,
@@ -39,8 +47,10 @@ pub struct Context<'a> {
     pub goals: &'a [GoalNow],
 }
 
-fn is_hidden(kind: &str, field: &str, is_new: bool) -> bool {
+fn is_hidden(kind: &str, field: &str, is_new: bool, is_one_of_many: bool) -> bool {
     match (kind, field) {
+        ("entry", "repeat") => is_one_of_many,
+        ("entry", "snooze") => true,
         (_, "state" | "begin" | "since" | "added" | "finished" | "week") | ("measure", "name" | "day") => {
             true
         }
@@ -68,7 +78,9 @@ fn label(kind: &str, field: &str) -> String {
         ("transaction", "received") => "Amount received",
         ("entry", "top") => "Most important",
         ("entry", "minutes") => "How long",
-        _ => return life_core::money::capitalized(&field.replace('_', " ")),
+        ("entry", "repeat") => "Repeats",
+        ("entry", "remind") => "Remind me",
+        _ => return capitalized(&field.replace('_', " ")),
     }
     .to_owned()
 }
@@ -86,12 +98,14 @@ fn help(kind: &str, field: &Field) -> String {
             FieldType::RefTo("goal") => "The first letters of a goal".to_owned(),
             FieldType::RefTo("list") => "A list, or a new name for a new list".to_owned(),
             FieldType::Minutes => "45m, 2h or 1h30m".to_owned(),
+            FieldType::Repeat => "every 3 days, every mon, every last fri".to_owned(),
+            FieldType::Reminders => "10m, 1h, 1d or 9:00, several with commas".to_owned(),
             FieldType::Slugs => "Short names with commas: calls, deep-work".to_owned(),
             FieldType::Names => "Names with commas: To do, Waiting".to_owned(),
             FieldType::RefTo(_) => "The first letters of an account".to_owned(),
             FieldType::Flag => "yes or no".to_owned(),
             FieldType::Slug => "One or two words, like eating-out".to_owned(),
-            other => life_core::money::capitalized(&schema::describe(other).replace(" in quotes", "")),
+            other => capitalized(&schema::describe(other).replace(" in quotes", "")),
         },
     }
 }
@@ -150,13 +164,23 @@ impl Form {
         let values = values.unwrap_or_else(|| defaults.clone());
         let panel = View::new(app).absolute().padding_x(3).padding_y(1);
         let own_type = values.get("type").and_then(|own_type| own_type.as_str()).filter(|_| kind == "entry");
-        let name = life_core::money::capitalized(own_type.unwrap_or(kind));
-        let title = Text::new(app, if is_new { format!("New {kind}") } else { name }).bold();
-        panel.add(&title).add(&Text::new(app, " "));
+        let name = capitalized(own_type.unwrap_or(kind));
+        let title = Text::new(app, if is_new { format!("New {kind}") } else { name }).bold().grow(1.0);
+        let is_series = values.contains_key("repeat") && reference.is_some();
+        let is_one_of_many = reference.as_deref().is_some_and(|name| series_and_day(name).is_some());
+        let aside = Text::new(
+            app,
+            match () {
+                () if is_series => ONLY_THIS_ONE,
+                () if is_one_of_many => "Only this one",
+                () => "",
+            },
+        );
+        panel.add(&View::new(app).row().height(1).child(&title).child(&aside)).add(&Text::new(app, " "));
         let lines: Vec<Line> = schema::kind(kind)?
             .fields
             .iter()
-            .filter(|field| !is_hidden(kind, field.name, is_new))
+            .filter(|field| !is_hidden(kind, field.name, is_new, is_one_of_many))
             .map(|field| {
                 let before = shown(field, values.get(field.name), context);
                 let label = Text::new(app, label(kind, field.name)).width(LABEL_WIDTH);
@@ -168,8 +192,8 @@ impl Form {
             .collect();
         let hint = Text::new(app, KEYS).truncate(true);
         panel.add(&Text::new(app, " ")).add(&hint);
-        panel.height(lines.len() as u32 + 6);
-        let form = Self { panel, title, hint, lines, kind, reference, defaults, at: Cell::new(0) };
+        let form =
+            Self { panel, title, aside, is_series, hint, lines, kind, reference, defaults, at: Cell::new(0) };
         form.apply_palette(palette);
         Some(form)
     }
@@ -182,6 +206,14 @@ impl Form {
         self.lines.iter().map(|line| &line.input)
     }
 
+    pub fn is_series(&self) -> bool {
+        self.is_series
+    }
+
+    pub fn only_this_one(&self) -> &Text {
+        &self.aside
+    }
+
     pub fn hint(&self) -> String {
         self.hint.text()
     }
@@ -189,6 +221,7 @@ impl Form {
     pub fn apply_palette(&self, palette: Palette) {
         self.panel.bg(palette.raised.mix(palette.text, 0.06).color());
         self.title.fg(palette.accent.color());
+        self.aside.fg(palette.muted.color());
         self.hint.fg(palette.muted.color());
         for line in &self.lines {
             line.label.fg(palette.muted.color());
@@ -214,8 +247,27 @@ impl Form {
         self.at.set(index);
         if let Some(line) = self.lines.get(index) {
             line.input.focus();
-            self.hint.set_text(format!("{}. {KEYS}", help(self.kind, line.field)));
+            self.hint.set_text(format!("{}. {}", help(self.kind, line.field), self.keys()));
         }
+    }
+
+    fn keys(&self) -> &'static str {
+        if self.is_series { KEYS_FOR_A_SERIES } else { KEYS }
+    }
+
+    pub fn tell_in_words(&self, today: Date) {
+        let Some(line) = self.lines.get(self.at.get()) else { return };
+        let text = line.input.value();
+        let told = match line.field.field_type {
+            FieldType::Repeat => Repeat::parse_on(&text, today).map(|repeat| repeat.told()),
+            FieldType::Reminders => {
+                let reminders: Option<Vec<Reminder>> = text.split(',').map(Reminder::parse).collect();
+                reminders.map(|reminders| format!("Reminds you {}", reminders_told(&reminders)))
+            }
+            _ => return,
+        };
+        let told = told.map_or_else(|| help(self.kind, line.field), |told| capitalized(&told));
+        self.hint.set_text(format!("{told}. {}", self.keys()));
     }
 
     pub fn step(&self, by: isize) {
@@ -224,20 +276,23 @@ impl Form {
     }
 
     pub fn complain(&self, problem: &str) {
-        let about = |line: &Line| {
+        let place = |line: &Line| {
             let name = line.field.name;
-            problem.contains(&format!("\"{name}\"")) || problem.contains(&format!(".{name}"))
+            problem.find(&format!("\"{name}\"")).or_else(|| problem.find(&format!(".{name}")))
         };
-        if let Some(index) = self.lines.iter().position(about) {
+        let named = self.lines.iter().enumerate().filter_map(|(index, line)| Some((place(line)?, index)));
+        if let Some((_, index)) = named.min() {
             self.focus(index);
-            self.hint.set_text(format!(
-                "{} is needed: {}",
-                self.lines[index].label.text(),
-                help(self.kind, self.lines[index].field)
-            ));
+            let line = &self.lines[index];
+            let what = if line.input.value().trim().is_empty() { "is needed" } else { "is not clear" };
+            self.explain(&format!("{} {what}: {}", line.label.text(), help(self.kind, line.field)));
         } else {
-            self.hint.set_text(problem);
+            self.explain(problem);
         }
+    }
+
+    pub fn explain(&self, text: &str) {
+        self.hint.set_text(text);
     }
 
     pub fn changes(&self, context: &Context<'_>) -> Option<Vec<Change>> {
@@ -268,6 +323,11 @@ impl Form {
         if fields.is_empty() {
             return None;
         }
+        if let Some(repeat) = fields.get("repeat").and_then(|repeat| repeat.as_str()).and_then(Repeat::parse)
+            && self.is_empty("day")
+        {
+            fields.insert("day".to_owned(), json!(repeat.first_on_or_after(context.today)));
+        }
         if let ("review", Some(week)) = (self.kind, &self.reference) {
             fields.insert("week".to_owned(), json!(week));
         }
@@ -288,6 +348,11 @@ impl Form {
         }
         changes.push(Change::Set { kind: self.kind.to_owned(), reference, fields });
         Some(changes)
+    }
+
+    fn is_empty(&self, name: &str) -> bool {
+        let mut lines = self.lines.iter();
+        lines.any(|line| line.field.name == name && line.input.value().trim().is_empty())
     }
 
     pub fn kind(&self) -> &'static str {
@@ -328,6 +393,9 @@ fn value_of(field: &Field, text: &str, context: &Context<'_>) -> life_core::even
         }
         FieldType::LongText if !text.is_empty() => {
             json!(text.split(NEW_LINE.trim()).map(str::trim).collect::<Vec<_>>().join("\n"))
+        }
+        FieldType::Repeat if !text.is_empty() => {
+            Repeat::parse_on(text, context.today).map_or_else(|| json!(text), |repeat| json!(repeat))
         }
         FieldType::ClockTime if text.len() == 4 => json!(format!("0{text}")),
         other => value_from_text(other, text),

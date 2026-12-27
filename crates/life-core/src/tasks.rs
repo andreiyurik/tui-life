@@ -2,7 +2,7 @@ use crate::event::Change;
 use crate::fields;
 use crate::schema::slug;
 use crate::store::{Record, Store};
-use crate::today::{Entry, EntryState, EntryType, every_entry};
+use crate::today::{Entry, EntryState, EntryType};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -63,17 +63,17 @@ pub struct Tasks {
 }
 
 impl Tasks {
-    pub fn of(store: &Store) -> Self {
+    pub fn of(store: &Store, entries: &[Entry]) -> Self {
         let mut records: Vec<&Record> = store.records("list").collect();
         records.sort_by(|left, right| left.created.cmp(&right.created));
         let read =
             |record: &Record| Some(List { reference: record.reference.clone(), ..record.read::<List>()? });
         let mut tasks = Self { lists: records.into_iter().filter_map(read).collect(), ..Self::default() };
-        for entry in every_entry(store) {
+        for entry in entries {
             if entry.state == EntryState::Dropped {
                 continue;
             }
-            for tag in &entry.tags {
+            for tag in entry.tags.iter().filter(|_| entry.series.is_none()) {
                 *tasks.tags.entry(tag.clone()).or_default() += 1;
             }
             let list = entry
@@ -89,7 +89,7 @@ impl Tasks {
                 list.open += usize::from(entry.is_open_task());
             }
             if entry.is_open_task() && entry.stands_alone() {
-                tasks.open.push(entry);
+                tasks.open.push(entry.clone());
             }
         }
         tasks
@@ -116,6 +116,12 @@ impl Tasks {
 mod tests {
     use super::*;
     use crate::Author;
+    use crate::today::every_entry;
+    use jiff::civil::date;
+
+    fn tasks_in(store: &Store) -> Tasks {
+        Tasks::of(store, &every_entry(store, date(2026, 12, 27)))
+    }
 
     fn store_with(changes: Vec<Change>) -> (tempfile::TempDir, Store) {
         let folder = tempfile::tempdir().unwrap();
@@ -144,7 +150,7 @@ mod tests {
             task("d", fields! { "tags": ["deep"], "state": "dropped" }),
             task("e", fields! {}),
         ]);
-        let tasks = Tasks::of(&store);
+        let tasks = tasks_in(&store);
         let list = tasks.list("work").unwrap();
         assert_eq!((list.open, list.sections.join(", ")), (2, "To do, Waiting".to_owned()));
         assert_eq!(tasks.tags, BTreeMap::from([("calls".to_owned(), 1), ("deep".to_owned(), 2)]));
@@ -160,7 +166,7 @@ mod tests {
             task("hotel", fields! { "parent": "trip", "day": "2026-12-30" }),
             task("cancelled", fields! { "parent": "trip", "state": "dropped" }),
         ]);
-        let tasks = Tasks::of(&store);
+        let tasks = tasks_in(&store);
         let texts: Vec<&str> = tasks.open.iter().map(|entry| entry.text.as_str()).collect();
         assert_eq!(texts, ["trip", "hotel"]);
         let subtasks: Vec<&str> = tasks.open[0].subtasks.iter().map(|entry| entry.text.as_str()).collect();
@@ -172,7 +178,7 @@ mod tests {
     fn a_list_is_found_by_its_title_after_it_was_renamed() {
         let (_folder, mut store) = store_with(vec![work()]);
         store.commit(Author::Me, vec![Change::set("list", "work", fields! { "title": "Day job" })]).unwrap();
-        let tasks = Tasks::of(&store);
+        let tasks = tasks_in(&store);
         assert!(tasks.lists[0].is_named("day-job") && tasks.lists[0].is_named("Work"));
         assert_eq!(tasks.lists[0].section("to-do"), Some("To do"));
     }

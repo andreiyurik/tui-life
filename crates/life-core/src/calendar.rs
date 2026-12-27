@@ -1,8 +1,8 @@
 use crate::goal::GoalNow;
 use crate::layout::on_us_layout;
 use crate::money::{Bill, amount_text};
-use crate::store::Store;
-use crate::today::{EntryState, EntryType, every_entry};
+use crate::occurrence::occurrence_ref;
+use crate::today::{Entry, EntryState, EntryType};
 use jiff::civil::Date;
 use jiff::{Span, ToSpan};
 use serde::Serialize;
@@ -42,32 +42,35 @@ pub struct Calendar {
 }
 
 impl Calendar {
-    pub fn of(store: &Store, bills: &[Bill], goals: &[GoalNow], today: Date) -> Self {
+    pub fn of(entries: &[Entry], bills: &[Bill], goals: &[GoalNow], today: Date) -> Self {
         let mut calendar = Self::default();
-        for entry in every_entry(store) {
+        let last = today.saturating_add(YEAR_AHEAD.days());
+        for entry in entries {
             let kind = match entry.entry_type {
                 EntryType::Event => PlanKind::Event,
                 EntryType::Task => PlanKind::Task,
                 EntryType::Note => continue,
             };
             if let Some(day) = entry.day.filter(|_| entry.state != EntryState::Dropped) {
-                let done = entry.state == EntryState::Done;
                 let plan = Plan {
                     kind,
                     until: entry.ends_at(),
-                    reference: entry.reference,
-                    text: entry.text,
-                    time: entry.time,
-                    done,
+                    reference: entry.reference.clone(),
+                    text: entry.text.clone(),
+                    time: entry.time.clone(),
+                    done: entry.state == EntryState::Done,
                     expected: false,
                 };
+                for other in entry.other_days(Date::MIN, last, today) {
+                    let reference = occurrence_ref(&entry.reference, other);
+                    calendar.add(other, Plan { reference, expected: other > today, ..plan.clone() });
+                }
                 calendar.add(day, plan);
             }
         }
         for goal in goals {
             calendar.add(goal.due, due(PlanKind::Deadline, &goal.reference, goal.title.clone()));
         }
-        let last = today.saturating_add(YEAR_AHEAD.days());
         for bill in bills {
             let text = format!("{}, {} {}", bill.title, amount_text(bill.amount), bill.currency);
             let first = due(PlanKind::Bill, &bill.reference, text);
@@ -97,10 +100,14 @@ impl Calendar {
         self.on(day).iter().filter(|plan| matches!(plan.kind, PlanKind::Bill | PlanKind::Deadline))
     }
 
-    pub fn around(&self, today: Date) -> BTreeMap<Date, &[Plan]> {
+    pub fn around(&self, today: Date) -> BTreeMap<Date, Vec<&Plan>> {
         let first = today.saturating_sub(TOLD_BACK.days());
         let last = today.saturating_add(TOLD_AHEAD.days());
-        self.days.range(first..=last).map(|(day, plans)| (*day, plans.as_slice())).collect()
+        let is_told = |plan: &&Plan| !(plan.expected && plan.kind == PlanKind::Task);
+        let days = self.days.range(first..=last);
+        days.map(|(day, plans)| (*day, plans.iter().filter(is_told).collect::<Vec<_>>()))
+            .filter(|(_, plans)| !plans.is_empty())
+            .collect()
     }
 }
 
@@ -116,8 +123,9 @@ fn due(kind: PlanKind, reference: &str, text: String) -> Plan {
     }
 }
 
-fn rank(plan: &Plan) -> (bool, PlanKind, &str) {
-    (plan.done, plan.kind, plan.time.as_deref().unwrap_or("99:99"))
+fn rank(plan: &Plan) -> (bool, PlanKind, bool, &str) {
+    let comes_last = plan.expected && plan.kind == PlanKind::Task;
+    (plan.done, plan.kind, comes_last, plan.time.as_deref().unwrap_or("99:99"))
 }
 
 pub fn day_to_go(typed: &str, shown: Date, today: Date) -> Option<Date> {
@@ -171,7 +179,7 @@ fn month_named(word: &str) -> Option<i8> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Author, Change, Snapshot, fields};
+    use crate::{Author, Change, Snapshot, Store, fields};
     use jiff::civil::date;
 
     const TODAY: Date = date(2026, 12, 27);

@@ -1,4 +1,5 @@
 use crate::canvas::{Area, Canvas, Ink};
+use crate::keys::Act;
 use crate::panel::{PANEL_FRAME, card, panel};
 use crate::screen::{Hit, RowId, Screen};
 use crate::theme::Rgb;
@@ -42,13 +43,18 @@ fn mark(plan: &Plan, day: Date, today: Date, canvas: &Canvas<'_, '_>) -> (&'stat
     let palette = canvas.palette;
     match plan.kind {
         _ if plan.done => ("×", palette.good),
-        PlanKind::Event if day < today => ("○", palette.muted),
+        PlanKind::Event if day < today || plan.expected => ("○", palette.muted),
         PlanKind::Event => ("○", palette.cool),
         PlanKind::Bill | PlanKind::Deadline if plan.expected => ("▲", palette.muted),
         PlanKind::Bill | PlanKind::Deadline => ("▲", palette.warn),
+        PlanKind::Task if plan.expected => ("•", palette.muted),
         PlanKind::Task if day < today => ("•", palette.warn),
         PlanKind::Task => ("•", palette.bright),
     }
+}
+
+fn is_expected_task(plan: &Plan) -> bool {
+    plan.expected && plan.kind == PlanKind::Task
 }
 
 fn number_ink(canvas: &Canvas<'_, '_>, day: Date, screen: &Screen, is_inside: bool) -> Ink {
@@ -59,7 +65,7 @@ fn number_ink(canvas: &Canvas<'_, '_>, day: Date, screen: &Screen, is_inside: bo
     let color = match () {
         () if day == today => return Ink::new(palette.accent).bold(),
         () if !is_inside => palette.muted.mix(palette.raised, 0.5),
-        () if plans.is_empty() => palette.muted,
+        () if plans.iter().all(is_expected_task) => palette.muted,
         () if day < today && open_tasks => palette.warn,
         () if day < today => palette.good,
         () => palette.bright,
@@ -93,7 +99,12 @@ fn paint_names(canvas: &mut Canvas<'_, '_>, x: i32, y: i32, cell: i32) {
 }
 
 fn paint_marks(canvas: &mut Canvas<'_, '_>, area: Area, day: Date, screen: &Screen) {
-    let plans = screen.data.calendar.on(day);
+    let mut plans: Vec<&Plan> = screen.data.calendar.on(day).iter().collect();
+    let mut expected_tasks = 0;
+    plans.retain(|plan| {
+        expected_tasks += usize::from(is_expected_task(plan));
+        !is_expected_task(plan) || expected_tasks == 1
+    });
     let room = area.width.max(0) as usize;
     let shown = if plans.len() > room { room.saturating_sub(1) } else { plans.len() };
     let mut x = area.x;
@@ -355,7 +366,17 @@ pub fn paint_picker(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
     if below + 2 < inner.bottom() + 1 {
         let far = distance(told, screen.data.today.day);
         canvas.text(inner.x, below + 1, &far, Ink::new(palette.muted));
-        canvas.right(inner.right(), below + 1, "Enter move  Esc cancel", Ink::new(palette.muted));
+        let ways: &[(&str, Act)] = if picker.repeats {
+            &[("Enter this one", Act::Toggle), ("e every one", Act::EditAll)]
+        } else {
+            &[("Enter move", Act::Toggle), ("Esc cancel", Act::Close)]
+        };
+        let mut end = inner.right();
+        for (text, act) in ways.iter().rev() {
+            let start = canvas.right(end, below + 1, text, Ink::new(palette.muted));
+            screen.mark(Area::new(start, below + 1, end - start, 1), Hit::Act(*act));
+            end = start - 2;
+        }
     }
     screen.mark(window, Hit::Calendar);
 }

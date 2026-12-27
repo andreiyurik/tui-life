@@ -1,13 +1,14 @@
 use crate::panel::{DayPage, Panel, Shelf};
 use crate::typing::{Understanding, is_unfinished_command, understand};
+use jiff::Zoned;
 use jiff::civil::Date;
-use life_core::action::{self, on_day};
+use life_core::action;
 use life_core::capture::{CaptureKind, parse_for};
 use life_core::event::Value;
 use life_core::journal::Journal;
 use life_core::money::capitalized;
 use life_core::store::Reverted;
-use life_core::today::{Entry, every_entry};
+use life_core::today::{Entry, find_entry};
 use life_core::{Author, Change, Snapshot, Store, demo, fields};
 use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -53,16 +54,18 @@ pub struct Reminder {
 
 struct Desk {
     store: Store,
+    today: Date,
     seen: Option<(Date, Snapshot)>,
 }
 
 impl Desk {
     fn data(&mut self, today: Date) -> Result<&Snapshot, LifeError> {
+        self.today = today;
         let is_current = !self.store.refresh()? && self.seen.as_ref().is_some_and(|(day, _)| *day == today);
         if !is_current {
             self.seen = None;
         }
-        let Self { store, seen } = self;
+        let Self { store, seen, .. } = self;
         Ok(&seen.get_or_insert_with(|| (today, Snapshot::of(store, today, today))).1)
     }
 
@@ -73,16 +76,8 @@ impl Desk {
     }
 
     fn entry(&self, reference: &str) -> Result<Entry, LifeError> {
-        every_entry(&self.store)
-            .into_iter()
-            .find(|entry| entry.reference == reference)
+        find_entry(&self.store, reference, self.today)
             .ok_or_else(|| LifeError::new("This line is no longer here"))
-    }
-
-    fn change_entry(&mut self, reference: &str, said: &str, change: Change) -> Said {
-        let text = self.entry(reference)?.text;
-        self.save(vec![change])?;
-        Ok(format!("{said}: {text}"))
     }
 
     fn told(&self, verb: &str, reverted: &Reverted) -> String {
@@ -125,7 +120,7 @@ impl Life {
     #[uniffi::constructor]
     pub fn open(folder: String, device: String) -> Result<Arc<Self>, LifeError> {
         let store = Store::open(folder, &device)?;
-        Ok(Arc::new(Self { desk: Mutex::new(Desk { store, seen: None }) }))
+        Ok(Arc::new(Self { desk: Mutex::new(Desk { store, today: Zoned::now().date(), seen: None }) }))
     }
 
     pub fn fill_with_samples(&self, today: Date) -> Result<(), LifeError> {
@@ -169,8 +164,12 @@ impl Life {
 
     pub fn finish_or_reopen(&self, reference: String, today: Date) -> Said {
         let mut desk = self.desk();
+        desk.data(today)?;
         let entry = desk.entry(&reference)?;
         let changes = action::finish_or_reopen(&entry, today);
+        if changes.is_empty() && action::is_too_early(&entry, today) {
+            return Err(LifeError::new("This one can be finished on its day"));
+        }
         if changes.is_empty() {
             return Err(LifeError::new("A note has nothing to finish"));
         }
@@ -181,6 +180,7 @@ impl Life {
 
     pub fn finish_leftover(&self, reference: String, today: Date) -> Said {
         let mut desk = self.desk();
+        desk.data(today)?;
         let entry = desk.entry(&reference)?;
         desk.save(action::finish_leftover(&entry, today))?;
         Ok(format!("Finished: {}", entry.text))
@@ -188,14 +188,16 @@ impl Life {
 
     pub fn move_entry(&self, reference: String, day: Date, today: Date) -> Said {
         let mut desk = self.desk();
+        desk.data(today)?;
         let when = match day {
             _ if day == today => "today".to_owned(),
             _ if today.tomorrow().is_ok_and(|tomorrow| tomorrow == day) => "tomorrow".to_owned(),
             _ if day.year() != today.year() => day.strftime("%A %-d %B %Y").to_string(),
             _ => day.strftime("%A %-d %B").to_string(),
         };
-        let change = Change::set("entry", &reference, on_day(day));
-        desk.change_entry(&reference, &format!("Moved to {when}"), change)
+        let entry = desk.entry(&reference)?;
+        desk.save(action::move_this_one(&entry, day, today))?;
+        Ok(format!("Moved to {when}: {}", entry.text))
     }
 
     pub fn rename_entry(&self, reference: String, text: String) -> Said {
@@ -210,8 +212,15 @@ impl Life {
     }
 
     pub fn drop_entry(&self, reference: String) -> Said {
-        let change = Change::set("entry", &reference, fields! { "state": "dropped" });
-        self.desk().change_entry(&reference, "Dropped", change)
+        let mut desk = self.desk();
+        let entry = desk.entry(&reference)?;
+        let changes = if entry.is_repeating() {
+            action::stop(&desk.store, &entry)
+        } else {
+            vec![Change::set("entry", &reference, fields! { "state": "dropped" })]
+        };
+        desk.save(changes)?;
+        Ok(format!("Dropped: {}", entry.text))
     }
 
     pub fn check_or_uncheck(&self, habit: String, today: Date) -> Said {

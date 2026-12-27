@@ -1,5 +1,6 @@
 use life_core::Snapshot;
 use life_core::capture::trimmed;
+use life_core::remind::reminders_told;
 use life_core::text::length_text;
 use life_core::today::{Entry, EntryState, EntryType};
 use std::fmt::Write;
@@ -85,6 +86,10 @@ fn entry_line(entry: &Entry, snapshot: &Snapshot) -> String {
     facts.extend(entry.priority.map(|priority| format!("{} priority", priority.name())));
     facts.extend(entry.minutes.map(length_text));
     facts.extend(snapshot.tasks.place_of(entry).map(|place| format!("in {place}")));
+    facts.extend(entry.repeat.as_ref().map(ToString::to_string));
+    if !entry.remind.is_empty() && entry.state == EntryState::Open {
+        facts.push(format!("reminds {}", reminders_told(&entry.remind)));
+    }
     facts.extend(entry.tags.iter().map(|tag| format!("#{tag}")));
     format!("- {mark}{time}{} ({})", entry.text, facts.join(", "))
 }

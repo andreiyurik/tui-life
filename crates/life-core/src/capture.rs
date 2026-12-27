@@ -7,13 +7,14 @@ use crate::money::{
 use crate::schema::{self, slug};
 use crate::series::Series;
 use crate::tasks::List;
-use jiff::ToSpan;
 use jiff::civil::{Date, Weekday};
 use rust_decimal::Decimal;
 use std::collections::BTreeMap;
 use task::{list, task_or_event};
 
 mod task;
+
+pub(crate) use task::clock_time;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CaptureKind {
@@ -69,22 +70,24 @@ pub struct Capture {
     pub kind: CaptureKind,
     pub summary: String,
     pub when: Option<Date>,
+    pub repeats: bool,
     pub changes: Vec<Change>,
 }
 
 impl Capture {
     fn one(kind: CaptureKind, summary: String, when: Option<Date>, change: Change) -> Self {
-        Self { kind, summary, when, changes: vec![change] }
+        Self { kind, summary, when, repeats: false, changes: vec![change] }
     }
 
     pub fn told(&self, today: Date) -> String {
-        let when = match self.when {
-            None => String::new(),
-            Some(day) if day == today => ", today".to_owned(),
-            Some(day) if day == today.saturating_add(1.day()) => ", tomorrow".to_owned(),
-            Some(day) if day.year() != today.year() => format!(", {}", day.strftime("%A %-d %B %Y")),
-            Some(day) => format!(", {}", day.strftime("%A %-d %B")),
-        };
+        let when = self.when.map(|day| match day {
+            day if day == today => "today".to_owned(),
+            day if today.tomorrow().is_ok_and(|tomorrow| day == tomorrow) => "tomorrow".to_owned(),
+            day if day.year() != today.year() => day.strftime("%A %-d %B %Y").to_string(),
+            day => day.strftime("%A %-d %B").to_string(),
+        });
+        let from = if self.repeats { "from " } else { "" };
+        let when = when.map(|day| format!(", {from}{day}")).unwrap_or_default();
         format!("{}: {}{when}", self.kind.name(), self.summary)
     }
 }
@@ -110,6 +113,8 @@ pub const RECIPES: &[Recipe] = &[
     recipe("", "9:30 Dentist @fri", "event", None),
     recipe("", "- An idea", "note", None),
     recipe("", "Write the report ~work #writing !high for 45m", "task", None),
+    recipe("", "Water the plants every 3 days", "task", None),
+    recipe("", "Call Olga at 15:00 remind 10m", "task", None),
     recipe("weight", "weight 82.4", "measurement", None),
     recipe("target", "target weight 78", "target", None),
     recipe("goal", "goal Spanish 0..500 words @06-01", "goal", Some("goal")),
@@ -160,6 +165,7 @@ const SYMBOLS: &[(char, &str)] =
     &[('$', "USD"), ('€', "EUR"), ('£', "GBP"), ('₴', "UAH"), ('¥', "JPY"), ('₽', "RUB")];
 
 const MOST_WHOLE_DIGITS: usize = 9;
+const YEARS_BETWEEN_LEAP_DAYS: i16 = 8;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct KnownAccount {
@@ -740,7 +746,7 @@ fn balance(rest: &[&str], line: &Line<'_>, context: Context<'_>) -> Option<Captu
         fields! { "account": name, "day": day, "amount": amount.to_string() },
     ));
     let summary = format!("{title}, {} {currency}", amount_text(amount));
-    Some(Capture { kind: CaptureKind::Balance, summary, when: Some(day), changes })
+    Some(Capture { kind: CaptureKind::Balance, summary, when: Some(day), repeats: false, changes })
 }
 
 fn guessed_type(name: &str) -> AccountType {
@@ -858,8 +864,8 @@ fn dated(word: &str, today: Date) -> Option<Date> {
         return None;
     }
     let (month, day) = (month.parse().ok()?, day.parse().ok()?);
-    let this_year = Date::new(today.year(), month, day).ok()?;
-    if this_year >= today { Some(this_year) } else { this_year.checked_add(1.year()).ok() }
+    let years = today.year()..=today.year().saturating_add(YEARS_BETWEEN_LEAP_DAYS);
+    years.filter_map(|year| Date::new(year, month, day).ok()).find(|date| *date >= today)
 }
 
 fn month(word: &str) -> Option<String> {
@@ -1053,6 +1059,8 @@ mod tests {
         }
         assert_eq!(day_of("Call Anna tomorrow", friday), "2026-12-28");
         assert_eq!(day_of("Call Anna @01-15", friday), "2027-01-15");
+        assert_eq!(day_of("Birthday of Marta @02-29", friday), "2028-02-29");
+        assert_eq!(day_of("Call Anna @02-30", friday), friday.to_string());
     }
 
     #[test]

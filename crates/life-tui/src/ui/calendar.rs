@@ -5,7 +5,9 @@ use crate::screen::{Drag, Hit, Picker, RowId};
 use jiff::ToSpan;
 use jiff::civil::Date;
 use life_core::Change;
-use life_core::action::on_day;
+use life_core::action::move_every_one;
+use life_core::event::Value;
+use life_core::repeat::Repeat;
 use opentui::prelude::*;
 use std::time::Duration;
 
@@ -86,6 +88,7 @@ impl Ui {
             _ => false,
         };
         match &hit {
+            Hit::Act(_) | Hit::Answer(_) => {}
             Hit::Page(page) => self.go(*page),
             Hit::Row(id) => self.select(Some(id.clone())),
             Hit::Month(by) => self.browse(*by),
@@ -113,13 +116,10 @@ impl Ui {
             if hit == Some(&press.hit) || (press.x, press.y) == (x, y) || self.is_picking() {
                 return;
             }
-            let title = self.0.store.borrow().record("entry", reference).and_then(|record| {
-                record.fields.get("text").and_then(|text| text.as_str()).map(str::to_owned)
-            });
-            let Some(title) = title else { return };
+            let Some(title) = self.entry_now(reference).map(|entry| entry.text) else { return };
             let reference = reference.to_owned();
             if !self.0.screen.with(|screen| screen.shows_calendar()) {
-                self.open_picker_for(reference.clone(), title.clone());
+                self.open_picker_for(&reference);
             }
             self.0.screen.update(|screen| screen.drag = Some(Drag { reference, title }));
         }
@@ -136,7 +136,7 @@ impl Ui {
             });
             if let Some(day) = hit.and_then(day_of) {
                 self.close_picker();
-                self.move_entry(&drag.reference, &drag.title, day);
+                self.move_entry(&drag.reference, day);
             }
             return;
         }
@@ -144,9 +144,13 @@ impl Ui {
             return;
         }
         match press.hit {
+            Hit::Act(act) => self.perform(act),
+            Hit::Answer(answer) => self.answer(answer),
             Hit::Day(day) if self.is_picking() => {
                 self.pick(day);
-                self.confirm_picker();
+                if !self.picks_for_a_series() {
+                    self.confirm_picker();
+                }
             }
             Hit::Row(_) if press.was_chosen => self.toggle(),
             Hit::Day(_) if press.was_chosen => self.click_chosen_day(None),
@@ -236,21 +240,27 @@ impl Ui {
 
     pub(super) fn open_picker(&self) {
         let Some(reference) = self.entry_reference() else { return };
-        let title = self.selected().map(|id| self.title_of(&id)).unwrap_or_default();
-        self.open_picker_for(reference, title);
+        self.open_picker_for(&reference);
     }
 
-    fn open_picker_for(&self, reference: String, title: String) {
-        let planned = self.0.store.borrow().record("entry", &reference).and_then(|record| {
-            record.fields.get("day").and_then(|day| day.as_str()).and_then(|day| day.parse::<Date>().ok())
-        });
+    fn open_picker_for(&self, reference: &str) {
+        let Some(entry) = self.entry_now(reference) else { return };
         let today = self.today();
-        let day = planned.unwrap_or(today).max(today);
+        let picker = Picker {
+            reference: reference.to_owned(),
+            repeats: entry.is_repeating() || entry.expected,
+            title: entry.text,
+            day: entry.day.unwrap_or(today).max(today),
+        };
         self.0.screen.update(|screen| {
             screen.browsed_month = None;
             screen.hovered_day = None;
-            screen.picker = Some(Picker { reference, title, day });
+            screen.picker = Some(picker);
         });
+    }
+
+    fn picks_for_a_series(&self) -> bool {
+        self.0.screen.with(|screen| screen.picker.as_ref().is_some_and(|picker| picker.repeats))
     }
 
     pub(super) fn close_picker(&self) {
@@ -274,8 +284,28 @@ impl Ui {
     fn confirm_picker(&self) {
         let picker = self.0.screen.with(|screen| screen.picker.clone());
         self.close_picker();
-        if let Some(Picker { reference, title, day }) = picker {
-            self.move_entry(&reference, &title, day);
+        if let Some(Picker { reference, day, .. }) = picker {
+            self.move_entry(&reference, day);
+        }
+    }
+
+    fn move_the_series(&self) {
+        let picker = self.0.screen.with(|screen| screen.picker.clone().filter(|picker| picker.repeats));
+        let Some(Picker { reference, day, title, .. }) = picker else { return };
+        self.close_picker();
+        let Some(entry) = self.entry_now(&reference) else { return };
+        let series = entry.series.as_ref().map_or(Some(entry.clone()), |series| self.entry_now(series));
+        let (Some(series), Some(from)) = (series, entry.day) else { return };
+        let changes = move_every_one(&self.0.store.borrow(), &series, from, day);
+        let rule = changes.last().and_then(|change| match change {
+            Change::Set { fields, .. } => Repeat::parse(fields.get("repeat").and_then(Value::as_str)?),
+            Change::Drop { .. } => None,
+        });
+        if changes.is_empty() {
+            self.say(&format!("{title} is already planned for this day"));
+        } else if self.commit(changes).is_some() {
+            let rule = rule.map(|rule| rule.told()).unwrap_or_default();
+            self.say(&format!("Every one moved: {title}, {rule}. Press u to undo"));
         }
     }
 
@@ -295,22 +325,19 @@ impl Ui {
             Act::Today => self.pick(self.today()),
             Act::Tomorrow => self.pick(self.today().saturating_add(1.day())),
             Act::Toggle => self.confirm_picker(),
+            Act::EditAll => self.move_the_series(),
             Act::Close | Act::Quit | Act::Move => self.close_picker(),
             _ => {}
         }
         true
     }
 
-    fn move_entry(&self, reference: &str, title: &str, day: Date) {
-        let is_there = self.0.store.borrow().record("entry", reference).is_some_and(|record| {
-            record.fields.get("day").and_then(|planned| planned.as_str()) == Some(&day.to_string())
-        });
+    fn move_entry(&self, reference: &str, day: Date) {
         let when =
             if day == self.today() { "today".to_owned() } else { day.strftime("%A, %-d %B").to_string() };
-        if is_there {
-            self.say(&format!("{title} is already planned for {when}"));
-        } else if self.commit(vec![Change::set("entry", reference, on_day(day))]).is_some() {
-            self.say(&format!("Moved to {when}: {title}. Press u to undo"));
+        match self.entry_now(reference).filter(|entry| entry.day == Some(day)) {
+            Some(entry) => self.say(&format!("{} is already planned for {when}", entry.text)),
+            None => self.move_one(reference, day, &format!("Moved to {when}")),
         }
     }
 }

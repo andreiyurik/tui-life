@@ -1,6 +1,7 @@
 use crate::clock::{Stamp, is_device_name};
 use crate::error::{Error, Result};
 use crate::event::{Action, Author, Change, Event, Fields};
+use crate::occurrence::{Spelled, spelled_out};
 use crate::schema;
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
@@ -26,7 +27,7 @@ pub struct Record {
 
 impl Record {
     pub fn read<T: DeserializeOwned>(&self) -> Option<T> {
-        serde_json::from_value(Value::Object(self.fields.clone())).ok()
+        T::deserialize(&self.fields).ok()
     }
 }
 
@@ -56,6 +57,7 @@ type Records = BTreeMap<String, BTreeMap<String, Record>>;
 pub struct Store {
     root: PathBuf,
     device: String,
+    clock: fn() -> Timestamp,
     files: BTreeMap<PathBuf, LogFile>,
     events: BTreeMap<Stamp, Event>,
     undone: BTreeSet<Stamp>,
@@ -71,6 +73,7 @@ impl Store {
         let mut store = Self {
             root: root.into(),
             device: device.to_owned(),
+            clock: Timestamp::now,
             files: BTreeMap::new(),
             events: BTreeMap::new(),
             undone: BTreeSet::new(),
@@ -79,6 +82,10 @@ impl Store {
         };
         store.refresh()?;
         Ok(store)
+    }
+
+    pub fn with_clock(self, clock: fn() -> Timestamp) -> Self {
+        Self { clock, ..self }
     }
 
     pub fn root(&self) -> &Path {
@@ -163,8 +170,9 @@ impl Store {
     }
 
     fn draft(&self, author: Author, changes: Vec<Change>) -> Result<(Vec<Event>, Vec<String>)> {
+        let changes = spelled_out(self, changes)?;
         let mut latest = self.events.keys().next_back().cloned();
-        let now = Timestamp::now().as_millisecond();
+        let now = (self.clock)().as_millisecond();
         let mut stamps = Vec::with_capacity(changes.len());
         for _ in &changes {
             let stamp = Stamp::next(now, latest.as_ref(), &self.device);
@@ -176,7 +184,7 @@ impl Store {
         let mut problems = Vec::new();
         let mut references = Vec::new();
         let mut events = Vec::new();
-        for (change, id) in changes.into_iter().zip(stamps) {
+        for (Spelled { change, is_asked }, id) in changes.into_iter().zip(stamps) {
             let action = match change {
                 Change::Set { kind, reference, fields } => {
                     let reference = reference
@@ -192,12 +200,13 @@ impl Store {
                     };
                     merge(&mut merged, &fields);
                     problems.extend(schema::problems(&kind, &merged));
+                    problems.extend(schema::unclear_parts(&kind, &merged));
                     if schema::fixed_reference(&kind, &merged).is_some_and(|fixed| fixed != reference) {
                         problems
                             .push(format!("{kind} \"{reference}\" cannot take the values of another {kind}"));
                     }
                     pending.insert(key, Some(merged));
-                    references.push(reference.clone());
+                    references.extend(is_asked.then(|| reference.clone()));
                     Action::Set { kind, reference, fields }
                 }
                 Change::Drop { kind, reference } => {
@@ -258,7 +267,7 @@ impl Store {
         };
         let reverted = self.describe(&subject);
         let latest = self.events.keys().next_back();
-        let id = Stamp::next(Timestamp::now().as_millisecond(), latest, &self.device);
+        let id = Stamp::next((self.clock)().as_millisecond(), latest, &self.device);
         self.append(&[Event { id, by: author, batch: None, action: Action::Undo { target } }])?;
         self.refresh()?;
         Ok(Some(reverted))
@@ -276,7 +285,16 @@ impl Store {
                 Action::Undo { .. } => None,
             })
             .collect();
-        let (kind, reference) = changed.first().copied().unwrap_or(("change", ""));
+        let is_subtask = |(kind, reference): &&(&str, &str)| {
+            let record = self.records.get(*kind).and_then(|records| records.get(*reference));
+            record.is_some_and(|record| record.fields.contains_key("parent"))
+        };
+        let (kind, reference) = changed
+            .iter()
+            .find(|change| !is_subtask(change))
+            .or(changed.first())
+            .copied()
+            .unwrap_or(("change", ""));
         let text = self
             .records
             .get(kind)
@@ -339,7 +357,7 @@ impl Store {
     fn rebuild(&mut self) {
         self.events.clear();
         self.issues.clear();
-        let horizon = Timestamp::now().as_millisecond() + CLOCK_TOLERANCE_MILLIS;
+        let horizon = (self.clock)().as_millisecond() + CLOCK_TOLERANCE_MILLIS;
         let mut fast_clocks = BTreeSet::new();
         for (path, file) in &self.files {
             self.issues.extend(file.issues.iter().cloned());
@@ -520,7 +538,7 @@ fn fold(events: &BTreeMap<Stamp, Event>, undone: &BTreeSet<Stamp>) -> Records {
                 let day_before = record.fields.get("day").cloned();
                 merge(&mut record.fields, fields);
                 if day_before.is_some() && day_before.as_ref() != record.fields.get("day") {
-                    record.moves += 1;
+                    record.moves = if record.fields.contains_key("repeat") { 0 } else { record.moves + 1 };
                 }
                 record.changed = event.id.clone();
                 record.dropped = false;

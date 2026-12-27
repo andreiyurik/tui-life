@@ -15,6 +15,8 @@ Add `--llm` to every change, so the person can see it was yours.
 - `life add --llm "Call Anna tomorrow" "weight 82.4" "coffee 4 usd #food"` takes plain lines. Several lines are one change to undo.
 - `life set --llm entry <ref> state=done` changes a record, `life set --llm goal new title=...` creates one, and `field=null` clears a field.
 - A subtask is an entry whose `parent` is the ref of its task. `life set --llm entry <ref> tags=calls,home minutes=45m` sets a list of tags and a length.
+- Something that repeats is one entry with `repeat`, and its `day` is the next date: `life set --llm entry <ref> repeat="every 2 weeks on fri"`. `state=done` finishes only this time and moves it on. One date has the ref with the day, like `<ref>/2026-12-30`: `day=2026-12-31` moves only that one, `state=dropped` skips it.
+- `life set --llm entry <ref> remind=10m,1d` sets reminders before the start, `remind=09:00` at a clock time that day.
 - `life apply --llm` reads many changes from standard input, one JSON object per line, and saves all of them or none:
 
 ```json

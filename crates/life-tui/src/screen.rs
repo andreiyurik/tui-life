@@ -1,9 +1,10 @@
 use crate::canvas::{Area, Canvas, Ink};
-use crate::keys::SHORTCUTS;
+use crate::keys::{Act, SHORTCUTS};
 use crate::list::nested;
 use crate::page::Page;
 use crate::pages;
 use crate::panel::card;
+use crate::reminder::{self, Answer, Reminding};
 use crate::theme::Palette;
 use jiff::civil::{Date, DateTime};
 use life_core::Snapshot;
@@ -74,6 +75,8 @@ pub enum Hit {
     Month(i32),
     Today,
     Calendar,
+    Act(Act),
+    Answer(Answer),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -81,6 +84,7 @@ pub struct Picker {
     pub reference: String,
     pub title: String,
     pub day: Date,
+    pub repeats: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -107,6 +111,7 @@ pub struct Screen {
     pub hovered_day: Option<Date>,
     pub picker: Option<Picker>,
     pub drag: Option<Drag>,
+    pub reminding: Option<Reminding>,
     chosen: BTreeMap<Page, RowId>,
     hits: RefCell<Vec<(Area, Hit)>>,
 }
@@ -131,6 +136,7 @@ impl Screen {
             hovered_day: None,
             picker: None,
             drag: None,
+            reminding: None,
             chosen: BTreeMap::new(),
             hits: RefCell::default(),
         };
@@ -317,6 +323,13 @@ impl Screen {
         }
     }
 
+    fn selected_entry(&self) -> Option<&Entry> {
+        match self.selected_day_row()? {
+            DayRow::Entry(entry) | DayRow::Leftover(entry) => Some(entry),
+            DayRow::Habit(_) => None,
+        }
+    }
+
     pub fn selected_day_row(&self) -> Option<DayRow<'_>> {
         self.day_row(self.selected()?)
     }
@@ -377,6 +390,9 @@ impl Screen {
         match id {
             RowId::Calendar if self.is_month_view => "open the day",
             RowId::Calendar => "to the list",
+            RowId::Entry(reference) if self.entry(reference).is_some_and(|entry| entry.expected) => {
+                "done on its day"
+            }
             RowId::Entry(_) | RowId::Leftover(_) | RowId::Habit(_) => "done",
             RowId::Need(..) => "take care of it",
             RowId::Goal(reference) => match self.goal(reference) {
@@ -469,6 +485,9 @@ impl Screen {
                     ("u", "undo"),
                     ("f", "focus"),
                 ]);
+                if self.selected_entry().is_some_and(can_be_skipped) {
+                    hints.insert(4, ("n", "skip once"));
+                }
             }
             Some(RowId::Calendar) => {
                 hints.extend([("hjkl", "choose"), ("[ ]", "month"), ("t", "today"), ("gd", "go to a day")]);
@@ -505,6 +524,11 @@ impl Screen {
                 None => format!("Drop it on a day: {}", drag.title),
             };
             canvas.text(area.x, area.y, &canvas.fit(&text, room), Ink::new(palette.accent));
+            return;
+        }
+        if let Some(reminding) = self.reminding.as_ref().filter(|reminding| !reminding.is_open) {
+            let text = format!("♪ {}: {}", reminding.title, reminding.when);
+            canvas.text(area.x, area.y, &canvas.fit(&text, room), Ink::new(palette.accent).bold());
             return;
         }
         if let Some(message) = &self.message {
@@ -601,7 +625,12 @@ impl Component for Screen {
         if self.help {
             self.paint_help(&mut canvas, area);
         }
+        reminder::paint(&mut canvas, area, self);
     }
+}
+
+fn can_be_skipped(entry: &Entry) -> bool {
+    entry.comes_from_a_series() && entry.state == EntryState::Open
 }
 
 pub fn counted(count: usize, noun: &str) -> String {

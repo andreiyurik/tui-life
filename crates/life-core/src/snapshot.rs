@@ -9,7 +9,7 @@ use crate::review::{Review, Sources};
 use crate::series;
 use crate::store::Store;
 use crate::tasks::Tasks;
-use crate::today::Today;
+use crate::today::{Today, every_entry};
 use jiff::civil::Date;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -30,13 +30,15 @@ impl Snapshot {
     pub fn of(store: &Store, day: Date, journal_day: Date) -> Self {
         let measures = series::measures(store);
         let book = Book::of(store);
-        let today = Today::with(store, &measures, &book, day);
+        let entries = every_entry(store, day);
+        let today = Today::with(store, &entries, &measures, &book, day);
         let health = Health::of(store, &measures, &today.goals, day);
         let money = Money::of(store, &book, day);
         let library = Library::of(store, day);
         let review = Review::of(
             &Sources {
                 store,
+                entries: &entries,
                 measures: &measures,
                 book: &book,
                 goals: &today.goals,
@@ -49,15 +51,15 @@ impl Snapshot {
         for budgeted in &money.categories {
             known.categories.entry(budgeted.category.clone()).or_default();
         }
-        let tasks = Tasks::of(store);
+        let tasks = Tasks::of(store, &entries);
         known.lists.clone_from(&tasks.lists);
         known.tags.clone_from(&tasks.tags);
         Self {
             needs: needs(&today.goals, &health, &money, &review, day),
             known,
             tasks,
-            journal: Journal::of(store, journal_day, day),
-            calendar: Calendar::of(store, &money.bills, &today.goals, day),
+            journal: Journal::with(&entries, journal_day, day),
+            calendar: Calendar::of(&entries, &money.bills, &today.goals, day),
             today,
             health,
             money,

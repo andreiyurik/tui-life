@@ -10,6 +10,7 @@ pub mod orders;
 pub mod page;
 pub mod pages;
 pub mod panel;
+pub mod reminder;
 pub mod screen;
 pub mod setup;
 pub mod sheet;

@@ -54,6 +54,7 @@ pub struct Review {
 
 pub struct Sources<'a> {
     pub store: &'a Store,
+    pub entries: &'a [Entry],
     pub measures: &'a BTreeMap<String, Series>,
     pub book: &'a Book,
     pub goals: &'a [GoalNow],
@@ -63,13 +64,13 @@ pub struct Sources<'a> {
 
 impl Review {
     pub fn of(sources: &Sources<'_>, today: Date) -> Self {
-        let Sources { store, measures, book, goals, habits, library } = sources;
+        let Sources { store, entries, measures, book, goals, habits, library } = sources;
         let week = week_to_review(today);
         let last_day = week.saturating_add(6.days());
         let in_week = |day: Date| day >= week && day <= last_day;
         let mut tasks_by_day: Vec<(Date, usize, usize)> =
             week.series(1.day()).take(7).map(|day| (day, 0, 0)).collect();
-        for entry in store.records("entry").filter_map(Record::read::<Entry>) {
+        for entry in *entries {
             if entry.entry_type == EntryType::Task
                 && entry.state != EntryState::Dropped
                 && let Some(slot) = tasks_by_day.iter_mut().find(|(day, _, _)| Some(*day) == entry.day)
@@ -91,10 +92,10 @@ impl Review {
         let mut notes: Vec<ReviewNote> = store.records("review").filter_map(Record::read).collect();
         notes.sort_by_key(|note| std::cmp::Reverse(note.week));
         let note = notes.iter().find(|note| note.week == week).cloned();
-        let has_history = store
-            .records("entry")
-            .filter_map(Record::read::<Entry>)
-            .any(|entry| entry.day.is_some_and(|day| day < today && in_week(day)));
+        let has_history = entries.iter().any(|entry| {
+            let days = entry.other_days(week, last_day, today).into_iter().chain(entry.day);
+            days.into_iter().any(|day| day < today && in_week(day))
+        });
         Self {
             week,
             last_day,

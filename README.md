@@ -45,6 +45,54 @@ One line sets everything about a task: `Write the report ~work/website #writing 
 
 `A` adds subtasks to the selected task, one after another, until `Esc`. Finishing a task finishes its subtasks. `e` shows every field, with details of several lines. `list Work: To do, Waiting` makes a list with sections. Tasks without a date wait under "Later" in the Journal; `t` brings one to today.
 
+## Repeating
+
+`every` in the line makes a task or an event come back: `Water the plants every 3 days`.
+
+| Words | When it comes back |
+| --- | --- |
+| `every day`, `every weekday`, `every weekend` | Daily, Monday to Friday, Saturday and Sunday |
+| `every mon, thu`, `every 2 weeks`, `every second fri` | On chosen days of the week, every other week |
+| `every month on 5`, `every month on last day` | On a day of the month. The 31st is the last day of a shorter month |
+| `every last fri`, `every first mon` | On the last or the first such day of the month |
+| `every 3 months`, `every year on 03-08` | Every few months, once a year |
+| `after finishing`, as in `every 2 months after finishing` | Counted from the day you really did it |
+| `until 2027-06-01`, `for 10 times` | Where it ends. Without them it never does |
+
+A quiet `↻` marks the row. `Space` finishes the task for its day, which stays there as done, and moves it to the next date with its subtasks open again. A task finished late goes to the next date after today, never to a pile of missed ones. An event that is over moves on by itself.
+
+| Key | What it does |
+| --- | --- |
+| `n` | Skips one date |
+| `m`, then `Enter` or `e` | Moves only this one, or every one from here on |
+| `e`, then `Ctrl+O` or `Enter` | Changes only this one, or every one |
+| `dd` | Stops it. What is done stays |
+
+The calendar shows the dates ahead, muted. They can be moved, changed or skipped, and finished only when their day comes.
+
+## Reminders
+
+`remind` in the line sets one or several: `Call Olga at 15:00 remind 10m`, `Pay the tax @fri remind 1d, 9:00`. A reminder is a length before the start (`10m`, `2h`, `1d`), `on time`, or a clock time on that day (`9:00`) or a day before (`1d 18:00`). `♪` marks the row.
+
+While Life is open, a small window shows the reminder as soon as you are not typing and no form is open. Until then it waits as one line at the bottom.
+
+| Key | What it does |
+| --- | --- |
+| `Space` | Done |
+| `1` `2` `3` `4` | Reminds again in 5 minutes, 15 minutes, an hour or tomorrow at 9:00 |
+| `Esc` | Dismisses it, `0` dismisses all of them |
+
+While Life is closed, `life remind` stays running and sends desktop notifications. It tells each reminder once, also when Life is open at the same time. What came while the computer slept is told once after waking, if it is less than a day old and still matters. To start it with your desktop:
+
+```sh
+mkdir -p ~/.config/systemd/user
+life remind --service > ~/.config/systemd/user/life-remind.service
+systemctl --user daemon-reload
+systemctl --user enable --now life-remind.service
+```
+
+`systemctl --user disable --now life-remind.service` takes it back. Notifications need `notify-send`.
+
 ## Calendar
 
 Each day shows what waits there: `○` event, `•` task, `▲` payment or goal deadline, `×` done.
@@ -63,7 +111,7 @@ Each day shows what waits there: `○` event, `•` task, `▲` payment or goal 
 | `h` `j` `k` `l` | Day and week, when the calendar is chosen |
 | `[` `]` | Previous and next month |
 | `gd` | Goes to a day you type: `fri`, `15`, `15 jan`, `2027-03`, `+10` |
-| `m` | Moves the selected task: choose a day, `Enter` |
+| `m` | Moves the selected task: choose a day, `Enter`. `e` moves every one of a repeating task |
 | `v` | The whole month with titles, and back |
 | `t` | Today, when the calendar is chosen |
 
@@ -117,11 +165,12 @@ life today
 life show money
 life add "coffee 4 usd #food"
 life due --notify
+life remind
 life ledger > life.journal
 life guide
 ```
 
-`life due --notify` sends a desktop notification only when something is due: a bill, a deadline, the weekly review, a tape measurement or old account balances. `life ledger` exports the money as an hledger journal. `life guide` prints the instructions for an LLM assistant, and `life apply` lets it write many changes at once, all or nothing.
+`life due --notify` sends a desktop notification only when something is due: a bill, a deadline, the weekly review, a tape measurement or old account balances. `life remind` waits for reminders and sends each one on time; `life remind --once` sends what is due now and ends. `life ledger` exports the money as an hledger journal. `life guide` prints the instructions for an LLM assistant, and `life apply` lets it write many changes at once, all or nothing.
 
 ## Parts
 
@@ -143,6 +192,8 @@ Every change is one JSON line in `~/life/events/<device>/<year-month>.jsonl`:
 A device writes only to its own folder, so copying folders between devices never causes a conflict. All devices combine the same events in the same order. When two devices change the same field, the newest change wins and the older one stays in the file.
 
 `life schema` prints every kind and its fields. `life check` finds damaged lines. `LIFE_DIR` changes the data folder and `LIFE_DEVICE` the device name.
+
+A repeating task or event is one record with a rule in plain words, such as `"repeat": "every 3 days"`, and `day` is its next date. One of its dates gets a record of its own, `k3f9a2xq/2026-12-27`, only when it was finished, skipped or changed, so two devices that finish the same date write the same record. Which reminders were already shown is kept on this computer in `~/.local/state/life/reminders.json`, outside the data.
 
 ## Test
 

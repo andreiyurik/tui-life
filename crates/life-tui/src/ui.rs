@@ -1,5 +1,6 @@
 mod act;
 mod calendar;
+mod remind;
 mod sheet;
 mod suggest;
 mod talk;
@@ -10,14 +11,19 @@ use crate::page::Page;
 use crate::screen::{Message, RowId, Screen};
 use crate::suggestions::SuggestionList;
 use crate::theme::Palette;
-use jiff::civil::{Date, DateTime};
+use jiff::Zoned;
+use jiff::civil::Date;
+use life_core::action;
 use life_core::calendar::day_to_go;
 use life_core::capture::{self, Capture, recipe_for};
+use life_core::remind::{Alert, Told};
+use life_core::today::{Entry, find_entry};
 use life_core::{Author, Change, Fields, Snapshot, Store, fields};
 use opentui::keymap::{Binding, Disposer, Keymap, Layer, addons};
 use opentui::prelude::*;
 use sheet::Overlay;
 use std::cell::{Cell, RefCell};
+use std::collections::VecDeque;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 use talk::Chat;
@@ -36,11 +42,14 @@ const CAPTURE_HINT: &str = "Try: Call Anna tomorrow, weight 82.4, coffee 4 usd. 
 const ROWS_KEPT_FREE: i32 = 4;
 
 pub type OpenLink = Box<dyn Fn(&str) -> std::io::Result<()>>;
+pub type Notify = Box<dyn Fn(&str, &str)>;
 
 pub struct Options {
-    pub clock: Box<dyn Fn() -> DateTime>,
+    pub clock: Box<dyn Fn() -> Zoned>,
     pub palette: Box<dyn Fn() -> Palette>,
     pub open_link: OpenLink,
+    pub notify: Notify,
+    pub told: Told,
     pub page: Page,
     pub is_demo: bool,
     pub assistant: Assistant,
@@ -80,6 +89,9 @@ struct Inner {
     press: RefCell<Option<calendar::Press>>,
     wheeled_at: Cell<Option<Instant>>,
     message_number: Cell<u64>,
+    reminders: RefCell<VecDeque<Alert>>,
+    is_away: Cell<bool>,
+    touched_at: Cell<Option<Instant>>,
     options: Options,
 }
 
@@ -88,7 +100,7 @@ pub struct Ui(Rc<Inner>);
 
 impl Ui {
     pub fn new(app: &App, store: Store, options: Options) -> Self {
-        let now = (options.clock)();
+        let now = (options.clock)().datetime();
         let data = Snapshot::of(&store, now.date(), now.date());
         let palette = (options.palette)();
         let mut screen = Screen::new(data, now, palette, options.page, options.is_demo);
@@ -122,6 +134,9 @@ impl Ui {
             press: RefCell::new(None),
             wheeled_at: Cell::new(None),
             message_number: Cell::new(0),
+            reminders: RefCell::default(),
+            is_away: Cell::new(false),
+            touched_at: Cell::new(None),
             options,
         }));
         ui.apply_palette(palette);
@@ -132,6 +147,8 @@ impl Ui {
         } else {
             ui.reveal();
         }
+        ui.notice_reminders();
+        ui.show_reminder();
         ui
     }
 
@@ -183,7 +200,15 @@ impl Ui {
 
         let ui = self.clone();
         app.on_key(move |cx, key| {
-            if !ui.is_typing() && keymap.handle_key(&on_us_layout(key)).handled {
+            ui.0.touched_at.set(Some(ui.0.app.now()));
+            if ui.is_typing() {
+                return;
+            }
+            if ui.is_reminding() {
+                ui.answer_with(key);
+                cx.stop_propagation();
+                cx.prevent_default();
+            } else if keymap.handle_key(&on_us_layout(key)).handled {
                 cx.stop_propagation();
                 cx.prevent_default();
             }
@@ -213,6 +238,8 @@ impl Ui {
                 ui.point(event);
             }
         });
+        let ui = self.clone();
+        app.on_terminal_focus(move |_, is_here| ui.0.is_away.set(!is_here));
         let ui = self.clone();
         app.on_resize(move |_, _, _| ui.place_windows());
         let ui = self.clone();
@@ -264,8 +291,12 @@ impl Ui {
         Ok(references)
     }
 
+    fn entry_now(&self, reference: &str) -> Option<Entry> {
+        find_entry(&self.0.store.borrow(), reference, self.today())
+    }
+
     fn reload(&self) {
-        let now = (self.0.options.clock)();
+        let now = (self.0.options.clock)().datetime();
         let store = self.0.store.borrow();
         let journal_day = self.0.journal_day.get().unwrap_or(now.date());
         let data = Snapshot::of(&store, now.date(), journal_day);
@@ -275,6 +306,8 @@ impl Ui {
             screen.issue_count = issue_count;
             screen.replace_data(data);
         });
+        drop(store);
+        self.forget_answered_reminders();
     }
 
     fn refresh(&self) {
@@ -283,15 +316,19 @@ impl Ui {
             self.apply_palette(palette);
         }
         let changed = self.0.store.borrow_mut().refresh();
-        let now = (self.0.options.clock)();
+        let now = (self.0.options.clock)().datetime();
         let shown = self.0.screen.with(|screen| screen.now);
         let new_minute =
             (now.date(), now.hour(), now.minute()) != (shown.date(), shown.hour(), shown.minute());
         match changed {
-            Ok(changed) if changed || new_minute => self.reload(),
+            Ok(changed) if changed || new_minute => {
+                self.reload();
+                self.notice_reminders();
+            }
             Ok(_) => {}
             Err(error) => self.complain(&error.to_string()),
         }
+        self.show_reminder();
     }
 
     fn apply_palette(&self, palette: Palette) {
@@ -482,11 +519,26 @@ impl Ui {
     }
 
     fn open_form(&self, kind: &'static str, reference: Option<String>) {
-        let values = reference.as_ref().and_then(|reference| {
-            let store = self.0.store.borrow();
-            store.record(kind, reference).map(|record| record.fields.clone())
+        let values = reference.as_ref().and_then(|reference| match kind {
+            "entry" => self.values_of_entry(reference),
+            _ => self.0.store.borrow().record(kind, reference).map(|record| record.fields.clone()),
         });
         self.open_form_with(kind, reference, values);
+    }
+
+    fn values_of_entry(&self, reference: &str) -> Option<Fields> {
+        let entry = self.entry_now(reference)?;
+        let store = self.0.store.borrow();
+        if let Some(record) = store.record("entry", reference).filter(|_| !entry.is_repeating()) {
+            return Some(record.fields.clone());
+        }
+        let mut fields = store.record("entry", entry.series.as_deref().unwrap_or(reference))?.fields.clone();
+        fields.remove("repeat");
+        fields.extend(fields! { "day": entry.day });
+        if let Some(repeat) = &entry.repeat {
+            fields.extend(fields! { "repeat": repeat });
+        }
+        Some(fields)
     }
 
     fn open_form_with(&self, kind: &'static str, reference: Option<String>, values: Option<Fields>) {
@@ -500,6 +552,7 @@ impl Ui {
             input.on_key(move |cx, key| {
                 let Some(form) = ui.0.form.borrow().clone() else { return };
                 match () {
+                    () if form.is_series() && on_us_layout(key).matches("ctrl+o") => ui.save_form(true),
                     () if key.matches("escape") || key.matches("ctrl+c") => ui.close_form(),
                     () if key.matches("tab") || key.matches("down") => form.step(1),
                     () if key.matches("shift+tab") || key.matches("up") => form.step(-1),
@@ -509,7 +562,22 @@ impl Ui {
                 cx.prevent_default();
             });
             let ui = self.clone();
-            input.on_submit(move |_, _| ui.save_form());
+            input.on_submit(move |_, _| ui.save_form(false));
+            let ui = self.clone();
+            input.on_change(move |_, _| {
+                if let Some(form) = ui.0.form.borrow().clone() {
+                    form.tell_in_words(ui.today());
+                }
+            });
+        }
+        if form.is_series() {
+            let ui = self.clone();
+            form.only_this_one().on_mouse(move |cx, event| {
+                if event.kind == MouseEventKind::Down(MouseButton::Left) {
+                    ui.save_form(true);
+                    cx.stop_propagation();
+                }
+            });
         }
         self.0.app.root().add(form.panel());
         form.focus(0);
@@ -525,7 +593,7 @@ impl Ui {
         }
     }
 
-    fn save_form(&self) {
+    fn save_form(&self, is_only_this_one: bool) {
         let Some(form) = self.0.form.borrow().clone() else { return };
         let changes = self.0.screen.with(|screen| form.changes(&form_context(screen)));
         let Some((changes, change)) =
@@ -535,16 +603,44 @@ impl Ui {
             self.say("Nothing changed");
             return;
         };
+        let changes = self.for_a_series(changes, is_only_this_one);
+        if changes.is_empty() {
+            form.explain("Every one repeats in the same way, so save this for every one");
+            return;
+        }
         match self.try_commit(changes) {
             Ok(references) => {
                 self.close_form();
                 let rows = self.0.screen.with(Screen::rows);
                 let new = references.last().and_then(|reference| row_for(&change, reference));
                 self.select(new.filter(|id| rows.contains(id)));
-                self.say(&format!("Saved the {}", form.kind()));
+                let saved = if is_only_this_one { "Saved only this one" } else { "Saved the" };
+                self.say(&format!("{saved} {}", form.kind()));
             }
             Err(problem) => form.complain(&problem),
         }
+    }
+
+    fn for_a_series(&self, mut changes: Vec<Change>, is_only_this_one: bool) -> Vec<Change> {
+        let Some(Change::Set { kind, reference: Some(reference), fields }) = changes.last().cloned() else {
+            return changes;
+        };
+        let Some(series) = self.entry_now(&reference).filter(|_| kind == "entry").filter(Entry::is_repeating)
+        else {
+            return changes;
+        };
+        changes.pop();
+        changes.extend(if is_only_this_one {
+            let mut fields = fields;
+            fields.remove("repeat");
+            if fields.is_empty() {
+                return Vec::new();
+            }
+            action::change_this_one(&series, fields, self.today())
+        } else {
+            action::change_every_one(&self.0.store.borrow(), &series, fields)
+        });
+        changes
     }
 
     fn say(&self, text: &str) {

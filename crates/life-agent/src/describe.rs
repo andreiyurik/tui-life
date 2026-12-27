@@ -1,13 +1,17 @@
 use jiff::civil::Date;
 use life_core::event::{Fields, Value};
+use life_core::fields;
 use life_core::money::capitalized;
+use life_core::occurrence::series_and_day;
+use life_core::remind::{Reminder, moment_from_text, reminders_told};
+use life_core::repeat::Repeat;
 use life_core::schema::{self, Field, FieldType};
 use life_core::text::length_text;
 use life_core::{Change, Store};
 
 const TITLES: &[&str] = &["text", "title", "name", "category"];
 const SPEAK_FOR_THEMSELVES: &[&str] =
-    &["day", "category", "type", "time", "month", "value", "unit", "minutes", "tags"];
+    &["day", "category", "type", "time", "month", "value", "unit", "minutes", "tags", "repeat"];
 const EXPECTED_AT_FIRST: &[(&str, &str)] =
     &[("state", "open"), ("state", "active"), ("state", "want"), ("top", "false")];
 
@@ -15,6 +19,20 @@ pub fn describe(change: &Change, store: &Store) -> String {
     let kind = change.kind();
     let reference = change.reference().unwrap_or_default();
     let known = store.record(kind, &reference).map(|record| &record.fields);
+    let one_date = series_and_day(&reference).filter(|_| kind == "entry" && known.is_none());
+    if let (Some((series, day)), Change::Set { fields, .. }) = (one_date, change)
+        && let Some(series) = store.record(kind, series)
+    {
+        let mut planned = series.fields.clone();
+        planned.extend(fields! { "day": day });
+        let name = format!("{} {}", noun(kind, &planned), title(kind, &planned, store));
+        return format!(
+            "{} on {}: {}",
+            capitalized(&name),
+            day_text(day),
+            edits(kind, &planned, fields, store)
+        );
+    }
     match (change, known) {
         (Change::Drop { .. }, Some(fields)) => {
             format!("Remove {}", with_details(kind, fields, store, false))
@@ -24,15 +42,23 @@ pub fn describe(change: &Change, store: &Store) -> String {
             format!("New {}", with_details(kind, fields, store, true))
         }
         (Change::Set { fields, .. }, Some(known)) => {
-            let edits: Vec<String> = fields
-                .iter()
-                .filter(|(name, value)| known.get(*name).unwrap_or(&Value::Null) != *value)
-                .map(|(name, value)| edit(kind, name, known.get(name), value, store))
-                .collect();
-            let edits = if edits.is_empty() { "stays as it is".to_owned() } else { edits.join(", ") };
+            let edits = edits(kind, known, fields, store);
             format!("{} {}: {edits}", capitalized(&noun(kind, known)), title(kind, known, store))
         }
     }
+}
+
+fn edits(kind: &str, known: &Fields, wanted: &Fields, store: &Store) -> String {
+    let edits: Vec<String> = wanted
+        .iter()
+        .filter(|(name, value)| known.get(*name).unwrap_or(&Value::Null) != *value)
+        .map(|(name, value)| edit(kind, name, known.get(name), value, store))
+        .collect();
+    if edits.is_empty() { "stays as it is".to_owned() } else { edits.join(", ") }
+}
+
+fn day_text(day: Date) -> String {
+    day.strftime("%a %-d %b %Y").to_string()
 }
 
 fn edit(kind: &str, name: &str, before: Option<&Value>, after: &Value, store: &Store) -> String {
@@ -109,6 +135,9 @@ fn shown(field: Option<&Field>, value: &Value, store: &Store) -> String {
             let names = names.iter().filter_map(Value::as_str);
             return match field.map(|field| field.field_type) {
                 Some(FieldType::Slugs) => names.map(|name| format!("#{name}")).collect::<Vec<_>>().join(" "),
+                Some(FieldType::Reminders) => {
+                    reminders_told(&names.filter_map(Reminder::parse).collect::<Vec<_>>())
+                }
                 _ => names.collect::<Vec<_>>().join(", "),
             };
         }
@@ -122,9 +151,10 @@ fn shown(field: Option<&Field>, value: &Value, store: &Store) -> String {
         other => other.to_string(),
     };
     match field.map(|field| field.field_type) {
-        Some(FieldType::Day) => {
-            text.parse().map_or(text, |day: Date| day.strftime("%a %-d %b %Y").to_string())
-        }
+        Some(FieldType::Day) => text.parse().map_or(text, day_text),
+        Some(FieldType::Repeat) => Repeat::parse(&text).map_or(text, |repeat| repeat.told()),
+        Some(FieldType::Moment) => moment_from_text(&text)
+            .map_or(text, |moment| moment.strftime("until %a %-d %b %H:%M").to_string()),
         Some(FieldType::LongText) => text.split_whitespace().collect::<Vec<_>>().join(" "),
         Some(FieldType::RefTo(kind)) => store
             .record(kind, &text)
@@ -138,7 +168,7 @@ fn shown(field: Option<&Field>, value: &Value, store: &Store) -> String {
 mod tests {
     use super::*;
     use jiff::civil::date;
-    use life_core::{Author, demo, fields};
+    use life_core::{Author, demo};
 
     fn store() -> (tempfile::TempDir, Store) {
         let folder = tempfile::tempdir().unwrap();
@@ -194,6 +224,40 @@ mod tests {
         let told = describe(&change, &store);
         assert!(told.starts_with("Goal Launch the product: target 8 → 10, plan If it is 9:00"), "{told}");
         assert!(told.ends_with("→ nothing"), "{told}");
+    }
+
+    #[test]
+    fn repeats_and_reminders_are_told_in_plain_words() {
+        let (_folder, mut store) = store();
+        let fields = fields! {
+            "type": "event", "text": "Yoga", "state": "open", "day": "2027-01-01", "time": "19:00",
+            "repeat": "every 2 weeks on fri", "remind": ["10m", "1d"],
+        };
+        let yoga = Change::set("entry", "yoga", fields);
+        assert_eq!(
+            describe(&yoga, &store),
+            "New event: Yoga, Fri 1 Jan 2027, 19:00, every 2 weeks on Friday, remind 10 min before and 1 day before"
+        );
+        store.commit(Author::Me, vec![yoga]).unwrap();
+        for (reference, fields, told) in [
+            (
+                "yoga/2027-01-15",
+                fields! { "day": "2027-01-16", "time": "20:00" },
+                "Event Yoga on Fri 15 Jan 2027: day Fri 15 Jan 2027 → Sat 16 Jan 2027, time 19:00 → 20:00",
+            ),
+            (
+                "yoga/2027-01-29",
+                fields! { "state": "dropped" },
+                "Event Yoga on Fri 29 Jan 2027: state open → dropped",
+            ),
+            (
+                "yoga",
+                fields! { "repeat": "every fri", "snooze": "2027-01-01T18:55" },
+                "Event Yoga: repeat every 2 weeks on Friday → every Friday, snooze until Fri 1 Jan 18:55",
+            ),
+        ] {
+            assert_eq!(describe(&Change::set("entry", reference, fields), &store), told);
+        }
     }
 
     #[test]

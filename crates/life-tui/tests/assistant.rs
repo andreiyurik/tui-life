@@ -1,9 +1,11 @@
 use jiff::civil::{Date, date};
+use jiff::tz::TimeZone;
 use life_agent::agent::{Agent, Standing, ToolServer};
 use life_agent::keys::Keys;
 use life_agent::session::Link;
 use life_agent::tools::{DESK_VARIABLE, Tools};
 use life_core::location::Location;
+use life_core::remind::Told;
 use life_core::{Author, Store, demo};
 use life_tui::chat::width_in;
 use life_tui::keys::Act;
@@ -143,9 +145,11 @@ impl Stage {
         let started = Rc::new(RefCell::new(Vec::new()));
         let (listener, starts) = (heard.clone(), started.clone());
         let options = Options {
-            clock: Box::new(|| TODAY.at(12, 40, 0, 0)),
+            clock: Box::new(|| TODAY.at(12, 40, 0, 0).to_zoned(TimeZone::UTC).unwrap()),
             palette: Box::new(Palette::default),
             open_link: Box::new(|_| Ok(())),
+            notify: Box::new(|_, _| {}),
+            told: Told::in_folder(folder.path().join("state")),
             page: Page::Cockpit,
             is_demo: true,
             assistant: Assistant {

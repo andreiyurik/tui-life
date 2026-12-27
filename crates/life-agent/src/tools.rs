@@ -3,6 +3,7 @@ use crate::describe::describe;
 use crate::desk::{self, Answer, Note};
 use jiff::Zoned;
 use jiff::civil::Date;
+use life_core::action::as_meant;
 use life_core::event::Value;
 use life_core::location::Location;
 use life_core::store::Record;
@@ -87,7 +88,7 @@ pub const TOOLS: &[Tool] = &[
     },
     Tool {
         name: "change",
-        about: "Change, create or drop records by ref. All changes of one call are saved together or not at all. Leave out ref to create a record; set a field to null to clear it.",
+        about: "Change, create or drop records by ref. All changes of one call are saved together or not at all. Leave out ref to create a record; set a field to null to clear it. One date of something that repeats has the ref with the day at the end, like water-plants/2026-12-30.",
         only_reads: false,
         takes: || {
             object(
@@ -179,6 +180,7 @@ impl Tools {
             "change" => {
                 let changes = given.get("changes").and_then(Value::as_array).ok_or("change needs changes")?;
                 let changes = changes.iter().cloned().map(Change::from_json).collect::<Result<_, _>>()?;
+                let changes = as_meant(&store, changes, day);
                 self.save(&mut store, changes)
             }
             "undo" => self.undo(&mut store),

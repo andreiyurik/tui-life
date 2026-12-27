@@ -6,6 +6,10 @@
 | `Write the report ~work/website #writing !high for 45m` | task in the list Work, section Website, with a tag, a priority and a length. A list or section that does not exist yet is created |
 | `Write the page #launch` | task for the goal whose title has the word "launch", when no task uses the tag yet |
 | `Call Anna at 15:00 for 30m`, `15:00-16:30 Planning` | task planned at a time, event with an end |
+| `Water the plants every 3 days`, `Pay rent every month on 5`, `Yoga at 19:00 every mon, thu`, `Send the report every last fri` | task or event that repeats. Also `every weekday`, `every 2 weeks`, `every year on 03-08`, `every month on last day` |
+| `Clean the filter every 2 months after finishing` | the next date counts from the day it was really done |
+| `Take the pills every day for 10 times`, `Course every tue until 2027-06-01` | repeats that end |
+| `Call Olga at 15:00 remind 10m`, `Pay the tax @fri remind 1d, 9:00` | reminders: minutes, hours or days before, or a clock time on the day |
 | `Learn to sail @someday` | task without a date |
 | `Renew the passport @2027-03` | task for a month, it comes back when the month starts |
 | `list Work: To do, Waiting` | list with sections |

@@ -1,8 +1,9 @@
 use jiff::Zoned;
-use life_agent::agent::{Connector, state_folder};
+use life_agent::agent::Connector;
 use life_agent::keys::Keys;
 use life_agent::tools::Tools;
-use life_core::location::Location;
+use life_core::location::{Location, state_folder};
+use life_core::remind::{Told, notify_desktop};
 use life_core::{Store, demo};
 use life_tui::page::Page;
 use life_tui::theme::Palette;
@@ -47,6 +48,11 @@ fn open_link(link: &str) -> io::Result<()> {
     Ok(())
 }
 
+fn notify_in_background(title: &str, text: &str) {
+    let (title, text) = (title.to_owned(), text.to_owned());
+    thread::spawn(move || notify_desktop(&title, &text));
+}
+
 fn assistant(folder: PathBuf) -> io::Result<Assistant> {
     let keys = Arc::new(Keys::Keyring);
     let connector = Arc::new(Connector { folder: folder.clone(), keys: keys.clone() });
@@ -80,9 +86,11 @@ fn run(arguments: &Arguments) -> Result<(), Box<dyn Error>> {
     };
     let app = App::new(AppOptions::default().with_title("Life"))?;
     let options = Options {
-        clock: Box::new(|| Zoned::now().datetime()),
+        clock: Box::new(Zoned::now),
         palette: Box::new(Palette::current),
         open_link: Box::new(open_link),
+        notify: if arguments.is_demo { Box::new(|_, _| {}) } else { Box::new(notify_in_background) },
+        told: Told::in_folder(demo_folder.as_ref().map_or_else(state_folder, |folder| folder.path().into())),
         page: arguments.page,
         is_demo: arguments.is_demo,
         assistant: assistant(state_folder())?,

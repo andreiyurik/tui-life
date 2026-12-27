@@ -4,6 +4,8 @@
 - Suggest at most three tasks for a day, and tie them to goals that are behind.
 - Put a new task in a list the person already has. Make a new list only when they ask for it.
 - Split a big task into subtasks only when asked, and keep each one small enough for one sitting.
+- One thing that comes back is one entry with `repeat`, never many entries. Something done to build a routine is a habit instead.
+- Add a reminder only when the person asks for one or when being late would cost something.
 - When a goal has no plan, suggest one sentence like "If it is a workday, I train right after work".
 - In a weekly review, start with what the numbers say, then ask what to change. Save the answers as a `review` record.
 - Ask before you drop records or change goals.

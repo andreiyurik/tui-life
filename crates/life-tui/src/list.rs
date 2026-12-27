@@ -141,6 +141,8 @@ fn paint_entry(canvas: &mut Canvas<'_, '_>, line: Area, screen: &Screen, entry: 
     let done = entry.state == EntryState::Done;
     let (mark, mark_ink) = match entry.entry_type {
         _ if done => ("×", Ink::new(palette.good)),
+        EntryType::Event if entry.expected => ("○", Ink::new(palette.muted)),
+        EntryType::Task if entry.expected => ("•", Ink::new(palette.muted)),
         EntryType::Event => ("○", Ink::new(palette.cool)),
         EntryType::Note => ("–", Ink::new(palette.muted)),
         EntryType::Task if entry.top => ("★", Ink::new(palette.accent)),
@@ -152,11 +154,11 @@ fn paint_entry(canvas: &mut Canvas<'_, '_>, line: Area, screen: &Screen, entry: 
     canvas.text(line.x, line.y, mark, mark_ink);
     let mut x = line.x + INDENT;
     if let Some(time) = &entry.time {
-        let ink = Ink::new(if done { palette.muted } else { palette.cool });
+        let ink = Ink::new(if done || entry.expected { palette.muted } else { palette.cool });
         x = canvas.text(x, line.y, &time_text(time, entry.ends_at()), ink) + 2;
     }
     let mut end = line.right();
-    let notes = notes(entry);
+    let notes = notes(screen, entry);
     if line.width >= ROOM_FOR_FACTS {
         let wanted = x + canvas.width_of(&entry.text) + canvas.width_of(&notes) + 4;
         let least = wanted.min(line.right() - line.width / 3);
@@ -171,6 +173,7 @@ fn paint_entry(canvas: &mut Canvas<'_, '_>, line: Area, screen: &Screen, entry: 
     let room_for_text = end - x - if notes.is_empty() { 0 } else { canvas.width_of(&notes) + 2 };
     let open_ink = match entry.entry_type {
         EntryType::Note => Ink::new(palette.text).italic(),
+        _ if entry.expected => Ink::new(palette.muted),
         _ if entry.top => Ink::new(palette.bright).bold(),
         _ => Ink::new(palette.text),
     };
@@ -189,7 +192,9 @@ pub fn time_text(start: &str, end: Option<String>) -> String {
     end.map_or_else(|| start.to_owned(), |end| format!("{start}–{end}"))
 }
 
-fn notes(entry: &Entry) -> String {
+pub const REPEATS: &str = "↻";
+
+fn notes(screen: &Screen, entry: &Entry) -> String {
     let mut notes = Vec::new();
     if let (done, total @ 1..) = entry.subtasks_done_and_total() {
         notes.push(format!("{done}/{total}"));
@@ -199,6 +204,17 @@ fn notes(entry: &Entry) -> String {
     }
     if entry.details.is_some() {
         notes.push("≡".to_owned());
+    }
+    if entry.comes_from_a_series() {
+        notes.push(REPEATS.to_owned());
+    }
+    match entry.snooze.filter(|moment| *moment > screen.now) {
+        Some(moment) if moment.date() == screen.now.date() => {
+            notes.push(moment.strftime("♪ %H:%M").to_string());
+        }
+        Some(moment) => notes.push(moment.strftime("♪ %a %H:%M").to_string()),
+        None if !entry.remind.is_empty() && entry.state == EntryState::Open => notes.push("♪".to_owned()),
+        None => {}
     }
     notes.join("  ")
 }
@@ -233,7 +249,7 @@ fn paint_subtask(canvas: &mut Canvas<'_, '_>, line: Area, screen: &Screen, subta
     if subtask.state == EntryState::Open && subtask.priority.is_none() && !subtask.top {
         let palette = canvas.palette;
         canvas.text(inner.x, inner.y, "◦", Ink::new(palette.muted));
-        let notes = notes(subtask);
+        let notes = notes(screen, subtask);
         let x = inner.x + INDENT;
         let room = inner.right() - x - canvas.width_of(&notes) - 2;
         let x = canvas.text(x, inner.y, &canvas.fit(&subtask.text, room), Ink::new(palette.text));
@@ -252,7 +268,10 @@ fn paint_leftover(canvas: &mut Canvas<'_, '_>, line: Area, screen: &Screen, entr
         Some(days) => format!("{days} days ago"),
     };
     let end = canvas.right(line.right(), line.y, &age, muted) - 2;
-    canvas.text(line.x + 3, line.y, &canvas.fit(&entry.text, end - line.x - 3), muted);
+    let repeats = if entry.comes_from_a_series() { REPEATS } else { "" };
+    let room = end - line.x - 3 - if repeats.is_empty() { 0 } else { 3 };
+    let x = canvas.text(line.x + 3, line.y, &canvas.fit(&entry.text, room), muted);
+    canvas.text(x + 2, line.y, repeats, muted);
 }
 
 pub fn paint_habit(canvas: &mut Canvas<'_, '_>, line: Area, habit: &HabitToday) {

@@ -3,6 +3,7 @@ use crate::preferences::Preferences;
 use crate::provider::{self, Access};
 use crate::server::guide;
 use crate::session::{Link, Process};
+use life_core::location::own_folder;
 use serde_json::{Value, json};
 use std::env;
 use std::fs;
@@ -202,20 +203,8 @@ fn opencode_settings() -> Value {
     })
 }
 
-fn home_folder(variable: &str, usual: &str) -> PathBuf {
-    env::var_os(variable)
-        .map(PathBuf::from)
-        .filter(|path| path.is_absolute())
-        .unwrap_or_else(|| PathBuf::from(env::var_os("HOME").unwrap_or_default()).join(usual))
-        .join("life")
-}
-
-pub fn state_folder() -> PathBuf {
-    home_folder("XDG_STATE_HOME", ".local/state")
-}
-
 fn claude_folder() -> PathBuf {
-    home_folder("XDG_DATA_HOME", ".local/share").join("agents/claude")
+    own_folder("XDG_DATA_HOME", ".local/share").join("agents/claude")
 }
 
 fn claude_adapter() -> Option<PathBuf> {
