@@ -1,5 +1,6 @@
 use crate::capture::clock_time;
 use crate::event::Fields;
+use crate::matrix::{LEVELS, Near, QUARTERS};
 use crate::money::parse_amount;
 use crate::rank::is_rank;
 use crate::remind::{Reminder, moment_from_text, moment_text};
@@ -30,6 +31,8 @@ pub enum FieldType {
     Currency,
     Flag,
     OneOf(&'static [&'static str]),
+    SomeOf(&'static [&'static str]),
+    Nearness,
     Range(f64, f64),
     RefTo(&'static str),
 }
@@ -265,6 +268,18 @@ pub const KINDS: &[Kind] = &[
         ],
     },
     Kind {
+        name: "matrix",
+        about: "What belongs to one of the four fields of the matrix of what is important and what is urgent; its ref is its place. A field without a record, or without one of these fields, keeps the usual rule: important is a high or medium priority or the top task, urgent is late, today or within 2 days. A task stands in the first field, in the order of the places, whose rule holds in every part. Set a field to null to put it back to the usual",
+        fields: &[
+            must("place", FieldType::OneOf(QUARTERS)),
+            may("title", FieldType::Text),
+            may("priorities", FieldType::SomeOf(LEVELS)),
+            may("date", FieldType::Nearness),
+            may("lists", FieldType::Slugs),
+            may("tags", FieldType::Slugs),
+        ],
+    },
+    Kind {
         name: "review",
         about: "A look back at the week that starts on this Monday; its ref is that Monday",
         fields: &[
@@ -293,6 +308,7 @@ pub fn fixed_reference(kind: &str, fields: &Fields) -> Option<String> {
         "rate" => Some(format!("{}/{}/{}", text("currency")?, text("to")?, text("day")?)),
         "target" | "account" | "setting" => text("name").map(str::to_owned),
         "budget" => text("category").map(str::to_owned),
+        "matrix" => text("place").map(str::to_owned),
         "review" => text("week").map(str::to_owned),
         _ => None,
     }
@@ -447,6 +463,8 @@ pub fn coerce(kind_name: &str, fields: &mut Fields) {
             field.field_type,
             FieldType::Names
                 | FieldType::Slugs
+                | FieldType::SomeOf(_)
+                | FieldType::Nearness
                 | FieldType::Minutes
                 | FieldType::Repeat
                 | FieldType::Reminders
@@ -530,7 +548,8 @@ pub fn value_from_text(field_type: FieldType, text: &str) -> Value {
             moment_from_text(text).map_or_else(|| json!(text), |moment| json!(moment_text(moment)))
         }
         FieldType::Names => json!(names_from_text(text)),
-        FieldType::Slugs => {
+        FieldType::Nearness => Near::parse(text).map_or_else(|| json!(text), |near| json!(near)),
+        FieldType::Slugs | FieldType::SomeOf(_) => {
             let mut slugs: Vec<String> = Vec::new();
             for slug in names_from_text(text).iter().map(|name| slug(name)) {
                 if !slug.is_empty() && !slugs.contains(&slug) {
@@ -575,6 +594,8 @@ pub fn accepts(field_type: FieldType, value: &Value) -> bool {
         FieldType::Currency => text.is_some_and(is_currency),
         FieldType::Flag => value.is_boolean(),
         FieldType::OneOf(options) => text.is_some_and(|text| options.contains(&text)),
+        FieldType::SomeOf(options) => all(&|text| options.contains(&text)),
+        FieldType::Nearness => text.is_some_and(|text| Near::parse(text).is_some()),
         FieldType::Range(low, high) => value.as_f64().is_some_and(|number| (low..=high).contains(&number)),
         FieldType::RefTo(_) => text.is_some_and(|text| !text.is_empty()),
     }
@@ -601,6 +622,10 @@ pub fn describe(field_type: FieldType) -> String {
         FieldType::Currency => "a currency code like USD".into(),
         FieldType::Flag => "true or false".into(),
         FieldType::OneOf(options) => format!("one of {}", options.join(", ")),
+        FieldType::SomeOf(options) => {
+            format!("a list of some of {}, like [\"{}\"]; an empty list means any", options.join(", "), options[0])
+        }
+        FieldType::Nearness => "\"within 2 days\", where late and today count too, \"later than 2 days\", where no date counts too, or \"any\"".into(),
         FieldType::Range(low, high) => format!("a number from {low} to {high}"),
         FieldType::RefTo(kind) => format!("the ref of a {kind}"),
     }
@@ -804,6 +829,20 @@ mod tests {
             assert_eq!(minutes_from_text(typed), None, "{typed}");
         }
         assert_eq!(value_from_text(FieldType::Minutes, "45"), json!(45));
+    }
+
+    #[test]
+    fn a_field_of_the_matrix_is_written_in_plain_words() {
+        let mut field = fields! { "place": "urgent", "priorities": "low, none", "date": "Within 1 days" };
+        coerce("matrix", &mut field);
+        assert_eq!((&field["priorities"], &field["date"]), (&json!(["low", "none"]), &json!("within 1 day")));
+        assert_eq!(problems("matrix", &field), Vec::<String>::new());
+        assert_eq!(fixed_reference("matrix", &field).as_deref(), Some("urgent"));
+        field.extend(fields! { "place": "left", "priorities": ["urgent"], "date": "soon" });
+        let found = problems("matrix", &field).join("\n");
+        for told in ["one of important-urgent", "some of high, medium, low, none, top", "within 2 days"] {
+            assert!(found.contains(told), "{found}");
+        }
     }
 
     #[test]

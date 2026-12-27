@@ -1,5 +1,6 @@
 use life_core::Author;
 use life_core::event::Fields;
+use life_core::exchange::AREAS_WITH_A_CHOICE;
 use serde_json::Value;
 
 pub const USAGE: &str = "\
@@ -8,6 +9,10 @@ life add \"text\" [\"text\" ...]      add tasks, events, notes, weight, books, e
 life today [--json]               show today and what needs you
 life show <area>                  goals, health, money, library, review, journal or needs, as JSON
 life show tasks [which]           every task, or today, tomorrow, next, inbox, all, done, \"~list\", \"#tag\"
+life show board <list> [by date]  the columns of a board: a list as for tasks, by section, date, priority,
+                                  list or tag
+life show matrix [which]          open tasks in the four fields of what is important and what is urgent
+life show timeline [days]         open tasks from their first to their last day; without days, the next 14
 life show calendar [days]         what is planned on some days and the free time between, like mon..fri or
                                   2026-12-28..2027-01-03; without days, the next 60
 life show focus [period]          where focused time went, by list, tag and task: today, week, month, year,
@@ -82,7 +87,7 @@ pub fn parse(mut words: Vec<String>) -> Result<Arguments, String> {
         ("add", 1..) => Command::Add(rest),
         ("today", 0) => Command::Today,
         ("show", 1) => Command::Show { area: rest.remove(0), which: None },
-        ("show", 2..) if ["tasks", "calendar", "focus"].contains(&rest[0].as_str()) => {
+        ("show", 2..) if AREAS_WITH_A_CHOICE.contains(&rest[0].as_str()) => {
             let which = rest.split_off(1).join(" ");
             Command::Show { area: rest.remove(0), which: Some(which) }
         }

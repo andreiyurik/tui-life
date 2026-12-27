@@ -21,7 +21,7 @@ An empty Life starts with a few questions: your main goal, a habit, your body, y
 | Key | Page | What it shows |
 | --- | --- | --- |
 | `1` | Cockpit | One gauge per area, today, and what needs you |
-| `2` | Tasks | Your lists, their tasks, and everything about the selected task |
+| `2` | Tasks | Your lists, their tasks as a list, a board, a matrix or a timeline, and everything about the selected task |
 | `3` | Calendar | Your time in blocks: a day, 3 days, a week, a month, a year, or a list of what comes |
 | `4` | Journal | One day, a small month and what comes later. `v` opens the day in the Calendar |
 | `5` | Goals | Progress against the pace you need, with a forecast |
@@ -63,6 +63,8 @@ The left column has Today, Tomorrow, Next 7 days, Inbox, All and Done, then your
 | `S` | Groups and sorts. Every list remembers its own choice |
 | `z` `Z` | Folds a group, a folder or the subtasks, and all groups |
 | `{` `}` | Previous and next group |
+| `w` | Carries the task: `j` `k` choose the place, `Enter` puts it there, `Esc` cancels |
+| `v` | The next view of the list |
 
 `Space`, `m`, `t`, `>`, `n`, `!`, `A`, `e` and `dd` work as on the other pages. `M`, `p` and `#` work there too, and `gl` opens a task from another page in its list.
 
@@ -85,6 +87,54 @@ With a list selected in the left column:
 | Drag a task | To another place, a section, a day, a list or a tag |
 | `Ctrl`+click, `Shift`+click | Marks one more, or everything between. Many terminals keep `Shift`+click for themselves |
 | Right click | Shows what you can do |
+
+## Board, Matrix and Timeline
+
+List, Board, Matrix and Timeline stand at the top right of the Tasks page. `v` goes to the next one, a click opens any of them. Every list remembers its own view, and the selected task stays selected. All four show the same tasks, so the usual keys work everywhere, `Enter` opens the details, and one `u` takes back any move.
+
+### Board
+
+The columns are the groups of the list: its sections when it has them, otherwise its days. `S` groups by section, date, priority, list or tag.
+
+| Key | What it does |
+| --- | --- |
+| `h` `l` `j` `k` | The column beside, the next card |
+| `J` `K` | Moves a card within its column |
+| `w` | Carries a card: `h` `j` `k` `l` choose the place, also in another column, `Enter` puts it there |
+| `a` | Adds a card at the end of the column, or at its top when the name of the column is selected |
+| `z` | Shows and hides the column of finished tasks |
+| `A` | On the name of a column in one of your lists: a new column, which is a new section |
+| `i` `J` `K` `dd` | On the name of a section: renames it, moves it right and left, removes it and keeps its tasks |
+
+A card changes only what its column stands for: its section, day, priority, list or tag. Dragging does the same, and a line shows where the card will land. `+` beside the name of a column adds a card at its top. When there are more columns than fit, `‹ 2 more` and `3 more ›` show the others.
+
+### Matrix
+
+Four fields sort the open tasks of the list. Important means high or medium priority, or the top task of the day. Urgent means late, due today or within 2 days.
+
+| Key | What it does |
+| --- | --- |
+| `w`, or a drag | Puts a task into another field. Its priority changes, and its day only when that is needed. The line below says what changed |
+| `a` | Adds a task that belongs to the field |
+| `S` | Changes the rule of the field: priorities, how near the date is, lists, tags and the name. "Back to usual" takes it all back |
+| `z` | Shows the tasks that no field holds. The line at the top counts them |
+
+### Timeline
+
+Tasks are bars from their first to their last day. A repeating task shows its next date.
+
+| Key | What it does |
+| --- | --- |
+| `J` `K` | A day later and earlier |
+| `+` `-` | A day longer and shorter |
+| `w` | Carries it: `h` `l` `+` `-` choose the days, `Enter` puts it there |
+| `<` | Takes its day away |
+| `(` `)` | Closer and farther: days, weeks, months |
+| `[` `]` | Earlier and later days |
+| `gd` | Goes to a day you type |
+| `P` | Shows and hides "To plan", the tasks without a day |
+
+Drag a bar to move it, or one of its ends to change the first or the last day. Drag over an empty place to add a task with exactly those days. Drag a task from "To plan" onto a day, or back to take its day away.
 
 ## Repeating
 
@@ -264,6 +314,9 @@ With the Claude API, Life uses Claude Opus 5.6 unless you choose another model. 
 life today
 life show money
 life show tasks ~work
+life show board ~work
+life show matrix
+life show timeline 2027-01
 life show calendar mon..fri
 life show focus "last week"
 life add "coffee 4 usd #food"
@@ -273,7 +326,7 @@ life ledger > life.journal
 life guide
 ```
 
-`life show tasks` prints the tasks of one list: `today`, `tomorrow`, `next`, `inbox`, `all`, `done`, `~work` or `#calls`. `life show calendar` prints some days with their things, how long they take and the free time between 7:00 and 21:00: `2026-12-28..2027-01-03`, `mon..fri`, `tomorrow`, `next` or `2027-01`. `life show focus` prints the focused time of `today`, `week`, `month`, `year` or `"last week"` by list, tag and task. `life due --notify` sends a desktop notification only when something is due: a bill, a deadline, the weekly review, a tape measurement or old account balances. `life remind` waits for reminders and sends each one on time; `life remind --once` sends what is due now and ends. `life ledger` exports the money as an hledger journal. `life guide` prints the instructions for an LLM assistant, and `life apply` lets it write many changes at once, all or nothing.
+`life show tasks` prints the tasks of one list: `today`, `tomorrow`, `next`, `inbox`, `all`, `done`, `~work` or `#calls`. `life show board ~work by priority` prints the columns of a board, `life show matrix` the four fields with their rules, and `life show timeline` the tasks from their first to their last day, for the days you name. `life show calendar` prints some days with their things, how long they take and the free time between 7:00 and 21:00: `2026-12-28..2027-01-03`, `mon..fri`, `tomorrow`, `next` or `2027-01`. `life show focus` prints the focused time of `today`, `week`, `month`, `year` or `"last week"` by list, tag and task. `life due --notify` sends a desktop notification only when something is due: a bill, a deadline, the weekly review, a tape measurement or old account balances. `life remind` waits for reminders and sends each one on time; `life remind --once` sends what is due now and ends. `life ledger` exports the money as an hledger journal. `life guide` prints the instructions for an LLM assistant, and `life apply` lets it write many changes at once, all or nothing.
 
 ## Parts
 
@@ -302,7 +355,9 @@ A repeating task or event is one record with a rule in plain words, such as `"re
 
 Finished focus time is a `focus` record: `day`, `minutes`, the `time` it began, the `entry` or `habit` it was for, and `round` when it was a whole round of the timer. Its name is made of the moment it began and the device, so two windows or a crash never save the same round twice, and two devices never mix theirs up. The lengths are `setting` records: `focus-round`, `focus-break`, `focus-long-break`, `focus-rounds` and `focus-next`.
 
-How each list is grouped, sorted and folded, and what the Calendar shows, is kept on this computer in `~/.local/state/life/views.json`. Which reminders were already shown is kept on this computer in `~/.local/state/life/reminders.json`, and what the timer runs now in `~/.local/state/life/focus.json`. All three are outside the data.
+A changed field of the matrix is a `matrix` record, such as `"place": "important", "priorities": ["high"], "date": "later than 7 days"`. What it leaves out follows the usual rule, and all devices share it.
+
+The view of each list, how it is grouped, sorted and folded, and what the Calendar shows, is kept on this computer in `~/.local/state/life/views.json`. Which reminders were already shown is kept on this computer in `~/.local/state/life/reminders.json`, and what the timer runs now in `~/.local/state/life/focus.json`. All three are outside the data.
 
 ## Test
 

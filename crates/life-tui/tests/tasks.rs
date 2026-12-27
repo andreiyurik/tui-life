@@ -1,3 +1,5 @@
+mod views;
+
 use jiff::civil::{Date, DateTime, date};
 use jiff::tz::TimeZone;
 use jiff::{Timestamp, ToSpan};
@@ -170,7 +172,7 @@ impl Stage {
     fn rows(&self) -> Vec<String> {
         self.ui.screen().with(|screen| {
             let told = |row: &TaskRow| match row {
-                TaskRow::Gap => None,
+                TaskRow::Gap | TaskRow::Days => None,
                 TaskRow::Group { title, count, is_folded, .. } => {
                     Some(format!("{} {title} {count}", if *is_folded { ">" } else { "v" }))
                 }
@@ -283,17 +285,18 @@ fn three_columns_show_lists_tasks_and_details_at_once() {
     let lists = [
         "Today 5",
         "Tomorrow 1",
-        "Next 7 days 5",
+        "Next 7 days 6",
         "Inbox 6",
-        "All 14",
+        "All 17",
         "Done 0",
         "[Lists]",
-        "Work 4",
-        "v House 4",
-        "  Home 2",
+        "Work 6",
+        "v House 5",
+        "  Home 3",
         "  Groceries 2",
         "[Tags]",
         "#calls 2",
+        "#writing 1",
     ];
     assert_eq!(stage.lists(), lists);
     let tasks = [
@@ -351,7 +354,7 @@ fn moving_through_the_lists_shows_their_tasks_at_once() {
     };
     assert_eq!(groups(stage.rows()), inbox);
     stage.press(&["j", "j", "j"]);
-    assert_eq!(groups(stage.rows()), ["v Website 2", "v Clients 2", "> Done 5"]);
+    assert_eq!(groups(stage.rows()), ["v Website 3", "v Clients 3", "> Done 5"]);
     stage.press(&["l"]);
     assert_eq!(stage.selected_title(), "Finish the pricing page");
     stage.press(&["enter"]);
@@ -378,10 +381,10 @@ fn a_list_remembers_its_line_its_folds_and_how_it_is_arranged() {
     assert_eq!(stage.ui.offered()[..5], offered);
     stage.press(&["3"]);
     let by_priority = [
-        "v High priority 1",
+        "v High priority 2",
         "Send the invoice to Acme",
-        "v Medium priority 1",
-        "Ask two clients for a quote",
+        "Prepare the client workshop",
+        "v Medium priority 2",
     ];
     assert_eq!(stage.rows()[..4], by_priority);
     assert_eq!(stage.selected_title(), "Ask two clients for a quote");
@@ -391,10 +394,10 @@ fn a_list_remembers_its_line_its_folds_and_how_it_is_arranged() {
     stage.press(&["enter"]);
     stage.must_show("by priority, then title");
     stage.press(&["z"]);
-    assert_eq!(stage.rows()[2..4], ["> Medium priority 1", "v Without a priority 2"]);
+    assert_eq!(stage.rows()[3..5], ["> Medium priority 2", "v Without a priority 2"]);
     let stage = stage.opened_again();
     stage.show(list("work"));
-    assert_eq!(stage.rows()[2..4], ["> Medium priority 1", "v Without a priority 2"]);
+    assert_eq!(stage.rows()[3..5], ["> Medium priority 2", "v Without a priority 2"]);
     stage.show(Filter::Today);
     stage.must_show("by date");
 }
@@ -422,7 +425,7 @@ fn groups_folders_and_subtasks_fold_with_keys_and_clicks() {
     stage.click(&header);
     assert_eq!(stage.rows().last().unwrap(), "> Done 1");
     stage.click(&Hit::Row(RowId::Folder("House".to_owned())));
-    assert!(stage.lists().contains(&"> House 4".to_owned()) && !stage.shows("Groceries"));
+    assert!(stage.lists().contains(&"> House 5".to_owned()) && !stage.shows("Groceries"));
     stage.press(&["z"]);
     stage.must_show("Groceries");
     let arrow = Hit::Fold(stage.reference("Finish the pricing page"));
@@ -518,7 +521,7 @@ fn a_new_task_goes_to_what_is_chosen_and_the_preview_says_so() {
         (stage.field("Call the bank", "section"), stage.field("Call the bank", "day")),
         ("Clients".into(), "2026-12-28".into())
     );
-    assert_eq!(stage.rows().iter().rposition(|row| row == "Call the bank"), Some(9), "{:?}", stage.rows());
+    assert_eq!(stage.rows().iter().rposition(|row| row == "Call the bank"), Some(11), "{:?}", stage.rows());
 }
 
 #[test]
@@ -613,9 +616,9 @@ fn a_task_added_to_a_folded_section_is_shown() {
     stage.show(list("work"));
     stage.choose("Send the invoice to Acme");
     stage.press(&["{", "z"]);
-    assert_eq!(stage.rows()[6], "> Clients 2");
+    assert_eq!(stage.rows()[7], "> Clients 3");
     stage.add("Call the bank");
-    assert_eq!((stage.selected_title().as_str(), stage.rows()[6].as_str()), ("Call the bank", "v Clients 3"));
+    assert_eq!((stage.selected_title().as_str(), stage.rows()[7].as_str()), ("Call the bank", "v Clients 4"));
 }
 
 #[test]
@@ -842,7 +845,7 @@ fn tasks_are_dragged_between_lines_and_onto_lists_days_and_sections() {
     let stage = Stage::demo();
     stage.show(list("work"));
     stage.drag(&stage.task("Send the invoice to Acme"), &stage.task("Finish the pricing page"));
-    assert_eq!(stage.rows()[..3], ["v Website 3", "Send the invoice to Acme", "Finish the pricing page"]);
+    assert_eq!(stage.rows()[..3], ["v Website 4", "Send the invoice to Acme", "Finish the pricing page"]);
     assert_eq!(stage.field("Send the invoice to Acme", "section"), "Website");
     let clients = Hit::Row(RowId::Group(life_core::arrange::GroupKey::Section(Some("Clients".to_owned()))));
     stage.drag(&stage.task("Send the invoice to Acme"), &clients);
@@ -1003,7 +1006,7 @@ fn lists_are_made_renamed_colored_and_put_in_folders() {
     stage.app.type_text("house");
     stage.press(&["enter"]);
     assert_eq!(stage.selected(), RowId::List(list("garden")));
-    assert_eq!(stage.lists()[8..12], ["v House 4", "  Home 2", "  Groceries 2", "  Garden and yard 0"]);
+    assert_eq!(stage.lists()[8..12], ["v House 5", "  Home 3", "  Groceries 2", "  Garden and yard 0"]);
     stage.press(&["shift+k", "shift+k"]);
     assert_eq!(stage.lists()[9], "  Garden and yard 0");
     stage.drag(&Hit::Row(RowId::List(list("garden"))), &Hit::Row(RowId::List(list("groceries"))));
@@ -1011,9 +1014,9 @@ fn lists_are_made_renamed_colored_and_put_in_folders() {
     stage.ui.screen().update(|screen| screen.select(RowId::Folder("House".to_owned())));
     stage.press(&["i", "ctrl+u"]);
     stage.enter("At home");
-    assert_eq!(stage.lists()[8], "v At home 4");
+    assert_eq!(stage.lists()[8], "v At home 5");
     stage.press(&["d", "d"]);
-    assert_eq!(stage.lists()[7..11], ["Work 4", "Home 2", "Groceries 2", "Garden and yard 0"]);
+    assert_eq!(stage.lists()[7..11], ["Work 6", "Home 3", "Groceries 2", "Garden and yard 0"]);
 }
 
 #[test]
@@ -1051,8 +1054,8 @@ fn a_list_is_archived_brought_back_or_deleted_and_its_tasks_are_never_lost() {
     stage.press(&["d", "d"]);
     assert_eq!(stage.ui.offered(), ["Archive it", "Delete it"]);
     stage.press(&["1"]);
-    assert!(stage.lists().contains(&"> Archived 2".to_owned()), "{:?}", stage.lists());
-    assert!(!stage.shows("Home 2"));
+    assert!(stage.lists().contains(&"> Archived 3".to_owned()), "{:?}", stage.lists());
+    assert!(!stage.shows("Home 3"));
     stage.show(Filter::All);
     assert!(stage.rows().contains(&"Fix the kitchen tap".to_owned()));
     stage.ui.screen().update(|screen| screen.select(RowId::Folder("Archived".to_owned())));
@@ -1196,9 +1199,7 @@ fn nothing_is_painted_while_nothing_happens() {
     }
 }
 
-#[test]
-#[ignore = "measures speed on this computer"]
-fn five_thousand_tasks_stay_smooth() {
+fn five_thousand_tasks() -> Stage {
     let lists = (0..20).map(|number| {
         let title = format!("List {number}");
         Change::set(
@@ -1219,13 +1220,21 @@ fn five_thousand_tasks_stay_smooth() {
     let stage = Stage::with(lists.chain(tasks).collect());
     stage.show(Filter::All);
     stage.press(&["l"]);
-    let timed = |name: &str, act: &dyn Fn()| {
-        let start = std::time::Instant::now();
-        for _ in 0..20 {
-            act();
-        }
-        println!("{name}: {:?}", start.elapsed() / 20);
-    };
+    stage
+}
+
+fn timed(name: &str, act: &dyn Fn()) {
+    let start = std::time::Instant::now();
+    for _ in 0..20 {
+        act();
+    }
+    println!("{name}: {:?}", start.elapsed() / 20);
+}
+
+#[test]
+#[ignore = "measures speed on this computer"]
+fn five_thousand_tasks_stay_smooth() {
+    let stage = five_thousand_tasks();
     timed("one step down, painted", &|| {
         stage.app.press("j");
         stage.app.render();

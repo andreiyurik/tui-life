@@ -284,6 +284,35 @@ fn one_list_of_tasks_is_shown_by_its_name() {
 }
 
 #[test]
+fn the_matrix_a_board_and_a_timeline_are_shown_and_a_rule_is_changed() {
+    let folder = TempDir::new().unwrap();
+    life(folder.path(), &["add", "list Work: To do, Waiting"]);
+    let tasks = ["Write !high ~work/waiting", "Pay the tax !high", "Workshop @2027-01-05..2027-01-07"];
+    life(folder.path(), &[&["add"], &tasks[..]].concat());
+    let shown = |line: &[&str]| -> serde_json::Value {
+        serde_json::from_slice(&life(folder.path(), &[&["show"], line].concat()).stdout).unwrap()
+    };
+    let board = shown(&["board", "~work", "by", "section"]);
+    assert_eq!(board["columns"][0]["column"], "To do", "{board:#}");
+    assert_eq!(board["columns"][1]["tasks"][0]["text"], "Write", "{board:#}");
+    assert_eq!(shown(&["timeline", "2027-01"])["tasks"][0]["days"], 3);
+    let texts = |shown: &serde_json::Value, field: usize| -> Vec<String> {
+        let tasks = shown["fields"][field]["tasks"].as_array().unwrap().iter();
+        tasks.map(|task| task["text"].as_str().unwrap().to_owned()).collect()
+    };
+    let before = shown(&["matrix", "~work"]);
+    assert_eq!((texts(&before, 0).len() + texts(&before, 1).len(), &before["title"]), (1, &"Work".into()));
+    let rule = ["set", "matrix", "new", "place=important-urgent", "date=any", "title=Now"];
+    assert!(life(folder.path(), &rule).status.success());
+    let after = shown(&["matrix"]);
+    assert_eq!((&after["fields"][0]["title"], texts(&after, 0).len()), (&"Now".into(), 2), "{after:#}");
+    let wrong = life(folder.path(), &["set", "matrix", "new", "place=important", "date=soon"]);
+    assert!(String::from_utf8_lossy(&wrong.stderr).contains("within 2 days"), "{wrong:?}");
+    let wrong = life(folder.path(), &["show", "board", "~work", "by", "mood"]);
+    assert!(String::from_utf8_lossy(&wrong.stderr).contains("priority"), "{wrong:?}");
+}
+
+#[test]
 fn some_days_are_shown_with_their_things_and_the_free_time_between() {
     let folder = TempDir::new().unwrap();
     life(folder.path(), &["add", "Trip @2027-01-05..2027-01-07", "Write at 9:00 for 2h @2027-01-04"]);

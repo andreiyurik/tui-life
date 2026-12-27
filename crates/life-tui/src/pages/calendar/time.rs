@@ -132,7 +132,7 @@ fn paint_all_day_choice(canvas: &mut Canvas<'_, '_>, cell: Area, screen: &Screen
     let palette = canvas.palette;
     let page = &screen.calendar;
     let line = Area::new(cell.x, cell.bottom() - 1, cell.width, 1);
-    let draft = page.draft.as_ref().filter(|draft| draft.is_on(day) && draft.when.minute.is_none());
+    let draft = screen.draft.as_ref().filter(|draft| draft.is_on(day) && draft.when.minute.is_none());
     let is_shown = |draft: &&Draft| !draft.is_held() || draft.over.is_some_and(|over| over != Place::ToPlan);
     if let Some(draft) = draft.filter(is_shown) {
         let fill = fill_of_draft(palette, screen, draft);
@@ -142,7 +142,8 @@ fn paint_all_day_choice(canvas: &mut Canvas<'_, '_>, cell: Area, screen: &Screen
         canvas.text(line.x + 1, line.y, &title, Ink::new(fill.ink).bold());
         return;
     }
-    let is_chosen = page.thing.is_none() && page.minute.is_none() && page.day == day && page.draft.is_none();
+    let is_chosen =
+        page.thing.is_none() && page.minute.is_none() && page.day == day && screen.draft.is_none();
     if is_chosen {
         let is_active = page.column == Column::Tasks;
         let paper = palette.selection.mix(palette.raised, if is_active { 0.0 } else { 0.5 });
@@ -169,7 +170,7 @@ fn blocks_of<'a>(
     rows: Rows,
 ) -> Vec<Block<'a>> {
     let day = frame.days[index];
-    let nudged = screen.calendar.draft.as_ref().filter(|draft| draft.way == Way::Nudged);
+    let nudged = screen.draft.as_ref().filter(|draft| draft.way == Way::Nudged);
     let is_nudged = |plan: &Plan| nudged.is_some_and(|draft| draft.is_about(&plan.reference));
     let mut things = screen.timed_on(day);
     things.retain(|(plan, _)| !is_nudged(plan));
@@ -270,7 +271,7 @@ fn paint_hours(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen, frame: 
     paint_now(canvas, area, screen, frame, rows, (&visible, &is_under_a_ghost));
     mark_hours(area, screen, frame, rows, offset);
     let has_things = blocks.iter().any(|blocks| !blocks.is_empty());
-    if !has_things && page.draft.is_none() && area.height >= 6 {
+    if !has_things && screen.draft.is_none() && area.height >= 6 {
         let line = Area::new(frame.x(0), area.bottom() - 2, area.right() - frame.x(0), 1);
         paint_line_of_help(
             canvas,
@@ -293,7 +294,7 @@ fn scrolled(screen: &Screen, frame: &Frame, rows: Rows, height: i32) -> i32 {
         let offset = (rows.row_of(from) - height / 3).max(0);
         scroll.set(Scroll { offset, is_free: false });
     }
-    let drafted = page.draft.as_ref().filter(|draft| !draft.is_held()).map(|draft| stretch_of(draft.when));
+    let drafted = screen.draft.as_ref().filter(|draft| !draft.is_held()).map(|draft| stretch_of(draft.when));
     let chosen = || {
         let from = page.minute?;
         let is_it = |plan: &Plan| page.thing.is_some() && page.thing == row_of_plan(plan);
@@ -309,14 +310,14 @@ fn scrolled(screen: &Screen, frame: &Frame, rows: Rows, height: i32) -> i32 {
 
 fn choice(screen: &Screen, frame: &Frame, rows: Rows) -> Option<(usize, Drawn)> {
     let page = &screen.calendar;
-    let from = page.minute.filter(|_| page.thing.is_none() && page.draft.is_none())?;
+    let from = page.minute.filter(|_| page.thing.is_none() && screen.draft.is_none())?;
     let index = frame.days.iter().position(|day| *day == page.day)?;
     let to = (from + page.length.unwrap_or(UNKNOWN_LENGTH)).min(DAY_LONG);
     Some((index, rows.drawn(Stretch::new(from, to))))
 }
 
 fn ghosts<'a>(screen: &'a Screen, frame: &Frame, rows: Rows) -> Vec<(usize, Drawn, &'a Draft)> {
-    let Some(draft) = screen.calendar.draft.as_ref().filter(|draft| draft.way != Way::Nudged) else {
+    let Some(draft) = screen.draft.as_ref().filter(|draft| draft.way != Way::Nudged) else {
         return Vec::new();
     };
     if draft.is_held() && matches!(draft.over, None | Some(Place::ToPlan)) {
@@ -461,7 +462,7 @@ fn paint_now(
     let taken = |x: i32| matches!(screen.hit(x, y), Some(Hit::Thing(..) | Hit::Edge(..)));
     let is_chosen = screen.calendar.day == screen.data.today.day
         && screen.calendar.thing.is_none()
-        && screen.calendar.draft.is_none()
+        && screen.draft.is_none()
         && screen.calendar.minute.is_some_and(|minute| rows.row_of(minute) == row);
     canvas.text(cell.x - 1, y, "▸", ink);
     if is_covered(index, row) {
@@ -538,7 +539,7 @@ fn paint_words(canvas: &mut Canvas<'_, '_>, screen: &Screen, block: &Block<'_>, 
     let (x, room) = (x + 1, width - 2);
     let Some(first) = (drawn.text..=drawn.last).find(|row| visible(*row).is_some()) else { return };
     let count = drawn.last - first + 1;
-    let draft = screen.calendar.draft.as_ref().filter(|draft| draft.is_about(&plan.reference));
+    let draft = screen.draft.as_ref().filter(|draft| draft.is_about(&plan.reference));
     let when = draft.filter(|draft| draft.way == Way::Nudged).map_or(
         When { day: plan.first_day, last_day: None, minute: plan.starts(), minutes: plan.minutes },
         |draft| draft.when,

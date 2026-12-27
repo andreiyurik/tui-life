@@ -1,7 +1,7 @@
 mod agenda;
 mod month;
 mod time;
-mod waiting;
+pub mod waiting;
 mod year;
 
 use super::tasks::paint_details;
@@ -197,7 +197,7 @@ fn paint_header(
     }
 }
 
-fn hue(palette: Palette, screen: &Screen, kind: PlanKind, list: Option<&str>) -> Rgb {
+pub fn hue(palette: Palette, screen: &Screen, kind: PlanKind, list: Option<&str>) -> Rgb {
     let list = list.and_then(|list| screen.data.tasks.list(list));
     match (list, kind) {
         (Some(list), _) => palette.of_list(list),
@@ -208,8 +208,7 @@ fn hue(palette: Palette, screen: &Screen, kind: PlanKind, list: Option<&str>) ->
 }
 
 fn is_chosen(screen: &Screen, plan: &Plan) -> bool {
-    let is_another_moving =
-        screen.calendar.draft.as_ref().is_some_and(|draft| !draft.is_about(&plan.reference));
+    let is_another_moving = screen.draft.as_ref().is_some_and(|draft| !draft.is_about(&plan.reference));
     screen.calendar.column != Column::Lists
         && !is_another_moving
         && screen.calendar.thing.is_some()
@@ -218,7 +217,7 @@ fn is_chosen(screen: &Screen, plan: &Plan) -> bool {
 
 fn fill_of(palette: Palette, screen: &Screen, plan: &Plan) -> Fill {
     let color = hue(palette, screen, plan.kind, plan.list.as_deref());
-    let is_carried = screen.calendar.draft.as_ref().is_some_and(|draft| draft.is_about(&plan.reference));
+    let is_carried = screen.draft.as_ref().is_some_and(|draft| draft.is_about(&plan.reference));
     let weight = match () {
         () if is_carried => Weight::Quiet,
         () if is_chosen(screen, plan) => Weight::Strong,
@@ -391,12 +390,13 @@ fn paint_line_of_help(canvas: &mut Canvas<'_, '_>, area: Area, texts: &[&str]) {
 
 fn is_target(screen: &Screen, day: Date) -> bool {
     let is_new_place = |draft: &Draft| draft.is_on(day) && draft.over != Some(Place::ToPlan);
-    let draft = screen.calendar.draft.as_ref();
+    let draft = screen.draft.as_ref();
     draft.is_some_and(|draft| is_new_place(draft) && (!draft.is_held() || draft.over.is_some()))
 }
 
 pub fn paint_question(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
-    let draft = screen.calendar.draft.as_ref().filter(|_| screen.is_on_calendar());
+    let is_here = screen.is_on_calendar() || screen.is_on_timeline();
+    let draft = screen.draft.as_ref().filter(|_| is_here);
     let Some(draft) = draft.filter(|draft| draft.way == Way::Asking) else { return };
     screen.forget_hits();
     let palette = canvas.palette;

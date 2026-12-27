@@ -8,6 +8,7 @@ use crate::repeat::weekday_named;
 use crate::schema::{self, MOST_DAYS_LONG, slug};
 use crate::series::{Series, days_between};
 use crate::tasks::List;
+use crate::today::Priority;
 use jiff::civil::Date;
 use rust_decimal::Decimal;
 use std::collections::BTreeMap;
@@ -362,6 +363,10 @@ pub struct Target {
     pub list: Option<String>,
     pub section: Option<String>,
     pub tag: Option<String>,
+    pub month: Option<String>,
+    pub priority: Option<Priority>,
+    pub is_top: bool,
+    pub order: Option<String>,
 }
 
 #[derive(Clone, Copy)]

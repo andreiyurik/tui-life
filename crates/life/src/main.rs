@@ -7,7 +7,6 @@ use jiff::Zoned;
 use life_core::action::as_meant;
 use life_core::capture;
 use life_core::exchange::{self, HELP_GUIDE, LINES_GUIDE};
-use life_core::filter::Filter;
 use life_core::ledger::hledger_journal;
 use life_core::location::Location;
 use life_core::money::Book;
@@ -99,23 +98,8 @@ fn run(command: Command, author: Author, wants_json: bool) -> Result<ExitCode, B
                 print!("{}", report::markdown(&snapshot));
             }
         }
-        Command::Show { area, which: Some(which) } => {
-            let snapshot = Snapshot::of(&store, day, day);
-            let shown = match area.as_str() {
-                "calendar" => exchange::calendar(&snapshot, &which)
-                    .ok_or_else(|| format!("unclear days \"{which}\": use {}", exchange::PERIODS))?,
-                "focus" => exchange::focus(&snapshot, &which)
-                    .ok_or_else(|| format!("unclear period \"{which}\": use {}", exchange::FOCUS_PERIODS))?,
-                _ => exchange::tasks(&snapshot, &which)
-                    .ok_or_else(|| format!("unknown list \"{which}\": use one of {}", Filter::NAMES))?,
-            };
-            print_json(&shown)?;
-        }
-        Command::Show { area, which: None } => {
-            let shown = exchange::area(&Snapshot::of(&store, day, day), &area);
-            print_json(&shown.ok_or_else(|| {
-                format!("unknown area \"{area}\": use one of {}", exchange::AREAS.join(", "))
-            })?)?;
+        Command::Show { area, which } => {
+            print_json(&exchange::show(&Snapshot::of(&store, day, day), &area, which.as_deref())?)?;
         }
         Command::Due { notify: wants_notification } => {
             let needs = Snapshot::of(&store, day, day).needs;

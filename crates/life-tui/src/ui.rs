@@ -3,17 +3,21 @@ mod calendar;
 mod carry;
 mod choose;
 mod focus;
+mod lanes;
 mod lists;
+mod matrix;
 mod pointer;
 mod remind;
 mod sheet;
 mod suggest;
 mod talk;
 mod tasks;
+mod timeline;
 mod writing;
 
 use crate::form::{Context, Form};
 use crate::keys::{SHORTCUTS, on_us_layout};
+use crate::lanes::takes_new;
 use crate::page::Page;
 use crate::pixels::Squares;
 use crate::screen::{Message, RowId, Screen};
@@ -498,7 +502,7 @@ impl Ui {
                 }
                 Typing::Subtask(parent) => capture::parse_subtask(text, parent, today, known),
                 Typing::New if text.contains(LINE_MARK) => {
-                    let target = Target { time: None, minutes: None, ..target };
+                    let target = Target { time: None, minutes: None, order: None, ..target };
                     capture::parse_several(lines(), &target, today, known)
                 }
                 _ => capture::parse_into(text, &target, today, known),
@@ -535,6 +539,7 @@ impl Ui {
     fn typed_day(&self, text: &str) -> Option<Date> {
         let day = self.0.screen.with(|screen| match () {
             () if screen.is_on_calendar() => screen.calendar.day,
+            () if screen.is_on_timeline() => screen.tasks.timeline.day,
             () if screen.is_on_statistics() => screen.focus.day,
             () => screen.data.journal.day,
         });
@@ -544,8 +549,20 @@ impl Ui {
     fn hint(&self) -> String {
         let is_new = matches!(*self.0.typing.borrow(), Typing::New);
         let place = self.0.screen.with(|screen| {
-            let is_a_time = screen.is_on_calendar() && screen.selected() == Some(&RowId::Calendar);
-            is_a_time.then(|| screen.place_in_words(screen.chosen_when()))
+            let page = &screen.tasks;
+            match screen.selected()? {
+                RowId::Calendar if screen.is_on_calendar() => {
+                    Some(screen.place_in_words(screen.chosen_when()))
+                }
+                RowId::Calendar if screen.is_on_timeline() => {
+                    Some(screen.place_in_words(page.timeline.when()))
+                }
+                _ if screen.is_on_tasks() && page.has_lanes() => {
+                    let key = page.chosen_group().filter(|key| takes_new(key))?;
+                    Some(key.title(&screen.data.tasks, screen.data.today.day))
+                }
+                _ => None,
+            }
         });
         match place.filter(|_| is_new) {
             Some(place) => format!("Goes to {place}. Try: Call Anna, or Write for 45m"),
@@ -593,6 +610,7 @@ impl Ui {
             }
             Typing::GoToDay => match self.typed_day(&text) {
                 Some(day) if self.is_on_calendar() => self.go_on_calendar(day),
+                Some(day) if self.is_on_timeline() => self.go_on_timeline(day),
                 Some(day) if self.is_on_focus_statistics() => self.look_at(Period::Day, day),
                 Some(day) => self.open_day(day),
                 None => self.complain(&format!("{text} is not a day. Try fri, 15 or 15 jan")),

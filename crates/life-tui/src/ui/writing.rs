@@ -3,7 +3,7 @@ use crate::canvas::Area;
 use crate::details::{Detail, wrap};
 use crate::form;
 use crate::pages::calendar::parts_of;
-use crate::pages::tasks::{Placed, columns, details_area, placed_details, shows_two_columns};
+use crate::pages::tasks::{HEADER, Placed, columns, details_area, placed_details};
 use crate::screen::{Message, RowId, Screen};
 use crate::theme::Palette;
 use life_core::capture::{parse_subtask, time_and_length};
@@ -293,7 +293,10 @@ impl Ui {
                 let parts = parts_of(screen, body);
                 (parts.details, parts.days.is_some())
             } else {
-                (columns(body, screen.tasks.column).details, shows_two_columns(body))
+                let columns = columns(body, screen.tasks.column, screen.tasks.view());
+                let below = |area: Area| Area::new(area.x, area.y + HEADER, area.width, area.height - HEADER);
+                let is_beside = columns.tasks.is_some();
+                (columns.details.map(|area| if is_beside { below(area) } else { area }), is_beside)
             };
             let area = details_area(details?, is_beside);
             let rows = if detail == Detail::Notes {

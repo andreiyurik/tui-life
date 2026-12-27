@@ -4,12 +4,16 @@ use crate::canvas::Area;
 use crate::choices::{Choice, Pick};
 use crate::details::Detail;
 use crate::keys::Act;
-use crate::pages::tasks::shows_every_column;
+use crate::lanes::Way;
+use crate::pages::tasks::{Columns, columns, is_low};
 use crate::screen::{Hit, RowId, Screen};
 use crate::tasks::{ARCHIVED, Carried, Carrying, Column, Spot, TaskRow};
+use crate::timegrid::Place;
 use life_core::arrange::GroupKey;
 use life_core::filter::Filter;
+use life_core::views::TasksView;
 use opentui::input::Modifiers;
+use std::cmp::Ordering;
 
 const LINES_A_WHEEL_STEP: i32 = 3;
 
@@ -20,8 +24,14 @@ impl Ui {
 
     pub(super) fn wheel_column(&self, x: i32, y: i32, by: i32) {
         self.0.screen.update(|screen| {
-            if let Some(column) = screen.column_at(x, y) {
-                screen.tasks.wheel(column, by * LINES_A_WHEEL_STEP);
+            let page = &screen.tasks;
+            match screen.column_at(x, y) {
+                Some(Column::Tasks) if page.has_lanes() => page.shelves.wheel((x, y), by as isize),
+                Some(Column::Tasks) if screen.place_at(x, y) == Some(Place::ToPlan) => {
+                    page.timeline.wheel_waiting(by * LINES_A_WHEEL_STEP);
+                }
+                Some(column) => page.wheel(column, by * LINES_A_WHEEL_STEP),
+                None => {}
             }
         });
     }
@@ -38,15 +48,24 @@ impl Ui {
         self.is_over_columns()
     }
 
-    fn shows_every_column(&self) -> bool {
+    pub(super) fn body(&self) -> Area {
         let (width, height) = self.0.app.size();
         let across = self.0.chat.place((i32::from(width), i32::from(height)));
-        shows_every_column(Screen::inside(Area::new(0, 0, across, i32::from(height))).2)
+        Screen::inside(Area::new(0, 0, across, i32::from(height))).2
+    }
+
+    pub(super) fn columns_beside(&self, column: Column) -> Columns {
+        columns(self.body(), column, self.0.screen.with(|screen| screen.tasks.view()))
     }
 
     pub(super) fn would_slide(&self, id: &RowId) -> bool {
-        let is_beside_lists = self.is_on_tasks() && self.column() == Column::Lists;
-        is_beside_lists && matches!(id, RowId::Entry(_) | RowId::Group(_)) && !self.shows_every_column()
+        if !self.is_on_tasks() || !matches!(id, RowId::Entry(_) | RowId::Group(_)) {
+            return false;
+        }
+        let now = self.columns_beside(self.column()).tasks;
+        let then = self.columns_beside(Column::Tasks).tasks;
+        let is_matrix = self.0.screen.with(|screen| screen.tasks.view() == TasksView::Matrix);
+        now != then || is_matrix && then.is_some_and(is_low)
     }
 
     pub(super) fn click_on_tasks(&self, id: RowId, was_chosen: bool) {
@@ -54,8 +73,11 @@ impl Ui {
         match id {
             RowId::Detail(Detail::More) => {}
             RowId::Detail(detail) => self.change_detail(&detail),
+            RowId::Group(_) if self.0.screen.with(|screen| screen.tasks.has_lanes()) => {}
             RowId::Group(_) | RowId::Folder(_) => self.perform(Act::Fold),
-            RowId::List(_) if !self.shows_every_column() => self.focus_column(Column::Tasks),
+            RowId::List(_) if self.columns_beside(Column::Tasks).lists.is_none() => {
+                self.focus_column(Column::Tasks);
+            }
             RowId::Entry(_) => {
                 let has_marks = self
                     .0
@@ -84,11 +106,14 @@ impl Ui {
             }
             let Some(carrying) = &screen.tasks.carrying else { return };
             let spot = match over {
-                Some(Hit::Drop(spot)) => Some(spot.clone()),
+                Some(Hit::Drop(spot)) => {
+                    spot_in_lanes(screen, &carrying.what, spot).unwrap_or(Some(spot.clone()))
+                }
                 Some(Hit::Row(id)) => spot_at(screen, &carrying.what, id),
                 Some(Hit::Box(task) | Hit::Fold(task)) => {
                     spot_at(screen, &carrying.what, &RowId::Entry(task.clone()))
                 }
+                Some(Hit::Rules(key)) => spot_at(screen, &carrying.what, &RowId::Group(key.clone())),
                 _ => None,
             };
             if let Some(carrying) = &mut screen.tasks.carrying {
@@ -102,12 +127,28 @@ impl Ui {
             return false;
         };
         self.0.screen.update(|screen| screen.tasks.carrying = None);
+        let has_lanes = self.0.screen.with(|screen| screen.tasks.has_lanes());
         let Carrying { what, spot, .. } = carrying;
         let Some(spot) = spot else {
             self.say("Nothing moved");
             return true;
         };
+        let first = match &what {
+            Carried::Tasks(tasks) => tasks.first().cloned().map(RowId::Entry),
+            Carried::Section(section) => Some(RowId::Group(GroupKey::Section(Some(section.clone())))),
+            Carried::List(_) => None,
+        };
         match (what, spot) {
+            (Carried::Section(section), Spot::Before(RowId::Group(GroupKey::Section(Some(beside))))) => {
+                self.put_section_beside(&section, &beside, false);
+            }
+            (Carried::Section(section), Spot::After(RowId::Group(GroupKey::Section(Some(beside))))) => {
+                self.put_section_beside(&section, &beside, true);
+            }
+            (Carried::Tasks(tasks), Spot::On(RowId::Group(GroupKey::Finished))) => {
+                self.finish_tasks(&tasks);
+                return true;
+            }
             (Carried::List(list), Spot::On(RowId::Folder(folder))) => self.put_in_folder(&list, &folder),
             (Carried::List(list), Spot::Before(RowId::List(Filter::List(beside)))) => {
                 self.commit(self.list_moved(&list, &beside, false));
@@ -121,7 +162,60 @@ impl Ui {
             (Carried::Tasks(tasks), Spot::After(id)) => self.drop_at(&tasks, &id, true),
             _ => {}
         }
+        if has_lanes && self.column() == Column::Tasks {
+            self.select(first.filter(|id| self.shows(id)));
+        }
         true
+    }
+
+    pub(super) fn pick_up_task(&self) {
+        let targets = self.targets();
+        let Some(first) = targets.first() else {
+            self.say("Choose a task first, then w carries it. J and K move a column");
+            return;
+        };
+        let title = match targets.len() {
+            1 => self.title_of_entry(first),
+            count => format!("{count} tasks"),
+        };
+        let what = Carried::Tasks(targets);
+        self.0.screen.update(|screen| {
+            screen.message = None;
+            screen.tasks.enter(Column::Tasks);
+            screen.tasks.carrying = Some(Carrying { what, title, spot: None, is_by_keys: true });
+        });
+    }
+
+    pub(super) fn carry_task_with_keys(&self, act: Act) {
+        let way = match act {
+            Act::Down | Act::MoveDown => Way::Down,
+            Act::Up | Act::MoveUp => Way::Up,
+            Act::Left | Act::PreviousGroup => Way::Left,
+            Act::Right | Act::NextGroup => Way::Right,
+            Act::First => Way::First,
+            Act::Last => Way::Last,
+            Act::Toggle | Act::Open | Act::PickUp => {
+                self.put_down();
+                return;
+            }
+            Act::Close | Act::Quit | Act::Undo => {
+                self.0.screen.update(|screen| screen.tasks.carrying = None);
+                self.say("Nothing moved");
+                return;
+            }
+            _ => return,
+        };
+        self.0.screen.update(|screen| {
+            let page = &mut screen.tasks;
+            let Some(Carrying { what: Carried::Tasks(tasks), spot, .. }) = &page.carrying else { return };
+            let next = page.carried_to(&screen.data, tasks, spot.as_ref(), way);
+            if let Some(next) = next
+                && let Some(carrying) = &mut page.carrying
+            {
+                carrying.spot = next;
+            }
+            page.follow(Column::Tasks);
+        });
     }
 
     fn drop_at(&self, tasks: &[String], beside: &RowId, is_after: bool) {
@@ -145,6 +239,8 @@ impl Ui {
             Some(Hit::Box(task) | Hit::Fold(task)) if self.is_on_tasks() || self.is_on_calendar() => {
                 RowId::Entry(task)
             }
+            Some(Hit::FirstDay(task) | Hit::LastDay(task)) => RowId::Entry(task),
+            Some(Hit::AddTo(key) | Hit::Rules(key)) => RowId::Group(key),
             _ => return,
         };
         if self.is_picking() {
@@ -157,6 +253,9 @@ impl Ui {
             self.select(Some(id.clone()));
         }
         let act = |label: &str, key: &str, act: Act| Choice::new(label, Pick::Act(act)).aside(key);
+        let is_on_board = self.is_on_tasks() && self.0.screen.with(|screen| screen.tasks.has_lanes());
+        let [earlier, later] =
+            if is_on_board { ["Move left", "Move right"] } else { ["Move up", "Move down"] };
         let choices = match &id {
             RowId::Entry(_) | RowId::Leftover(_) | RowId::Detail(Detail::Title | Detail::Subtask(_)) => vec![
                 act("Done", "Space", Act::Toggle),
@@ -186,15 +285,47 @@ impl Ui {
             RowId::Group(GroupKey::Section(Some(_))) => vec![
                 act("Rename", "i", Act::Edit),
                 act("New section", "A", Act::AddSubtask),
-                act("Move up", "K", Act::MoveUp),
-                act("Move down", "J", Act::MoveDown),
+                act(earlier, "K", Act::MoveUp),
+                act(later, "J", Act::MoveDown),
                 act("Remove, its tasks stay", "dd", Act::Drop),
             ],
+            RowId::Group(GroupKey::Quarter(Some(_))) => {
+                vec![act("Change its rule", "S", Act::Arrange), act("Rename", "i", Act::Edit)]
+            }
             _ => return,
         };
         let targets = self.targets();
         let title = if targets.len() > 1 { told(&self.entries(&targets)) } else { self.title_of(&id) };
         self.choose(&title, targets, choices, None);
+    }
+}
+
+fn spot_in_lanes(screen: &Screen, what: &Carried, over: &Spot) -> Option<Option<Spot>> {
+    let page = &screen.tasks;
+    if !page.has_lanes() {
+        return None;
+    }
+    match (what, over) {
+        (
+            _,
+            Spot::On(RowId::List(_) | RowId::Folder(_) | RowId::Detail(_))
+            | Spot::Before(RowId::List(_) | RowId::Detail(_))
+            | Spot::After(RowId::List(_) | RowId::Detail(_)),
+        ) => None,
+        (Carried::Tasks(tasks), over) => Some(page.spot_over(&screen.data, tasks, over)),
+        (Carried::Section(own), Spot::On(id) | Spot::Before(id) | Spot::After(id)) => {
+            let lanes = page.lanes();
+            let place = |wanted: &GroupKey| lanes.iter().position(|lane| lane.key == *wanted);
+            let over = page.key_above(id).filter(|key| matches!(key, GroupKey::Section(Some(_))))?;
+            let from = place(&GroupKey::Section(Some(own.clone())));
+            let id = RowId::Group(over.clone());
+            Some(match place(over).cmp(&from) {
+                Ordering::Less => Some(Spot::Before(id)),
+                Ordering::Equal => None,
+                Ordering::Greater => Some(Spot::After(id)),
+            })
+        }
+        (Carried::List(_), _) => Some(None),
     }
 }
 
@@ -215,9 +346,12 @@ fn lifted(screen: &Screen, from: &Hit) -> Option<Carrying> {
             (Carried::Tasks(vec![task.clone()]), screen.title_of(id))
         }
         Hit::Row(id @ RowId::List(Filter::List(list))) => (Carried::List(list.clone()), screen.title_of(id)),
+        Hit::Row(RowId::Group(GroupKey::Section(Some(section)))) if page.view() == TasksView::Board => {
+            (Carried::Section(section.clone()), section.clone())
+        }
         _ => return None,
     };
-    Some(Carrying { what, title, spot: None })
+    Some(Carrying { what, title, spot: None, is_by_keys: false })
 }
 
 fn beside(places: &[RowId], carried: &[RowId], over: &RowId) -> Option<Spot> {
@@ -231,6 +365,9 @@ fn beside(places: &[RowId], carried: &[RowId], over: &RowId) -> Option<Spot> {
 
 fn spot_at(screen: &Screen, what: &Carried, over: &RowId) -> Option<Spot> {
     let page = &screen.tasks;
+    if let Some(spot) = spot_in_lanes(screen, what, &Spot::On(over.clone())) {
+        return spot;
+    }
     match (what, over) {
         (Carried::List(_), RowId::Folder(name)) if name != ARCHIVED => Some(Spot::On(over.clone())),
         (Carried::List(list), RowId::List(Filter::List(_))) => {
@@ -243,7 +380,7 @@ fn spot_at(screen: &Screen, what: &Carried, over: &RowId) -> Option<Spot> {
         }
         (Carried::Tasks(tasks), RowId::Group(key)) => {
             let entry = screen.entry(tasks.first()?)?;
-            key.joining(entry, screen.data.today.day).map(|_| Spot::On(over.clone()))
+            key.joining(entry, &screen.data.tasks, screen.data.today.day).map(|_| Spot::On(over.clone()))
         }
         (Carried::Tasks(tasks), RowId::Entry(_)) => {
             let places: Vec<RowId> = page.rows.iter().filter_map(TaskRow::id).collect();

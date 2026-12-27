@@ -1,11 +1,14 @@
 use crate::details::{self, Detail};
+use crate::lanes::Shelves;
 use crate::screen::RowId;
+use crate::timeline::Timeline;
+use jiff::civil::Date;
 use life_core::Snapshot;
-use life_core::arrange::{Arrangement, Group, GroupKey, groups};
+use life_core::arrange::{Arrangement, Group, GroupKey, Span, columns, groups};
 use life_core::filter::Filter;
 use life_core::tasks::Tasks;
 use life_core::today::Entry;
-use life_core::views::Views;
+use life_core::views::{TasksView, Views};
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -41,6 +44,7 @@ impl ListRow {
 #[derive(Clone, Debug, PartialEq)]
 pub enum TaskRow {
     Gap,
+    Days,
     Group { key: GroupKey, title: String, count: usize, is_folded: bool },
     Task { reference: String, group: usize, is_subtask: bool, is_folded: Option<bool> },
 }
@@ -49,6 +53,7 @@ impl TaskRow {
     pub fn id(&self) -> Option<RowId> {
         match self {
             Self::Gap => None,
+            Self::Days => Some(RowId::Calendar),
             Self::Group { key, .. } => Some(RowId::Group(key.clone())),
             Self::Task { reference, .. } => Some(RowId::Entry(reference.clone())),
         }
@@ -58,11 +63,12 @@ impl TaskRow {
         match (self, id) {
             (Self::Task { reference, .. }, RowId::Entry(wanted)) => reference == wanted,
             (Self::Group { key, .. }, RowId::Group(wanted)) => key == wanted,
+            (Self::Days, RowId::Calendar) => true,
             _ => false,
         }
     }
 
-    fn task(&self) -> Option<&str> {
+    pub fn task(&self) -> Option<&str> {
         match self {
             Self::Task { reference, .. } => Some(reference),
             _ => None,
@@ -73,7 +79,7 @@ impl TaskRow {
         match self {
             Self::Gap => false,
             Self::Group { count, is_folded, .. } => *is_folded || *count == 0,
-            Self::Task { .. } => true,
+            Self::Task { .. } | Self::Days => true,
         }
     }
 }
@@ -95,6 +101,7 @@ pub enum Spot {
 pub enum Carried {
     Tasks(Vec<String>),
     List(String),
+    Section(String),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -102,6 +109,7 @@ pub struct Carrying {
     pub what: Carried,
     pub title: String,
     pub spot: Option<Spot>,
+    pub is_by_keys: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -120,10 +128,14 @@ pub struct TasksPage {
     pub marked: BTreeSet<String>,
     pub carrying: Option<Carrying>,
     pub is_held: bool,
+    pub hidden: Option<(GroupKey, usize)>,
+    pub shelves: Shelves,
+    pub timeline: Timeline,
     kept: Option<String>,
     pub scrolls: [Cell<Scroll>; 3],
     list_at: RowId,
-    task_at: Option<RowId>,
+    pub(crate) task_at: Option<RowId>,
+    stands_for: Option<(RowId, RowId)>,
     detail_at: RowId,
     anchor: Option<String>,
     marked_before: BTreeSet<String>,
@@ -133,7 +145,7 @@ pub struct TasksPage {
 }
 
 impl TasksPage {
-    pub fn new(views: Views) -> Self {
+    pub fn new(views: Views, today: Date) -> Self {
         Self {
             which: Filter::Today,
             views,
@@ -143,10 +155,14 @@ impl TasksPage {
             marked: BTreeSet::new(),
             carrying: None,
             is_held: false,
+            hidden: None,
+            shelves: Shelves::default(),
+            timeline: Timeline::new(today),
             kept: None,
             scrolls: Default::default(),
             list_at: RowId::List(Filter::Today),
             task_at: None,
+            stands_for: None,
             detail_at: RowId::Detail(Detail::Title),
             anchor: None,
             marked_before: BTreeSet::new(),
@@ -156,12 +172,51 @@ impl TasksPage {
         }
     }
 
+    pub fn view(&self) -> TasksView {
+        self.views.shown(&self.which)
+    }
+
     pub fn arrangement(&self, tasks: &Tasks) -> Arrangement {
-        self.views.arrangement(&self.which, tasks)
+        self.view().arranged(self.views.arrangement(&self.which, tasks))
     }
 
     pub fn groups<'a>(&self, data: &'a Snapshot) -> Vec<Group<'a>> {
-        groups(&data.tasks, &self.which, self.arrangement(&data.tasks), data.today.day)
+        let arrange = if self.view() == TasksView::Board { columns } else { groups };
+        arrange(&data.tasks, &self.which, self.arrangement(&data.tasks), data.today.day)
+    }
+
+    pub fn turn_to(&mut self, view: TasksView, has_room_to_plan: bool, data: &Snapshot) {
+        let is_on_a_task = matches!(self.task_at, Some(RowId::Entry(_)));
+        let instead = self.stands_for.take().filter(|(_, other)| self.task_at.as_ref() == Some(other));
+        let chosen = match instead {
+            Some((wanted, _)) if self.column != Column::Details => Some(wanted),
+            _ if is_on_a_task => self.task_at.clone(),
+            _ => self.remembered.get(&self.which).cloned().or(self.task_at.clone()),
+        };
+        let entry = match &chosen {
+            Some(RowId::Entry(task)) => self.entry(data, task),
+            _ => None,
+        };
+        let parent = entry.and_then(|entry| entry.parent.clone()).map(RowId::Entry);
+        let is_waiting = parent.is_none() && entry.is_some_and(|entry| entry.day.is_none());
+        self.views.show(&self.which, view);
+        if view == TasksView::Timeline && is_waiting && has_room_to_plan {
+            self.views.timeline_mut().shows_to_plan = true;
+        }
+        self.scrolls[Column::Tasks as usize].set(Scroll::default());
+        self.shelves = Shelves::default();
+        self.task_at.clone_from(&chosen);
+        self.arrange(data);
+        let shows = |id: &RowId| self.rows.iter().any(|row| row.is(id));
+        if self.task_at != chosen
+            && let Some(parent) = parent.filter(shows)
+        {
+            self.task_at = Some(parent);
+        }
+        if self.task_at != chosen {
+            self.stands_for = chosen.zip(self.task_at.clone());
+        }
+        self.follow(Column::Tasks);
     }
 
     pub fn is_stale(&self) -> bool {
@@ -174,6 +229,7 @@ impl TasksPage {
 
     pub fn learn(&mut self, data: &Snapshot) {
         self.is_stale = false;
+        self.timeline.learn(data.today.day);
         self.positions = positions(&data.tasks);
         if !self.which.is_there(&data.tasks) {
             self.which = Filter::Inbox;
@@ -188,7 +244,12 @@ impl TasksPage {
     pub fn arrange(&mut self, data: &Snapshot) {
         self.keep_what_is_open();
         let before = std::mem::take(&mut self.rows);
-        self.rows = self.task_rows(data);
+        self.hidden = None;
+        self.rows = match self.view() {
+            TasksView::List => self.task_rows(data),
+            TasksView::Board | TasksView::Matrix => self.lane_rows(data),
+            TasksView::Timeline => self.dated_rows(data),
+        };
         self.return_to_kept();
         let is_there = |id: &RowId| self.rows.iter().any(|row| row.is(id));
         if self.task_at.as_ref().is_none_or(|id| !is_there(id)) {
@@ -279,8 +340,12 @@ impl TasksPage {
         std::iter::once(header).chain(shown).collect()
     }
 
+    fn holds_dated_subtasks(&self) -> bool {
+        matches!(self.which, Filter::Inbox | Filter::List(_) | Filter::Tag(_))
+    }
+
     fn task_rows(&self, data: &Snapshot) -> Vec<TaskRow> {
-        let holds_dated = matches!(self.which, Filter::Inbox | Filter::List(_) | Filter::Tag(_));
+        let holds_dated = self.holds_dated_subtasks();
         let groups = self.groups(data);
         let title = self.which.title(&data.tasks);
         let is_alone = groups.len() == 1 && groups[0].title == title;
@@ -313,6 +378,55 @@ impl TasksPage {
                     rows.extend(inside.into_iter().map(|subtask| row(subtask, true, None)));
                 }
             }
+        }
+        rows
+    }
+
+    fn plain_group(index: usize, group: Group<'_>, is_folded: bool) -> impl Iterator<Item = TaskRow> {
+        let count = group.tasks.len();
+        let row = |entry: &Entry| TaskRow::Task {
+            reference: entry.reference.clone(),
+            group: index,
+            is_subtask: false,
+            is_folded: None,
+        };
+        let tasks: Vec<TaskRow> = group.tasks.into_iter().filter(|_| !is_folded).map(row).collect();
+        std::iter::once(TaskRow::Group { key: group.key, title: group.title, count, is_folded }).chain(tasks)
+    }
+
+    fn lane_rows(&mut self, data: &Snapshot) -> Vec<TaskRow> {
+        let mut rows = Vec::new();
+        for (index, group) in self.groups(data).into_iter().enumerate() {
+            if group.key.is_usually_folded() && self.views.is_group_folded(&self.which, &group.key) {
+                self.hidden = Some((group.key, group.tasks.len()));
+            } else {
+                rows.extend(Self::plain_group(index, group, false));
+            }
+        }
+        rows
+    }
+
+    fn dated_rows(&mut self, data: &Snapshot) -> Vec<TaskRow> {
+        let mut rows = vec![TaskRow::Days];
+        let mut waiting: Vec<&Entry> = Vec::new();
+        let holds_dated = self.holds_dated_subtasks();
+        for (index, mut group) in self.groups(data).into_iter().enumerate() {
+            waiting.extend(group.tasks.iter().filter(|entry| entry.is_open_task() && entry.day.is_none()));
+            group.tasks =
+                group.tasks.into_iter().flat_map(|entry| dated_with_steps(entry, holds_dated)).collect();
+            if group.tasks.is_empty() || group.key == GroupKey::Finished {
+                continue;
+            }
+            let is_folded = !group.title.is_empty() && self.views.is_group_folded(&self.which, &group.key);
+            let has_heading = !group.title.is_empty();
+            rows.extend(Self::plain_group(index, group, is_folded).skip(usize::from(!has_heading)));
+        }
+        let key = GroupKey::Span(Span::Someday);
+        if self.views.timeline().shows_to_plan {
+            let to_plan = Group { key, title: "To plan".to_owned(), tasks: waiting };
+            rows.extend(Self::plain_group(usize::MAX, to_plan, false));
+        } else if !waiting.is_empty() {
+            self.hidden = Some((key, waiting.len()));
         }
         rows
     }
@@ -400,7 +514,7 @@ impl TasksPage {
                 self.detail_at = id;
                 self.enter(Column::Details);
             }
-            RowId::Entry(_) | RowId::Leftover(_) | RowId::Group(_) => {
+            RowId::Entry(_) | RowId::Leftover(_) | RowId::Group(_) | RowId::Calendar => {
                 let id = if let RowId::Leftover(reference) = id { RowId::Entry(reference) } else { id };
                 if self.rows.iter().any(|row| row.is(&id)) {
                     self.choose_task(id);
@@ -411,12 +525,14 @@ impl TasksPage {
         }
     }
 
-    fn choose_task(&mut self, id: RowId) {
+    pub(crate) fn choose_task(&mut self, id: RowId) {
         if self.task_at.as_ref() != Some(&id) {
             self.detail_at = RowId::Detail(Detail::Title);
             self.scrolls[Column::Details as usize].set(Scroll::default());
         }
-        self.remembered.insert(self.which.clone(), id.clone());
+        if matches!(id, RowId::Entry(_)) || self.view() == TasksView::List {
+            self.remembered.insert(self.which.clone(), id.clone());
+        }
         self.task_at = Some(id);
         self.follow(Column::Tasks);
         self.extend_marks();
@@ -428,6 +544,7 @@ impl TasksPage {
         }
         self.which = filter;
         self.kept = None;
+        self.shelves = Shelves::default();
         self.unmark();
         self.scrolls[Column::Tasks as usize].set(Scroll::default());
         self.scrolls[Column::Details as usize].set(Scroll::default());
@@ -450,17 +567,29 @@ impl TasksPage {
         if let Some(group) = group {
             self.views.fold_group(&self.which, &group.key, false);
         }
-        let parent = self.entry(data, task).and_then(|entry| entry.parent.clone());
-        if let Some(parent) = parent {
-            self.views.fold_task(&parent, false);
+        let entry = self.entry(data, task);
+        let parent = entry.and_then(|entry| entry.parent.clone());
+        let is_waiting = entry.is_some_and(|entry| entry.is_open_task() && entry.day.is_none());
+        if let Some(parent) = &parent {
+            self.views.fold_task(parent, false);
+        }
+        if is_waiting && self.view() == TasksView::Timeline {
+            self.views.timeline_mut().shows_to_plan = true;
         }
         self.arrange(data);
-        self.select(RowId::Entry(task.to_owned()), data);
+        let shown = |task: &String| self.rows.iter().any(|row| row.task() == Some(task));
+        let task = task.to_owned();
+        let task = if shown(&task) { task } else { parent.filter(shown).unwrap_or(task) };
+        self.select(RowId::Entry(task), data);
     }
 
     pub fn follow(&self, column: Column) {
         let scroll = &self.scrolls[column as usize];
         scroll.set(Scroll { is_free: false, ..scroll.get() });
+        if column == Column::Tasks {
+            self.shelves.follow();
+            self.timeline.follow();
+        }
     }
 
     pub fn wheel(&self, column: Column, by: i32) {
@@ -525,18 +654,25 @@ impl TasksPage {
         })
     }
 
-    pub fn chosen_group(&self) -> Option<&GroupKey> {
-        match self.task_at.as_ref()? {
-            RowId::Group(key) => Some(key),
-            RowId::Entry(task) => {
-                let at = self.rows.iter().position(|row| row.task() == Some(task))?;
-                self.rows[..at].iter().rev().find_map(|row| match row {
-                    TaskRow::Group { key, .. } => Some(key),
-                    _ => None,
-                })
-            }
+    pub fn group_above(&self, at: usize) -> Option<&GroupKey> {
+        self.rows[..=at].iter().rev().find_map(|row| match row {
+            TaskRow::Group { key, .. } => Some(key),
             _ => None,
+        })
+    }
+
+    pub fn row_in_sight(&self) -> Option<usize> {
+        let carrying = self.carrying.as_ref().filter(|carrying| carrying.is_by_keys);
+        match carrying.and_then(|carrying| carrying.spot.as_ref()) {
+            Some(Spot::On(id) | Spot::Before(id) | Spot::After(id)) => {
+                self.rows.iter().position(|row| row.is(id))
+            }
+            None => self.place_of_task(),
         }
+    }
+
+    pub fn chosen_group(&self) -> Option<&GroupKey> {
+        self.group_above(self.place_of_task()?)
     }
 
     pub fn unmark(&mut self) {
@@ -608,6 +744,12 @@ fn is_finished_group(row: &TaskRow) -> bool {
 
 fn subtasks_shown(entry: &Entry, holds_dated: bool) -> impl Iterator<Item = &Entry> {
     entry.subtasks.iter().filter(move |subtask| holds_dated || !subtask.has_date())
+}
+
+fn dated_with_steps(entry: &Entry, holds_dated: bool) -> impl Iterator<Item = &Entry> {
+    let has_steps = holds_dated && entry.is_open_task();
+    let steps = entry.subtasks.iter().filter(move |step| has_steps && step.is_open_task());
+    std::iter::once(entry).chain(steps).filter(|entry| entry.day.is_some())
 }
 
 fn positions(tasks: &Tasks) -> HashMap<String, Position> {

@@ -1,6 +1,7 @@
 use crate::clock::{Stamp, is_device_name};
 use crate::error::{Error, Result};
 use crate::event::{Action, Author, Change, Event, Fields};
+use crate::matrix::Quarter;
 use crate::occurrence::{Spelled, series_and_day, spelled_out};
 use crate::schema;
 use jiff::Timestamp;
@@ -308,6 +309,10 @@ impl Store {
         };
         let text = match kind {
             "focus" => about_focus().unwrap_or_else(|| "no task".to_owned()),
+            "matrix" => {
+                let usual = || Quarter::named(reference).map(|quarter| quarter.usual_title().to_owned());
+                title(kind, reference).or_else(usual).unwrap_or_else(|| reference.to_owned())
+            }
             _ => title(kind, reference).unwrap_or_else(|| reference.to_owned()),
         };
         Reverted { kind: kind.to_owned(), text, count: changed.len() }

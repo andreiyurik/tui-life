@@ -209,10 +209,23 @@ impl Place {
 pub enum Grip {
     Whole { minutes: i64, days: i64 },
     Edge,
+    FirstDay,
+    LastDay,
     New(Date, Stretch),
+    NewDays(Date),
+}
+
+fn between_days(one: Date, other: Date) -> (Date, Option<Date>) {
+    let (first, last) = (one.min(other), one.max(other));
+    (first, Some(last).filter(|last| *last > first))
 }
 
 impl Grip {
+    pub fn by_day(place: Option<Place>, when: Option<When>) -> Self {
+        let days = place.and_then(Place::day).zip(when).map(|(day, when)| days_between(when.day, day));
+        Self::Whole { minutes: 0, days: days.unwrap_or(0) }
+    }
+
     pub fn on(place: Option<Place>, when: Option<When>) -> Self {
         let days = place.and_then(Place::day).zip(when).map(|(day, when)| days_between(when.day, day));
         let minutes = match (place, when.and_then(|when| when.minute)) {
@@ -251,6 +264,16 @@ impl Grip {
             (Self::New(day, first), Place::Time(over, row)) if over == day => {
                 let (from, to) = (first.from.min(row.from), first.to.max(row.to));
                 When { day, last_day: None, minute: Some(from), minutes: Some(to - from) }
+            }
+            (Self::FirstDay | Self::LastDay | Self::NewDays(_), over) => {
+                let last = start.last_day.unwrap_or(start.day);
+                let (day, last_day) = match (self, over.day().unwrap_or(start.day)) {
+                    (Self::FirstDay, over) => between_days(over.min(last), last),
+                    (Self::LastDay, over) => between_days(start.day, over.max(start.day)),
+                    (Self::NewDays(first), over) => between_days(first, over),
+                    _ => return start,
+                };
+                When { day, last_day, ..start }
             }
             (Self::Edge | Self::New(..), _) => start,
         }
@@ -417,6 +440,23 @@ mod tests {
         assert_eq!(Grip::Edge.dragged(block, time(MONDAY, 480)).minutes, Some(15));
         assert_eq!(Grip::Edge.dragged(block, time(TUESDAY, 0)).minutes, Some(915));
         assert_eq!(Grip::Edge.dragged(block, Place::AllDay(MONDAY)), block);
+    }
+
+    #[test]
+    fn the_edges_of_a_bar_change_its_first_and_last_day() {
+        let day = |day: i8| Place::Day(date(2026, 12, day));
+        let trip = When { day: MONDAY, last_day: Some(date(2026, 12, 30)), minute: None, minutes: None };
+        let days = |when: When| (when.day.day(), when.last_day.map(|last| last.day()));
+        assert_eq!(days(Grip::LastDay.dragged(trip, day(31))), (28, Some(31)));
+        assert_eq!(days(Grip::LastDay.dragged(trip, day(20))), (28, None));
+        assert_eq!(days(Grip::FirstDay.dragged(trip, day(26))), (26, Some(30)));
+        assert_eq!(days(Grip::FirstDay.dragged(trip, day(31))), (30, None));
+        let new = Grip::NewDays(TUESDAY);
+        assert_eq!(days(new.dragged(trip, day(31))), (29, Some(31)));
+        assert_eq!(days(new.dragged(trip, day(25))), (25, Some(29)));
+        assert_eq!(days(new.dragged(trip, day(29))), (29, None));
+        let grip = Grip::by_day(Some(day(29)), Some(at(600, None)));
+        assert_eq!(grip.dragged(at(600, None), day(31)), When { day: date(2026, 12, 30), ..at(600, None) });
     }
 
     #[test]

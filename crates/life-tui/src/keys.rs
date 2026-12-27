@@ -1,5 +1,6 @@
 use crate::page::Page;
 use life_core::layout::us_key;
+use life_core::views::TasksView;
 use opentui::input::{KeyCode, KeyEvent};
 
 const RUSSIAN_QUESTION_MARK_KEY: char = ',';
@@ -57,6 +58,8 @@ pub enum Act {
     PickUp,
     NoDay,
     ToPlan,
+    Closer,
+    Farther,
     Mark,
     Fold,
     FoldAll,
@@ -81,6 +84,8 @@ pub enum Act {
 pub enum Where {
     Everywhere,
     OnTasks,
+    OnTimeline,
+    OnOtherViews,
     OnCalendar,
     NotOnCalendar,
     NotOnTasks,
@@ -90,7 +95,8 @@ pub enum Where {
 }
 
 impl Where {
-    pub fn holds(self, page: Page, is_focused: bool) -> bool {
+    pub fn holds(self, page: Page, is_focused: bool, view: TasksView) -> bool {
+        let is_timeline = view == TasksView::Timeline;
         match self {
             Self::Everywhere => true,
             Self::InFocus => is_focused,
@@ -98,6 +104,8 @@ impl Where {
             _ if is_focused => false,
             Self::OutsideFocus => true,
             Self::OnTasks => page == Page::Tasks,
+            Self::OnTimeline => page == Page::Tasks && is_timeline,
+            Self::OnOtherViews => page == Page::Tasks && !is_timeline,
             Self::OnCalendar => page == Page::Calendar,
             Self::NotOnCalendar => page != Page::Calendar,
             Self::NotOnTasks => page != Page::Tasks,
@@ -133,6 +141,14 @@ const fn told(told: Where, shortcut: Shortcut) -> Shortcut {
 
 const fn on_calendar(act: Act, shown: &'static str, does: &'static str) -> Shortcut {
     told(Where::OnCalendar, shortcut(act, &[], shown, does))
+}
+
+const fn on_timeline(act: Act, shown: &'static str, does: &'static str) -> Shortcut {
+    told(Where::OnTimeline, shortcut(act, &[], shown, does))
+}
+
+const fn on_other_views(act: Act, shown: &'static str, does: &'static str) -> Shortcut {
+    told(Where::OnOtherViews, shortcut(act, &[], shown, does))
 }
 
 const fn in_focus(act: Act, shown: &'static str, does: &'static str) -> Shortcut {
@@ -179,8 +195,12 @@ pub const SHORTCUTS: &[Shortcut] = &[
     hidden(Act::Last, &["shift+g", "end"]),
     told(Where::Elsewhere, shortcut(Act::NextView, &["v"], "v", "this day in the Calendar")),
     on_calendar(Act::NextView, "v", "next view: week, month"),
+    told(Where::OnTasks, shortcut(Act::NextView, &[], "v", "next view: board, matrix")),
     told(Where::Elsewhere, shortcut(Act::PreviousPeriod, &["["], "[ ]", "previous and next month")),
     on_calendar(Act::PreviousPeriod, "[ ]", "previous and next period"),
+    on_timeline(Act::PreviousPeriod, "[ ] gd", "turn, go to a day"),
+    told(Where::OnTimeline, shortcut(Act::Farther, &[")"], "( )", "days, weeks, months")),
+    hidden(Act::Closer, &["("]),
     hidden(Act::NextPeriod, &["]"]),
     told(Where::NotOnTasks, shortcut(Act::GoToDay, &["gd"], "gd", "go to a day")),
     told(Where::Elsewhere, shortcut(Act::ShowInList, &["gl"], "gl", "show the task in its list")),
@@ -192,10 +212,15 @@ pub const SHORTCUTS: &[Shortcut] = &[
     told(Where::OnCalendar, shortcut(Act::NoDay, &["<"], "<", "take its day away")),
     told(Where::OnCalendar, shortcut(Act::ToPlan, &["shift+p"], "P", "tasks to plan")),
     on_calendar(Act::Arrange, "S", "what is shown"),
+    on_timeline(Act::MoveDown, "J K", "a day later, earlier"),
+    on_timeline(Act::Longer, "+ -", "a day longer, shorter"),
+    on_timeline(Act::PickUp, "w", "carry it to another day"),
+    on_timeline(Act::NoDay, "< P", "no day, tasks to plan"),
+    on_other_views(Act::PickUp, "w", "carry it to another place"),
     on_calendar(Act::Fold, "z", "show the night hours"),
     outside(shortcut(Act::Focus, &["f"], "f", "focus, with a timer")),
     shortcut(Act::Add, &["a"], "a", "add anything"),
-    told(Where::OnTasks, shortcut(Act::AddList, &["o"], "o", "new list, among the lists")),
+    told(Where::OnOtherViews, shortcut(Act::AddList, &["o"], "o", "new list, among the lists")),
     shortcut(Act::AddSubtask, &["shift+a"], "A", "add a subtask"),
     shortcut(Act::Chat, &["c"], "c", "talk with your assistant"),
     shortcut(Act::Toggle, &["space", "x"], "Space", "done, open or update"),
@@ -212,12 +237,12 @@ pub const SHORTCUTS: &[Shortcut] = &[
     hidden(Act::Priority, &["p"]),
     shortcut(Act::PutInList, &["shift+m", "~"], "M #", "another list, tags"),
     hidden(Act::Tag, &["#"]),
-    told(Where::OnTasks, shortcut(Act::MoveDown, &["shift+j"], "J K", "order by hand")),
+    told(Where::OnOtherViews, shortcut(Act::MoveDown, &["shift+j"], "J K", "order by hand")),
     hidden(Act::MoveUp, &["shift+k"]),
     told(Where::OnTasks, shortcut(Act::Mark, &["shift+v"], "V", "mark several tasks")),
-    told(Where::OnTasks, shortcut(Act::Fold, &["z"], "z Z", "fold one, fold all")),
+    told(Where::OnTasks, shortcut(Act::Fold, &["z"], "z Z", "fold one or all, show done")),
     hidden(Act::FoldAll, &["shift+z"]),
-    told(Where::OnTasks, shortcut(Act::Arrange, &["shift+s"], "S", "group and sort")),
+    told(Where::OnTasks, shortcut(Act::Arrange, &["shift+s"], "S", "group and sort, rules")),
     outside(shortcut(Act::Skip, &["n"], "n", "skip a repeating one once")),
     told(Where::Elsewhere, shortcut(Act::ClearLeftovers, &["shift+c"], "C", "drop everything left over")),
     told(Where::Elsewhere, shortcut(Act::Rate, &["r"], "r", "rate a book or film")),
@@ -238,7 +263,7 @@ mod tests {
         for typed in ('a'..='z')
             .chain('A'..='Z')
             .chain('0'..='9')
-            .chain(['!', '>', '<', '+', '-', '?', ' ', '#', '{', '}'])
+            .chain(['!', '>', '<', '+', '-', '?', ' ', '#', '{', '}', '(', ')'])
         {
             let key = KeyEvent::new(KeyCode::Char(typed), Modifiers::NONE);
             assert_eq!(on_us_layout(&key).code, key.code);

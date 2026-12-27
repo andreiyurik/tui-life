@@ -1,3 +1,9 @@
+mod header;
+mod lanes;
+pub mod timeline;
+
+pub use lanes::{is_low, lists_told, title_of_list};
+
 use crate::canvas::{Area, Canvas, Ink};
 use crate::details::{self, Detail, DetailRow, Look, Measure, Tone};
 use crate::keys::Act;
@@ -6,10 +12,12 @@ use crate::panel::card;
 use crate::screen::{Hit, RowId, Screen};
 use crate::tasks::{Column, ListRow, Spot, TaskRow};
 use crate::theme::{Palette, Rgb};
-use life_core::arrange::{GroupKey, Grouping, Sorting, Span};
+use life_core::arrange::{GroupKey, Span};
 use life_core::filter::Filter;
+use life_core::matrix::Quarter;
 use life_core::series::days_between;
 use life_core::today::{Entry, EntryState, EntryType};
+use life_core::views::TasksView;
 
 const THREE_COLUMNS_FROM: i32 = 112;
 const TWO_COLUMNS_FROM: i32 = 80;
@@ -20,6 +28,10 @@ const LABEL: i32 = 10;
 const ROOM_FOR_FACTS: i32 = 34;
 const LEAST_TITLE: i32 = 16;
 const DROP_LINE: &str = "─";
+const EVERY_COLUMN_BESIDE_A_VIEW_FROM: i32 = 180;
+const DETAILS_BESIDE_A_VIEW_FROM: i32 = 100;
+const DETAILS_WIDTH: i32 = 44;
+pub const HEADER: i32 = 1;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Columns {
@@ -28,41 +40,55 @@ pub struct Columns {
     pub details: Option<Area>,
 }
 
-pub fn columns(body: Area, active: Column) -> Columns {
+pub fn columns(body: Area, active: Column, view: TasksView) -> Columns {
     let part = |x: i32, width: i32| Some(Area::new(x, body.y, width, body.height));
+    let whole = |column: Column| part(body.x, body.width).filter(|_| active == column);
+    let one_at_a_time = || Columns {
+        lists: whole(Column::Lists),
+        tasks: whole(Column::Tasks),
+        details: whole(Column::Details),
+    };
+    let lists = part(body.x, LISTS_WIDTH);
+    let (beside_lists, rest) = (body.x + LISTS_WIDTH + GAP, body.width - LISTS_WIDTH - GAP);
+    if view != TasksView::List {
+        let has_all = body.width >= EVERY_COLUMN_BESIDE_A_VIEW_FROM;
+        let has_details = has_all || active == Column::Details && body.width >= DETAILS_BESIDE_A_VIEW_FROM;
+        let least = if active == Column::Lists { TWO_COLUMNS_FROM } else { THREE_COLUMNS_FROM };
+        let has_lists = has_all || !has_details && body.width >= least;
+        if !has_details && active == Column::Details || !has_lists && active == Column::Lists {
+            return one_at_a_time();
+        }
+        let (x, room) = if has_lists { (beside_lists, rest) } else { (body.x, body.width) };
+        let width = if has_details { room - DETAILS_WIDTH - GAP } else { room };
+        return Columns {
+            lists: lists.filter(|_| has_lists),
+            tasks: part(x, width),
+            details: part(x + width + GAP, DETAILS_WIDTH).filter(|_| has_details),
+        };
+    }
     let halves = |x: i32, width: i32| {
         let tasks = (width - GAP) * 57 / 100;
         (part(x, tasks), part(x + tasks + GAP, width - GAP - tasks))
     };
-    let (beside_lists, rest) = (body.x + LISTS_WIDTH + GAP, body.width - LISTS_WIDTH - GAP);
-    let lists = part(body.x, LISTS_WIDTH);
-    if shows_every_column(body) {
+    if body.width >= THREE_COLUMNS_FROM {
         let (tasks, details) = halves(beside_lists, rest);
         return Columns { lists, tasks, details };
     }
-    if shows_two_columns(body) {
+    if body.width >= TWO_COLUMNS_FROM {
         if active == Column::Lists {
             return Columns { lists, tasks: part(beside_lists, rest), details: None };
         }
         let (tasks, details) = halves(body.x, body.width);
         return Columns { lists: None, tasks, details };
     }
-    let whole = |column: Column| part(body.x, body.width).filter(|_| active == column);
-    Columns { lists: whole(Column::Lists), tasks: whole(Column::Tasks), details: whole(Column::Details) }
-}
-
-pub fn shows_every_column(body: Area) -> bool {
-    body.width >= THREE_COLUMNS_FROM
-}
-
-pub fn shows_two_columns(body: Area) -> bool {
-    body.width >= TWO_COLUMNS_FROM
+    one_at_a_time()
 }
 
 pub fn paint(canvas: &mut Canvas<'_, '_>, body: Area, screen: &Screen) {
-    let columns = columns(body, screen.tasks.column);
-    if let Some(area) = columns.lists {
-        let inner = if columns.tasks.is_some() {
+    let view = screen.tasks.view();
+    let Columns { lists, tasks, details } = columns(body, screen.tasks.column, view);
+    if let Some(area) = lists {
+        let inner = if tasks.is_some() {
             Area::new(area.x + 2, area.y + 1, area.width - 4, area.height - 1)
         } else {
             card(canvas, area);
@@ -71,11 +97,23 @@ pub fn paint(canvas: &mut Canvas<'_, '_>, body: Area, screen: &Screen) {
         paint_lists(canvas, inner, screen);
         screen.mark(area, Hit::Column(Column::Lists));
     }
-    if let Some(area) = columns.tasks {
-        paint_tasks(canvas, area, screen, columns.lists.is_some());
+    let below = |area: Area| Area::new(area.x, area.y + HEADER, area.width, area.height - HEADER);
+    if let Some(area) = tasks {
+        let right = details.map_or(area.right(), Area::right);
+        let line = Area::new(area.x, area.y, right - area.x, 1);
+        header::paint(canvas, line, screen, lists.is_some());
+        let area = below(area);
+        match view {
+            TasksView::List => paint_tasks(canvas, area, screen),
+            TasksView::Board => lanes::paint_board(canvas, area, screen),
+            TasksView::Matrix => lanes::paint_matrix(canvas, area, screen),
+            TasksView::Timeline => timeline::paint(canvas, area, screen),
+        }
+        screen.mark(area, Hit::Column(Column::Tasks));
     }
-    if let Some(area) = columns.details {
-        paint_details(canvas, area, screen, shows_two_columns(body));
+    if let Some(area) = details {
+        let is_beside = tasks.is_some();
+        paint_details(canvas, if is_beside { below(area) } else { area }, screen, is_beside);
     }
 }
 
@@ -175,55 +213,21 @@ fn paint_lists(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
     paint_ends(canvas, area, offset, rows.len() as i32);
 }
 
-fn arranged(screen: &Screen) -> String {
-    let arrangement = screen.tasks.arrangement(&screen.data.tasks);
-    let sort = arrangement.sort.title().to_lowercase();
-    match (arrangement.group, arrangement.sort) {
-        (Grouping::None, Sorting::Hand) => sort,
-        (Grouping::None, _) => format!("by {sort}"),
-        (group, Sorting::Hand) => format!("by {}", group.title().to_lowercase()),
-        (group, sorting) if group.title() == sorting.title() => format!("by {sort}"),
-        (group, _) => format!("by {}, then {sort}", group.title().to_lowercase()),
-    }
-}
-
-fn paint_tasks(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen, has_lists_beside: bool) {
+fn paint_tasks(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
     let palette = canvas.palette;
     card(canvas, area);
-    let page = &screen.tasks;
     let inner = Area::new(area.x + SIDE, area.y + 1, area.width - 2 * SIDE, area.height - 2);
-    let mut x = inner.x;
-    if !has_lists_beside {
-        x = canvas.text(x, inner.y, "‹ ", Ink::new(palette.muted));
-    }
-    let marked = page.marked_in_order().len();
-    let aside = if marked > 0 { format!("{marked} marked") } else { arranged(screen) };
-    let ink = Ink::new(if marked > 0 { palette.accent } else { palette.muted });
-    let start = canvas.right(inner.right(), inner.y, &aside, ink);
-    screen.mark(
-        Area::new(start, inner.y, inner.right() - start, 1),
-        Hit::Act(if marked > 0 { Act::Close } else { Act::Arrange }),
-    );
-    let (mark, color) = mark_of(&page.which, palette, screen);
-    if matches!(page.which, Filter::List(_)) {
-        x = canvas.text(x, inner.y, mark, Ink::new(color)) + 1;
-    }
-    let color = if page.column == Column::Tasks { palette.accent } else { palette.bright };
-    let title = canvas.fit(&page.which.title(&screen.data.tasks), start - x - 2);
-    let end = canvas.text(x, inner.y, &title, Ink::new(color).bold());
-    screen.mark(Area::new(inner.x, inner.y, end - inner.x, 1), Hit::Column(Column::Lists));
-    let mut top = inner.y + 2;
-    if page.which != Filter::Done {
+    let mut top = inner.y;
+    if screen.tasks.which != Filter::Done {
         canvas.fill(Area::new(inner.x - 1, top, inner.width + 2, 1), palette.raised.mix(palette.text, 0.05));
         canvas.text(inner.x + 2, top, "+ Add a task", Ink::new(palette.muted));
         screen.mark(Area::new(inner.x, top, inner.width, 1), Hit::Act(Act::Add));
         top += 2;
     }
     paint_task_rows(canvas, Area::new(inner.x, top, inner.width, inner.bottom() - top), screen);
-    screen.mark(area, Hit::Column(Column::Tasks));
 }
 
-fn nothing_here(screen: &Screen) -> [String; 2] {
+pub(super) fn nothing_here(screen: &Screen) -> [String; 2] {
     let title = screen.tasks.which.title(&screen.data.tasks);
     let (what, how) = match &screen.tasks.which {
         Filter::Today => ("Nothing left for today.", "Press a to add a task."),
@@ -252,7 +256,8 @@ fn paint_task_rows(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
     let palette = canvas.palette;
     let page = &screen.tasks;
     let chosen = page.chosen_in(Column::Tasks);
-    let place = page.place_of_task().map(|at| (at as i32, at as i32 + 1));
+    let has_line = page.carrying.as_ref().is_some_and(|carrying| carrying.is_by_keys);
+    let place = page.row_in_sight().map(|at| (at as i32, at as i32 + 1 + i32::from(has_line)));
     let total = page.rows.len() as i32;
     let offset = details::settled(&page.scrolls[Column::Tasks as usize], area.height, total, place);
     let spot = page.carrying.as_ref().and_then(|carrying| carrying.spot.as_ref());
@@ -281,7 +286,7 @@ fn paint_task_rows(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
         let around = Area::new(line.x - 2, y, line.width + 4, 1);
         paint_row(canvas, line, screen, Column::Tasks, is_chosen);
         match row {
-            TaskRow::Gap => {}
+            TaskRow::Gap | TaskRow::Days => {}
             TaskRow::Group { key: own, title, count, is_folded } => {
                 key = Some(own);
                 if matches!((spot, &id), (Some(Spot::On(on)), Some(id)) if on == id) {
@@ -321,7 +326,7 @@ fn paint_task_rows(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
     let has_open_tasks = page.rows.iter().any(|row| match row {
         TaskRow::Group { key, count, .. } => *key != GroupKey::Finished && *count > 0,
         TaskRow::Task { .. } => true,
-        TaskRow::Gap => false,
+        TaskRow::Gap | TaskRow::Days => false,
     });
     if !has_open_tasks {
         let y = if total > 0 { y + 1 } else { area.y + (area.height / 3).max(1) };
@@ -335,18 +340,25 @@ fn paint_task_rows(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
     }
 }
 
+fn color_of_group(palette: Palette, key: &GroupKey) -> Option<Rgb> {
+    Some(match key {
+        GroupKey::Span(Span::Earlier) => palette.warn,
+        GroupKey::Section(Some(_)) => palette.cool,
+        GroupKey::Priority(Some(priority)) => palette.of_priority(*priority),
+        GroupKey::Quarter(Some(Quarter::ImportantUrgent)) => palette.alarm,
+        GroupKey::Quarter(Some(Quarter::Important)) => palette.warn,
+        GroupKey::Quarter(Some(Quarter::Urgent)) => palette.cool,
+        _ => return None,
+    })
+}
+
 fn paint_group(
     canvas: &mut Canvas<'_, '_>,
     line: Area,
     (key, title, count, is_folded): (&GroupKey, &str, usize, bool),
 ) {
     let palette = canvas.palette;
-    let color = match key {
-        GroupKey::Span(Span::Earlier) => palette.warn,
-        GroupKey::Section(Some(_)) => palette.cool,
-        GroupKey::Priority(Some(priority)) => palette.of_priority(*priority),
-        _ => palette.muted,
-    };
+    let color = color_of_group(palette, key).unwrap_or(palette.muted);
     canvas.text(line.x, line.y, if is_folded { "▸" } else { "▾" }, Ink::new(palette.muted));
     let title = canvas.fit(title, line.width - 8);
     let x = canvas.text(line.x + 2, line.y, &title, Ink::new(color).bold());
@@ -407,6 +419,14 @@ pub fn when_shown(entry: &Entry, screen: &Screen, key: Option<&GroupKey>) -> Opt
     Some((told, is_open && days < 0))
 }
 
+fn shorter_dates(entry: &Entry, screen: &Screen, key: Option<&GroupKey>) -> impl Iterator<Item = String> {
+    [entry.time.clone(), None].into_iter().filter_map(move |time| {
+        let mut brief = entry.clone();
+        (brief.time, brief.minutes) = (time, None);
+        when_shown(&brief, screen, key).map(|(when, _)| when)
+    })
+}
+
 struct RoomLeft {
     left: i32,
     is_wide: bool,
@@ -422,53 +442,80 @@ impl RoomLeft {
     }
 }
 
-fn paint_task(canvas: &mut Canvas<'_, '_>, line: Area, screen: &Screen, entry: &Entry, shown: Shown<'_>) {
-    let palette = canvas.palette;
+struct Facts {
+    when: Option<(String, Ink)>,
+    place: Option<(String, Ink)>,
+    notes: Vec<String>,
+    tags: String,
+}
+
+fn facts_of(palette: Palette, screen: &Screen, entry: &Entry, shown: Shown<'_>) -> Facts {
     let muted = Ink::new(palette.muted);
     let is_done = entry.state == EntryState::Done;
-    let (mark, ink) = box_of(palette, entry, shown.is_marked);
-    canvas.text(line.x, line.y, mark, ink);
-    let x = line.x + 2;
-    let mut end = line.right();
-    if let Some((when, is_late)) = when_shown(entry, screen, shown.key) {
+    let when = when_shown(entry, screen, shown.key).map(|(when, is_late)| {
         let color = match () {
             () if is_done => palette.muted,
             () if is_late => palette.warn,
             () => palette.cool,
         };
-        if end - canvas.width_of(&when) - 2 >= x + canvas.width_of(&entry.text).min(LEAST_TITLE) {
-            end = canvas.right(end, line.y, &when, Ink::new(color)) - 2;
-        }
-    }
-    let left = end - x - canvas.width_of(&entry.text);
-    let mut room = RoomLeft { left, is_wide: line.width >= ROOM_FOR_FACTS };
+        (when, Ink::new(color))
+    });
     let says_list = matches!(shown.key, Some(GroupKey::List(_)))
         || matches!(screen.tasks.which, Filter::List(_) | Filter::Inbox)
         || shown.is_subtask;
     let place = list::place(palette, screen, entry).filter(|_| !says_list);
-    if let Some((place, ink)) = place {
-        let place = canvas.fit(&place, line.width / 3);
-        if room.take(canvas.width_of(&place)) {
-            end = canvas.right(end, line.y, &place, if is_done { muted } else { ink }) - 2;
-        }
-    }
-    let notes: Vec<String> =
-        list::every_note(screen, entry).into_iter().filter(|note| room.take(canvas.width_of(note))).collect();
     let is_said = |tag: &&String| match (&screen.tasks.which, shown.key) {
         (Filter::Tag(own), _) | (_, Some(GroupKey::Tag(Some(own)))) => own == *tag,
         _ => false,
     };
     let tags = entry.tags.iter().filter(|tag| !is_said(tag)).map(|tag| format!("#{tag}"));
-    let tags = tags.collect::<Vec<_>>().join(" ");
-    if !tags.is_empty() && room.take(canvas.width_of(&tags)) {
-        end = canvas.right(end, line.y, &tags, muted) - 2;
+    Facts {
+        when,
+        place: place.map(|(place, ink)| (place, if is_done { muted } else { ink })),
+        notes: list::every_note(screen, entry),
+        tags: tags.collect::<Vec<_>>().join(" "),
     }
-    let ink = match () {
-        () if is_done => muted.struck(),
+}
+
+fn ink_of_title(palette: Palette, entry: &Entry) -> Ink {
+    match () {
+        () if entry.state == EntryState::Done => Ink::new(palette.muted).struck(),
         () if entry.top => Ink::new(palette.bright).bold(),
         () => Ink::new(palette.text),
-    };
-    let x = canvas.text(x, line.y, &canvas.fit(&entry.text, end - x), ink);
+    }
+}
+
+fn paint_task(canvas: &mut Canvas<'_, '_>, line: Area, screen: &Screen, entry: &Entry, shown: Shown<'_>) {
+    let palette = canvas.palette;
+    let muted = Ink::new(palette.muted);
+    let (mark, ink) = box_of(palette, entry, shown.is_marked);
+    canvas.text(line.x, line.y, mark, ink);
+    let x = line.x + 2;
+    let mut end = line.right();
+    let facts = facts_of(palette, screen, entry, shown);
+    let room_for_when = end - x - 2 - canvas.width_of(&entry.text).min(LEAST_TITLE);
+    if let Some((when, ink)) = facts.when
+        && let Some(when) = std::iter::once(when)
+            .chain(shorter_dates(entry, screen, shown.key))
+            .find(|when| canvas.width_of(when) <= room_for_when)
+    {
+        end = canvas.right(end, line.y, &when, ink) - 2;
+    }
+    let left = end - x - canvas.width_of(&entry.text);
+    let mut room = RoomLeft { left, is_wide: line.width >= ROOM_FOR_FACTS };
+    if let Some((place, ink)) = facts.place {
+        let place = canvas.fit(&place, line.width / 3);
+        if room.take(canvas.width_of(&place)) {
+            end = canvas.right(end, line.y, &place, ink) - 2;
+        }
+    }
+    let notes: Vec<String> =
+        facts.notes.into_iter().filter(|note| room.take(canvas.width_of(note))).collect();
+    if !facts.tags.is_empty() && room.take(canvas.width_of(&facts.tags)) {
+        end = canvas.right(end, line.y, &facts.tags, muted) - 2;
+    }
+    let title = canvas.fit(&entry.text, end - x);
+    let x = canvas.text(x, line.y, &title, ink_of_title(palette, entry));
     canvas.text(x + 2, line.y, &notes.join("  "), muted);
 }
 

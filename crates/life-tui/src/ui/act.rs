@@ -93,8 +93,15 @@ impl Ui {
             }
             Act::Mark | Act::FoldAll => self.say("That key works on the Tasks page. Press 2 to open it"),
             Act::StopTimer | Act::TakeBreak => self.say("That key works in Focus. Press f to open it"),
-            Act::Longer | Act::Shorter | Act::PickUp | Act::NoDay | Act::ToPlan => {
+            Act::PickUp if self.is_on_tasks() => self.say("Choose a task first, then w carries it"),
+            Act::Longer | Act::Shorter | Act::PickUp | Act::NoDay | Act::ToPlan if !self.is_on_tasks() => {
                 self.say("That key works in the Calendar. Press 3 to open it");
+            }
+            Act::Longer | Act::Shorter | Act::PickUp | Act::NoDay | Act::ToPlan => {
+                self.say("That key works on the Timeline. v goes to the next view");
+            }
+            Act::Closer | Act::Farther => {
+                self.say("That key works on the Timeline. Press 2, then v goes to the next view");
             }
         }
     }

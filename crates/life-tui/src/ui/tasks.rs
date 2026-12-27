@@ -1,3 +1,4 @@
+use super::matrix::fields_told;
 use super::{Typing, Ui};
 use crate::choices::{Choice, Maker, Pick};
 use crate::details::{Detail, missing};
@@ -14,7 +15,9 @@ use life_core::filter::Filter;
 use life_core::lists::{add_section, list_named};
 use life_core::rank;
 use life_core::tasks::INBOX;
+use life_core::timeline::Scale;
 use life_core::today::{Entry, EntryState, EntryType, Priority};
+use life_core::views::TasksView;
 use life_core::{Change, Fields, fields};
 
 const BY_HAND_ONLY: &str = "It is sorted here. Press S to order by hand";
@@ -94,7 +97,7 @@ impl Ui {
                 self.say("Only a task has subtasks");
             }
             Act::AddSubtask => self.change_detail(&Detail::NewSubtask),
-            Act::MoveDown | Act::MoveUp if self.is_on_calendar() && !matches!(detail, Detail::Subtask(_)) => {
+            Act::MoveDown | Act::MoveUp if self.is_on_days() && !matches!(detail, Detail::Subtask(_)) => {
                 return false;
             }
             Act::EditAll => match self.targets().into_iter().next() {
@@ -111,11 +114,19 @@ impl Ui {
     }
 
     pub(super) fn act_on_tasks(&self, act: Act) -> bool {
-        let selected = self.selected();
-        let column = self.column();
-        if self.act_in_details(act) {
+        if self
+            .0
+            .screen
+            .with(|screen| screen.tasks.carrying.as_ref().is_some_and(|carrying| carrying.is_by_keys))
+        {
+            self.carry_task_with_keys(act);
             return true;
         }
+        if self.act_on_draft(act) || self.act_in_details(act) || self.act_on_view(act) {
+            return true;
+        }
+        let selected = self.selected();
+        let column = self.column();
         match act {
             Act::Down => self.step_on_tasks(1),
             Act::Up => self.step_on_tasks(-1),
@@ -225,16 +236,20 @@ impl Ui {
         true
     }
 
+    fn is_on_days(&self) -> bool {
+        self.0.screen.with(|screen| screen.is_on_calendar() || screen.is_on_timeline())
+    }
+
     fn step_on_tasks(&self, by: isize) {
         self.0.screen.update(|screen| screen.tasks.step(by, &screen.data));
     }
 
     pub(super) fn target_of_new(screen: &Screen) -> Target {
         let page = &screen.tasks;
-        let today = screen.data.today.day;
+        let (tasks, today) = (&screen.data.tasks, screen.data.today.day);
         let task = page.shown_task().and_then(|task| screen.entry(task));
         let on = |day: Option<Date>| Target { day, ..Target::default() };
-        match &page.which {
+        let usual = match &page.which {
             Filter::Today => on(Some(today)),
             Filter::Tomorrow => on(today.tomorrow().ok()),
             Filter::NextDays => {
@@ -249,6 +264,20 @@ impl Ui {
                 Target { list: Some(list.clone()), section, ..Target::default() }
             }
             Filter::Tag(tag) => Target { tag: Some(tag.clone()), ..Target::default() },
+        };
+        match page.view() {
+            TasksView::List => usual,
+            TasksView::Board | TasksView::Matrix => {
+                let base = Target { section: None, ..usual };
+                let Some(key) = page.chosen_group() else { return base };
+                let is_first = page.task_at == Some(RowId::Group(key.clone()));
+                let next = page.rows[page.place_of_task().map_or(0, |at| at + 1)..].first();
+                let next = next.and_then(TaskRow::task).and_then(|task| screen.entry(task));
+                let order = next.filter(|_| is_first && page.is_by_hand(&screen.data));
+                let order = order.map(|next| rank::between(None, Some(&next.order), &screen.now.to_string()));
+                Target { order, ..key.target(base, tasks, today) }
+            }
+            TasksView::Timeline => screen.target_on_timeline(usual),
         }
     }
 
@@ -523,6 +552,7 @@ impl Ui {
     }
 
     fn choose_arrangement(&self) {
+        let view = self.0.screen.with(|screen| screen.tasks.view());
         let (title, choices) = self.0.screen.with(|screen| {
             let tasks = &screen.data.tasks;
             let now = screen.tasks.arrangement(tasks);
@@ -540,17 +570,23 @@ impl Ui {
                 };
                 Choice::new(title, Pick::Sort(sort)).current(now.sort == sort)
             };
-            let groups = Grouping::offered(&screen.tasks.which, tasks).into_iter().map(group);
-            let choices: Vec<Choice> = groups.chain(Sorting::ALL.map(sort)).collect();
+            let mut groups = Grouping::offered(&screen.tasks.which, tasks);
+            groups.retain(|group| view != TasksView::Board || *group != Grouping::None);
+            let scale = screen.tasks.views.timeline().scale;
+            let scales = Scale::ALL.into_iter().filter(|_| view == TasksView::Timeline).map(|one| {
+                Choice::new(format!("Show {}", one.name()), Pick::Scale(one)).current(one == scale)
+            });
+            let groups = groups.into_iter().map(group);
+            let choices: Vec<Choice> = scales.chain(groups).chain(Sorting::ALL.map(sort)).collect();
             (format!("Group and sort {}", screen.tasks.which.title(tasks)), choices)
         });
         self.choose(&title, Vec::new(), choices, None);
     }
 
-    fn arrange(&self, change: impl Fn(Arrangement) -> Arrangement) {
+    pub(super) fn arrange(&self, change: impl Fn(Arrangement) -> Arrangement) {
         self.0.screen.update(|screen| {
             let tasks = &screen.data.tasks;
-            let arrangement = change(screen.tasks.arrangement(tasks));
+            let arrangement = change(screen.tasks.views.arrangement(&screen.tasks.which, tasks));
             let which = screen.tasks.which.clone();
             screen.tasks.views.arrange(&which, arrangement, tasks);
             screen.tasks.arrange(&screen.data);
@@ -612,6 +648,9 @@ impl Ui {
             Pick::Keep(kept) => self.keep_time(kept),
             Pick::Rhythm(part) => self.choose_rhythm_value(part),
             Pick::RhythmValue(part, value) => self.change_rhythm(part, value),
+            Pick::Rule(quarter, part) => self.choose_part_of_a_rule(quarter, part),
+            Pick::RuleValue(quarter, value) => self.change_rule(quarter, value),
+            Pick::Scale(scale) => self.show_scale(scale),
             Pick::Folder(_) | Pick::Color(_) | Pick::Archive | Pick::BringBack | Pick::DropList => {
                 self.change_list(pick, targets);
             }
@@ -848,6 +887,10 @@ impl Ui {
             };
             let before = group.tasks[..edge.unwrap_or(0)].iter().filter(|entry| !is_moving(entry)).count();
             let is_at_the_edge = if by > 0 { before == rest.len() } else { before == 0 };
+            if is_at_the_edge && page.has_lanes() {
+                let end = if by > 0 { "last" } else { "first" };
+                return Err(format!("It is the {end} one here. w carries it to another place"));
+            }
             if is_at_the_edge {
                 let next = at.checked_add_signed(by).and_then(|next| groups.get(next));
                 let next = next.filter(|next| matches!(next.key, GroupKey::Section(_)));
@@ -868,7 +911,10 @@ impl Ui {
                     .iter()
                     .zip(ranks)
                     .map(|(entry, order)| {
-                        let mut fields = next.key.joining(entry, screen.data.today.day).unwrap_or_default();
+                        let mut fields = next
+                            .key
+                            .joining(entry, &screen.data.tasks, screen.data.today.day)
+                            .unwrap_or_default();
                         if !is_empty {
                             fields.extend(fields! { "order": order });
                         }
@@ -919,13 +965,27 @@ impl Ui {
         let entries = self.entries(targets);
         let today = self.today();
         let mut changes = Vec::new();
+        let mut what_changed = Vec::new();
         for (index, entry) in entries.iter().enumerate() {
             let mut fields = self.taken_out_of_its_task(entry);
-            let Some(joined) = key.joining(entry, today) else {
-                self.say("Drop it on a day, or press m to choose one");
+            let joined = self.0.screen.with(|screen| key.joining(entry, &screen.data.tasks, today));
+            let Some(joined) = joined else {
+                self.say(match key {
+                    GroupKey::Quarter(None) => "Drop it on a field. This place holds what no rule takes",
+                    GroupKey::Quarter(Some(_)) => {
+                        "Another field takes every such task first. S changes the rules"
+                    }
+                    _ => "Drop it on a day, or press m to choose one",
+                });
                 return;
             };
+            if matches!(key, GroupKey::Quarter(_)) {
+                what_changed = self.0.screen.with(|screen| fields_told(screen, &joined));
+            }
             fields.extend(joined);
+            if entry.state == EntryState::Done {
+                changes.extend(action::finish_or_reopen(entry, today));
+            }
             if let Some(day) = day_of(&fields).filter(|_| entry.is_repeating()) {
                 fields.remove("day");
                 fields.remove("month");
@@ -944,7 +1004,12 @@ impl Ui {
         if !changes.is_empty() && self.commit(changes).is_some() {
             self.0.screen.update(|screen| screen.tasks.unmark());
             let to = if title.is_empty() { "Moved".to_owned() } else { format!("Moved to {title}") };
-            self.say(&format!("{to}: {}. Press u to undo", told(&entries)));
+            let now = match &what_changed[..] {
+                [] => String::new(),
+                _ if entries.len() > 1 => String::new(),
+                now => format!(", now {}", now.join(", ")),
+            };
+            self.say(&format!("{to}{now}: {}. Press u to undo", told(&entries)));
         }
     }
 

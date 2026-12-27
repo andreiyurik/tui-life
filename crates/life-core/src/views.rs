@@ -4,6 +4,7 @@ use crate::error::{Error, Result};
 use crate::filter::Filter;
 use crate::location::replace_file;
 use crate::tasks::Tasks;
+use crate::timeline::Scale;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -51,6 +52,49 @@ impl CalendarView {
             Self::Month | Self::Year | Self::Agenda => None,
         }
     }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TasksView {
+    #[default]
+    List,
+    Board,
+    Matrix,
+    Timeline,
+}
+
+impl TasksView {
+    pub const ALL: [Self; 4] = [Self::List, Self::Board, Self::Matrix, Self::Timeline];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::List => "List",
+            Self::Board => "Board",
+            Self::Matrix => "Matrix",
+            Self::Timeline => "Timeline",
+        }
+    }
+
+    pub fn next(self) -> Self {
+        Self::ALL[(self as usize + 1) % Self::ALL.len()]
+    }
+
+    pub fn arranged(self, arrangement: Arrangement) -> Arrangement {
+        let group = match (self, arrangement.group) {
+            (Self::Board, Grouping::None) => Grouping::Date,
+            (Self::Matrix, _) => Grouping::Matrix,
+            (_, group) => group,
+        };
+        Arrangement { group, ..arrangement }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TimelineChoices {
+    pub scale: Scale,
+    pub shows_to_plan: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -119,6 +163,10 @@ struct Saved {
     folded_tasks: BTreeSet<String>,
     #[serde(default)]
     calendar: CalendarChoices,
+    #[serde(default)]
+    shown: BTreeMap<String, TasksView>,
+    #[serde(default)]
+    timeline: TimelineChoices,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -163,6 +211,27 @@ impl Views {
         }
     }
 
+    pub fn shown(&self, filter: &Filter) -> TasksView {
+        let chosen = self.saved.shown.get(&filter.name()).copied();
+        chosen.filter(|_| *filter != Filter::Done).unwrap_or_default()
+    }
+
+    pub fn show(&mut self, filter: &Filter, view: TasksView) {
+        if view == TasksView::default() {
+            self.saved.shown.remove(&filter.name());
+        } else {
+            self.saved.shown.insert(filter.name(), view);
+        }
+    }
+
+    pub fn timeline(&self) -> &TimelineChoices {
+        &self.saved.timeline
+    }
+
+    pub fn timeline_mut(&mut self) -> &mut TimelineChoices {
+        &mut self.saved.timeline
+    }
+
     pub fn calendar(&self) -> &CalendarChoices {
         &self.saved.calendar
     }
@@ -173,12 +242,12 @@ impl Views {
 
     pub fn is_group_folded(&self, filter: &Filter, group: &GroupKey) -> bool {
         let is_turned = self.saved.turned.get(&filter.name()).is_some_and(|all| all.contains(&group.name()));
-        group.name() != NOTHING_IN_GROUPS && is_turned != (*group == GroupKey::Finished)
+        group.name() != NOTHING_IN_GROUPS && is_turned != group.is_usually_folded()
     }
 
     pub fn fold_group(&mut self, filter: &Filter, group: &GroupKey, is_folded: bool) {
         let turned = self.saved.turned.entry(filter.name()).or_default();
-        turn(turned, &group.name(), is_folded != (*group == GroupKey::Finished));
+        turn(turned, &group.name(), is_folded != group.is_usually_folded());
         self.saved.turned.retain(|_, turned| !turned.is_empty());
     }
 
@@ -270,6 +339,34 @@ mod tests {
         assert!(!choices.has_on(&Layer::Focus) && choices.has_on(&Layer::Bills));
         choices.turn(Layer::Focus);
         assert!(choices.has_on(&Layer::Focus) && choices.hidden.is_empty());
+    }
+
+    #[test]
+    fn every_list_remembers_how_it_is_shown() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut views = Views::in_folder(folder.path());
+        let work = Filter::List("work".to_owned());
+        assert_eq!(views.shown(&work), TasksView::List);
+        views.show(&work, TasksView::Board);
+        views.show(&Filter::Today, TasksView::Matrix);
+        views.show(&Filter::Done, TasksView::Board);
+        views.timeline_mut().scale = Scale::Months;
+        views.save().unwrap();
+        let mut views = Views::in_folder(folder.path());
+        assert_eq!((views.shown(&work), views.shown(&Filter::Today)), (TasksView::Board, TasksView::Matrix));
+        assert_eq!(views.shown(&Filter::Done), TasksView::List, "finished tasks are always a list");
+        assert_eq!((views.shown(&Filter::All), views.timeline().scale), (TasksView::List, Scale::Months));
+        views.show(&work, TasksView::List);
+        assert_eq!(views.saved.shown.len(), 2);
+        let names: Vec<&str> = TasksView::ALL.map(|view| view.next().name()).to_vec();
+        assert_eq!(names, ["Board", "Matrix", "Timeline", "List"]);
+    }
+
+    #[test]
+    fn a_board_always_has_columns_and_the_matrix_its_own_groups() {
+        let flat = Arrangement { group: Grouping::None, sort: Sorting::Title };
+        let grouped = TasksView::ALL.map(|view| view.arranged(flat).group);
+        assert_eq!(grouped, [Grouping::None, Grouping::Date, Grouping::Matrix, Grouping::None]);
     }
 
     #[test]

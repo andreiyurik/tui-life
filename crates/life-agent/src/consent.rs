@@ -146,6 +146,7 @@ mod tests {
             Change::create("goal", fields! { "title": "Run" }),
             Change::create("target", fields! { "name": "weight", "value": 78 }),
             Change::create("setting", fields! { "name": "currency", "value": "EUR" }),
+            Change::create("matrix", fields! { "place": "important", "date": "any" }),
             Change::create("something-new", fields! {}),
             Change::drop("entry", &home.task),
             Change::set("entry", &home.task, fields! { "state": "dropped" }),

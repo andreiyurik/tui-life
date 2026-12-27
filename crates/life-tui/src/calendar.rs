@@ -67,6 +67,12 @@ impl Draft {
         }
     }
 
+    pub fn on_days(day: Date) -> Self {
+        let when = When { day, last_day: None, minute: None, minutes: None };
+        let way = Way::Held(Grip::NewDays(day));
+        Self { before: when, when, way, ..Self::new(day, Stretch::new(0, 1)) }
+    }
+
     pub fn of(entry: &Entry, day: Date, way: Way) -> Self {
         let nowhere = When { day, last_day: None, minute: None, minutes: entry.minutes };
         let before = When::of(entry).unwrap_or(nowhere);
@@ -139,7 +145,6 @@ pub struct CalendarPage {
     pub is_open: bool,
     pub is_night_open: bool,
     pub is_night_open_to_drop: bool,
-    pub draft: Option<Draft>,
     pub scrolls: [Cell<Scroll>; 3],
     pub waiting: Vec<WaitingRow>,
     pub folded: BTreeSet<Filter>,
@@ -168,7 +173,6 @@ impl CalendarPage {
             is_open: false,
             is_night_open: false,
             is_night_open_to_drop: false,
-            draft: None,
             scrolls: Default::default(),
             waiting: Vec::new(),
             folded: BTreeSet::new(),
@@ -411,7 +415,7 @@ impl Screen {
         let page = &self.calendar;
         let days = page.visible_days();
         let taken = days.iter().flat_map(|day| self.timed_on(*day)).map(|(_, stretch)| stretch);
-        let drafted = page.draft.as_ref().filter(|draft| !draft.is_held());
+        let drafted = self.draft.as_ref().filter(|draft| !draft.is_held());
         let drafted = drafted.and_then(|draft| stretch_of(draft.when)?.within(Stretch::new(0, DAY_LONG)));
         let chosen = page.minute.filter(|_| page.thing.is_none());
         let chosen = chosen.map(|minute| Stretch::new(minute, minute + 1));
@@ -646,6 +650,10 @@ impl Screen {
     }
 
     pub fn follow_draft(&mut self, when: When) {
+        if self.is_on_timeline() {
+            self.tasks.timeline.look_at(when);
+            return;
+        }
         self.calendar.look_at(when.day);
         self.calendar.minute = when.minute;
         self.calendar.follow(Column::Tasks);
@@ -788,7 +796,7 @@ impl Screen {
             }
         }
         self.list_what_waits();
-        if self.calendar.draft.is_some() {
+        if self.draft.is_some() {
             return;
         }
         let day = self.calendar.day;
@@ -847,19 +855,26 @@ impl Screen {
     }
 
     pub fn draft_told(&self) -> Option<String> {
-        let draft = self.calendar.draft.as_ref()?;
+        let draft = self.draft.as_ref()?;
         let when = self.place_in_words(draft.when);
         let title = &draft.title;
         Some(match draft.way {
-            Way::Held(Grip::New(..)) => format!("Add something on {when}"),
+            Way::Held(Grip::New(..) | Grip::NewDays(_)) => format!("Add something on {when}"),
             Way::Held(_) if draft.over == Some(Place::ToPlan) => format!("Take its day away: {title}"),
+            Way::Held(_) if draft.over.is_none() && self.is_on_timeline() => {
+                format!("Drop it on a day: {title}")
+            }
             Way::Held(_) if draft.over.is_none() => format!("Drop it on a time or a day: {title}"),
             Way::Held(Grip::Edge) => {
                 let length = short_length(draft.when.minutes.unwrap_or(UNKNOWN_LENGTH));
                 format!("Takes {length}, {when}: {title}")
             }
+            Way::Held(Grip::FirstDay | Grip::LastDay) => format!("From {when}: {title}"),
             Way::Held(_) => format!("Move to {when}: {title}"),
             Way::Nudged => format!("{when}: {title}"),
+            Way::Placing if self.is_on_timeline() => {
+                format!("{when}: {title}. h l + - change it, Enter puts it here, Esc cancels")
+            }
             Way::Placing => format!("{when}: {title}. hjkl JK move it, Enter puts it here, Esc cancels"),
             Way::Asking => format!("{when}: {title}. Enter this one, e every one, Esc cancels"),
         })
@@ -901,13 +916,14 @@ impl Screen {
     pub fn place_in_words(&self, when: When) -> String {
         let day = when.day.strftime("%a %-d %b").to_string();
         let to = when.last_day.map(|last| last.strftime(" to %a %-d %b").to_string()).unwrap_or_default();
+        let day = format!("{day}{to}");
         match (when.minute, stretch_of(when)) {
             (Some(minute), Some(stretch)) if when.minutes.is_some() => {
                 let end = clock_time(stretch.to);
                 format!("{day}, {}–{end}", clock(minute))
             }
             (Some(minute), _) => format!("{day}, {}", clock(minute)),
-            (None, _) => format!("{day}{to}"),
+            (None, _) => day,
         }
     }
 

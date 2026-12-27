@@ -5,6 +5,7 @@ use crate::library::{Item, ItemState};
 use crate::money::Bill;
 use crate::occurrence::{following_ref, occurrence_ref, same_distance, series_and_day};
 use crate::repeat::Repeat;
+use crate::series::days_between;
 use crate::store::{Record, Store};
 use crate::today::{Entry, EntryState, EntryType, HabitToday, every_entry};
 use jiff::civil::Date;
@@ -168,7 +169,9 @@ impl When {
         if entry.day != Some(self.day) {
             fields.extend(on_day(self.day));
         }
-        if entry.last_day != self.last_day {
+        let own_length = entry.day.zip(entry.last_day).map(|(day, last)| days_between(day, last));
+        let length = self.last_day.map(|last| days_between(self.day, last));
+        if own_length != length {
             fields.extend(fields! { "last_day": self.last_day });
         }
         if entry.time.as_deref().and_then(minute_in) != self.minute {
@@ -414,6 +417,31 @@ mod tests {
         };
         assert!(!fields(finish_or_reopen(task, TODAY)).contains_key("day"));
         assert_eq!(fields(finish_leftover(task, TODAY))["day"], "2026-12-27");
+    }
+
+    #[test]
+    fn several_days_move_as_a_whole_and_grow_at_either_end() {
+        let first = date(2026, 12, 30);
+        let trip = fields! {
+            "type": "task", "text": "Trip", "day": first, "last_day": date(2027, 1, 1), "state": "open",
+        };
+        let put = |day: Date, last_day: Option<Date>| {
+            let (_folder, mut store) = store_with(vec![Change::set("entry", "trip", trip.clone())]);
+            let one = shown(&store, first)[0].clone();
+            let when = When { day, last_day, minute: None, minutes: None };
+            let changes = put_this_one(&one, when, TODAY);
+            store.commit(Author::Me, changes.clone()).unwrap();
+            let moved = crate::today::find_entry(&store, "trip", TODAY).unwrap();
+            assert_eq!((moved.day, moved.last_day), (Some(day), last_day));
+            changes
+        };
+        let whole = put(date(2027, 1, 2), Some(date(2027, 1, 4)));
+        assert_eq!(whole, [Change::set("entry", "trip", on_day(date(2027, 1, 2)))]);
+        put(date(2026, 12, 28), Some(date(2027, 1, 1)));
+        put(date(2026, 12, 31), Some(date(2027, 1, 1)));
+        put(first, Some(date(2027, 1, 3)));
+        put(first, None);
+        put(date(2027, 1, 1), None);
     }
 
     #[test]

@@ -1,16 +1,18 @@
 use super::{Typing, Ui};
 use crate::choices::{Choice, Maker, Pick};
-use crate::screen::{RowId, counted};
+use crate::screen::{RowId, Screen, counted};
 use crate::tasks::{ARCHIVED, Column};
-use life_core::arrange::GroupKey;
+use life_core::arrange::{Arrangement, GroupKey, Grouping};
 use life_core::event::Value;
 use life_core::filter::Filter;
 use life_core::lists::{
     add_section, drop_list, list_named, move_section, put_in_state, remove_section, rename_section,
 };
+use life_core::matrix::{self, Quarter};
 use life_core::rank;
 use life_core::schema::LIST_COLORS;
 use life_core::tasks::{List, ListState};
+use life_core::views::TasksView;
 use life_core::{Change, fields};
 
 const ONLY_LISTS: &str = "That works on your own lists. Press o to make one";
@@ -22,6 +24,7 @@ pub(super) enum Naming {
     RenamedList(String),
     RenamedSection { list: String, section: String },
     RenamedFolder(String),
+    Field(Quarter),
 }
 
 impl Ui {
@@ -69,6 +72,10 @@ impl Ui {
                 let Some(list) = self.own_list() else { return };
                 (Naming::RenamedSection { list: list.reference, section: section.clone() }, section)
             }
+            RowId::Group(GroupKey::Quarter(Some(quarter))) => {
+                let title = self.0.screen.with(|screen| screen.data.tasks.matrix.rule(quarter).title.clone());
+                (Naming::Field(quarter), title)
+            }
             _ => {
                 self.say("This name is fixed. Your own lists, folders and sections can be renamed");
                 return;
@@ -85,7 +92,7 @@ impl Ui {
             Naming::RenamedSection { .. } => {
                 "New name of the section, its tasks stay in it. Enter saves, Esc cancels".to_owned()
             }
-            Naming::RenamedList(_) | Naming::RenamedFolder(_) => {
+            Naming::RenamedList(_) | Naming::RenamedFolder(_) | Naming::Field(_) => {
                 "New name. Enter saves, Esc leaves it as it was".to_owned()
             }
         }
@@ -110,6 +117,7 @@ impl Ui {
                 match add_section(&list, name) {
                     Some(change) => {
                         if self.commit(vec![change]).is_some() {
+                            self.show_new_section(name);
                             self.say(&format!("New section in {}: {name}", list.title));
                         }
                     }
@@ -134,12 +142,44 @@ impl Ui {
                     self.say(&format!("Renamed to {name}. Its tasks stay in it"));
                 }
             }
+            Naming::Field(quarter) => {
+                let change = matrix::changed(quarter, fields! { "title": name });
+                if self.commit(vec![change]).is_some() {
+                    self.say(&format!("This field is called {name} now. Press u to undo"));
+                }
+            }
             Naming::RenamedFolder(folder) => {
                 let changes = self.in_folder(&folder, &Value::from(name));
                 if name != folder && self.commit(changes).is_some() {
                     self.select(Some(RowId::Folder(name.to_owned())));
                 }
             }
+        }
+    }
+
+    fn show_new_section(&self, name: &str) {
+        let is_a_board = |screen: &Screen| screen.is_on_tasks() && screen.tasks.view() == TasksView::Board;
+        if !self.0.screen.with(is_a_board) {
+            return;
+        }
+        let group = Grouping::Section;
+        let is_shown = |screen: &Screen| screen.tasks.arrangement(&screen.data.tasks).group == group;
+        if !self.0.screen.with(is_shown) {
+            self.arrange(|now| Arrangement { group, ..now });
+        }
+        let title = life_core::money::capitalized(name.trim());
+        self.select(Some(RowId::Group(GroupKey::Section(Some(title)))));
+    }
+
+    pub(super) fn put_section_beside(&self, section: &str, beside: &str, is_after: bool) {
+        let Some(list) = self.own_list() else { return };
+        let place = |name: &str| list.sections.iter().position(|one| one == name);
+        let (Some(from), Some(over)) = (place(section), place(beside)) else { return };
+        let to = over + usize::from(is_after) - usize::from(from < over);
+        if let Some(change) = move_section(&list, section, to)
+            && self.commit(vec![change]).is_some()
+        {
+            self.say(&format!("Moved the column {section}. Press u to undo"));
         }
     }
 

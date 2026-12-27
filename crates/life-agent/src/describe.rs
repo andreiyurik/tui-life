@@ -1,6 +1,7 @@
 use jiff::civil::Date;
 use life_core::event::{Fields, Value};
 use life_core::fields;
+use life_core::matrix::{INBOX_NAME, Matrix, Near, Quarter};
 use life_core::money::capitalized;
 use life_core::occurrence::series_and_day;
 use life_core::remind::{Reminder, moment_from_text, reminders_told};
@@ -39,6 +40,9 @@ pub fn describe(change: &Change, store: &Store) -> String {
             format!("Remove {}", with_details(kind, fields, store, false))
         }
         (Change::Drop { .. }, None) => format!("Remove {kind} {reference}"),
+        (Change::Set { fields, .. }, None) if kind == "matrix" => {
+            format!("New rule for a {}", with_details(kind, fields, store, true))
+        }
         (Change::Set { fields, .. }, None) => {
             format!("New {}", with_details(kind, fields, store, true))
         }
@@ -84,6 +88,7 @@ fn noun(kind: &str, fields: &Fields) -> String {
         ("entry" | "transaction" | "item", Some(own_type)) => own_type.to_owned(),
         ("account", Some(own_type)) => format!("{own_type} account"),
         ("focus", _) => "focus time".to_owned(),
+        ("matrix", _) => "field of the matrix".to_owned(),
         _ => kind.to_owned(),
     }
 }
@@ -98,6 +103,12 @@ fn title(kind: &str, fields: &Fields, store: &Store) -> String {
         let on = |name: &str| Some(shown(field(kind, name), fields.get(name)?, store));
         ["entry", "habit", "note"].into_iter().find_map(on).unwrap_or_else(|| "no task".to_owned())
     };
+    let place = || Quarter::named(fields.get("place")?.as_str()?);
+    if kind == "matrix"
+        && let Some(quarter) = place()
+    {
+        return Matrix::of(store).rule(quarter).title.clone();
+    }
     if kind == "focus" { focused() } else { named.map(str::to_owned).or_else(referred).unwrap_or_default() }
 }
 
@@ -111,7 +122,7 @@ fn with_details(kind: &str, fields: &Fields, store: &Store, is_new: bool) -> Str
         let is_expected =
             is_new && EXPECTED_AT_FIRST.iter().any(|(name, usual)| *name == field.name && *usual == text);
         let is_said = text == title
-            || ["currency", PLACE_BY_HAND].contains(&field.name)
+            || ["currency", "place", PLACE_BY_HAND].contains(&field.name)
             || (field.name == "type" && noun(kind, fields).contains(&text));
         if text.is_empty() || is_expected || is_said {
             continue;
@@ -142,9 +153,19 @@ fn shown(field: Option<&Field>, value: &Value, store: &Store) -> String {
         Value::Null => return String::new(),
         Value::String(text) => text.clone(),
         Value::Bool(flag) => return flag.to_string(),
+        Value::Array(names) if names.is_empty() && field.is_some_and(|field| field.name == "priorities") => {
+            return "any".to_owned();
+        }
         Value::Array(names) => {
             let names = names.iter().filter_map(Value::as_str);
             return match field.map(|field| field.field_type) {
+                Some(FieldType::Slugs) if field.is_some_and(|field| field.name == "lists") => names
+                    .map(|list| match list {
+                        INBOX_NAME => "Inbox".to_owned(),
+                        list => named(store, "list", list).unwrap_or_else(|| list.to_owned()),
+                    })
+                    .collect::<Vec<_>>()
+                    .join(", "),
                 Some(FieldType::Slugs) => names.map(|name| format!("#{name}")).collect::<Vec<_>>().join(" "),
                 Some(FieldType::Reminders) => {
                     reminders_told(&names.filter_map(Reminder::parse).collect::<Vec<_>>())
@@ -167,12 +188,15 @@ fn shown(field: Option<&Field>, value: &Value, store: &Store) -> String {
         Some(FieldType::Moment) => moment_from_text(&text)
             .map_or(text, |moment| moment.strftime("until %a %-d %b %H:%M").to_string()),
         Some(FieldType::LongText) => text.split_whitespace().collect::<Vec<_>>().join(" "),
-        Some(FieldType::RefTo(kind)) => store
-            .once_known(kind, &text)
-            .and_then(|record| TITLES.iter().find_map(|name| record.fields.get(*name)?.as_str()))
-            .map_or(text, str::to_owned),
+        Some(FieldType::RefTo(kind)) => named(store, kind, &text).unwrap_or(text),
+        Some(FieldType::Nearness) => Near::parse(&text).map_or(text, Near::told),
         _ => text,
     }
+}
+
+fn named(store: &Store, kind: &str, reference: &str) -> Option<String> {
+    let record = store.once_known(kind, reference)?;
+    TITLES.iter().find_map(|name| record.fields.get(*name)?.as_str()).map(str::to_owned)
 }
 
 #[cfg(test)]
@@ -311,6 +335,29 @@ mod tests {
         assert_eq!(describe(&free, &store), "New focus time: no task, Sun 27 Dec 2026, 20 min");
         let water = fields! { "day": "2026-12-27", "minutes": 20, "entry": "water-plants/2026-12-31" };
         assert!(describe(&Change::create("focus", water), &store).contains("Water the plants"));
+    }
+
+    #[test]
+    fn a_rule_of_the_matrix_is_told_as_a_rule() {
+        let (_folder, mut store) = store();
+        let fields = fields! {
+            "place": "important", "date": "later than 7 days", "priorities": ["high", "top"],
+            "lists": ["work", "inbox"],
+        };
+        let rule = Change::create("matrix", fields);
+        assert_eq!(
+            describe(&rule, &store),
+            "New rule for a field of the matrix: Important, not urgent, priorities high, top, \
+             date not within 7 days, lists Work, Inbox"
+        );
+        store.commit(Author::Me, vec![rule]).unwrap();
+        let change =
+            fields! { "title": "Plan it", "date": "within 1 day", "priorities": Vec::<String>::new() };
+        assert_eq!(
+            describe(&Change::set("matrix", "important", change), &store),
+            "Field of the matrix Important, not urgent: title Plan it, \
+             date not within 7 days → within 1 day, priorities high, top → any"
+        );
     }
 
     #[test]

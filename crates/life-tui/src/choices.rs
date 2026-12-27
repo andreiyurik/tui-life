@@ -5,6 +5,8 @@ use crate::keys::Act;
 use crate::theme::{Palette, Rgb};
 use life_core::arrange::{Grouping, Sorting};
 use life_core::layout::on_us_layout;
+use life_core::matrix::{Level, Near, Quarter};
+use life_core::timeline::Scale;
 use life_core::timer::{Kept, Subject};
 use life_core::today::Priority;
 use life_core::views::Layer;
@@ -12,6 +14,25 @@ use opentui::prelude::{Component, Painter};
 
 const REVEALED: f32 = 1.0;
 const MOST_NUMBERS: usize = 10;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RulePart {
+    Whole,
+    Priorities,
+    Date,
+    Lists,
+    Tags,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum RuleValue {
+    Name,
+    Level(Level),
+    Date(Near),
+    List(String),
+    Tag(String),
+    Usual,
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Pick {
@@ -25,6 +46,9 @@ pub enum Pick {
     Color(Option<&'static str>),
     Group(Grouping),
     Sort(Sorting),
+    Scale(Scale),
+    Rule(Quarter, RulePart),
+    RuleValue(Quarter, RuleValue),
     Field(Detail),
     Act(Act),
     Show(Layer),

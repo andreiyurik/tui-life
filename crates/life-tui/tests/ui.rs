@@ -408,6 +408,26 @@ fn every_hotkey_does_the_same_on_a_russian_layout() {
         (Page::Tasks, "hG", "o", "щ"),
         (Page::Tasks, "hjjjjjj", "J", "О"),
         (Page::Tasks, "hjjjjjjj", "K", "Л"),
+        (Page::Tasks, "", "v", "м"),
+        (Page::Tasks, "", "w", "ц"),
+        (Page::Tasks, "v", "wl", "цд"),
+        (Page::Tasks, "v", "J", "О"),
+        (Page::Tasks, "v", "a", "ф"),
+        (Page::Tasks, "vv", "S", "Ы"),
+        (Page::Tasks, "vv", "wk\r", "цл\r"),
+        (Page::Tasks, "vvgg", "ki", "лш"),
+        (Page::Tasks, "vvv", "J", "О"),
+        (Page::Tasks, "vvv", "K", "Л"),
+        (Page::Tasks, "vvv", "+", "+"),
+        (Page::Tasks, "vvv+", "-", "-"),
+        (Page::Tasks, "vvv", "wl", "цд"),
+        (Page::Tasks, "vvv", "<", "Б"),
+        (Page::Tasks, "vvv", "P", "З"),
+        (Page::Tasks, "vvv", "]", "ъ"),
+        (Page::Tasks, "vvv", "[", "х"),
+        (Page::Tasks, "vvv", "(", "("),
+        (Page::Tasks, "vvv", ")", ")"),
+        (Page::Tasks, "vvv", "gd", "пв"),
         (Page::Calendar, "", "v", "м"),
         (Page::Calendar, "", "l", "д"),
         (Page::Calendar, "", "j", "о"),
@@ -750,7 +770,7 @@ fn only_a_task_gets_subtasks() {
 
 #[test]
 fn a_task_without_a_date_waits_in_the_journal_until_it_is_brought_to_today() {
-    let stage = Stage::new(130, 56, Page::Journal, true);
+    let stage = Stage::new(130, 66, Page::Journal, true);
     assert!(stage.shows("Without a date"));
     let tap = stage.saved().tasks.open.into_iter().find(|entry| entry.text == "Fix the kitchen tap").unwrap();
     stage.select(RowId::Entry(tap.reference.clone()));
@@ -891,7 +911,7 @@ fn a_click_selects_and_a_second_click_finishes() {
 
 #[test]
 fn the_journal_turns_its_pages_and_comes_back() {
-    let stage = Stage::new(130, 56, Page::Journal, true);
+    let stage = Stage::new(130, 66, Page::Journal, true);
     assert!(stage.shows("Sunday") && stage.shows("Later") && stage.shows("Renew the passport"));
     stage.press(&["l"]);
     assert!(stage.shows("Monday") && stage.selected_title() == "Order the test prints");
@@ -1074,15 +1094,19 @@ fn an_idle_screen_does_not_repaint() {
 
 #[test]
 fn help_lists_every_shortcut_and_every_thing_to_type() {
-    for (page, is_focused) in
-        [(Page::Tasks, false), (Page::Calendar, false), (Page::Cockpit, false), (Page::Cockpit, true)]
-    {
+    for (page, keys) in [
+        (Page::Tasks, &[][..]),
+        (Page::Tasks, &["v", "v", "v"]),
+        (Page::Calendar, &[]),
+        (Page::Cockpit, &[]),
+        (Page::Cockpit, &["f"]),
+    ] {
         let stage = Stage::demo(page);
-        if is_focused {
-            stage.press(&["f"]);
-        }
+        stage.press(keys);
         stage.press(&["?"]);
-        for shortcut in SHORTCUTS.iter().filter(|shortcut| shortcut.told.holds(page, is_focused)) {
+        for shortcut in
+            SHORTCUTS.iter().filter(|shortcut| stage.ui.screen().with(|screen| screen.is_told(shortcut.told)))
+        {
             assert!(stage.shows(shortcut.does), "{}", shortcut.does);
         }
     }
@@ -1297,15 +1321,20 @@ fn payments_and_deadlines_are_on_their_days() {
 
 #[test]
 fn help_shows_every_key_in_a_usual_small_window() {
-    for (page, is_focused) in
-        [(Page::Journal, false), (Page::Tasks, false), (Page::Calendar, false), (Page::Journal, true)]
-    {
+    for (page, keys) in [
+        (Page::Journal, &[][..]),
+        (Page::Tasks, &[]),
+        (Page::Tasks, &["v"]),
+        (Page::Tasks, &["v", "v", "v"]),
+        (Page::Calendar, &[]),
+        (Page::Journal, &["f"]),
+    ] {
         let stage = Stage::new(80, 24, page, true);
-        if is_focused {
-            stage.press(&["f"]);
-        }
+        stage.press(keys);
         stage.press(&["?"]);
-        for shortcut in SHORTCUTS.iter().filter(|shortcut| shortcut.told.holds(page, is_focused)) {
+        for shortcut in
+            SHORTCUTS.iter().filter(|shortcut| stage.ui.screen().with(|screen| screen.is_told(shortcut.told)))
+        {
             assert!(stage.shows(shortcut.does), "{}", shortcut.does);
         }
     }

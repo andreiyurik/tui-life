@@ -1,5 +1,6 @@
 use crate::event::Change;
 use crate::fields;
+use crate::matrix::Matrix;
 use crate::rank;
 use crate::schema::slug;
 use crate::store::{Record, Store};
@@ -66,6 +67,8 @@ pub struct Tasks {
     pub open: Vec<Entry>,
     #[serde(skip)]
     pub done: Vec<Entry>,
+    #[serde(skip)]
+    pub matrix: Matrix,
 }
 
 impl Tasks {
@@ -80,7 +83,7 @@ impl Tasks {
         };
         let mut lists: Vec<List> = store.records("list").filter_map(read).collect();
         lists.sort_by(|one, other| (&one.order, &one.reference).cmp(&(&other.order, &other.reference)));
-        let mut tasks = Self { lists, ..Self::default() };
+        let mut tasks = Self { lists, matrix: Matrix::of(store), ..Self::default() };
         for entry in entries {
             if entry.state == EntryState::Dropped {
                 continue;

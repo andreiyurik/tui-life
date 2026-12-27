@@ -57,7 +57,7 @@ fn paper_of(canvas: &Canvas<'_, '_>, screen: &Screen, day: Date) -> Rgb {
     };
     match () {
         () if is_target(screen, day) => palette.raised.mix(palette.accent, 0.25),
-        () if page.draft.is_some() => calm,
+        () if screen.draft.is_some() => calm,
         () if day == page.day && page.thing.is_none() && page.column == Column::Tasks => palette.selection,
         () if day == page.day => palette.selection.mix(palette.raised, 0.55),
         () => calm,

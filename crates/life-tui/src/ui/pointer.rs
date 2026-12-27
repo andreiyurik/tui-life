@@ -4,7 +4,7 @@ use crate::keys::Act;
 use crate::page::Page;
 use crate::screen::{Drag, Hit, Picker, RowId};
 use crate::tasks::Column;
-use crate::timegrid::Place;
+use crate::timegrid::{Place, later};
 use jiff::ToSpan;
 use jiff::civil::Date;
 use life_core::Change;
@@ -52,6 +52,8 @@ impl Ui {
             MouseEventKind::Moved => self.hover(hit.as_ref().and_then(day_of)),
             MouseEventKind::ScrollUp if self.is_over_columns() => self.wheel_column(x, y, -1),
             MouseEventKind::ScrollDown if self.is_over_columns() => self.wheel_column(x, y, 1),
+            MouseEventKind::ScrollLeft if self.is_over_columns() => self.wheel_sideways(-1),
+            MouseEventKind::ScrollRight if self.is_over_columns() => self.wheel_sideways(1),
             MouseEventKind::ScrollUp if self.is_over_calendar() => self.wheel_over_calendar(x, y, -1),
             MouseEventKind::ScrollDown if self.is_over_calendar() => self.wheel_over_calendar(x, y, 1),
             MouseEventKind::ScrollUp => self.wheel(hit.as_ref(), -1),
@@ -72,7 +74,21 @@ impl Ui {
         }
     }
 
-    fn is_soon_after_a_wheel(&self) -> bool {
+    fn wheel_sideways(&self, by: isize) {
+        if self.is_soon_after_a_wheel() {
+            return;
+        }
+        if self.is_on_timeline() {
+            self.0.screen.update(|screen| {
+                let timeline = &screen.tasks.timeline;
+                timeline.start_at(later(timeline.window().first, by as i64));
+            });
+        } else {
+            self.turn_side(by);
+        }
+    }
+
+    pub(super) fn is_soon_after_a_wheel(&self) -> bool {
         let now = self.0.app.now();
         let is_soon = self.0.wheeled_at.get().is_some_and(|last| now.duration_since(last) < WHEEL_PAUSE);
         if !is_soon {
@@ -100,7 +116,8 @@ impl Ui {
 
     fn press_on(&self, x: i32, y: i32, hit: Option<Hit>) {
         let place = self.0.screen.with(|screen| screen.place_at(x, y));
-        if self.is_over_calendar() && self.put_with_a_click(place) {
+        let is_on_timeline = self.is_on_timeline() && !self.is_picking();
+        if (self.is_over_calendar() || is_on_timeline) && self.put_with_a_click(place) {
             return;
         }
         if hit.is_none() && self.is_asking_which() {
@@ -113,14 +130,25 @@ impl Ui {
         };
         let was_chosen = match &hit {
             Hit::Row(id) => self.selected().as_ref() == Some(id),
+            Hit::FirstDay(task) | Hit::LastDay(task) => self.selected() == Some(RowId::Entry(task.clone())),
             Hit::Day(day) => self.selected() == Some(RowId::Calendar) && self.shown_day() == *day,
             _ => false,
         };
         let is_over_calendar = self.is_over_calendar();
-        let was_chosen = if is_over_calendar { self.press_on_calendar(&hit) } else { was_chosen };
+        let was_chosen = match () {
+            () if is_over_calendar => self.press_on_calendar(&hit),
+            () if is_on_timeline => self.press_on_timeline(&hit, y) || was_chosen,
+            () => was_chosen,
+        };
         match &hit {
             Hit::Column(column) => self.focus_column(*column),
             Hit::Page(page) => self.go(*page),
+            Hit::FirstDay(task) | Hit::LastDay(task) => {
+                self.select(Some(RowId::Entry(task.clone())));
+            }
+            Hit::TasksView(_) | Hit::Side(_) | Hit::AddTo(_) => {}
+            Hit::AddHere | Hit::NewSection | Hit::Rules(_) => {}
+            Hit::Today if is_on_timeline => {}
             Hit::Timer => self.show_timer(),
             Hit::Statistics(..) => {}
             Hit::Row(_) if self.holds_a_task() => {}
@@ -154,10 +182,16 @@ impl Ui {
             self.drag_on_calendar(&press, x, y);
             return;
         }
+        if self.is_on_timeline() && !self.is_picking() {
+            self.drag_on_timeline(&press, x, y, hit);
+            return;
+        }
         if self.is_on_tasks() {
             let has_moved = hit != Some(&press.hit) && (press.x, press.y) != (x, y);
-            if has_moved && !self.is_picking() {
+            let is_carrying = self.0.screen.with(|screen| screen.tasks.carrying.is_some());
+            if (has_moved || is_carrying) && !self.is_picking() {
                 self.carry(&press.hit, hit);
+                self.scroll_while_carrying(x, y, hit);
             }
             return;
         }
@@ -178,7 +212,7 @@ impl Ui {
 
     fn release_on(&self, hit: Option<&Hit>) {
         let Some(press) = self.0.press.borrow_mut().take() else { return };
-        if self.is_over_calendar() && self.release_on_calendar() {
+        if (self.is_over_calendar() || self.is_on_timeline()) && self.release_on_calendar() {
             return;
         }
         let drag = self.0.screen.with(|screen| screen.drag.clone());
@@ -197,6 +231,28 @@ impl Ui {
             return;
         }
         match press.hit {
+            Hit::TasksView(view) => self.show_tasks_view(view),
+            Hit::Side(by) => self.turn_side(by),
+            Hit::AddTo(key) => self.add_to(key),
+            Hit::AddHere => {
+                self.select(Some(RowId::Calendar));
+                self.open_capture(Typing::New, "");
+            }
+            Hit::NewSection => self.name_a_section(),
+            Hit::Rules(key) => {
+                self.select(Some(RowId::Group(key)));
+                self.choose_rule();
+            }
+            Hit::FirstDay(task) | Hit::LastDay(task) => {
+                self.click_on_tasks(RowId::Entry(task), press.was_chosen);
+            }
+            Hit::Period(by) if self.is_on_timeline() => self.turn_days(i64::from(by)),
+            Hit::Today if self.is_on_timeline() => self.go_on_timeline(self.today()),
+            Hit::Place(Place::Day(_)) if self.is_on_timeline() => {
+                if press.was_chosen {
+                    self.open_capture(Typing::New, "");
+                }
+            }
             Hit::Row(id) if self.is_on_tasks() => self.click_on_tasks(id, press.was_chosen),
             Hit::Box(task) => self.finish_clicked(task),
             Hit::Fold(task) => {

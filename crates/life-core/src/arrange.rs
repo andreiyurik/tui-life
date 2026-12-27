@@ -1,7 +1,10 @@
+use crate::capture::Target;
 use crate::event::{Fields, Value};
 use crate::fields;
 use crate::filter::{DAYS_AHEAD, Filter};
+use crate::matrix::Quarter;
 use crate::rank;
+use crate::series::days_between;
 use crate::tasks::Tasks;
 use crate::today::{Entry, Priority, importance};
 use jiff::ToSpan;
@@ -18,6 +21,7 @@ pub enum Grouping {
     Priority,
     List,
     Tag,
+    Matrix,
     None,
 }
 
@@ -29,8 +33,15 @@ impl Grouping {
             Self::Priority => "Priority",
             Self::List => "List",
             Self::Tag => "Tag",
+            Self::Matrix => "Matrix",
             Self::None => "No groups",
         }
+    }
+
+    pub fn named(name: &str) -> Option<Self> {
+        [Self::Section, Self::Date, Self::Priority, Self::List, Self::Tag]
+            .into_iter()
+            .find(|grouping| grouping.title().eq_ignore_ascii_case(name))
     }
 
     pub fn offered(filter: &Filter, tasks: &Tasks) -> Vec<Self> {
@@ -131,16 +142,6 @@ pub enum Span {
 }
 
 impl Span {
-    const ALL: [Self; 7] = [
-        Self::Earlier,
-        Self::Today,
-        Self::Tomorrow,
-        Self::NextDays,
-        Self::ThisMonth,
-        Self::Later,
-        Self::Someday,
-    ];
-
     pub fn of(entry: &Entry, today: Date) -> Self {
         let month = today.strftime("%Y-%m").to_string();
         match (entry.day_nearest(today), &entry.month) {
@@ -180,6 +181,7 @@ pub enum GroupKey {
     Priority(Option<Priority>),
     List(Option<String>),
     Tag(Option<String>),
+    Quarter(Option<Quarter>),
     Finished,
 }
 
@@ -194,6 +196,7 @@ impl GroupKey {
             Self::Priority(priority) => named("priority", priority.map(Priority::name)),
             Self::List(list) => named("list", list.as_deref()),
             Self::Tag(tag) => named("tag", tag.as_deref()),
+            Self::Quarter(quarter) => named("field", quarter.map(Quarter::name)),
             Self::Finished => "finished".to_owned(),
         }
     }
@@ -215,11 +218,47 @@ impl GroupKey {
             }
             Self::Tag(None) => "Without tags".to_owned(),
             Self::Tag(Some(tag)) => format!("#{tag}"),
+            Self::Quarter(None) => "In no field".to_owned(),
+            Self::Quarter(Some(quarter)) => tasks.matrix.rule(*quarter).title.clone(),
             Self::Finished => "Done".to_owned(),
         }
     }
 
-    pub fn joining(&self, entry: &Entry, today: Date) -> Option<Fields> {
+    pub fn is_usually_folded(&self) -> bool {
+        matches!(self, Self::Finished | Self::Quarter(None))
+    }
+
+    pub fn target(&self, base: Target, tasks: &Tasks, today: Date) -> Target {
+        let blank = serde_json::from_value::<Entry>(serde_json::json!({
+            "type": "task", "text": "", "state": "open", "day": base.day, "list": base.list,
+            "section": base.section, "tags": base.tag.iter().collect::<Vec<_>>(),
+        }));
+        let joined = blank.ok().and_then(|blank| self.joining(&blank, tasks, today));
+        let Some(joined) = joined else { return base };
+        let text = |name: &str, usual: Option<String>| match joined.get(name) {
+            Some(value) => value.as_str().map(str::to_owned),
+            None => usual,
+        };
+        let tags = joined.get("tags").and_then(Value::as_array);
+        let new_tag = tags.and_then(|tags| tags.last()).and_then(Value::as_str).map(str::to_owned);
+        Target {
+            day: match joined.get("day") {
+                Some(day) => day.as_str().and_then(|day| day.parse().ok()),
+                None => base.day,
+            },
+            month: text("month", base.month),
+            list: text("list", base.list),
+            section: text("section", base.section),
+            priority: text("priority", None).and_then(|name| {
+                Priority::ALL.into_iter().find(|priority| priority.name() == name).or(base.priority)
+            }),
+            is_top: joined.get("top").and_then(Value::as_bool).unwrap_or(base.is_top),
+            tag: new_tag.or(base.tag),
+            ..Target::default()
+        }
+    }
+
+    pub fn joining(&self, entry: &Entry, tasks: &Tasks, today: Date) -> Option<Fields> {
         let on = |day: Date| fields! { "day": day, "month": Value::Null };
         let fields = match self {
             Self::Everything => Fields::new(),
@@ -241,7 +280,10 @@ impl GroupKey {
                 let others = entry.tags.iter().skip(1).filter(|other| *other != tag);
                 fields! { "tags": std::iter::once(tag).chain(others).collect::<Vec<_>>() }
             }
-            Self::Span(Span::Earlier | Span::NextDays | Span::Later) | Self::Finished => return None,
+            Self::Quarter(Some(quarter)) => return tasks.matrix.joining(entry, *quarter, today),
+            Self::Span(Span::Earlier | Span::NextDays | Span::Later)
+            | Self::Quarter(None)
+            | Self::Finished => return None,
         };
         Some(fields)
     }
@@ -271,63 +313,107 @@ pub fn groups<'a>(
     arrangement: Arrangement,
     today: Date,
 ) -> Vec<Group<'a>> {
-    let Arrangement { group, sort } = arrangement;
-    let is_by_day = matches!(filter, Filter::NextDays | Filter::Done);
-    let place = |entry: &Entry| -> (usize, GroupKey) {
-        let last = usize::MAX;
-        match group {
-            Grouping::Section => {
-                let sections = filter.list(tasks).map_or(&[][..], |list| &list.sections);
-                let at = entry.section.as_ref().and_then(|own| sections.iter().position(|one| one == own));
-                (at.map_or(0, |at| at + 1), GroupKey::Section(entry.section.clone()))
-            }
-            Grouping::Date if is_by_day => {
-                let day = if *filter == Filter::Done { entry.day } else { entry.day_nearest(today) };
-                let days = day.map(|day| day.duration_since(today).as_hours() / 24);
-                let nearest = |days: i64| if *filter == Filter::Done { -days } else { days };
-                let at = days.map_or(last, |days| (nearest(days) + i64::from(i32::MAX)) as usize);
-                (at, GroupKey::Day(day))
-            }
-            Grouping::Date => {
-                let is_tomorrow = *filter == Filter::Tomorrow;
-                let span = if is_tomorrow { Span::Tomorrow } else { Span::of(entry, today) };
-                (Span::ALL.iter().position(|one| *one == span).unwrap_or(last), GroupKey::Span(span))
-            }
-            Grouping::Priority => (
-                entry.priority.map_or(last, |priority| priority as usize),
-                GroupKey::Priority(entry.priority),
-            ),
-            Grouping::List => {
-                let at = entry.list.as_ref();
-                let at = at.and_then(|own| tasks.lists.iter().position(|list| list.reference == *own));
-                (at.map_or(0, |at| at + 1), GroupKey::List(entry.list.clone()))
-            }
-            Grouping::Tag => {
-                let tag = entry.tags.first().cloned();
-                (if tag.is_some() { 0 } else { 1 }, GroupKey::Tag(tag))
-            }
-            Grouping::None => (0, GroupKey::Everything),
+    let always = match arrangement.group {
+        Grouping::Section => {
+            sections_of(tasks, filter).map(|section| GroupKey::Section(Some(section))).collect()
         }
+        Grouping::Matrix => Quarter::ALL.map(|quarter| GroupKey::Quarter(Some(quarter))).to_vec(),
+        _ => Vec::new(),
     };
-    let mut found: BTreeMap<(usize, GroupKey), Vec<&Entry>> = BTreeMap::new();
-    if group == Grouping::Section
-        && let Some(list) = filter.list(tasks)
-    {
-        for (at, section) in list.sections.iter().enumerate() {
-            found.insert((at + 1, GroupKey::Section(Some(section.clone()))), Vec::new());
+    groups_with(tasks, filter, arrangement, today, always)
+}
+
+pub fn columns<'a>(
+    tasks: &'a Tasks,
+    filter: &Filter,
+    arrangement: Arrangement,
+    today: Date,
+) -> Vec<Group<'a>> {
+    let lists =
+        || tasks.lists.iter().filter(|list| list.is_active()).map(|list| Some(list.reference.clone()));
+    let always = match arrangement.group {
+        _ if *filter == Filter::Done => return groups(tasks, filter, arrangement, today),
+        Grouping::Date => match filter {
+            Filter::Today => vec![GroupKey::Span(Span::Today)],
+            Filter::Tomorrow => vec![GroupKey::Span(Span::Tomorrow)],
+            Filter::NextDays => {
+                (0..=DAYS_AHEAD).map(|days| GroupKey::Day(Some(today.saturating_add(days.days())))).collect()
+            }
+            _ => [Span::Today, Span::Tomorrow, Span::Someday].map(GroupKey::Span).to_vec(),
+        },
+        Grouping::Priority => {
+            Priority::ALL.into_iter().map(Some).chain([None]).map(GroupKey::Priority).collect()
         }
+        Grouping::List => std::iter::once(None).chain(lists()).map(GroupKey::List).collect(),
+        Grouping::Tag => tasks.tags.keys().cloned().map(Some).chain([None]).map(GroupKey::Tag).collect(),
+        _ => return groups(tasks, filter, arrangement, today),
+    };
+    groups_with(tasks, filter, arrangement, today, always)
+}
+
+fn sections_of(tasks: &Tasks, filter: &Filter) -> impl Iterator<Item = String> {
+    filter.list(tasks).into_iter().flat_map(|list| list.sections.iter().cloned())
+}
+
+fn key_of(entry: &Entry, group: Grouping, tasks: &Tasks, filter: &Filter, today: Date) -> GroupKey {
+    match group {
+        Grouping::Section => GroupKey::Section(entry.section.clone()),
+        Grouping::Date if *filter == Filter::Done => GroupKey::Day(entry.day),
+        Grouping::Date if *filter == Filter::NextDays => GroupKey::Day(entry.day_nearest(today)),
+        Grouping::Date if *filter == Filter::Tomorrow => GroupKey::Span(Span::Tomorrow),
+        Grouping::Date => GroupKey::Span(Span::of(entry, today)),
+        Grouping::Priority => GroupKey::Priority(entry.priority),
+        Grouping::List => GroupKey::List(entry.list.clone()),
+        Grouping::Tag => GroupKey::Tag(entry.tags.first().cloned()),
+        Grouping::Matrix => GroupKey::Quarter(tasks.matrix.quarter_of(entry, today)),
+        Grouping::None => GroupKey::Everything,
     }
+}
+
+fn place_of(key: &GroupKey, tasks: &Tasks, filter: &Filter, today: Date) -> i64 {
+    let last = i64::MAX;
+    let after = |place: Option<usize>| place.map_or(0, |place| place as i64 + 1);
+    match key {
+        GroupKey::Everything => 0,
+        GroupKey::Section(section) => {
+            after(section.as_ref().and_then(|own| sections_of(tasks, filter).position(|one| one == *own)))
+        }
+        GroupKey::Span(span) => *span as i64,
+        GroupKey::Day(None) | GroupKey::Priority(None) | GroupKey::Tag(None) => last,
+        GroupKey::Day(Some(day)) if *filter == Filter::Done => days_between(*day, today),
+        GroupKey::Day(Some(day)) => days_between(today, *day),
+        GroupKey::Priority(Some(priority)) => *priority as i64,
+        GroupKey::List(list) => {
+            let mut lists = tasks.lists.iter();
+            after(list.as_ref().and_then(|own| lists.position(|list| list.reference == *own)))
+        }
+        GroupKey::Tag(Some(_)) => 0,
+        GroupKey::Quarter(quarter) => quarter.map_or(last, |quarter| quarter as i64),
+        GroupKey::Finished => last,
+    }
+}
+
+fn groups_with<'a>(
+    tasks: &'a Tasks,
+    filter: &Filter,
+    Arrangement { group, sort }: Arrangement,
+    today: Date,
+    always: Vec<GroupKey>,
+) -> Vec<Group<'a>> {
+    let mut found: BTreeMap<GroupKey, Vec<&Entry>> =
+        always.into_iter().map(|key| (key, Vec::new())).collect();
     for entry in filter.tasks(tasks, today) {
-        found.entry(place(entry)).or_default().push(entry);
+        found.entry(key_of(entry, group, tasks, filter, today)).or_default().push(entry);
     }
     let mut groups: Vec<Group<'_>> = found
         .into_iter()
-        .map(|((_, key), mut inside)| {
+        .map(|(key, mut inside)| {
             inside.sort_by(|one, other| sort.compare(one, other).then_with(|| one.order.cmp(&other.order)));
             Group { title: key.title(tasks, today), key, tasks: inside }
         })
         .collect();
-    let finished = filter.finished(tasks, today);
+    groups.sort_by_cached_key(|group| place_of(&group.key, tasks, filter, today));
+    let finished = if group == Grouping::Matrix { Vec::new() } else { filter.finished(tasks, today) };
     if !finished.is_empty() {
         let key = GroupKey::Finished;
         groups.push(Group { title: key.title(tasks, today), key, tasks: finished });
@@ -486,16 +572,103 @@ mod tests {
         let home = Home::with(vec![task("a", fields! { "tags": ["deep", "calls"] })]);
         let tasks = home.tasks();
         let entry = &tasks.open[0];
-        let joined = |key: GroupKey| key.joining(entry, TODAY);
+        let joined = |key: GroupKey| key.joining(entry, &tasks, TODAY);
         assert_eq!(joined(GroupKey::Section(Some("Ideas".into()))), Some(fields! { "section": "Ideas" }));
         assert_eq!(joined(GroupKey::Priority(None)), Some(fields! { "priority": Value::Null }));
         assert_eq!(joined(GroupKey::Tag(Some("calls".into()))), Some(fields! { "tags": ["calls"] }));
         assert_eq!(joined(GroupKey::List(None)), Some(Fields::new()));
         let tomorrow = fields! { "day": "2026-12-28", "month": Value::Null };
         assert_eq!(joined(GroupKey::Span(Span::Tomorrow)), Some(tomorrow));
-        for key in [GroupKey::Finished, GroupKey::Span(Span::Later), GroupKey::Span(Span::Earlier)] {
+        let urgent = fields! { "day": "2026-12-29", "month": Value::Null };
+        assert_eq!(joined(GroupKey::Quarter(Some(Quarter::Urgent))), Some(urgent));
+        for key in [
+            GroupKey::Finished,
+            GroupKey::Quarter(None),
+            GroupKey::Span(Span::Later),
+            GroupKey::Span(Span::Earlier),
+        ] {
             assert_eq!(joined(key), None);
         }
+    }
+
+    #[test]
+    fn a_new_task_gets_what_its_group_asks_for() {
+        let tasks = Home::with(vec![work()]).tasks();
+        let base = || Target { list: Some("work".to_owned()), ..Target::default() };
+        let into = |key: GroupKey| key.target(base(), &tasks, TODAY);
+        let waiting = into(GroupKey::Section(Some("Waiting".into())));
+        assert_eq!((waiting.list.as_deref(), waiting.section.as_deref()), (Some("work"), Some("Waiting")));
+        assert_eq!(into(GroupKey::Span(Span::Tomorrow)).day, Some(jiff::civil::date(2026, 12, 28)));
+        assert_eq!(into(GroupKey::Span(Span::ThisMonth)).month.as_deref(), Some("2026-12"));
+        assert_eq!(into(GroupKey::Priority(Some(Priority::Low))).priority, Some(Priority::Low));
+        assert_eq!(into(GroupKey::Tag(Some("calls".into()))).tag.as_deref(), Some("calls"));
+        assert_eq!(into(GroupKey::List(None)).list, None);
+        assert_eq!(into(GroupKey::Finished), base());
+        let first = into(GroupKey::Quarter(Some(Quarter::ImportantUrgent)));
+        assert_eq!(
+            (first.priority, first.day),
+            (Some(Priority::Medium), Some(jiff::civil::date(2026, 12, 29)))
+        );
+        assert_eq!(first.list.as_deref(), Some("work"));
+    }
+
+    #[test]
+    fn a_board_also_has_the_columns_a_task_can_still_go_to() {
+        let home = Home::with(vec![
+            work(),
+            Change::set("list", "attic", fields! { "title": "Attic", "state": "archived" }),
+            task("a", fields! { "list": "work", "day": "2026-12-20", "priority": "high" }),
+            task("b", fields! { "day": "2026-12-28", "tags": ["calls"] }),
+            task("c", fields! { "state": "done" }),
+        ]);
+        let tasks = home.tasks();
+        let titles = |filter: &Filter, group| -> Vec<String> {
+            let arrangement = Arrangement { group, sort: Sorting::Hand };
+            let told = |group: Group<'_>| format!("{} {}", group.title, group.tasks.len());
+            columns(&tasks, filter, arrangement, TODAY).into_iter().map(told).collect()
+        };
+        assert_eq!(
+            titles(&Filter::All, Grouping::Date),
+            ["Left from earlier 1", "Today 0", "Tomorrow 1", "Without a date 0"]
+        );
+        assert_eq!(titles(&Filter::Today, Grouping::Date), ["Left from earlier 1", "Today 0"]);
+        assert_eq!(titles(&Filter::NextDays, Grouping::Date).len(), 7);
+        assert_eq!(
+            titles(&Filter::All, Grouping::Priority),
+            ["High priority 1", "Medium priority 0", "Low priority 0", "Without a priority 1"]
+        );
+        assert_eq!(titles(&Filter::Inbox, Grouping::List), ["Inbox 1", "Work 0", "Done 1"]);
+        assert_eq!(titles(&Filter::All, Grouping::Tag), ["#calls 1", "Without tags 1"]);
+        let work = Filter::List("work".to_owned());
+        assert_eq!(
+            titles(&work, Grouping::Section),
+            ["Without a section 1", "To do 0", "Waiting 0", "Ideas 0"]
+        );
+    }
+
+    #[test]
+    fn the_matrix_always_has_four_fields_and_tells_what_none_of_them_holds() {
+        let only_work = fields! { "place": "neither", "title": "Some day", "lists": ["work"] };
+        let home = Home::with(vec![
+            work(),
+            Change::create("matrix", only_work),
+            task("a", fields! { "day": TODAY, "priority": "high" }),
+            task("b", fields! { "list": "work" }),
+            task("c", fields! {}),
+            task("d", fields! { "state": "done" }),
+        ]);
+        let tasks = home.tasks();
+        let matrix = Arrangement { group: Grouping::Matrix, sort: Sorting::Hand };
+        assert_eq!(
+            told(&tasks, &Filter::All, matrix),
+            [
+                "Important and urgent: a",
+                "Important, not urgent:",
+                "Urgent, not important:",
+                "Some day: b",
+                "In no field: c",
+            ]
+        );
     }
 
     #[test]

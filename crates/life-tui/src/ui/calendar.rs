@@ -5,13 +5,14 @@ use crate::choices::{Choice, Pick};
 use crate::details::Detail;
 use crate::keys::Act;
 use crate::page::Page;
-use crate::screen::{Hit, RowId, Screen};
+use crate::screen::{Hit, RowId, Screen, counted};
 use crate::tasks::Column;
 use crate::timegrid::{Grip, Place, later, moved_to};
 use jiff::civil::Date;
 use life_core::action::{self, When};
 use life_core::hours::{DAY_LONG, STEP, UNKNOWN_LENGTH, moved_by};
 use life_core::occurrence::series_and_day;
+use life_core::series::days_between;
 use life_core::tasks::INBOX;
 use life_core::text::short_length;
 use life_core::today::{Entry, EntryType};
@@ -24,9 +25,13 @@ const HALF_HOUR: i64 = 30;
 const FIRST_TIME_OF_A_DAY: u32 = 540;
 
 #[derive(Clone, Copy)]
-enum Nudge {
+pub(super) enum Nudge {
     Start(i64),
     Length(i64),
+}
+
+fn days_taken(when: When) -> i64 {
+    when.last_day.map_or(1, |last| days_between(when.day, last) + 1)
 }
 
 fn changed_length(minutes: Option<u32>, by: i64) -> u32 {
@@ -53,29 +58,39 @@ fn nudged(when: When, nudge: Nudge, repeats: bool) -> Result<When, &'static str>
     }
 }
 
+pub(super) fn nudged_by_days(when: When, nudge: Nudge, repeats: bool) -> Result<When, &'static str> {
+    if let Nudge::Start(by) = nudge {
+        return Ok(moved_to(when, later(when.day, by)));
+    }
+    let days = nudged(When { minute: None, ..when }, nudge, repeats)?;
+    Ok(When { minute: when.minute, ..days })
+}
+
 impl Ui {
+    pub(super) fn is_on_timeline(&self) -> bool {
+        self.0.screen.with(Screen::is_on_timeline)
+    }
+
     pub(super) fn is_on_calendar(&self) -> bool {
         self.0.screen.with(Screen::is_on_calendar)
     }
 
-    fn draft(&self) -> Option<Draft> {
-        self.0.screen.with(|screen| screen.calendar.draft.clone())
+    pub(super) fn draft(&self) -> Option<Draft> {
+        self.0.screen.with(|screen| screen.draft.clone())
     }
 
-    fn forget_draft(&self) {
+    pub(super) fn forget_draft(&self) {
         self.0.screen.update(|screen| {
             screen.calendar.is_night_open_to_drop = false;
-            if let Some(draft) =
-                screen.calendar.draft.take().filter(|draft| !draft.is_held() && draft.had_a_day)
-            {
+            if let Some(draft) = screen.draft.take().filter(|draft| !draft.is_held() && draft.had_a_day) {
                 screen.follow_draft(draft.before);
             }
         });
     }
 
-    fn redraft(&self, way: Way, when: When) {
+    pub(super) fn redraft(&self, way: Way, when: When) {
         self.0.screen.update(|screen| {
-            if let Some(draft) = &mut screen.calendar.draft {
+            if let Some(draft) = &mut screen.draft {
                 draft.when = when;
                 draft.way = way;
             }
@@ -83,39 +98,40 @@ impl Ui {
         });
     }
 
-    pub(super) fn act_on_calendar(&self, act: Act) -> bool {
-        if let Some(draft) = self.draft() {
-            match draft.way {
-                Way::Held(_) => {
-                    if act == Act::Close {
-                        self.0.press.borrow_mut().take();
-                        self.forget_draft();
-                        self.say("Nothing moved");
-                    }
-                    return true;
+    pub(super) fn act_on_draft(&self, act: Act) -> bool {
+        let Some(draft) = self.draft() else { return false };
+        match draft.way {
+            Way::Held(_) => {
+                if act == Act::Close {
+                    self.0.press.borrow_mut().take();
+                    self.forget_draft();
+                    self.say("Nothing moved");
                 }
-                Way::Asking => {
-                    self.answer_which(act, draft);
-                    return true;
-                }
-                Way::Placing => {
-                    self.carry_with_keys(act, draft);
-                    return true;
-                }
-                Way::Nudged => match act {
-                    Act::MoveDown | Act::MoveUp | Act::Longer | Act::Shorter => {}
-                    Act::Close | Act::Undo => {
-                        self.forget_draft();
-                        self.say(&format!("Back where it was: {}", draft.title));
-                        return true;
-                    }
-                    _ => {
-                        if self.settle() {
-                            return true;
-                        }
-                    }
-                },
+                true
             }
+            Way::Asking => {
+                self.answer_which(act, draft);
+                true
+            }
+            Way::Placing => {
+                self.carry_with_keys(act, draft);
+                true
+            }
+            Way::Nudged => match act {
+                Act::MoveDown | Act::MoveUp | Act::Longer | Act::Shorter => false,
+                Act::Close | Act::Undo => {
+                    self.forget_draft();
+                    self.say(&format!("Back where it was: {}", draft.title));
+                    true
+                }
+                _ => self.settle(),
+            },
+        }
+    }
+
+    pub(super) fn act_on_calendar(&self, act: Act) -> bool {
+        if self.act_on_draft(act) {
+            return true;
         }
         let column = self.column();
         if column == Column::Details && self.act_in_details(act) {
@@ -363,7 +379,7 @@ impl Ui {
             Ok(when) => {
                 self.0.screen.update(|screen| {
                     screen.message = None;
-                    screen.calendar.draft = Some(draft);
+                    screen.draft = Some(draft);
                 });
                 self.redraft(Way::Nudged, when);
                 self.settle_after_a_pause();
@@ -393,7 +409,7 @@ impl Ui {
         }
     }
 
-    fn settle_after_a_pause(&self) {
+    pub(super) fn settle_after_a_pause(&self) {
         let number = self.0.nudge_number.get() + 1;
         self.0.nudge_number.set(number);
         let ui = self.clone();
@@ -410,7 +426,7 @@ impl Ui {
         }
     }
 
-    fn settle(&self) -> bool {
+    pub(super) fn settle(&self) -> bool {
         let Some(draft) = self.draft() else { return false };
         if !draft.is_different() {
             self.forget_draft();
@@ -437,7 +453,7 @@ impl Ui {
     }
 
     fn put(&self, draft: Draft, is_every_one: bool) {
-        self.0.screen.update(|screen| screen.calendar.draft = None);
+        self.0.screen.update(|screen| screen.draft = None);
         let Some(entry) = draft.reference.as_deref().and_then(|reference| self.entry_now(reference)) else {
             return;
         };
@@ -454,9 +470,13 @@ impl Ui {
             return;
         }
         let was_listed = self.column() == Column::Lists;
+        let next = self.0.screen.with(|screen| screen.next_to_plan());
         let Some(references) = self.commit(changes) else { return };
+        let is_on_timeline = self.is_on_timeline();
         let is_listed = was_listed && self.0.screen.with(Screen::is_to_plan_shown);
-        if is_listed {
+        if is_on_timeline {
+            self.follow_on_timeline(&entry.reference, &references, next, when);
+        } else if is_listed {
             self.0.screen.update(|screen| screen.choose_after(when));
         } else {
             self.follow_put(&references, when);
@@ -468,11 +488,15 @@ impl Ui {
             _ => "",
         };
         let title = &entry.text;
-        let is_only_longer = When { minutes: draft.before.minutes, ..when } == draft.before;
-        self.say(&match when.minutes.filter(|_| is_only_longer) {
-            Some(minutes) => {
-                format!("Takes {} now{which}: {title}, {place}. Press u to undo", short_length(minutes))
-            }
+        let before = draft.before;
+        let has_other_days = draft.had_a_day && days_taken(before) != days_taken(when);
+        let is_only_longer = When { minutes: before.minutes, ..when } == before;
+        let length = match when.minutes.filter(|_| is_only_longer) {
+            _ if has_other_days => Some(counted(days_taken(when) as usize, "day")),
+            minutes => minutes.map(short_length),
+        };
+        self.say(&match length {
+            Some(length) => format!("Takes {length} now{which}: {title}, {place}. Press u to undo"),
             None => format!("Moved to {place}{which}: {title}. Press u to undo"),
         });
     }
@@ -494,7 +518,7 @@ impl Ui {
         });
     }
 
-    fn pick_up(&self) {
+    pub(super) fn pick_up(&self) {
         let Some(reference) = self.entry_reference() else { return };
         let Some(entry) = self.entry_now(&reference) else { return };
         if entry.entry_type == EntryType::Note {
@@ -504,7 +528,11 @@ impl Ui {
         self.start_placing(&entry);
     }
 
-    fn start_placing(&self, entry: &Entry) {
+    pub(super) fn start_placing(&self, entry: &Entry) {
+        if self.is_on_timeline() {
+            self.start_placing_on_timeline(entry);
+            return;
+        }
         let is_waiting = self.column() == Column::Lists;
         self.0.screen.update(|screen| {
             let chosen = screen.chosen_when();
@@ -517,7 +545,7 @@ impl Ui {
                 false => draft.before,
             };
             screen.message = None;
-            screen.calendar.draft = Some(Draft { when, ..draft });
+            screen.draft = Some(Draft { when, ..draft });
             if is_waiting && !screen.is_shown_beside_the_list() {
                 screen.calendar.enter(Column::Tasks);
             }
@@ -526,7 +554,8 @@ impl Ui {
     }
 
     fn carry_with_keys(&self, act: Act, draft: Draft) {
-        let has_hours = self.0.screen.with(|screen| screen.calendar.shows_hours());
+        let is_on_timeline = self.is_on_timeline();
+        let has_hours = self.0.screen.with(|screen| screen.calendar.shows_hours()) && !is_on_timeline;
         let when = draft.when;
         let by_days = |days: i64| Some(moved_to(when, later(when.day, days)));
         let is_whole_days = when.last_day.is_some();
@@ -548,11 +577,14 @@ impl Ui {
             Act::MoveUp => by_minutes(-i64::from(STEP)),
             Act::PreviousPeriod => by_days(-7),
             Act::NextPeriod => by_days(7),
-            Act::Longer => nudged(when, Nudge::Length(1), draft.repeats).ok(),
-            Act::Shorter => nudged(when, Nudge::Length(-1), draft.repeats).ok(),
+            Act::Longer | Act::Shorter => {
+                let nudge = Nudge::Length(if act == Act::Longer { 1 } else { -1 });
+                let next = if is_on_timeline { nudged_by_days } else { nudged };
+                next(when, nudge, draft.repeats).ok()
+            }
             Act::Today => Some(moved_to(when, self.today())),
             Act::Tomorrow => Some(moved_to(when, later(self.today(), 1))),
-            Act::First => Some(When { minute: None, ..when }),
+            Act::First if !is_on_timeline => Some(When { minute: None, ..when }),
             Act::Toggle | Act::Open | Act::PickUp => {
                 self.settle();
                 return;
@@ -580,7 +612,7 @@ impl Ui {
         self.start_placing(&entry);
         let when = self.0.screen.with(|screen| {
             let minutes = entry.minutes.or(screen.calendar.length);
-            screen.calendar.draft.as_ref().map(|draft| When { minutes, ..draft.when })
+            screen.draft.as_ref().map(|draft| When { minutes, ..draft.when })
         });
         if let Some(when) = when {
             self.redraft(Way::Placing, when);
@@ -588,7 +620,7 @@ impl Ui {
         }
     }
 
-    fn take_its_day(&self, reference: &str) {
+    pub(super) fn take_its_day(&self, reference: &str) {
         let Some(entry) = self.entry_now(reference) else { return };
         let title = &entry.text;
         if entry.entry_type != EntryType::Task {
@@ -601,7 +633,10 @@ impl Ui {
         } else if entry.day.is_none() && entry.month.is_none() {
             self.say(&format!("{title} has no day yet"));
         } else if self.commit(changes).is_some() {
-            let is_shown = self.0.screen.with(Screen::is_to_plan_shown);
+            let is_shown = self.0.screen.with(|screen| match screen.is_on_timeline() {
+                true => screen.tasks.views.timeline().shows_to_plan,
+                false => screen.is_to_plan_shown(),
+            });
             let where_to = if is_shown { "" } else { ", P shows it" };
             self.say(&format!("No day any more: {title}. Press u to undo{where_to}"));
         }
@@ -673,15 +708,15 @@ impl Ui {
     pub(super) fn drag_on_calendar(&self, press: &Press, x: i32, y: i32) {
         let is_still = (press.x, press.y) == (x, y);
         self.0.screen.update(|screen| {
-            if screen.calendar.draft.is_none() {
-                screen.calendar.draft = lifted(screen, press).filter(|_| !is_still);
+            if screen.draft.is_none() {
+                screen.draft = lifted(screen, press).filter(|_| !is_still);
                 screen.message = None;
             }
-            if !screen.calendar.draft.as_ref().is_some_and(Draft::is_held) {
+            if !screen.draft.as_ref().is_some_and(Draft::is_held) {
                 return;
             }
             let over = place_while_dragging(screen, x, y);
-            if let Some(draft) = &mut screen.calendar.draft
+            if let Some(draft) = &mut screen.draft
                 && let Way::Held(grip) = draft.way
             {
                 draft.over = over;
@@ -699,9 +734,13 @@ impl Ui {
             }
         });
         match draft.over {
+            Some(_) if matches!(draft.way, Way::Held(Grip::NewDays(_))) => {
+                self.0.screen.update(|screen| screen.draft = None);
+                self.add_on_days(draft.when);
+            }
             Some(_) if is_new => {
                 self.0.screen.update(|screen| {
-                    screen.calendar.draft = None;
+                    screen.draft = None;
                     screen.calendar.look_at(draft.when.day);
                     screen.choose_minute(draft.when.minute.unwrap_or(0), draft.when.minutes);
                 });

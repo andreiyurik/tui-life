@@ -276,12 +276,19 @@ pub(super) fn task_or_event(line: &Line<'_>, context: Context<'_>) -> Option<Cap
         parts.tags.retain(|typed| *typed != tag);
         parts.tags.insert(0, tag);
     }
+    if let Some(target) = context.target.filter(|_| context.parent.is_none()) {
+        parts.priority = parts.priority.or(target.priority);
+        parts.is_top |= target.is_top;
+    }
     let day = line.day.or(parts.day);
     let text = parts.words.join(" ");
     if text.is_empty() {
         return None;
     }
     let mut fields: Fields = fields! { "text": text, "state": "open" };
+    if let Some(order) = context.target.and_then(|target| target.order.as_ref()) {
+        fields.extend(fields! { "order": order });
+    }
     let mut when = None;
     let mut last_day = None;
     let mut told_repeat = None;
@@ -290,13 +297,15 @@ pub(super) fn task_or_event(line: &Line<'_>, context: Context<'_>) -> Option<Cap
         parts.time.clone_from(&target.time);
         parts.minutes = parts.minutes.or(target.minutes);
     }
+    let month_of_target = context.target.and_then(|target| target.month.as_ref());
+    let month_chosen = line.month.as_ref().or(month_of_target.filter(|_| !is_day_typed && !parts.is_event));
     if let Some(phrase) = parts.repeat.take() {
         let month = line.month.as_ref().and_then(|month| format!("{month}-01").parse().ok());
         let (first, repeat) = phrase.starting(day.or(month).unwrap_or(context.planned));
         told_repeat = Some(repeat.told());
         fields.extend(fields! { "day": first, "repeat": repeat });
         when = Some(first);
-    } else if let Some(month) = line.month.as_ref().filter(|_| day.is_none()) {
+    } else if let Some(month) = month_chosen.filter(|_| day.is_none()) {
         fields.extend(fields! { "month": month });
     } else if day.is_some() || parts.is_event || !(line.is_undated || context.gives_no_day()) {
         let planned = day.unwrap_or(context.planned);
@@ -357,7 +366,7 @@ pub(super) fn task_or_event(line: &Line<'_>, context: Context<'_>) -> Option<Cap
     if let Some(parent) = context.parent {
         fields.extend(fields! { "parent": parent });
     }
-    if let (None, Some(month)) = (when, &line.month) {
+    if let (None, Some(month)) = (when, month_chosen) {
         told.push(format!("in {month}"));
     } else if when.is_none() && context.parent.is_none() {
         told.push("without a date".to_owned());
@@ -932,6 +941,26 @@ mod tests {
         assert_eq!(capture.when, Some(SUNDAY), "something that repeats needs its first day");
         let capture = parse_into("coffee 4 usd #food", &work, SUNDAY, &known).unwrap();
         assert_eq!(capture.kind, CaptureKind::Expense);
+    }
+
+    #[test]
+    fn a_line_takes_the_priority_the_month_and_the_place_of_its_column() {
+        let known = known();
+        let column = Target {
+            month: Some("2026-12".to_owned()),
+            priority: Some(Priority::Medium),
+            is_top: true,
+            order: Some("0jq5k".to_owned()),
+            ..Target::default()
+        };
+        let capture = parse_into("Call Anna", &column, SUNDAY, &known).unwrap();
+        assert_eq!(capture.told(SUNDAY), "task: Call Anna, medium priority, in 2026-12");
+        let fields = saved(&capture)[0];
+        assert_eq!((&fields["order"], &fields["top"]), (&json!("0jq5k"), &json!(true)));
+        let capture = parse_into("Call Anna !low tomorrow", &column, SUNDAY, &known).unwrap();
+        let fields = saved(&capture)[0];
+        assert_eq!((&fields["priority"], &fields["day"]), (&json!("low"), &json!("2026-12-28")));
+        assert!(!fields.contains_key("month"));
     }
 
     #[test]

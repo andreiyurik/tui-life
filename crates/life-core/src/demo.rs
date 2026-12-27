@@ -152,6 +152,27 @@ pub fn fill(store: &mut Store, today: Date) -> Result<()> {
         entry("event", "Trip to the sea", ahead(5), fields! { "last_day": ahead(6) }),
         entry("event", "Dentist", ahead(4), fields! { "time": "09:30" }),
         entry("task", "Renew the domain", ahead(9), Fields::new()),
+        entry(
+            "task",
+            "Write the launch letter",
+            ahead(3),
+            fields! {
+                "last_day": ahead(5), "goal": goals[1], "list": "work", "section": "Website",
+                "priority": "medium", "tags": ["writing"],
+            },
+        ),
+        entry(
+            "task",
+            "Prepare the client workshop",
+            ahead(8),
+            fields! { "last_day": ahead(10), "list": "work", "section": "Clients", "priority": "high" },
+        ),
+        entry(
+            "task",
+            "Paint the hallway",
+            ahead(12),
+            fields! { "last_day": ahead(14), "list": "home", "priority": "low" },
+        ),
         waiting("Ask two clients for a quote", fields! {
             "list": "work", "section": "Clients", "priority": "medium", "tags": ["calls"],
         }),

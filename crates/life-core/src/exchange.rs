@@ -1,28 +1,64 @@
-use crate::arrange::{Arrangement, groups};
+use crate::arrange::{Arrangement, Group, GroupKey, Grouping, columns, groups};
 use crate::calendar::{Plan, day_to_go, period_from_text};
 use crate::event::Fields;
 use crate::filter::Filter;
 use crate::focus::{Period, Share};
 use crate::hours::{EVENING, LEAST_FREE, MORNING, UNKNOWN_LENGTH, clock, free_on};
+use crate::matrix::Quarter;
+use crate::series::days_between;
 use crate::snapshot::Snapshot;
 use crate::store::Record;
 use crate::text::length_text;
+use crate::today::Entry;
+use crate::views::TasksView;
 use jiff::ToSpan;
-use jiff::civil::Time;
+use jiff::civil::{Date, Time};
 use serde::Serialize;
 use serde_json::{Value, json};
 
-pub const AREAS: &[&str] =
-    &["tasks", "goals", "health", "money", "library", "review", "journal", "calendar", "focus", "needs"];
+pub const AREAS: &[&str] = &[
+    "tasks", "board", "matrix", "timeline", "goals", "health", "money", "library", "review", "journal",
+    "calendar", "focus", "needs",
+];
+pub const AREAS_WITH_A_CHOICE: &[&str] = &["tasks", "board", "matrix", "timeline", "calendar", "focus"];
 pub const PERIODS: &str =
     "days like 2026-12-28..2027-01-03, mon..fri, tomorrow, next or 2027-01, at most 3 months";
 pub const FOCUS_PERIODS: &str = "today, week, month, year, last week, or week 2026-12-20";
+pub const COLUMNS: &str = "section, date, priority, list or tag";
+const DAYS_ON_THE_TIMELINE: i64 = 14;
 pub const LINES_GUIDE: &str = include_str!("guide/lines.md");
 pub const HELP_GUIDE: &str = include_str!("guide/help.md");
 
-pub fn area(snapshot: &Snapshot, name: &str) -> Option<Value> {
+pub fn show(snapshot: &Snapshot, name: &str, which: Option<&str>) -> Result<Value, String> {
+    let Some(which) = which.map(str::trim).filter(|_| AREAS_WITH_A_CHOICE.contains(&name)) else {
+        return area(snapshot, name)
+            .ok_or_else(|| format!("unknown area \"{name}\": use one of {}", AREAS.join(", ")));
+    };
+    let (shown, problem) = match name {
+        "calendar" => (calendar(snapshot, which), format!("unclear days \"{which}\": use {PERIODS}")),
+        "timeline" => (timeline(snapshot, which), format!("unclear days \"{which}\": use {PERIODS}")),
+        "focus" => (focus(snapshot, which), format!("unclear period \"{which}\": use {FOCUS_PERIODS}")),
+        "board" => (
+            board(snapshot, which),
+            format!(
+                "unknown board \"{which}\": use one of {}, and after it, if needed, \"by\" with {COLUMNS}",
+                Filter::NAMES
+            ),
+        ),
+        name => (
+            if name == "matrix" { matrix(snapshot, which) } else { tasks(snapshot, which) },
+            format!("unknown list \"{which}\": use one of {}", Filter::NAMES),
+        ),
+    };
+    shown.ok_or(problem)
+}
+
+fn area(snapshot: &Snapshot, name: &str) -> Option<Value> {
     Some(match name {
         "tasks" => as_json(&snapshot.tasks),
+        "board" => board(snapshot, "all")?,
+        "matrix" => matrix(snapshot, "all")?,
+        "timeline" => timeline_between(snapshot, snapshot.today.day, DAYS_ON_THE_TIMELINE - 1),
         "goals" => as_json(&snapshot.today.goals),
         "health" => as_json(&snapshot.health),
         "money" => as_json(&snapshot.money),
@@ -47,6 +83,86 @@ pub fn tasks(snapshot: &Snapshot, which: &str) -> Option<Value> {
         })
         .collect();
     Some(json!({ "which": filter.name(), "title": filter.title(tasks), "groups": groups }))
+}
+
+pub fn board(snapshot: &Snapshot, which: &str) -> Option<Value> {
+    let (tasks, day) = (&snapshot.tasks, snapshot.today.day);
+    let (which, by) = which.rsplit_once(" by ").map_or((which, None), |(which, by)| (which, Some(by.trim())));
+    let filter = Filter::read(which.trim(), tasks)?;
+    let usual = TasksView::Board.arranged(Arrangement::usual(&filter, tasks));
+    let group = match by {
+        Some(by) => Grouping::named(by).filter(|group| Grouping::offered(&filter, tasks).contains(group))?,
+        None => usual.group,
+    };
+    let columns: Vec<Value> = columns(tasks, &filter, Arrangement { group, ..usual }, day)
+        .into_iter()
+        .map(|column| json!({ "column": column.title, "tasks": column.tasks }))
+        .collect();
+    let by = group.title().to_lowercase();
+    Some(json!({ "which": filter.name(), "title": filter.title(tasks), "by": by, "columns": columns }))
+}
+
+pub fn matrix(snapshot: &Snapshot, which: &str) -> Option<Value> {
+    let (tasks, day) = (&snapshot.tasks, snapshot.today.day);
+    let filter = Filter::read(which, tasks)?;
+    let arrangement = TasksView::Matrix.arranged(Arrangement::usual(&filter, tasks));
+    let mut groups = groups(tasks, &filter, arrangement, day);
+    let mut held_by = |quarter: Option<Quarter>| -> Vec<&Entry> {
+        let group: Option<&mut Group<'_>> =
+            groups.iter_mut().find(|group| group.key == GroupKey::Quarter(quarter));
+        group.map(|group| std::mem::take(&mut group.tasks)).unwrap_or_default()
+    };
+    let fields: Vec<Value> = tasks
+        .matrix
+        .rules
+        .iter()
+        .map(|rule| {
+            json!({
+                "place": rule.quarter, "title": rule.title, "is_the_usual_rule": rule.is_usual(),
+                "rule": {
+                    "priorities": rule.priorities, "date": rule.date, "lists": rule.lists, "tags": rule.tags,
+                },
+                "tasks": held_by(Some(rule.quarter)),
+            })
+        })
+        .collect();
+    let left_out = held_by(None);
+    Some(json!({
+        "which": filter.name(), "title": filter.title(tasks), "fields": fields, "in_no_field": left_out,
+    }))
+}
+
+pub fn timeline(snapshot: &Snapshot, which: &str) -> Option<Value> {
+    let (first, last) = period_from_text(which, snapshot.today.day)?;
+    Some(timeline_between(snapshot, first, days_between(first, last)))
+}
+
+fn timeline_between(snapshot: &Snapshot, first: Date, days: i64) -> Value {
+    let (tasks, today) = (&snapshot.tasks, snapshot.today.day);
+    let last = first.saturating_add(days.days());
+    let every_task = || Filter::All.tasks(tasks, today).into_iter();
+    let mut bars: Vec<(Date, Date, &Entry)> =
+        every_task().filter_map(|entry| Some((entry.day?, entry.final_day()?, entry))).collect();
+    bars.sort_by_key(|(from, to, _)| (*from, *to));
+    let shown: Vec<Value> = bars
+        .iter()
+        .filter(|(from, to, _)| *from <= last && *to >= first)
+        .map(|(from, to, entry)| {
+            json!({
+                "ref": entry.reference, "text": entry.text, "day": from, "last_day": to,
+                "days": days_between(*from, *to) + 1,
+                "list": entry.list.as_ref().and_then(|list| tasks.list(list)).map(|list| &list.title),
+                "section": entry.section, "priority": entry.priority, "repeat": entry.repeat,
+                "is_late": *to < today,
+            })
+        })
+        .collect();
+    json!({
+        "from": first, "to": last, "today": today, "tasks": shown,
+        "open_before": bars.iter().filter(|(_, to, _)| *to < first).count(),
+        "open_after": bars.iter().filter(|(from, ..)| *from > last).count(),
+        "without_a_date": every_task().filter(|entry| entry.day.is_none()).count(),
+    })
 }
 
 pub fn calendar(snapshot: &Snapshot, which: &str) -> Option<Value> {
@@ -146,6 +262,49 @@ mod tests {
         assert_eq!(tasks(&snapshot, "#calls").unwrap()["which"], "#calls");
         assert_eq!(tasks(&snapshot, "today").unwrap()["groups"][0]["group"], "Left from earlier");
         assert_eq!(tasks(&snapshot, "~nothing"), None);
+    }
+
+    #[test]
+    fn the_board_the_matrix_and_the_timeline_answer_in_plain_words() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut store = Store::open(folder.path(), "desktop").unwrap();
+        let day = date(2026, 12, 27);
+        demo::fill(&mut store, day).unwrap();
+        let snapshot = Snapshot::of(&store, day, day);
+        let shown = |area: &str, which: Option<&str>| show(&snapshot, area, which).unwrap();
+        let named = |shown: &Value, groups: &str, title: &str| -> Vec<String> {
+            let groups = shown[groups].as_array().unwrap().iter();
+            groups.map(|group| group[title].as_str().unwrap().to_owned()).collect()
+        };
+        let work = shown("board", Some("~work"));
+        assert_eq!(named(&work, "columns", "column"), ["Website", "Clients", "Done"]);
+        let by_priority = shown("board", Some("~work by priority"));
+        assert_eq!(by_priority["by"], "priority");
+        assert_eq!(named(&by_priority, "columns", "column")[..2], ["High priority", "Medium priority"]);
+        let matrix = shown("matrix", None);
+        assert_eq!(named(&matrix, "fields", "place"), ["important-urgent", "important", "urgent", "neither"]);
+        let first = &matrix["fields"][0];
+        assert_eq!(first["rule"]["date"], "within 2 days");
+        assert_eq!(first["rule"]["priorities"], json!(["high", "medium", "top"]));
+        assert!(matrix["fields"].as_array().unwrap().iter().all(|field| field["tasks"][0].is_object()));
+        assert_eq!(matrix["in_no_field"], json!([]));
+        assert_eq!(shown("matrix", Some("~work"))["title"], "Work");
+        let timeline = shown("timeline", None);
+        assert_eq!((&timeline["from"], &timeline["to"]), (&json!("2026-12-27"), &json!("2027-01-09")));
+        let long = |task: &&Value| task["days"].as_i64() > Some(1);
+        assert!(timeline["tasks"].as_array().unwrap().iter().filter(long).count() > 1, "{timeline:#}");
+        assert!(timeline["open_before"].as_u64() > Some(0) && timeline["without_a_date"].as_u64() > Some(0));
+        assert_eq!(shown("timeline", Some("2027-01"))["to"], "2027-01-31");
+        for (area, which, told) in [
+            ("board", "~nothing", "unknown board"),
+            ("board", "~work by mood", "section, date, priority"),
+            ("matrix", "~nothing", "unknown list"),
+            ("timeline", "sometimes", "unclear days"),
+            ("mood", "today", "unknown area"),
+        ] {
+            let problem = show(&snapshot, area, Some(which)).unwrap_err();
+            assert!(problem.contains(told), "{problem}");
+        }
     }
 
     #[test]

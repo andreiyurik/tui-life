@@ -1,8 +1,8 @@
-use crate::calendar::CalendarPage;
+use crate::calendar::{CalendarPage, Draft, Way};
 use crate::canvas::{Area, Canvas, Ink};
 use crate::details::{self, Detail, Room};
 use crate::focus::{FocusPage, Stage};
-use crate::keys::{Act, SHORTCUTS};
+use crate::keys::{Act, SHORTCUTS, Where};
 use crate::list::nested;
 use crate::page::Page;
 use crate::pages;
@@ -24,7 +24,7 @@ use life_core::library::{Item, ItemState};
 use life_core::money::{Bill, Transaction};
 use life_core::need::NeedType;
 use life_core::today::{Entry, EntryState, EntryType, HabitToday};
-use life_core::views::{CalendarView, Views};
+use life_core::views::{CalendarView, TasksView, Views};
 use opentui::prelude::{Component, Painter};
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
@@ -93,6 +93,14 @@ pub enum Hit {
     Place(Place),
     More(Date),
     View(CalendarView),
+    TasksView(TasksView),
+    FirstDay(String),
+    LastDay(String),
+    Side(isize),
+    AddTo(GroupKey),
+    AddHere,
+    NewSection,
+    Rules(GroupKey),
     Period(i32),
     Month(i32),
     Today,
@@ -142,6 +150,7 @@ pub struct Screen {
     pub reminding: Option<Reminding>,
     pub tasks: TasksPage,
     pub calendar: CalendarPage,
+    pub draft: Option<Draft>,
     pub focus: FocusPage,
     pub squares: Squares,
     pub writing: Option<(Detail, i32)>,
@@ -159,8 +168,10 @@ impl Screen {
         views: Views,
         is_demo: bool,
     ) -> Self {
+        let data_day = data.today.day;
         let mut screen = Self {
             calendar: CalendarPage::new(data.today.day),
+            draft: None,
             focus: FocusPage::new(data.today.day),
             squares: Squares::default(),
             data,
@@ -180,7 +191,7 @@ impl Screen {
             picker: None,
             drag: None,
             reminding: None,
-            tasks: TasksPage::new(views),
+            tasks: TasksPage::new(views, data_day),
             writing: None,
             writing_hint: None,
             chosen: BTreeMap::new(),
@@ -202,6 +213,7 @@ impl Screen {
     pub fn open(&mut self, page: Page) {
         self.page = page;
         self.is_focused = false;
+        self.draft.take_if(|draft| draft.way != Way::Nudged);
         self.choose_something();
     }
 
@@ -549,6 +561,7 @@ impl Screen {
         let named = life_core::money::capitalized;
         let found = match id {
             RowId::Calendar if self.is_on_calendar() => Some(self.place_in_words(self.chosen_when())),
+            RowId::Calendar if self.is_on_timeline() => Some(self.place_in_words(self.tasks.timeline.when())),
             RowId::Calendar => Some(self.data.journal.day.strftime("%A %-d %B %Y").to_string()),
             RowId::Entry(_) | RowId::Leftover(_) | RowId::Habit(_) | RowId::Detail(_) => {
                 self.day_row(id).map(|row| row.title().to_owned())
@@ -737,6 +750,10 @@ impl Screen {
             return hints;
         }
         let mut hints = vec![("?", "all keys"), ("a", "add")];
+        if page.column == Column::Tasks && page.view() != TasksView::List {
+            hints.extend(self.hints_on_view());
+            return hints;
+        }
         match page.selected() {
             Some(RowId::List(Filter::List(_))) => hints.extend([
                 ("Enter", "open"),
@@ -771,12 +788,87 @@ impl Screen {
                 }
             }
             Some(_) => {
-                hints.extend([("Space", "done"), ("Enter", "details"), ("h", "lists"), ("m", "day")]);
-                hints.extend([("M", "list"), ("p", "priority"), ("J K", "order"), ("V", "mark several")]);
+                hints.extend([("Space", "done"), ("Enter", "details"), ("h", "lists"), ("v", "next view")]);
+                hints.extend([
+                    ("m", "day"),
+                    ("M", "list"),
+                    ("p", "priority"),
+                    ("J K", "order"),
+                    ("V", "mark several"),
+                ]);
             }
             None => hints.extend([("h", "lists"), ("S", "group and sort"), ("u", "undo")]),
         }
         hints
+    }
+
+    fn hints_on_view(&self) -> Vec<(&'static str, &'static str)> {
+        let page = &self.tasks;
+        let is_on_a_task = matches!(page.selected(), Some(RowId::Entry(_)));
+        let next = ("v", "next view");
+        let shows_done = !page.views.is_group_folded(&page.which, &GroupKey::Finished);
+        let turn_done = ("z", if shows_done { "hide done" } else { "show done" });
+        match (page.view(), page.selected()) {
+            (TasksView::Timeline, Some(RowId::Calendar)) => {
+                vec![
+                    ("h l", "day"),
+                    ("+ -", "length"),
+                    ("[ ]", "turn"),
+                    ("( )", "scale"),
+                    next,
+                    ("P", "to plan"),
+                ]
+            }
+            (TasksView::Timeline, _) if page.is_among_waiting() => {
+                vec![
+                    ("Enter", "put on the day"),
+                    ("w", "carry"),
+                    ("Space", "done"),
+                    ("h", "back"),
+                    ("P", "close"),
+                ]
+            }
+            (TasksView::Timeline, Some(RowId::Group(_))) => {
+                vec![("z", "fold"), ("S", "group and sort"), ("( )", "scale"), next, ("P", "to plan")]
+            }
+            (TasksView::Timeline, _) => vec![
+                ("J K", "day"),
+                ("+ -", "length"),
+                ("w", "carry"),
+                ("Enter", "details"),
+                next,
+                ("( )", "scale"),
+                ("P", "to plan"),
+                ("Space", "done"),
+            ],
+            (TasksView::Matrix, Some(RowId::Group(_))) => {
+                vec![("S", "its rule"), ("i", "rename"), next, ("z", "tasks in no field"), ("h", "lists")]
+            }
+            (TasksView::Matrix, _) => {
+                vec![
+                    ("w", "carry"),
+                    ("Space", "done"),
+                    ("Enter", "details"),
+                    ("S", "rules"),
+                    next,
+                    ("m", "day"),
+                ]
+            }
+            (_, Some(RowId::Group(GroupKey::Section(Some(_))))) => {
+                vec![("J K", "move the column"), ("i", "rename"), ("A", "new column"), next, ("dd", "remove")]
+            }
+            _ if is_on_a_task => vec![
+                ("w", "carry"),
+                ("Space", "done"),
+                ("Enter", "details"),
+                ("J K", "order"),
+                next,
+                ("m", "day"),
+                turn_done,
+                ("S", "group and sort"),
+            ],
+            _ => vec![("S", "group and sort"), next, turn_done, ("h", "lists")],
+        }
     }
 
     fn hints(&self) -> Vec<(&'static str, &'static str)> {
@@ -854,14 +946,31 @@ impl Screen {
     }
 
     fn carrying_told(&self) -> Option<String> {
-        let carrying = self.tasks.carrying.as_ref()?;
+        let page = &self.tasks;
+        let carrying = page.carrying.as_ref()?;
         let title = &carrying.title;
+        let keys = if carrying.is_by_keys { ". Enter puts it here, Esc cancels" } else { "" };
+        let lane = |id: &RowId| {
+            let key = page.key_above(id).filter(|_| page.has_lanes())?;
+            Some(key.title(&self.data.tasks, self.data.today.day)).filter(|title| !title.is_empty())
+        };
         Some(match &carrying.spot {
+            None if carrying.is_by_keys => {
+                format!("Carry {title}: hjkl move it, Enter puts it there, Esc cancels")
+            }
+            None if page.view() == TasksView::Matrix => {
+                format!("Drop it in another field or on a list: {title}")
+            }
+            None if page.has_lanes() => format!("Drop it between two cards or on a list: {title}"),
             None => format!("Drop it on a list, a group or between two lines: {title}"),
-            Some(Spot::On(id)) => format!("Move to {}: {title}", self.title_of(id)),
-            Some(Spot::Before(_) | Spot::After(_)) => match carrying.what {
+            Some(Spot::On(id)) => format!("Move to {}: {title}{keys}", self.title_of(id)),
+            Some(Spot::Before(id) | Spot::After(id)) => match &carrying.what {
                 Carried::List(_) => format!("Move the list {title} here"),
-                _ => format!("Move here: {title}"),
+                Carried::Section(_) => format!("Move the column {title} here"),
+                Carried::Tasks(_) => match lane(id) {
+                    Some(lane) => format!("Move to {lane}: {title}{keys}"),
+                    None => format!("Move here: {title}{keys}"),
+                },
             },
         })
     }
@@ -923,13 +1032,17 @@ impl Screen {
         }
     }
 
+    pub fn is_told(&self, told: Where) -> bool {
+        told.holds(self.page, self.is_focused, self.tasks.view())
+    }
+
     fn paint_help(&self, canvas: &mut Canvas<'_, '_>, area: Area) {
         const KEYS_WIDTH: i32 = 34;
         const RECIPES_WIDTH: i32 = 50;
         let palette = canvas.palette;
         let keys: Vec<(&str, &str)> = SHORTCUTS
             .iter()
-            .filter(|shortcut| !shortcut.shown.is_empty() && shortcut.told.holds(self.page, self.is_focused))
+            .filter(|shortcut| !shortcut.shown.is_empty() && self.is_told(shortcut.told))
             .map(|shortcut| (shortcut.shown, shortcut.does))
             .collect();
         let recipes: Vec<(&str, &str)> =

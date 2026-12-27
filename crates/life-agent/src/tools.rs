@@ -5,7 +5,6 @@ use jiff::Zoned;
 use jiff::civil::Date;
 use life_core::action::as_meant;
 use life_core::event::Value;
-use life_core::filter::Filter;
 use life_core::location::Location;
 use life_core::store::Record;
 use life_core::{Author, Change, Snapshot, Store, capture, exchange, schema};
@@ -48,7 +47,7 @@ pub const TOOLS: &[Tool] = &[
                 json!({
                     "area": { "type": "string", "enum": exchange::AREAS },
                     "day": { "type": "string", "description": "Only for journal: the day, like 2026-12-27" },
-                    "which": { "type": "string", "description": "For tasks, to read less: today, tomorrow, next (7 days), inbox, all, done, a list like ~work or a tag like #calls. Tasks come in their groups and in their order. For calendar, some days with their things, how long they take and the free time between them: 2026-12-28..2027-01-03, mon..fri, tomorrow or next (7 days). For focus, how much time went into focused work and into what: today, week, month, year, last week, or week 2026-12-20" },
+                    "which": { "type": "string", "description": "For tasks, to read less: today, tomorrow, next (7 days), inbox, all, done, a list like ~work or a tag like #calls. Tasks come in their groups and in their order. For matrix, one of these lists, to see what is important and what is urgent in it. For board, one of these lists, if needed with its columns: ~work by priority (section, date, priority, list or tag). For timeline, some days. For calendar, some days with their things, how long they take and the free time between them: 2026-12-28..2027-01-03, mon..fri, tomorrow or next (7 days). For focus, how much time went into focused work and into what: today, week, month, year, last week, or week 2026-12-20" },
                 }),
                 &["area"],
             )
@@ -158,18 +157,8 @@ impl Tools {
                 let area = text(given, "area").ok_or("show needs an area")?;
                 let shown_day = date(given, "day")?.unwrap_or(day);
                 let snapshot = Snapshot::of(&store, day, shown_day);
-                let which = text(given, "which").map(str::trim).filter(|which| !which.is_empty());
-                let shown = match which {
-                    Some(which) if area == "tasks" => exchange::tasks(&snapshot, which)
-                        .ok_or_else(|| format!("unknown list \"{which}\", use one of {}", Filter::NAMES))?,
-                    Some(which) if area == "calendar" => exchange::calendar(&snapshot, which)
-                        .ok_or_else(|| format!("unclear days \"{which}\", use {}", exchange::PERIODS))?,
-                    Some(which) if area == "focus" => exchange::focus(&snapshot, which).ok_or_else(|| {
-                        format!("unclear period \"{which}\", use {}", exchange::FOCUS_PERIODS)
-                    })?,
-                    _ => exchange::area(&snapshot, area)
-                        .ok_or_else(|| format!("unknown area, use one of {}", exchange::AREAS.join(", ")))?,
-                };
+                let which = text(given, "which").filter(|which| !which.trim().is_empty());
+                let shown = exchange::show(&snapshot, area, which)?;
                 self.tell(Note::Looked(area.to_owned()));
                 Ok(shown.to_string())
             }
