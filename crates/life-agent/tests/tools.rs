@@ -1,0 +1,161 @@
+use life_agent::desk::{Answer, Desk, Note};
+use life_agent::server::serve;
+use life_agent::tools::{TOOLS, Tools};
+use life_core::location::Location;
+use life_core::{Author, Store, demo};
+use serde_json::{Value, json};
+use std::io::{self, Write};
+use std::sync::{Arc, Mutex, mpsc};
+use tempfile::TempDir;
+
+struct Home {
+    folder: TempDir,
+    tools: Tools,
+}
+
+fn home() -> Home {
+    let folder = tempfile::tempdir().unwrap();
+    let mut store = Store::open(folder.path(), "desktop").unwrap();
+    demo::fill(&mut store, jiff::Zoned::now().date()).unwrap();
+    let location = Location { root: folder.path().to_owned(), device: "desktop".to_owned() };
+    Home { folder, tools: Tools { location, desk: None, asks_always: false } }
+}
+
+impl Home {
+    fn store(&self) -> Store {
+        Store::open(self.folder.path(), "desktop").unwrap()
+    }
+
+    fn count(&self, kind: &str) -> usize {
+        self.store().records(kind).count()
+    }
+
+    fn answering(answer: Answer) -> (Self, Desk, mpsc::Receiver<Note>) {
+        let mut home = home();
+        let (notes, inbox) = mpsc::channel();
+        let desk = Desk::open(move |note, reply| {
+            if matches!(note, Note::Asks { .. }) {
+                reply.send(&answer).unwrap();
+            }
+            notes.send(note).unwrap();
+        })
+        .unwrap();
+        home.tools.desk = Some(desk.socket());
+        (home, desk, inbox)
+    }
+}
+
+#[derive(Clone, Default)]
+struct Paper(Arc<Mutex<Vec<u8>>>);
+
+impl Write for Paper {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.0.lock().unwrap().write(bytes)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+fn exchange(tools: Tools, messages: &[Value]) -> Vec<Value> {
+    let input: String = messages.iter().map(|message| format!("{message}\n")).collect();
+    let paper = Paper::default();
+    serve(input.as_bytes(), paper.clone(), tools).unwrap();
+    let written = String::from_utf8(paper.0.lock().unwrap().clone()).unwrap();
+    let mut answers: Vec<Value> = written.lines().map(|line| serde_json::from_str(line).unwrap()).collect();
+    answers.sort_by_key(|answer| answer["id"].as_u64());
+    answers
+}
+
+#[test]
+fn the_server_introduces_itself_lists_tools_and_answers_every_request_once() {
+    let answers = exchange(
+        home().tools,
+        &[
+            json!({ "id": 1, "method": "initialize", "params": { "protocolVersion": "2025-06-18" } }),
+            json!({ "method": "notifications/initialized" }),
+            json!({ "id": 2, "method": "tools/list" }),
+            json!({ "id": 3, "method": "tools/call", "params": { "name": "today", "arguments": {} } }),
+            json!({ "id": 4, "method": "tools/call", "params": { "name": "shell", "arguments": {} } }),
+            json!({ "id": 5, "method": "resources/list" }),
+        ],
+    );
+    assert_eq!(answers.len(), 5);
+    assert_eq!(answers[0]["result"]["protocolVersion"], "2025-06-18");
+    assert_eq!(answers[1]["result"]["tools"].as_array().unwrap().len(), TOOLS.len());
+    assert_eq!(answers[2]["result"]["isError"], false);
+    assert_eq!(answers[3]["result"]["isError"], true);
+    assert_eq!(answers[4]["error"]["code"], -32601);
+}
+
+#[test]
+fn small_additions_are_saved_as_the_agents_and_can_be_taken_back() {
+    let home = home();
+    let before = home.count("entry");
+    let told = home.tools.call("add", &json!({ "lines": ["Call Anna", "Buy milk"] })).unwrap();
+    assert!(told.starts_with("Saved:\n- New task: Call Anna"), "{told}");
+    assert_eq!(home.count("entry"), before + 2);
+    assert_eq!(home.store().next_undo().unwrap().0, Author::Llm);
+    home.tools.call("undo", &json!({})).unwrap();
+    assert_eq!(home.count("entry"), before);
+}
+
+#[test]
+fn without_a_window_nothing_that_needs_consent_is_saved() {
+    let home = home();
+    let before = home.count("transaction");
+    let problem = home.tools.call("add", &json!({ "lines": ["coffee 4 usd"] })).unwrap_err();
+    assert!(problem.contains("needs the person's consent"), "{problem}");
+    assert_eq!(home.count("transaction"), before);
+}
+
+#[test]
+fn a_refusal_is_told_with_the_persons_words_and_saves_nothing() {
+    let (home, _desk, notes) = Home::answering(Answer::Refused("it was 5".to_owned()));
+    let before = home.count("transaction");
+    let problem = home.tools.call("add", &json!({ "lines": ["coffee 4 usd"] })).unwrap_err();
+    assert!(problem.contains("They say: it was 5"), "{problem}");
+    assert_eq!(home.count("transaction"), before);
+    let Note::Asks { told, .. } = notes.recv().unwrap() else { panic!("the desk was not asked") };
+    assert!(told[0].contains("coffee, 4 USD"), "{told:?}");
+}
+
+#[test]
+fn the_agent_cannot_take_back_what_the_person_did_or_approved() {
+    let home = home();
+    let account = home.store().records("account").next().unwrap().reference.clone();
+    let expense = json!({ "do": "set", "kind": "transaction", "fields": {
+        "type": "expense", "text": "coffee", "amount": "4", "currency": "USD", "day": "2026-12-27", "account": account,
+    }});
+    for (author, reason) in [(Author::Llm, "approved"), (Author::Me, "made by the person")] {
+        let change = life_core::Change::from_json(expense.clone()).unwrap();
+        home.store().commit(author, vec![change]).unwrap();
+        let before = home.count("transaction");
+        let problem = home.tools.call("undo", &json!({})).unwrap_err();
+        assert!(problem.contains(reason), "{problem}");
+        assert_eq!(home.count("transaction"), before);
+    }
+}
+
+#[test]
+fn wrong_requests_are_explained_and_save_nothing() {
+    let home = home();
+    for (tool, given, reason) in [
+        ("show", json!({ "area": "weather" }), "unknown area"),
+        ("show", json!({ "area": "journal", "day": "friday" }), "2026-12-27"),
+        ("list", json!({ "kind": "dream" }), "unknown kind"),
+        ("add", json!({ "lines": [] }), "nothing to save"),
+        ("add", json!({ "lines": ["Call", ""] }), "needs text"),
+        (
+            "change",
+            json!({ "changes": [{ "do": "set", "kind": "entry", "ref": "nobody", "fields": { "day": 5 } }] }),
+            "day",
+        ),
+        ("change", json!({ "changes": [{ "do": "burn", "kind": "entry" }] }), "burn"),
+    ] {
+        let problem = home.tools.call(tool, &given).unwrap_err();
+        assert!(problem.contains(reason), "{tool} {given}: {problem}");
+    }
+    assert_eq!(home.store().next_undo().map(|(by, _)| by), Some(Author::Me));
+}

@@ -1,0 +1,516 @@
+use crate::event::Fields;
+use crate::money::parse_amount;
+use jiff::civil::{Date, Time, Weekday};
+use rust_decimal::Decimal;
+use serde_json::{Value, json};
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum FieldType {
+    Text,
+    Slug,
+    Day,
+    Month,
+    ClockTime,
+    Number,
+    Money,
+    Balance,
+    Currency,
+    Flag,
+    OneOf(&'static [&'static str]),
+    Range(f64, f64),
+    RefTo(&'static str),
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Field {
+    pub name: &'static str,
+    pub field_type: FieldType,
+    pub required: bool,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Kind {
+    pub name: &'static str,
+    pub about: &'static str,
+    pub fields: &'static [Field],
+}
+
+const fn must(name: &'static str, field_type: FieldType) -> Field {
+    Field { name, field_type, required: true }
+}
+
+const fn may(name: &'static str, field_type: FieldType) -> Field {
+    Field { name, field_type, required: false }
+}
+
+pub const ACCOUNT_TYPES: &[&str] = &["bank", "cash", "card", "savings", "investment", "debt"];
+
+pub const KINDS: &[Kind] = &[
+    Kind {
+        name: "entry",
+        about: "A Bullet Journal line on a day, or in the future log when it only has a month",
+        fields: &[
+            must("type", FieldType::OneOf(&["task", "event", "note"])),
+            must("text", FieldType::Text),
+            must("state", FieldType::OneOf(&["open", "done", "dropped"])),
+            may("day", FieldType::Day),
+            may("month", FieldType::Month),
+            may("time", FieldType::ClockTime),
+            may("top", FieldType::Flag),
+            may("goal", FieldType::RefTo("goal")),
+        ],
+    },
+    Kind {
+        name: "goal",
+        about: "A result to reach by a day, measured by the measure it names",
+        fields: &[
+            must("title", FieldType::Text),
+            must("measure", FieldType::Slug),
+            must("start", FieldType::Number),
+            must("target", FieldType::Number),
+            must("begin", FieldType::Day),
+            must("due", FieldType::Day),
+            must("state", FieldType::OneOf(&["active", "reached", "dropped"])),
+            may("unit", FieldType::Text),
+            may("why", FieldType::Text),
+            may("plan", FieldType::Text),
+        ],
+    },
+    Kind {
+        name: "habit",
+        about: "Something to repeat a number of times a week, tied to a cue",
+        fields: &[
+            must("title", FieldType::Text),
+            must("per_week", FieldType::Range(1.0, 7.0)),
+            must("since", FieldType::Day),
+            must("state", FieldType::OneOf(&["active", "paused"])),
+            may("cue", FieldType::Text),
+            may("goal", FieldType::RefTo("goal")),
+        ],
+    },
+    Kind {
+        name: "check",
+        about: "Whether a habit was done on a day; its ref is habit/day",
+        fields: &[
+            must("habit", FieldType::RefTo("habit")),
+            must("day", FieldType::Day),
+            must("done", FieldType::Flag),
+        ],
+    },
+    Kind {
+        name: "measure",
+        about: "One number on one day, such as weight or waist; its ref is name/day",
+        fields: &[
+            must("name", FieldType::Slug),
+            must("day", FieldType::Day),
+            must("value", FieldType::Number),
+            may("unit", FieldType::Text),
+        ],
+    },
+    Kind {
+        name: "target",
+        about: "The value to reach for a measure; its ref is the measure's name",
+        fields: &[
+            must("name", FieldType::Slug),
+            must("value", FieldType::Number),
+            may("unit", FieldType::Text),
+        ],
+    },
+    Kind {
+        name: "item",
+        about: "A book, film or article in the library",
+        fields: &[
+            must("type", FieldType::OneOf(&["book", "film", "article"])),
+            must("title", FieldType::Text),
+            must("state", FieldType::OneOf(&["want", "now", "done"])),
+            must("added", FieldType::Day),
+            may("by", FieldType::Text),
+            may("link", FieldType::Text),
+            may("why", FieldType::Text),
+            may("takeaway", FieldType::Text),
+            may("rating", FieldType::Range(1.0, 5.0)),
+            may("finished", FieldType::Day),
+        ],
+    },
+    Kind {
+        name: "account",
+        about: "A place where money is or a debt; its ref is its name",
+        fields: &[
+            must("name", FieldType::Slug),
+            must("type", FieldType::OneOf(ACCOUNT_TYPES)),
+            must("currency", FieldType::Currency),
+            must("state", FieldType::OneOf(&["open", "closed"])),
+            may("title", FieldType::Text),
+        ],
+    },
+    Kind {
+        name: "balance",
+        about: "What an account really held at that moment, or what is owed on a debt; its ref is account/day",
+        fields: &[
+            must("account", FieldType::RefTo("account")),
+            must("day", FieldType::Day),
+            must("amount", FieldType::Balance),
+        ],
+    },
+    Kind {
+        name: "transaction",
+        about: "Money spent, earned or moved between two accounts; received is the amount after an exchange",
+        fields: &[
+            must("type", FieldType::OneOf(&["expense", "income", "transfer"])),
+            must("text", FieldType::Text),
+            must("amount", FieldType::Money),
+            must("currency", FieldType::Currency),
+            must("day", FieldType::Day),
+            may("category", FieldType::Slug),
+            may("account", FieldType::RefTo("account")),
+            may("to", FieldType::RefTo("account")),
+            may("received", FieldType::Money),
+        ],
+    },
+    Kind {
+        name: "budget",
+        about: "The most to spend on a category in a month; its ref is the category",
+        fields: &[
+            must("category", FieldType::Slug),
+            must("amount", FieldType::Money),
+            must("currency", FieldType::Currency),
+        ],
+    },
+    Kind {
+        name: "bill",
+        about: "A payment that repeats, with the day it is due next",
+        fields: &[
+            must("title", FieldType::Text),
+            must("amount", FieldType::Money),
+            must("currency", FieldType::Currency),
+            must("every", FieldType::OneOf(&["week", "month", "year"])),
+            must("next", FieldType::Day),
+            must("state", FieldType::OneOf(&["active", "stopped"])),
+            may("category", FieldType::Slug),
+            may("account", FieldType::RefTo("account")),
+        ],
+    },
+    Kind {
+        name: "rate",
+        about: "What one unit of a currency costs in another; its ref is currency/to/day",
+        fields: &[
+            must("currency", FieldType::Currency),
+            must("to", FieldType::Currency),
+            must("day", FieldType::Day),
+            must("value", FieldType::Money),
+        ],
+    },
+    Kind {
+        name: "setting",
+        about: "currency is the main one, such as USD; sex is male or female and is used for body fat",
+        fields: &[must("name", FieldType::OneOf(&["currency", "sex"])), must("value", FieldType::Text)],
+    },
+    Kind {
+        name: "review",
+        about: "A look back at the week that starts on this Monday; its ref is that Monday",
+        fields: &[
+            must("week", FieldType::Day),
+            may("went_well", FieldType::Text),
+            may("change", FieldType::Text),
+            may("focus", FieldType::Text),
+        ],
+    },
+];
+
+pub fn kind(name: &str) -> Option<&'static Kind> {
+    KINDS.iter().find(|kind| kind.name == name)
+}
+
+pub fn kind_names() -> String {
+    KINDS.iter().map(|kind| kind.name).collect::<Vec<_>>().join(", ")
+}
+
+pub fn fixed_reference(kind: &str, fields: &Fields) -> Option<String> {
+    let text = |name: &str| fields.get(name).and_then(Value::as_str);
+    match kind {
+        "check" => Some(format!("{}/{}", text("habit")?, text("day")?)),
+        "measure" => Some(format!("{}/{}", text("name")?, text("day")?)),
+        "balance" => Some(format!("{}/{}", text("account")?, text("day")?)),
+        "rate" => Some(format!("{}/{}/{}", text("currency")?, text("to")?, text("day")?)),
+        "target" | "account" | "setting" => text("name").map(str::to_owned),
+        "budget" => text("category").map(str::to_owned),
+        "review" => text("week").map(str::to_owned),
+        _ => None,
+    }
+}
+
+pub fn problems(kind_name: &str, fields: &Fields) -> Vec<String> {
+    let Some(kind) = kind(kind_name) else {
+        return vec![format!("unknown kind \"{kind_name}\": use one of {}", kind_names())];
+    };
+    let mut found = Vec::new();
+    for name in fields.keys() {
+        if !kind.fields.iter().any(|field| field.name == name) {
+            let known = kind.fields.iter().map(|field| field.name).collect::<Vec<_>>().join(", ");
+            found.push(format!("{kind_name} has no field \"{name}\": it has {known}"));
+        }
+    }
+    for field in kind.fields {
+        match fields.get(field.name) {
+            None if field.required => found.push(format!("{kind_name} needs \"{}\"", field.name)),
+            None => {}
+            Some(value) if !accepts(field.field_type, value) => found.push(format!(
+                "{kind_name}.{} must be {}, not {value}",
+                field.name,
+                describe(field.field_type)
+            )),
+            Some(_) => {}
+        }
+    }
+    found.extend(rule_problems(kind_name, fields));
+    found
+}
+
+fn rule_problems(kind: &str, fields: &Fields) -> Vec<String> {
+    let text = |name: &str| fields.get(name).and_then(Value::as_str);
+    let day = |name: &str| text(name).and_then(|text| text.parse::<Date>().ok());
+    let mut found = Vec::new();
+    let mut require = |met: bool, problem: &str| {
+        if !met {
+            found.push(problem.to_owned());
+        }
+    };
+    match kind {
+        "entry" => require(
+            fields.contains_key("day") || fields.contains_key("month"),
+            "entry needs a \"day\" or a \"month\"",
+        ),
+        "goal" => {
+            let in_order = day("begin").zip(day("due")).is_none_or(|(begin, due)| due > begin);
+            require(in_order, "goal.due must be after goal.begin");
+            let number = |name: &str| fields.get(name).and_then(Value::as_f64);
+            let moves = number("start").zip(number("target")).is_none_or(|(start, target)| start != target);
+            require(moves, "goal.target must differ from goal.start");
+        }
+        "transaction" if text("type") == Some("transfer") => {
+            let both = text("account").is_some() && text("to").is_some();
+            require(both, "a transfer needs \"account\" and \"to\"");
+            require(!both || text("account") != text("to"), "a transfer needs two different accounts");
+        }
+        "transaction" => require(text("to").is_none(), "only a transfer has \"to\""),
+        "rate" => require(text("currency") != text("to"), "a rate needs two different currencies"),
+        "review" => require(
+            day("week").is_none_or(|day| day.weekday() == Weekday::Monday),
+            "review.week must be a Monday",
+        ),
+        "setting" => match text("name") {
+            Some("currency") => {
+                require(text("value").is_some_and(is_currency), "currency must be a code like USD")
+            }
+            Some("sex") => {
+                require(matches!(text("value"), Some("male" | "female")), "sex must be male or female");
+            }
+            _ => {}
+        },
+        _ => {}
+    }
+    found
+}
+
+pub fn coerce(kind_name: &str, fields: &mut Fields) {
+    let Some(kind) = kind(kind_name) else { return };
+    for field in kind.fields {
+        if !matches!(field.field_type, FieldType::Number | FieldType::Range(..) | FieldType::Flag)
+            && let Some(value @ Value::Number(_)) = fields.get_mut(field.name)
+        {
+            *value = Value::String(value.to_string());
+        }
+    }
+}
+
+pub fn value_from_text(field_type: FieldType, text: &str) -> Value {
+    let text = text.trim();
+    let number = || text.replace(',', ".").parse::<f64>().ok().filter(|number| number.is_finite());
+    match field_type {
+        _ if text.is_empty() => Value::Null,
+        FieldType::Number | FieldType::Range(..) => {
+            number().map_or_else(|| json!(text), |number| json!(number))
+        }
+        FieldType::Money | FieldType::Balance => {
+            json!(parse_amount(text).map_or_else(|| text.to_owned(), |amount| amount.to_string()))
+        }
+        FieldType::Currency => json!(text.to_uppercase()),
+        FieldType::Slug => json!(slug(text)),
+        FieldType::Flag => match text.to_lowercase().as_str() {
+            "yes" | "y" | "true" => json!(true),
+            "no" | "n" | "false" => json!(false),
+            _ => json!(text),
+        },
+        FieldType::OneOf(_) => json!(text.to_lowercase()),
+        _ => json!(text),
+    }
+}
+
+fn accepts(field_type: FieldType, value: &Value) -> bool {
+    let text = value.as_str();
+    match field_type {
+        FieldType::Text => text.is_some_and(|text| !text.trim().is_empty() && !text.contains(['\n', '\r'])),
+        FieldType::Slug => text.is_some_and(is_slug),
+        FieldType::Day => text.is_some_and(|text| text.len() == 10 && text.parse::<Date>().is_ok()),
+        FieldType::Month => {
+            text.is_some_and(|text| text.len() == 7 && format!("{text}-01").parse::<Date>().is_ok())
+        }
+        FieldType::ClockTime => text.is_some_and(is_clock_time),
+        FieldType::Number => value.as_f64().is_some_and(f64::is_finite),
+        FieldType::Money => {
+            text.and_then(|text| text.parse::<Decimal>().ok()).is_some_and(|amount| amount > Decimal::ZERO)
+        }
+        FieldType::Balance => text.is_some_and(|text| text.parse::<Decimal>().is_ok()),
+        FieldType::Currency => text.is_some_and(is_currency),
+        FieldType::Flag => value.is_boolean(),
+        FieldType::OneOf(options) => text.is_some_and(|text| options.contains(&text)),
+        FieldType::Range(low, high) => value.as_f64().is_some_and(|number| (low..=high).contains(&number)),
+        FieldType::RefTo(_) => text.is_some_and(|text| !text.is_empty()),
+    }
+}
+
+pub fn describe(field_type: FieldType) -> String {
+    match field_type {
+        FieldType::Text => "one line of text".into(),
+        FieldType::Slug => "a short name like weight or body-fat".into(),
+        FieldType::Day => "a day like 2026-12-27".into(),
+        FieldType::Month => "a month like 2027-01".into(),
+        FieldType::ClockTime => "a time like 09:30".into(),
+        FieldType::Number => "a number".into(),
+        FieldType::Money => "an amount in quotes like \"4.50\"".into(),
+        FieldType::Balance => "an amount in quotes like \"1200\" or \"-35.20\"".into(),
+        FieldType::Currency => "a currency code like USD".into(),
+        FieldType::Flag => "true or false".into(),
+        FieldType::OneOf(options) => format!("one of {}", options.join(", ")),
+        FieldType::Range(low, high) => format!("a number from {low} to {high}"),
+        FieldType::RefTo(kind) => format!("the ref of a {kind}"),
+    }
+}
+
+pub fn is_slug(text: &str) -> bool {
+    !text.is_empty() && slug(text) == text
+}
+
+pub fn slug(text: &str) -> String {
+    let spaced: String = text
+        .to_lowercase()
+        .chars()
+        .map(|character| if character.is_alphanumeric() { character } else { ' ' })
+        .collect();
+    spaced.split_whitespace().collect::<Vec<_>>().join("-")
+}
+
+pub fn is_clock_time(text: &str) -> bool {
+    text.len() == 5 && text.as_bytes()[2] == b':' && text.parse::<Time>().is_ok()
+}
+
+pub fn is_currency(text: &str) -> bool {
+    (3..=5).contains(&text.len()) && text.bytes().all(|byte| byte.is_ascii_uppercase())
+}
+
+pub fn as_json() -> Value {
+    KINDS
+        .iter()
+        .map(|kind| {
+            let fields: Fields = kind
+                .fields
+                .iter()
+                .map(|field| {
+                    (
+                        field.name.to_owned(),
+                        json!({ "is": describe(field.field_type), "required": field.required }),
+                    )
+                })
+                .collect();
+            (kind.name.to_owned(), json!({ "about": kind.about, "fields": fields }))
+        })
+        .collect::<Fields>()
+        .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fields;
+
+    #[test]
+    fn a_complete_entry_has_no_problems() {
+        let entry = fields! { "type": "task", "text": "Call", "state": "open", "day": "2026-12-27" };
+        assert_eq!(problems("entry", &entry), Vec::<String>::new());
+    }
+
+    #[test]
+    fn problems_name_the_field_and_what_it_accepts() {
+        let entry = fields! { "type": "todo", "text": "Call", "state": "open", "day": "27.12", "mood": 3 };
+        let found = problems("entry", &entry).join("\n");
+        assert!(found.contains("no field \"mood\""), "{found}");
+        assert!(found.contains("one of task, event, note"), "{found}");
+        assert!(found.contains("a day like 2026-12-27"), "{found}");
+    }
+
+    #[test]
+    fn a_goal_must_end_after_it_begins_and_change_something() {
+        let goal = fields! {
+            "title": "Same", "measure": "weight", "start": 80, "target": 80,
+            "begin": "2026-12-27", "due": "2026-12-01", "state": "active",
+        };
+        assert_eq!(problems("goal", &goal).len(), 2);
+    }
+
+    #[test]
+    fn fixed_references_let_two_devices_write_the_same_record() {
+        let check = fields! { "habit": "h1", "day": "2026-12-27", "done": true };
+        assert_eq!(fixed_reference("check", &check).as_deref(), Some("h1/2026-12-27"));
+        assert_eq!(fixed_reference("entry", &check), None);
+    }
+
+    #[test]
+    fn names_may_use_any_alphabet_but_no_spaces_or_capitals() {
+        assert_eq!(slug("Моно банк, UAH"), "моно-банк-uah");
+        assert!(is_slug("body-fat") && is_slug("еда"));
+        assert!(!is_slug("Body fat") && !is_slug("-x") && !is_slug(""));
+    }
+
+    #[test]
+    fn a_transfer_needs_two_accounts_and_only_a_transfer_has_them() {
+        let mut fields = fields! {
+            "type": "transfer", "text": "Save", "amount": "5", "currency": "USD", "day": "2026-12-27",
+            "account": "bank",
+        };
+        assert_eq!(problems("transaction", &fields).len(), 1);
+        fields.extend(fields! { "to": "bank" });
+        assert_eq!(problems("transaction", &fields).len(), 1);
+        fields.extend(fields! { "to": "savings" });
+        assert_eq!(problems("transaction", &fields), Vec::<String>::new());
+        fields.extend(fields! { "type": "expense", "amount": "-5" });
+        assert_eq!(problems("transaction", &fields).len(), 2);
+    }
+
+    #[test]
+    fn numbers_become_quoted_amounts_only_where_the_schema_wants_text() {
+        let mut fields = fields! { "category": "food", "amount": 4.5, "currency": "USD" };
+        coerce("budget", &mut fields);
+        assert_eq!(fields["amount"], "4.5");
+        let mut fields = fields! { "name": "weight", "value": 82 };
+        coerce("measure", &mut fields);
+        assert_eq!(fields["value"], 82);
+    }
+
+    #[test]
+    fn typed_text_becomes_the_value_the_field_wants() {
+        assert_eq!(value_from_text(FieldType::Number, "82,4"), json!(82.4));
+        assert_eq!(value_from_text(FieldType::Money, "1 200,50"), json!("1200.50"));
+        assert_eq!(value_from_text(FieldType::Flag, "Yes"), json!(true));
+        assert_eq!(value_from_text(FieldType::Slug, "Eating out"), json!("eating-out"));
+        assert_eq!(value_from_text(FieldType::Text, "  "), Value::Null);
+    }
+
+    #[test]
+    fn times_and_months_are_strict() {
+        assert!(is_clock_time("09:30"));
+        assert!(!is_clock_time("9:30") && !is_clock_time("25:00"));
+        assert!(
+            accepts(FieldType::Month, &json!("2027-01")) && !accepts(FieldType::Month, &json!("2027-13"))
+        );
+    }
+}

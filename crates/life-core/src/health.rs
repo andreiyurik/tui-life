@@ -1,0 +1,196 @@
+use crate::capture::TAPE_MEASURES;
+use crate::goal::GoalNow;
+use crate::series::{self, Point, Series, days_between};
+use crate::store::{Record, Store};
+use jiff::ToSpan;
+use jiff::civil::Date;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+pub const TAPE_INTERVAL_DAYS: i64 = 14;
+pub const WEIGH_INTERVAL_DAYS: i64 = 7;
+pub const BODY_FAT: &str = "body-fat";
+const WEIGHT: &str = "weight";
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+struct TargetRecord {
+    value: f64,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+struct SettingRecord {
+    value: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Sex {
+    Male,
+    Female,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct MeasureNow {
+    pub name: String,
+    pub unit: String,
+    pub value: f64,
+    pub day: Date,
+    pub target: Option<f64>,
+    pub since_last: Option<f64>,
+    pub since_first: Option<f64>,
+    pub per_week: Option<f64>,
+    pub reaches_on: Option<Date>,
+    #[serde(skip)]
+    pub points: Vec<Point>,
+}
+
+impl MeasureNow {
+    fn new(name: &str, unit: &str, points: Vec<Point>, target: Option<f64>, today: Date) -> Option<Self> {
+        let (day, value) = *points.last()?;
+        let before = points.len().checked_sub(2).map(|index| points[index].1);
+        let per_week = series::per_week(&points, today);
+        Some(Self {
+            name: name.to_owned(),
+            unit: unit.to_owned(),
+            value,
+            day,
+            target,
+            since_last: before.map(|before| value - before),
+            since_first: before.map(|_| value - points[0].1),
+            per_week,
+            reaches_on: per_week
+                .zip(target)
+                .and_then(|(pace, target)| series::reaches_on(value, target, pace, today)),
+            points,
+        })
+    }
+
+    pub fn moves_toward_target(&self, change: f64) -> Option<bool> {
+        let left = self.target? - self.value;
+        (change != 0.0 && left != 0.0).then_some((change > 0.0) == (left > 0.0))
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Health {
+    pub weight: Option<MeasureNow>,
+    pub body_fat: Option<MeasureNow>,
+    pub body_fat_is_calculated: bool,
+    pub body_fat_needs: Vec<&'static str>,
+    pub tape: Vec<MeasureNow>,
+    pub tape_due: Option<Date>,
+    pub weigh_due: Option<Date>,
+}
+
+impl Health {
+    pub fn of(store: &Store, measures: &BTreeMap<String, Series>, goals: &[GoalNow], today: Date) -> Self {
+        let target = |name: &str| {
+            store
+                .record("target", name)
+                .and_then(Record::read::<TargetRecord>)
+                .map(|target| target.value)
+                .or_else(|| goals.iter().find(|goal| goal.measure == name).map(|goal| goal.target))
+        };
+        let now = |name: &str, default_unit: &str| {
+            let series = measures.get(name)?;
+            let unit = series.unit.as_deref().unwrap_or(default_unit);
+            MeasureNow::new(name, unit, series.until(today).collect(), target(name), today)
+        };
+        let tape: Vec<MeasureNow> = TAPE_MEASURES.iter().filter_map(|name| now(name, "cm")).collect();
+        let measured = now(BODY_FAT, "%");
+        let body_fat_is_calculated = measured.is_none();
+        let sex = match store.record("setting", "sex").and_then(Record::read::<SettingRecord>) {
+            Some(setting) if setting.value == "male" => Some(Sex::Male),
+            Some(setting) if setting.value == "female" => Some(Sex::Female),
+            _ => None,
+        };
+        let (points, body_fat_needs) = calculated_body_fat(measures, sex, today);
+        let weight = now(WEIGHT, "kg");
+        Self {
+            weigh_due: weight.as_ref().map(|weight| weight.day.saturating_add(WEIGH_INTERVAL_DAYS.days())),
+            tape_due: tape
+                .iter()
+                .map(|measure| measure.day)
+                .max()
+                .map(|day| day.saturating_add(TAPE_INTERVAL_DAYS.days())),
+            weight,
+            body_fat: measured.or_else(|| MeasureNow::new(BODY_FAT, "%", points, target(BODY_FAT), today)),
+            body_fat_is_calculated,
+            body_fat_needs: if body_fat_is_calculated { body_fat_needs } else { Vec::new() },
+            tape,
+        }
+    }
+
+    pub fn measure(&self, name: &str) -> Option<&MeasureNow> {
+        self.weight.iter().chain(&self.body_fat).chain(&self.tape).find(|measure| measure.name == name)
+    }
+
+    pub fn days_since_tape(&self, today: Date) -> Option<i64> {
+        self.tape_due.map(|due| days_between(due, today) + TAPE_INTERVAL_DAYS)
+    }
+
+    pub fn days_since_weighing(&self, today: Date) -> Option<i64> {
+        self.weight.as_ref().map(|weight| days_between(weight.day, today))
+    }
+}
+
+fn calculated_body_fat(
+    measures: &BTreeMap<String, Series>,
+    sex: Option<Sex>,
+    today: Date,
+) -> (Vec<Point>, Vec<&'static str>) {
+    let on = |name: &str, day: Date| measures.get(name)?.latest(day).map(|(_, value)| value);
+    let mut needs = Vec::new();
+    if sex.is_none() {
+        needs.push("sex male or sex female");
+    }
+    let mut parts = vec![("height", "height 180"), ("waist", "waist 85"), ("neck", "neck 38")];
+    if sex == Some(Sex::Female) {
+        parts.push(("hips", "hips 95"));
+    }
+    needs.extend(parts.iter().filter(|(name, _)| on(name, today).is_none()).map(|(_, example)| *example));
+    let (Some(sex), Some(waist)) = (sex, measures.get("waist")) else { return (Vec::new(), needs) };
+    let height = |day: Date| {
+        on("height", day)
+            .or_else(|| measures.get("height")?.values.first_key_value().map(|(_, value)| *value))
+    };
+    let points = waist
+        .until(today)
+        .filter_map(|(day, waist)| {
+            let hips = if sex == Sex::Female { on("hips", day)? } else { 0.0 };
+            navy_body_fat(sex, height(day)?, waist, on("neck", day)?, hips).map(|fat| (day, fat))
+        })
+        .collect();
+    (points, needs)
+}
+
+fn navy_body_fat(sex: Sex, height: f64, waist: f64, neck: f64, hips: f64) -> Option<f64> {
+    let density = match sex {
+        Sex::Male => 1.0324 - 0.19077 * (waist - neck).log10() + 0.15456 * height.log10(),
+        Sex::Female => 1.29579 - 0.35004 * (waist + hips - neck).log10() + 0.22100 * height.log10(),
+    };
+    let fat = ((495.0 / density - 450.0) * 10.0).round() / 10.0;
+    (fat.is_finite() && (2.0..=70.0).contains(&fat)).then_some(fat)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use jiff::civil::date;
+
+    #[test]
+    fn the_navy_formula_matches_worked_examples() {
+        assert_eq!(navy_body_fat(Sex::Male, 180.0, 90.0, 38.0, 0.0), Some(19.8));
+        assert_eq!(navy_body_fat(Sex::Female, 165.0, 72.0, 32.0, 96.0), Some(26.4));
+        assert_eq!(navy_body_fat(Sex::Male, 180.0, 38.0, 38.0, 0.0), None);
+    }
+
+    #[test]
+    fn a_change_is_good_only_in_the_direction_of_the_target() {
+        let points = vec![(date(2026, 12, 1), 90.0), (date(2026, 12, 20), 88.0)];
+        let waist = MeasureNow::new("waist", "cm", points.clone(), Some(84.0), date(2026, 12, 27)).unwrap();
+        assert_eq!((waist.since_last, waist.moves_toward_target(-2.0)), (Some(-2.0), Some(true)));
+        assert_eq!(waist.moves_toward_target(1.0), Some(false));
+        let free = MeasureNow::new("waist", "cm", points, None, date(2026, 12, 27)).unwrap();
+        assert_eq!(free.moves_toward_target(-2.0), None);
+    }
+}

@@ -1,0 +1,111 @@
+use jiff::Zoned;
+use life_agent::agent::{Connector, state_folder};
+use life_agent::keys::Keys;
+use life_agent::tools::Tools;
+use life_core::location::Location;
+use life_core::{Store, demo};
+use life_tui::page::Page;
+use life_tui::theme::Palette;
+use life_tui::ui::{Assistant, Options, Ui};
+use opentui::prelude::{App, AppOptions};
+use std::env;
+use std::error::Error;
+use std::io;
+use std::path::PathBuf;
+use std::process::{Command, ExitCode, Stdio};
+use std::sync::Arc;
+use std::thread;
+
+const USAGE: &str = "life-tui [--demo] [--page cockpit|journal|goals|health|money|library|review]";
+
+struct Arguments {
+    is_demo: bool,
+    page: Page,
+}
+
+fn arguments() -> Option<Arguments> {
+    let mut found = Arguments { is_demo: false, page: Page::default() };
+    let mut words = env::args().skip(1);
+    while let Some(word) = words.next() {
+        match word.as_str() {
+            "--demo" => found.is_demo = true,
+            "--page" => found.page = Page::named(&words.next()?)?,
+            _ => return None,
+        }
+    }
+    Some(found)
+}
+
+fn open_link(link: &str) -> io::Result<()> {
+    let mut opener = Command::new("xdg-open")
+        .arg(link)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()?;
+    thread::spawn(move || opener.wait());
+    Ok(())
+}
+
+fn assistant(folder: PathBuf) -> io::Result<Assistant> {
+    let keys = Arc::new(Keys::Keyring);
+    let connector = Arc::new(Connector { folder: folder.clone(), keys: keys.clone() });
+    let asked = connector.clone();
+    Ok(Assistant {
+        connect: Box::new(move |agent, tools| connector.connect(agent, tools)),
+        standing: Arc::new(move |agent| asked.standing(agent)),
+        keys,
+        program: env::current_exe()?,
+        folder,
+    })
+}
+
+fn serve_tools() -> Result<(), Box<dyn Error>> {
+    Ok(life_agent::server::serve(io::stdin().lock(), io::stdout(), Tools::from_environment()?)?)
+}
+
+fn run(arguments: &Arguments) -> Result<(), Box<dyn Error>> {
+    let today = Zoned::now().date();
+    let demo_folder = arguments.is_demo.then(tempfile::tempdir).transpose()?;
+    let store = match &demo_folder {
+        Some(folder) => {
+            let mut store = Store::open(folder.path(), "demo")?;
+            demo::fill(&mut store, today)?;
+            store
+        }
+        None => {
+            let location = Location::from_environment()?;
+            Store::open(location.root, &location.device)?
+        }
+    };
+    let app = App::new(AppOptions::default().with_title("Life"))?;
+    let options = Options {
+        clock: Box::new(|| Zoned::now().datetime()),
+        palette: Box::new(Palette::current),
+        open_link: Box::new(open_link),
+        page: arguments.page,
+        is_demo: arguments.is_demo,
+        assistant: assistant(state_folder())?,
+    };
+    Ui::new(&app, store, options);
+    app.run()?;
+    Ok(())
+}
+
+fn main() -> ExitCode {
+    let done = if env::args().nth(1).as_deref() == Some("tools") {
+        serve_tools()
+    } else if let Some(arguments) = arguments() {
+        run(&arguments)
+    } else {
+        eprintln!("{USAGE}");
+        return ExitCode::from(2);
+    };
+    match done {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("life-tui: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}

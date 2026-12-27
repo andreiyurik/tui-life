@@ -1,0 +1,78 @@
+use super::{CAPTURE_PADDING, CAPTURE_PROMPT, CAPTURE_WIDTH, CapturePanel, Typing, Ui};
+use crate::suggestions::SuggestionList;
+use life_core::complete::{Completion, complete, complete_day, every_command};
+use opentui::prelude::*;
+
+impl Ui {
+    pub(super) fn steer_capture(&self, key: &KeyEvent) -> bool {
+        let list = &self.0.capture.list;
+        let has_choice = list.with(|list| !list.is_empty());
+        match () {
+            () if key.matches("escape") || key.matches("ctrl+c") => self.close_capture(),
+            () if key.matches("tab") && has_choice => self.accept(),
+            () if key.matches("tab") => {
+                if self.is_completing() && self.capture_text().trim().is_empty() {
+                    self.offer(every_command());
+                }
+            }
+            () if key.matches("right") && has_choice => self.accept(),
+            () if key.matches("return") && list.with(SuggestionList::is_chosen) => self.accept(),
+            () if has_choice && (key.matches("down") || key.matches("ctrl+n")) => self.step_suggestion(1),
+            () if has_choice && (key.matches("up") || key.matches("ctrl+p") || key.matches("shift+tab")) => {
+                self.step_suggestion(-1);
+            }
+            () => return false,
+        }
+        true
+    }
+
+    fn is_completing(&self) -> bool {
+        matches!(*self.0.typing.borrow(), Typing::New | Typing::TapeRound)
+    }
+
+    fn is_cursor_at_end(&self, text: &str) -> bool {
+        let input = &self.0.capture.input;
+        input.buffer().byte_index_to_cell_offset(text.len()).is_ok_and(|end| end == input.cursor_offset())
+    }
+
+    pub(super) fn suggest(&self, text: &str) {
+        let is_day = *self.0.typing.borrow() == Typing::GoToDay;
+        let completion = if is_day && !text.is_empty() {
+            complete_day(text, self.today())
+        } else if self.is_completing() && self.is_cursor_at_end(text) {
+            self.0.screen.with(|screen| complete(text, screen.data.today.day, &screen.data.known))
+        } else {
+            Completion::default()
+        };
+        self.offer(completion);
+    }
+
+    fn offer(&self, completion: Completion) {
+        self.0.capture.list.update(|list| list.show(completion));
+        self.place_windows();
+        self.show_ghost();
+    }
+
+    fn step_suggestion(&self, by: isize) {
+        self.0.capture.list.update(|list| list.step(by));
+        self.show_ghost();
+    }
+
+    fn accept(&self) {
+        let text = self.capture_text();
+        let Some(completed) = self.0.capture.list.with(|list| list.accepted(&text)) else { return };
+        self.0.capture.input.set_value(&completed);
+        self.show_preview(&completed);
+        self.suggest(&completed);
+    }
+
+    fn show_ghost(&self) {
+        let CapturePanel { input, ghost, list, .. } = &self.0.capture;
+        let rest = list.with(|list| list.rest_of(&input.value()));
+        let start = CAPTURE_PADDING + CAPTURE_PROMPT.chars().count() as i32 + input.cursor_offset() as i32;
+        let end = CAPTURE_WIDTH.min(i32::from(self.0.app.size().0) - 2) - CAPTURE_PADDING;
+        let fits = start + rest.chars().count() as i32 <= end;
+        ghost.set_text(if fits { rest } else { String::new() });
+        ghost.position(Edge::Left, start.max(0) as u32);
+    }
+}

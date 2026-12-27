@@ -1,0 +1,153 @@
+use life_core::Author;
+use life_core::event::Fields;
+use serde_json::Value;
+
+pub const USAGE: &str = "\
+life                              open the app (add --demo to try it with sample data)
+life add \"text\" [\"text\" ...]      add tasks, events, notes, weight, books, expenses
+life today [--json]               show today and what needs you
+life show <area>                  goals, health, money, library, review, journal or needs, as JSON
+life due [--notify]               rare things that wait for you, also as a desktop notification
+life list <kind>                  one JSON record per line
+life set <kind> <ref|new> k=v ... change or create a record
+life drop <kind> <ref>            remove a record
+life apply                        read many changes from standard input, one JSON object per line
+life undo | life redo
+life check                        look for damaged data
+life schema                       every kind and its fields, as JSON
+life ledger                       your money as an hledger journal
+life guide                        instructions for an assistant such as Claude
+
+--llm marks a change as made by an assistant";
+
+#[derive(Debug, PartialEq)]
+pub enum Command {
+    Interface(Vec<String>),
+    Add(Vec<String>),
+    Today,
+    Show(String),
+    Due { notify: bool },
+    Apply,
+    Ledger,
+    Guide,
+    List(String),
+    Set { kind: String, reference: Option<String>, fields: Fields },
+    Drop { kind: String, reference: String },
+    Undo,
+    Redo,
+    Check,
+    Schema,
+    Help,
+}
+
+#[derive(Debug, PartialEq)]
+pub struct Arguments {
+    pub command: Command,
+    pub author: Author,
+    pub wants_json: bool,
+}
+
+pub fn parse(mut words: Vec<String>) -> Result<Arguments, String> {
+    if words.first().is_none_or(|word| matches!(word.as_str(), "--demo" | "--page")) {
+        return Ok(Arguments { command: Command::Interface(words), author: Author::Me, wants_json: false });
+    }
+    let mut take_flag = |flag: &str| {
+        let before = words.len();
+        words.retain(|word| word != flag);
+        words.len() != before
+    };
+    let author = if take_flag("--llm") { Author::Llm } else { Author::Me };
+    let wants_json = take_flag("--json");
+    let notify = take_flag("--notify");
+    let mut words = words.into_iter();
+    let name = words.next().unwrap_or_default();
+    let mut rest: Vec<String> = words.collect();
+    let command = match (name.as_str(), rest.len()) {
+        ("add", 1..) => Command::Add(rest),
+        ("today", 0) => Command::Today,
+        ("show", 1) => Command::Show(rest.remove(0)),
+        ("due", 0) => Command::Due { notify },
+        ("apply", 0) => Command::Apply,
+        ("ledger", 0) => Command::Ledger,
+        ("guide", 0) => Command::Guide,
+        ("list", 1) => Command::List(rest.remove(0)),
+        ("set", 3..) => {
+            let fields = rest.split_off(2).iter().map(|pair| field(pair)).collect::<Result<_, _>>()?;
+            let reference = rest.remove(1);
+            Command::Set {
+                kind: rest.remove(0),
+                reference: (reference != "new").then_some(reference),
+                fields,
+            }
+        }
+        ("drop", 2) => Command::Drop { reference: rest.remove(1), kind: rest.remove(0) },
+        ("undo", 0) => Command::Undo,
+        ("redo", 0) => Command::Redo,
+        ("check", 0) => Command::Check,
+        ("schema", 0) => Command::Schema,
+        ("help" | "--help" | "-h", _) => Command::Help,
+        _ => {
+            return Err(format!(
+                "\"{}\" is not complete or not known",
+                [vec![name], rest].concat().join(" ")
+            ));
+        }
+    };
+    Ok(Arguments { command, author, wants_json })
+}
+
+fn field(pair: &str) -> Result<(String, Value), String> {
+    let (name, text) =
+        pair.split_once('=').ok_or_else(|| format!("\"{pair}\" should look like name=value"))?;
+    let value = match serde_json::from_str::<Value>(text) {
+        Ok(value @ (Value::Number(_) | Value::Bool(_) | Value::Null | Value::String(_))) => value,
+        _ => Value::String(text.to_owned()),
+    };
+    Ok((name.to_owned(), value))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parsed(line: &[&str]) -> Result<Arguments, String> {
+        parse(line.iter().map(|word| (*word).to_owned()).collect())
+    }
+
+    #[test]
+    fn nothing_or_demo_opens_the_interface() {
+        assert_eq!(parsed(&[]).unwrap().command, Command::Interface(vec![]));
+        assert_eq!(parsed(&["--demo"]).unwrap().command, Command::Interface(vec!["--demo".into()]));
+    }
+
+    #[test]
+    fn values_keep_their_types() {
+        let Command::Set { reference, fields, .. } =
+            parsed(&["set", "goal", "new", "target=78", "title=Weigh 78", "amount=\"4.50\"", "why=null"])
+                .unwrap()
+                .command
+        else {
+            panic!("expected set");
+        };
+        assert_eq!(reference, None);
+        assert_eq!(fields["target"], 78);
+        assert_eq!(fields["title"], "Weigh 78");
+        assert_eq!(fields["amount"], "4.50");
+        assert_eq!(fields["why"], Value::Null);
+    }
+
+    #[test]
+    fn the_assistant_flag_works_anywhere() {
+        let arguments = parsed(&["add", "Call", "--llm"]).unwrap();
+        assert_eq!((arguments.author, arguments.command), (Author::Llm, Command::Add(vec!["Call".into()])));
+    }
+
+    #[test]
+    fn unknown_or_partial_commands_are_refused() {
+        for line in
+            [&["fly"][..], &["add"], &["set", "goal"], &["drop", "goal"], &["set", "goal", "x", "title"]]
+        {
+            assert!(parsed(line).is_err(), "{line:?}");
+        }
+    }
+}

@@ -1,0 +1,158 @@
+use opentui::prelude::Color;
+use std::collections::HashMap;
+use std::env;
+use std::fs;
+use std::path::PathBuf;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Rgb(pub u8, pub u8, pub u8);
+
+impl Rgb {
+    pub fn parse(text: &str) -> Option<Self> {
+        let digits = text.strip_prefix('#').filter(|digits| digits.len() == 6 && digits.is_ascii())?;
+        let channel = |start: usize| u8::from_str_radix(&digits[start..start + 2], 16).ok();
+        Some(Self(channel(0)?, channel(2)?, channel(4)?))
+    }
+
+    pub fn mix(self, other: Self, amount: f32) -> Self {
+        let amount = amount.clamp(0.0, 1.0);
+        let blend =
+            |from: u8, to: u8| (f32::from(from) + (f32::from(to) - f32::from(from)) * amount).round() as u8;
+        Self(blend(self.0, other.0), blend(self.1, other.1), blend(self.2, other.2))
+    }
+
+    fn luminance(self) -> f32 {
+        let linear = |channel: u8| {
+            let value = f32::from(channel) / 255.0;
+            if value <= 0.040_45 { value / 12.92 } else { ((value + 0.055) / 1.055).powf(2.4) }
+        };
+        0.2126 * linear(self.0) + 0.7152 * linear(self.1) + 0.0722 * linear(self.2)
+    }
+
+    pub fn contrast(self, other: Self) -> f32 {
+        let (left, right) = (self.luminance(), other.luminance());
+        (left.max(right) + 0.05) / (left.min(right) + 0.05)
+    }
+
+    fn readable_on(self, background: Self, toward: Self, ratio: f32) -> Self {
+        (0..=20)
+            .map(|step| self.mix(toward, step as f32 / 20.0))
+            .find(|color| color.contrast(background) >= ratio)
+            .unwrap_or(toward)
+    }
+
+    pub fn color(self) -> Color {
+        Color::rgb(self.0, self.1, self.2)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Palette {
+    pub base: Rgb,
+    pub raised: Rgb,
+    pub selection: Rgb,
+    pub text: Rgb,
+    pub bright: Rgb,
+    pub muted: Rgb,
+    pub faint: Rgb,
+    pub accent: Rgb,
+    pub good: Rgb,
+    pub warn: Rgb,
+    pub cool: Rgb,
+}
+
+const FALLBACK: &str = r##"
+accent = "#7aa2f7"
+selection = "#283457"
+muted = "#7a83ab"
+background = "#1a1b26"
+lighter_background = "#24283b"
+foreground = "#c0caf5"
+bright_foreground = "#e6eaff"
+green = "#9ece6a"
+yellow = "#e0af68"
+blue = "#7dcfff"
+"##;
+
+impl Default for Palette {
+    fn default() -> Self {
+        Self::from_colors(FALLBACK).expect("the built-in palette is complete")
+    }
+}
+
+impl Palette {
+    pub fn from_colors(text: &str) -> Option<Self> {
+        let colors: HashMap<&str, Rgb> = text
+            .lines()
+            .filter_map(|line| {
+                let (name, value) = line.split_once('=')?;
+                Some((name.trim(), Rgb::parse(value.trim().trim_matches('"'))?))
+            })
+            .collect();
+        let color = |name: &str| colors.get(name).copied();
+        let base = color("background")?;
+        let text = color("foreground")?.readable_on(base, contrast_end(base), 7.0);
+        let bright = color("bright_foreground").unwrap_or(text).readable_on(base, contrast_end(base), 9.0);
+        let accent = color("accent")?;
+        let raised = base.mix(text, 0.055);
+        let vivid = |name: &str| color(name).unwrap_or(accent).readable_on(raised, text, 3.2);
+        Some(Self {
+            base,
+            raised,
+            selection: base.mix(accent, 0.2),
+            text,
+            bright,
+            muted: color("muted").unwrap_or(text).readable_on(raised, text, 4.5),
+            faint: base.mix(text, 0.24),
+            accent: accent.readable_on(raised, text, 3.6),
+            good: vivid("green"),
+            warn: vivid("yellow"),
+            cool: vivid("blue"),
+        })
+    }
+
+    pub fn current() -> Self {
+        theme_files()
+            .into_iter()
+            .find_map(|path| Self::from_colors(&fs::read_to_string(path).ok()?))
+            .unwrap_or_default()
+    }
+}
+
+fn contrast_end(background: Rgb) -> Rgb {
+    if background.luminance() < 0.2 { Rgb(255, 255, 255) } else { Rgb(0, 0, 0) }
+}
+
+fn theme_files() -> Vec<PathBuf> {
+    if let Some(path) = env::var_os("LIFE_THEME") {
+        return vec![PathBuf::from(path)];
+    }
+    let Some(home) = env::var_os("HOME").map(PathBuf::from) else { return Vec::new() };
+    [".local/state/omarchy/current/theme/colors.toml", ".config/omarchy/current/theme/colors.toml"]
+        .into_iter()
+        .map(|path| home.join(path))
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn text_stays_readable_on_a_pale_theme_with_weak_colors() {
+        let palette = Palette::from_colors(
+            "accent = \"#eeee00\"\nbackground = \"#eff1f5\"\nforeground = \"#9ca0b0\"\nmuted = \"#dddddd\"",
+        )
+        .unwrap();
+        assert!(palette.text.contrast(palette.base) >= 7.0);
+        assert!(palette.muted.contrast(palette.raised) >= 4.5);
+        assert!(palette.accent.contrast(palette.raised) >= 3.6);
+    }
+
+    #[test]
+    fn an_incomplete_theme_is_refused() {
+        assert_eq!(Palette::from_colors("accent = \"#ffffff\""), None);
+        assert_eq!(Rgb::parse("#12345"), None);
+        assert_eq!(Rgb::parse("#ééé"), None);
+    }
+}

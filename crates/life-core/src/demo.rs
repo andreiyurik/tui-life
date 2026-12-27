@@ -1,0 +1,309 @@
+use crate::error::Result;
+use crate::event::{Author, Change, Fields};
+use crate::fields;
+use crate::store::Store;
+use jiff::ToSpan;
+use jiff::civil::Date;
+
+pub fn fill(store: &mut Store, today: Date) -> Result<()> {
+    let ago = |days: i64| today.saturating_sub(days.days());
+    let ahead = |days: i64| today.saturating_add(days.days());
+    let goals = store.commit(
+        Author::Me,
+        vec![
+            Change::create(
+                "goal",
+                fields! {
+                    "title": "Weigh 78 kg", "measure": "weight", "unit": "kg", "start": 84.6, "target": 78.0,
+                    "begin": ago(56), "due": ahead(62), "state": "active",
+                    "why": "Run without knee pain", "plan": "If it is a workday, I train right after work",
+                },
+            ),
+            Change::create(
+                "goal",
+                fields! {
+                    "title": "Launch the product", "measure": "milestones", "unit": "steps", "start": 0, "target": 8,
+                    "begin": ago(60), "due": ahead(34), "state": "active",
+                    "plan": "If it is 9:00, I open the editor before the mail",
+                },
+            ),
+            Change::create(
+                "goal",
+                fields! {
+                    "title": "Save 12 000 USD", "measure": "savings", "unit": "USD", "start": 4000, "target": 12000,
+                    "begin": ago(90), "due": ahead(94), "state": "active",
+                    "why": "Half a year without worrying about work",
+                    "plan": "If the salary arrives, I move 900 USD the same day",
+                },
+            ),
+        ],
+    )?;
+    let habits = store.commit(
+        Author::Me,
+        vec![
+            habit("Train", 3, "After work", ago(70), &goals[0]),
+            habit("Read 20 pages", 7, "In bed", ago(40), &goals[1]),
+            habit("Asleep by 23:00", 7, "When the lamp dims", ago(70), &goals[0]),
+        ],
+    )?;
+    let mut changes = Vec::new();
+    for back in 0..70_i64 {
+        let day = ago(back);
+        let train = matches!(back % 7, 1 | 3 | 6) && back % 23 != 3;
+        let read = back != 0 && back < 40 && back % 6 != 4;
+        let sleep = back != 0 && !matches!(back % 9, 2 | 5 | 6);
+        for (habit, done) in habits.iter().zip([train, read, sleep]) {
+            if done {
+                changes.push(Change::create("check", fields! { "habit": habit, "day": day, "done": true }));
+            }
+        }
+    }
+    let wobble = [0.0, 0.5, -0.3, 0.2, 0.6, -0.1, -0.4, 0.3];
+    for (index, back) in (0..=56_i64).step_by(4).enumerate() {
+        let trend = 81.1 + back as f64 * 0.062;
+        let value = ((trend + wobble[index % wobble.len()]) * 10.0).round() / 10.0;
+        changes.push(measure("weight", "kg", ago(back), value));
+    }
+    for (index, back) in [58, 44, 37, 21, 9].into_iter().enumerate() {
+        changes.push(measure("milestones", "steps", ago(back), index as f64 + 1.0));
+    }
+    changes.push(measure("height", "cm", ago(56), 181.0));
+    for (back, waist, neck, chest) in
+        [(56, 96.5, 39.5, 104.0), (43, 94.0, 39.0, 103.5), (29, 92.5, 39.0, 103.0), (15, 90.5, 38.5, 102.5)]
+    {
+        for (name, value) in [("waist", waist), ("neck", neck), ("chest", chest)] {
+            changes.push(measure(name, "cm", ago(back), value));
+        }
+    }
+    changes.push(Change::create("setting", fields! { "name": "sex", "value": "male" }));
+    changes.push(Change::create("target", fields! { "name": "waist", "value": 86, "unit": "cm" }));
+    changes.push(Change::create("target", fields! { "name": "body-fat", "value": 16, "unit": "%" }));
+    changes.extend(money(today));
+    changes.extend(library(today));
+    changes.extend([
+        entry("task", "Cancel the old phone plan", ago(1), Fields::new()),
+        entry("task", "Back up the photos", ago(3), Fields::new()),
+        entry("event", "Call with Marta", today, fields! { "time": "10:30" }),
+        entry("event", "Dinner with parents", today, fields! { "time": "18:00" }),
+        entry("task", "Finish the pricing page", today, fields! { "top": true, "goal": goals[1] }),
+        entry("task", "Send the invoice to Acme", today, fields! { "goal": goals[2] }),
+        entry("task", "Book the dentist", today, Fields::new()),
+        entry("task", "Water the plants", today, fields! { "state": "done" }),
+        entry("note", "The onboarding text is too long, cut it in half", today, Fields::new()),
+        entry("task", "Send the draft to Olga", ago(5), fields! { "state": "done", "goal": goals[1] }),
+        entry("task", "Write the pricing outline", ago(4), fields! { "state": "done", "goal": goals[1] }),
+        entry("task", "Fix the signup form", ago(4), fields! { "state": "done", "goal": goals[1] }),
+        entry("task", "Buy running shoes", ago(2), fields! { "state": "done", "goal": goals[0] }),
+        entry("task", "Reply to the landlord", ago(1), fields! { "state": "done" }),
+        entry("event", "Planning with Olga", ahead(1), fields! { "time": "11:00" }),
+        entry("task", "Order the test prints", ahead(1), fields! { "goal": goals[1] }),
+        entry("event", "Dentist", ahead(4), fields! { "time": "09:30" }),
+        entry("task", "Renew the domain", ahead(9), Fields::new()),
+        Change::create(
+            "entry",
+            fields! { "type": "task", "text": "Renew the passport", "state": "open", "month": month(ahead(70)) },
+        ),
+        Change::create(
+            "review",
+            fields! {
+                "week": monday(ago(14)), "went_well": "Trained three times, finished the signup page",
+                "change": "Too many calls before noon", "focus": "Pricing page and sleep",
+            },
+        ),
+    ]);
+    store.commit(Author::Me, changes)?;
+    Ok(())
+}
+
+fn month(day: Date) -> String {
+    day.strftime("%Y-%m").to_string()
+}
+
+fn monday(day: Date) -> Date {
+    day.saturating_sub(i64::from(day.weekday().to_monday_zero_offset()).days())
+}
+
+fn money(today: Date) -> Vec<Change> {
+    let ago = |days: i64| today.saturating_sub(days.days());
+    let mut changes = Vec::new();
+    for (name, title, kind, currency) in [
+        ("bank", "Main bank", "bank", "USD"),
+        ("cash", "Cash", "cash", "USD"),
+        ("euro", "Euro card", "card", "EUR"),
+        ("savings", "Savings", "savings", "USD"),
+        ("index-fund", "Index fund", "investment", "USD"),
+        ("car-loan", "Car loan", "debt", "USD"),
+    ] {
+        changes.push(Change::create(
+            "account",
+            fields! { "name": name, "title": title, "type": kind, "currency": currency, "state": "open" },
+        ));
+    }
+    let mut count = |account: &str, back: i64, amount: i64| {
+        changes.push(Change::create(
+            "balance",
+            fields! { "account": account, "day": ago(back), "amount": amount.to_string() },
+        ));
+    };
+    count("bank", 180, 2350);
+    count("cash", 180, 220);
+    count("euro", 180, 640);
+    count("savings", 180, 1000);
+    for (step, value) in [5200, 5350, 5180, 5520, 5790, 6010, 6260].into_iter().enumerate() {
+        count("index-fund", 180 - step as i64 * 29, value);
+    }
+    count("car-loan", 180, 7200);
+    count("cash", 12, 90);
+    let mut spend = |kind: &str, text: &str, amount: String, category: &str, account: &str, day: Date| {
+        let currency = if account == "euro" { "EUR" } else { "USD" };
+        changes.push(Change::create(
+            "transaction",
+            fields! {
+                "type": kind, "text": text, "amount": amount, "currency": currency, "category": category,
+                "account": account, "day": day,
+            },
+        ));
+    };
+    let wave = |back: i64, size: i64| (back * 7919 % size).abs();
+    for back in 0..180_i64 {
+        let day = ago(back);
+        match day.day() {
+            1 => spend("expense", "Rent", "850".to_owned(), "home", "bank", day),
+            3 => spend("expense", "Electricity", format!("{}", 60 + wave(back, 40)), "home", "bank", day),
+            5 => spend("income", "Salary", "3400".to_owned(), "salary", "bank", day),
+            12 => spend("expense", "Phone plan", "18".to_owned(), "home", "bank", day),
+            20 if back % 2 == 0 => {
+                spend(
+                    "income",
+                    "Acme invoice",
+                    format!("{}", 300 + wave(back, 500)),
+                    "freelance",
+                    "bank",
+                    day,
+                );
+            }
+            _ => {}
+        }
+        if back % 4 == 1 {
+            spend("expense", "Groceries", format!("{}.40", 38 + wave(back, 35)), "food", "bank", day);
+        }
+        if back % 6 == 2 {
+            spend("expense", "Dinner out", format!("{}", 22 + wave(back, 30)), "eating-out", "euro", day);
+        }
+        if back % 9 == 4 {
+            spend("expense", "Fuel", format!("{}", 35 + wave(back, 20)), "car", "bank", day);
+        }
+    }
+    spend("expense", "Coffee", "4.50".to_owned(), "eating-out", "cash", today);
+    for back in (0..180_i64).filter(|back| ago(*back).day() == 6) {
+        for (to, amount) in [("savings", "900"), ("car-loan", "300"), ("euro", "160")] {
+            let mut fields = fields! {
+                "type": "transfer", "text": "Monthly transfer", "amount": amount, "currency": "USD",
+                "account": "bank", "to": to, "day": ago(back),
+            };
+            if to == "euro" {
+                fields.extend(fields! { "received": "148" });
+            }
+            changes.push(Change::create("transaction", fields));
+        }
+    }
+    for (back, value) in [(180, "1.08"), (120, "1.10"), (60, "1.07"), (10, "1.09")] {
+        changes.push(Change::create(
+            "rate",
+            fields! { "currency": "EUR", "to": "USD", "day": ago(back), "value": value },
+        ));
+    }
+    for (category, amount) in [("food", "420"), ("eating-out", "180"), ("home", "980"), ("car", "150")] {
+        changes.push(Change::create(
+            "budget",
+            fields! { "category": category, "amount": amount, "currency": "USD" },
+        ));
+    }
+    for (title, amount, every, ahead, category) in [
+        ("Hosting", "24", "month", 2, "work"),
+        ("Rent", "850", "month", 5, "home"),
+        ("Phone plan", "18", "month", 16, "home"),
+        ("Car insurance", "640", "year", 48, "car"),
+    ] {
+        changes.push(Change::create(
+            "bill",
+            fields! {
+                "title": title, "amount": amount, "currency": "USD", "every": every, "category": category,
+                "next": today.saturating_add(i64::from(ahead).days()), "state": "active", "account": "bank",
+            },
+        ));
+    }
+    changes
+}
+
+fn library(today: Date) -> Vec<Change> {
+    let ago = |days: i64| today.saturating_sub(days.days());
+    let item = |kind: &str, title: &str, by: &str, state: &str, back: i64, more: Fields| {
+        let mut fields =
+            fields! { "type": kind, "title": title, "by": by, "state": state, "added": ago(back) };
+        fields.extend(more);
+        Change::create("item", fields)
+    };
+    vec![
+        item(
+            "book",
+            "Dune",
+            "Frank Herbert",
+            "now",
+            20,
+            fields! { "why": "Olga says it is about habits of power" },
+        ),
+        item("book", "Thinking in Systems", "Donella Meadows", "want", 34, Fields::new()),
+        item("book", "The Pragmatic Programmer", "Hunt and Thomas", "want", 12, Fields::new()),
+        item("film", "Arrival", "Denis Villeneuve", "want", 25, Fields::new()),
+        item("film", "Perfect Days", "Wim Wenders", "want", 6, Fields::new()),
+        item(
+            "article",
+            "Implementation intentions and goal achievement",
+            "Gollwitzer and Sheeran",
+            "want",
+            9,
+            fields! {
+                "link": "https://doi.org/10.1016/S0065-2601(06)38002-1",
+                "why": "The science behind if-then plans",
+            },
+        ),
+        item(
+            "book",
+            "Atomic Habits",
+            "James Clear",
+            "done",
+            120,
+            fields! {
+                "finished": ago(41), "rating": 4, "takeaway": "Make the first two minutes easy, the rest follows",
+            },
+        ),
+        item(
+            "film",
+            "The Martian",
+            "Ridley Scott",
+            "done",
+            60,
+            fields! { "finished": ago(3), "rating": 5, "takeaway": "Solve one problem, then the next one" },
+        ),
+    ]
+}
+
+fn habit(title: &str, per_week: u32, cue: &str, since: Date, goal: &str) -> Change {
+    Change::create(
+        "habit",
+        fields! {
+            "title": title, "per_week": per_week, "cue": cue, "since": since, "goal": goal, "state": "active",
+        },
+    )
+}
+
+fn measure(name: &str, unit: &str, day: Date, value: f64) -> Change {
+    Change::create("measure", fields! { "name": name, "unit": unit, "day": day, "value": value })
+}
+
+fn entry(entry_type: &str, text: &str, day: Date, more: Fields) -> Change {
+    let mut fields = fields! { "type": entry_type, "text": text, "day": day, "state": "open" };
+    fields.extend(more);
+    Change::create("entry", fields)
+}

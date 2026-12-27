@@ -1,0 +1,597 @@
+mod act;
+mod calendar;
+mod sheet;
+mod suggest;
+mod talk;
+
+use crate::form::{Context, Form};
+use crate::keys::{SHORTCUTS, on_us_layout};
+use crate::page::Page;
+use crate::screen::{Message, RowId, Screen};
+use crate::suggestions::SuggestionList;
+use crate::theme::Palette;
+use jiff::civil::{Date, DateTime};
+use life_core::calendar::day_to_go;
+use life_core::capture::{self, Capture, recipe_for};
+use life_core::{Author, Change, Fields, Snapshot, Store, fields};
+use opentui::keymap::{Binding, Disposer, Keymap, Layer, addons};
+use opentui::prelude::*;
+use sheet::Overlay;
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+use talk::Chat;
+pub use talk::{Assistant, Connect};
+
+const REVEAL: Duration = Duration::from_millis(260);
+const SWEEP: Duration = Duration::from_millis(280);
+const MESSAGE_TIME: Duration = Duration::from_secs(4);
+const REFRESH: Duration = Duration::from_secs(1);
+const CAPTURE_WIDTH: i32 = 76;
+const CAPTURE_HEIGHT: i32 = 4;
+const CAPTURE_PADDING: i32 = 3;
+const CAPTURE_PROMPT: &str = "› ";
+const CAPTURE_HINT: &str = "Try: Call Anna tomorrow, weight 82.4, coffee 4 usd. Tab shows more";
+const ROWS_KEPT_FREE: i32 = 4;
+
+pub type OpenLink = Box<dyn Fn(&str) -> std::io::Result<()>>;
+
+pub struct Options {
+    pub clock: Box<dyn Fn() -> DateTime>,
+    pub palette: Box<dyn Fn() -> Palette>,
+    pub open_link: OpenLink,
+    pub page: Page,
+    pub is_demo: bool,
+    pub assistant: Assistant,
+}
+
+#[derive(Clone)]
+struct CapturePanel {
+    panel: View,
+    prompt: Text,
+    input: Input,
+    ghost: Text,
+    preview: Text,
+    list: Custom<SuggestionList>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+enum Typing {
+    Nothing,
+    New,
+    TapeRound,
+    Editing(String),
+    Takeaway(String),
+    GoToDay,
+}
+
+struct Inner {
+    app: App,
+    store: RefCell<Store>,
+    screen: Custom<Screen>,
+    capture: CapturePanel,
+    chat: Chat,
+    typing: RefCell<Typing>,
+    form: RefCell<Option<Rc<Form>>>,
+    overlay: Overlay,
+    journal_day: Cell<Option<Date>>,
+    press: RefCell<Option<calendar::Press>>,
+    wheeled_at: Cell<Option<Instant>>,
+    message_number: Cell<u64>,
+    options: Options,
+}
+
+#[derive(Clone)]
+pub struct Ui(Rc<Inner>);
+
+impl Ui {
+    pub fn new(app: &App, store: Store, options: Options) -> Self {
+        let now = (options.clock)();
+        let data = Snapshot::of(&store, now.date(), now.date());
+        let palette = (options.palette)();
+        let mut screen = Screen::new(data, now, palette, options.page, options.is_demo);
+        screen.issue_count = store.issues().len();
+        let screen = Custom::new(app, screen).absolute().size(Length::percent(100.0), Length::percent(100.0));
+        let capture = CapturePanel {
+            panel: View::new(app).absolute().padding_x(CAPTURE_PADDING as u32).padding_y(1).visible(false),
+            prompt: Text::new(app, CAPTURE_PROMPT).bold(),
+            input: Input::new(app).scroll_margin(0.0).grow(1.0),
+            ghost: Text::new(app, "").absolute().position(Edge::Bottom, 2),
+            preview: Text::new(app, CAPTURE_HINT).wrap(WrapMode::None).truncate(true),
+            list: Custom::new(app, SuggestionList::new(palette)).shrink(0.0).visible(false),
+        };
+        let line = View::new(app).row().height(1).child(&capture.prompt).child(&capture.input);
+        capture.panel.add(&capture.list).add(&line).add(&capture.preview).add(&capture.ghost);
+        let chat = Chat::new(app, palette, &options.assistant.folder);
+        app.root().add(&screen).add(chat.view()).add(&capture.panel);
+        let overlay = Overlay::new(app, palette);
+        let is_new = store.event_count() == 0 && !options.is_demo;
+
+        let ui = Self(Rc::new(Inner {
+            app: app.clone(),
+            store: RefCell::new(store),
+            screen,
+            capture,
+            chat,
+            typing: RefCell::new(Typing::Nothing),
+            form: RefCell::new(None),
+            overlay,
+            journal_day: Cell::new(None),
+            press: RefCell::new(None),
+            wheeled_at: Cell::new(None),
+            message_number: Cell::new(0),
+            options,
+        }));
+        ui.apply_palette(palette);
+        ui.place_windows();
+        ui.listen();
+        if is_new {
+            ui.open_setup();
+        } else {
+            ui.reveal();
+        }
+        ui
+    }
+
+    pub fn screen(&self) -> &Custom<Screen> {
+        &self.0.screen
+    }
+
+    pub fn capture_preview(&self) -> String {
+        self.0.capture.preview.text()
+    }
+
+    pub fn capture_text(&self) -> String {
+        self.0.capture.input.value()
+    }
+
+    pub fn form_hint(&self) -> Option<String> {
+        self.0.form.borrow().as_ref().map(|form| form.hint())
+    }
+
+    pub fn is_typing(&self) -> bool {
+        *self.0.typing.borrow() != Typing::Nothing
+            || self.0.form.borrow().is_some()
+            || self.0.overlay.is_open()
+            || self.0.chat.has_focus()
+    }
+
+    fn listen(&self) {
+        let app = &self.0.app;
+        let keymap: Keymap<u32> = Keymap::new();
+        let bindings = SHORTCUTS.iter().flat_map(|shortcut| {
+            shortcut.keys.iter().map(|key| {
+                let (ui, act) = (self.clone(), shortcut.act);
+                Binding::new(*key).run(move |_| ui.perform(act))
+            })
+        });
+        Disposer::all(vec![
+            addons::base_layout_fallback(&keymap),
+            addons::escape_clears_pending_sequence(&keymap, 0),
+            keymap.register_layer(Layer::new().bindings(bindings)),
+        ])
+        .forget();
+        let screen = self.0.screen.clone();
+        keymap
+            .on_pending_sequence(move |parts| {
+                let keys = parts.iter().map(|part| part.stroke.to_string()).collect::<String>();
+                screen.update(|screen| screen.pending_keys = keys);
+            })
+            .forget();
+
+        let ui = self.clone();
+        app.on_key(move |cx, key| {
+            if !ui.is_typing() && keymap.handle_key(&on_us_layout(key)).handled {
+                cx.stop_propagation();
+                cx.prevent_default();
+            }
+        });
+        let ui = self.clone();
+        self.0.capture.input.on_key(move |cx, key| {
+            if ui.steer_capture(&on_us_layout(key)) {
+                cx.stop_propagation();
+                cx.prevent_default();
+            }
+        });
+        let ui = self.clone();
+        self.0.capture.input.on_change(move |_, text| {
+            ui.show_preview(text);
+            ui.suggest(text);
+        });
+        let ui = self.clone();
+        self.0.capture.input.on_cursor_change(move |_, _, _| ui.suggest(&ui.capture_text()));
+        let ui = self.clone();
+        self.0.capture.input.on_submit(move |_, text| ui.submit(text));
+        let ui = self.clone();
+        self.0.screen.on_mouse(move |_, event| {
+            if event.kind == MouseEventKind::Down(MouseButton::Left) {
+                ui.leave_chat_for(&ui.0.screen);
+            }
+            if !ui.is_typing() {
+                ui.point(event);
+            }
+        });
+        let ui = self.clone();
+        app.on_resize(move |_, _, _| ui.place_windows());
+        let ui = self.clone();
+        app.set_interval(REFRESH, move |_| ui.refresh());
+        self.listen_to_chat();
+        self.listen_to_sheet();
+    }
+
+    fn today(&self) -> Date {
+        self.0.screen.with(|screen| screen.data.today.day)
+    }
+
+    fn selected(&self) -> Option<RowId> {
+        self.0.screen.with(|screen| screen.selected().cloned())
+    }
+
+    fn select(&self, id: Option<RowId>) {
+        if let Some(id) = id {
+            self.0.screen.update(|screen| screen.select(id));
+        }
+    }
+
+    fn go(&self, page: Page) {
+        let is_new = self.0.screen.with(|screen| screen.page != page || screen.is_focused);
+        if is_new {
+            self.0.screen.update(|screen| {
+                screen.page = page;
+                screen.is_focused = false;
+                screen.choose_something();
+            });
+            self.reveal();
+        }
+    }
+
+    fn commit(&self, changes: Vec<Change>) -> Option<Vec<String>> {
+        match self.try_commit(changes) {
+            Ok(references) => Some(references),
+            Err(error) => {
+                self.complain(&error);
+                None
+            }
+        }
+    }
+
+    fn try_commit(&self, changes: Vec<Change>) -> Result<Vec<String>, String> {
+        let result = self.0.store.borrow_mut().commit(Author::Me, changes);
+        let references = result.map_err(|error| error.to_string())?;
+        self.reload();
+        Ok(references)
+    }
+
+    fn reload(&self) {
+        let now = (self.0.options.clock)();
+        let store = self.0.store.borrow();
+        let journal_day = self.0.journal_day.get().unwrap_or(now.date());
+        let data = Snapshot::of(&store, now.date(), journal_day);
+        let issue_count = store.issues().len();
+        self.0.screen.update(|screen| {
+            screen.now = now;
+            screen.issue_count = issue_count;
+            screen.replace_data(data);
+        });
+    }
+
+    fn refresh(&self) {
+        let palette = (self.0.options.palette)();
+        if palette != self.0.screen.with(|screen| screen.palette) {
+            self.apply_palette(palette);
+        }
+        let changed = self.0.store.borrow_mut().refresh();
+        let now = (self.0.options.clock)();
+        let shown = self.0.screen.with(|screen| screen.now);
+        let new_minute =
+            (now.date(), now.hour(), now.minute()) != (shown.date(), shown.hour(), shown.minute());
+        match changed {
+            Ok(changed) if changed || new_minute => self.reload(),
+            Ok(_) => {}
+            Err(error) => self.complain(&error.to_string()),
+        }
+    }
+
+    fn apply_palette(&self, palette: Palette) {
+        let CapturePanel { panel, prompt, input, ghost, preview, list } = &self.0.capture;
+        panel.bg(palette.raised.mix(palette.text, 0.06).color());
+        prompt.fg(palette.accent.color());
+        input
+            .focused_colors(palette.bright.color(), Color::TRANSPARENT)
+            .cursor_color(palette.accent.color())
+            .placeholder_color(palette.muted.color());
+        ghost.fg(palette.muted.color());
+        preview.fg(palette.muted.color());
+        list.update(|list| list.palette = palette);
+        self.0.chat.apply_palette(palette);
+        self.0.overlay.apply_palette(palette);
+        if let Some(form) = &*self.0.form.borrow() {
+            form.apply_palette(palette);
+        }
+        self.0.screen.update(|screen| screen.palette = palette);
+    }
+
+    fn place_windows(&self) {
+        let (width, height) = self.0.app.size();
+        let across = self.0.chat.place((i32::from(width), i32::from(height)));
+        self.0.screen.width(across.max(1) as u32);
+        let panel = CAPTURE_WIDTH.min(across - 2).max(1);
+        let most = i32::from(height) - CAPTURE_HEIGHT - ROWS_KEPT_FREE;
+        let rows = self.0.capture.list.with(|list| list.height_within(most));
+        self.0.capture.list.visible(rows > 0).height(rows as u32);
+        self.0
+            .capture
+            .panel
+            .width(panel as u32)
+            .height((CAPTURE_HEIGHT + rows) as u32)
+            .position(Edge::Left, ((across - panel) / 2).max(0) as u32)
+            .position(Edge::Bottom, 1);
+        if let Some(form) = &*self.0.form.borrow() {
+            form.place((across.max(1) as u16, height));
+        }
+        self.place_sheet();
+    }
+
+    fn open_capture(&self, typing: Typing, text: &str) {
+        *self.0.typing.borrow_mut() = typing;
+        self.0.capture.panel.visible(true);
+        self.0.capture.input.set_value(text);
+        self.0.capture.input.focus();
+        self.show_preview(text);
+        self.suggest(text);
+    }
+
+    fn close_capture(&self) {
+        *self.0.typing.borrow_mut() = Typing::Nothing;
+        self.0.app.blur();
+        self.0.capture.panel.visible(false);
+    }
+
+    fn understand(&self, text: &str) -> Option<Capture> {
+        self.0.screen.with(|screen| {
+            let today = screen.data.today.day;
+            let is_journal = screen.page == Page::Journal && !screen.is_focused;
+            let planned = if is_journal { screen.data.journal.day } else { today };
+            capture::parse_for(text, planned, today, &screen.data.known)
+        })
+    }
+
+    fn show_preview(&self, text: &str) {
+        let preview = match &*self.0.typing.borrow() {
+            Typing::Editing(_) => "Enter saves the new text, Esc leaves it as it was".to_owned(),
+            Typing::GoToDay => self.told_day(text),
+            Typing::Takeaway(_) => "One thing worth remembering. Enter saves it, Esc skips it".to_owned(),
+            _ => self.preview_of(text),
+        };
+        self.0.capture.preview.set_text(preview);
+    }
+
+    fn told_day(&self, text: &str) -> String {
+        match self.typed_day(text) {
+            Some(day) => day.strftime("Enter opens %A, %-d %B %Y").to_string(),
+            None => "Go to a day: fri, 15, 15 jan, 2027-03, +10, yesterday".to_owned(),
+        }
+    }
+
+    fn typed_day(&self, text: &str) -> Option<Date> {
+        day_to_go(text, self.shown_day(), self.today())
+    }
+
+    fn preview_of(&self, text: &str) -> String {
+        let recipe = recipe_for(text);
+        let is_bare = text.split_whitespace().count() == 1;
+        if let Some(recipe) = recipe.filter(|_| is_bare) {
+            return match recipe.form {
+                Some(_) => format!("{}, or press Enter for a form", recipe.example),
+                None => recipe.example.to_owned(),
+            };
+        }
+        let Some(capture) = self.understand(text) else { return CAPTURE_HINT.to_owned() };
+        let described = capture.told(self.today());
+        match recipe {
+            Some(recipe) if capture.kind == capture::CaptureKind::Task => {
+                format!("{described}. For a {}: {}", recipe.makes, recipe.example)
+            }
+            _ => described,
+        }
+    }
+
+    fn submit(&self, text: &str) {
+        let typing = self.0.typing.replace(Typing::Nothing);
+        self.close_capture();
+        let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        if text.is_empty() {
+            return;
+        }
+        match typing {
+            Typing::Editing(reference) => {
+                if self.commit(vec![Change::set("entry", reference, fields! { "text": text })]).is_some() {
+                    self.say("Saved");
+                }
+            }
+            Typing::Takeaway(reference) => {
+                if self.commit(vec![Change::set("item", reference, fields! { "takeaway": text })]).is_some() {
+                    self.say("Saved to remember");
+                }
+            }
+            Typing::GoToDay => match self.typed_day(&text) {
+                Some(day) => self.open_day(day),
+                None => self.complain(&format!("{text} is not a day. Try fri, 15 or 15 jan")),
+            },
+            Typing::New | Typing::TapeRound => self.add(&text, typing == Typing::TapeRound),
+            Typing::Nothing => {}
+        }
+    }
+
+    fn add(&self, text: &str, is_tape_round: bool) {
+        let is_bare = !text.contains(' ');
+        if let Some(kind) = recipe_for(text).filter(|_| is_bare).and_then(|recipe| recipe.form) {
+            self.open_form(kind, None);
+            return;
+        }
+        let Some(capture) = self.understand(text) else { return };
+        let said = capture.told(self.today());
+        let Some(references) = self.commit(capture.changes.clone()) else { return };
+        let rows = self.0.screen.with(Screen::rows);
+        if let (Some(change), Some(reference)) = (capture.changes.last(), references.last()) {
+            self.select(row_for(change, reference).filter(|id| rows.contains(id)));
+        }
+        self.say(&format!("Added {said}"));
+        if is_tape_round {
+            self.measure_next();
+        }
+    }
+
+    fn measure_next(&self) {
+        let today = self.today();
+        let next = self.0.screen.with(|screen| {
+            let tape = &screen.data.health.tape;
+            tape.iter().find(|measure| measure.day != today).map(|measure| measure.name.clone())
+        });
+        if let Some(name) = next {
+            self.open_capture(Typing::TapeRound, &format!("{name} "));
+        }
+    }
+
+    fn open_form(&self, kind: &'static str, reference: Option<String>) {
+        let values = reference.as_ref().and_then(|reference| {
+            let store = self.0.store.borrow();
+            store.record(kind, reference).map(|record| record.fields.clone())
+        });
+        self.open_form_with(kind, reference, values);
+    }
+
+    fn open_form_with(&self, kind: &'static str, reference: Option<String>, values: Option<Fields>) {
+        let form = self.0.screen.with(|screen| {
+            let context = form_context(screen);
+            Form::new(&self.0.app, screen.palette, kind, reference, values, &context)
+        });
+        let Some(form) = form.map(Rc::new) else { return };
+        for input in form.inputs() {
+            let ui = self.clone();
+            input.on_key(move |cx, key| {
+                let Some(form) = ui.0.form.borrow().clone() else { return };
+                match () {
+                    () if key.matches("escape") || key.matches("ctrl+c") => ui.close_form(),
+                    () if key.matches("tab") || key.matches("down") => form.step(1),
+                    () if key.matches("shift+tab") || key.matches("up") => form.step(-1),
+                    () => return,
+                }
+                cx.stop_propagation();
+                cx.prevent_default();
+            });
+            let ui = self.clone();
+            input.on_submit(move |_, _| ui.save_form());
+        }
+        self.0.app.root().add(form.panel());
+        form.focus(0);
+        *self.0.form.borrow_mut() = Some(form);
+        self.place_windows();
+    }
+
+    fn close_form(&self) {
+        let form = self.0.form.borrow_mut().take();
+        self.0.app.blur();
+        if let Some(form) = form {
+            form.close();
+        }
+    }
+
+    fn save_form(&self) {
+        let Some(form) = self.0.form.borrow().clone() else { return };
+        let change = self.0.screen.with(|screen| form.change(&form_context(screen)));
+        let Some(change) = change else {
+            self.close_form();
+            self.say("Nothing changed");
+            return;
+        };
+        match self.try_commit(vec![change.clone()]) {
+            Ok(references) => {
+                self.close_form();
+                let rows = self.0.screen.with(Screen::rows);
+                let new = references.last().and_then(|reference| row_for(&change, reference));
+                self.select(new.filter(|id| rows.contains(id)));
+                self.say(&format!("Saved the {}", form.kind()));
+            }
+            Err(problem) => form.complain(&problem),
+        }
+    }
+
+    fn say(&self, text: &str) {
+        self.show_message(Message { text: text.to_owned(), is_problem: false });
+    }
+
+    fn complain(&self, text: &str) {
+        self.show_message(Message { text: text.to_owned(), is_problem: true });
+    }
+
+    fn show_message(&self, message: Message) {
+        let number = self.0.message_number.get() + 1;
+        self.0.message_number.set(number);
+        self.0.screen.update(|screen| screen.message = Some(message));
+        let ui = self.clone();
+        self.0.app.set_timeout(MESSAGE_TIME, move |_| {
+            if ui.0.message_number.get() == number {
+                ui.0.screen.update(|screen| screen.message = None);
+            }
+        });
+    }
+
+    fn reveal(&self) {
+        self.0.screen.update(|screen| screen.reveal = 0.0);
+        let screen = self.0.screen.clone();
+        let mut passed = Duration::ZERO;
+        self.0.app.animate(move |_, step| {
+            passed += step;
+            let progress = passed.as_secs_f32() / REVEAL.as_secs_f32();
+            screen.update(|screen| screen.reveal = progress.min(1.0));
+            progress < 1.0
+        });
+    }
+
+    fn sweep(&self, id: RowId) {
+        self.0.screen.update(|screen| screen.sweep = Some((id.clone(), 0.0)));
+        let ui = self.clone();
+        let mut passed = Duration::ZERO;
+        self.0.app.animate(move |_, step| {
+            passed += step;
+            let progress = passed.as_secs_f32() / SWEEP.as_secs_f32();
+            ui.0.screen.update(|screen| {
+                if !screen.sweep.as_ref().is_some_and(|(swept, _)| *swept == id) {
+                    return false;
+                }
+                screen.sweep = (progress < 1.0).then(|| (id.clone(), progress));
+                if progress >= 1.0
+                    && screen.is_focused
+                    && screen.is_selected(&id)
+                    && let Some(next) = screen.first_open()
+                {
+                    screen.select(next);
+                }
+                progress < 1.0
+            })
+        });
+    }
+}
+
+fn form_context(screen: &Screen) -> Context<'_> {
+    Context { today: screen.data.today.day, known: &screen.data.known, goals: &screen.data.today.goals }
+}
+
+fn row_for(change: &Change, reference: &str) -> Option<RowId> {
+    let Change::Set { kind, fields, .. } = change else { return None };
+    let reference = reference.to_owned();
+    Some(match kind.as_str() {
+        "entry" => RowId::Entry(reference),
+        "habit" => RowId::Habit(reference),
+        "goal" => RowId::Goal(reference),
+        "bill" => RowId::Bill(reference),
+        "budget" => RowId::Budget(reference),
+        "transaction" => RowId::Transaction(reference),
+        "item" => RowId::Item(reference),
+        "account" | "target" => RowId::Account(reference),
+        "balance" => RowId::Account(fields.get("account")?.as_str()?.to_owned()),
+        "measure" => RowId::Measure(fields.get("name")?.as_str()?.to_owned()),
+        _ => return None,
+    })
+}

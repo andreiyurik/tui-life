@@ -1,0 +1,26 @@
+use crate::clock::{device_name_from, is_device_name};
+use crate::error::{Error, Result};
+use std::env;
+use std::fs;
+use std::path::PathBuf;
+
+pub struct Location {
+    pub root: PathBuf,
+    pub device: String,
+}
+
+impl Location {
+    pub fn from_environment() -> Result<Self> {
+        let home = env::var_os("HOME").map(PathBuf::from).ok_or_else(|| Error::invalid("HOME is not set"))?;
+        let root = env::var_os("LIFE_DIR").map_or_else(|| home.join("life"), PathBuf::from);
+        let device = match env::var("LIFE_DEVICE") {
+            Ok(name) if is_device_name(&name) => name,
+            Ok(name) => return Err(Error::DeviceName(name)),
+            Err(_) => fs::read_to_string("/etc/hostname")
+                .ok()
+                .and_then(|name| device_name_from(&name))
+                .unwrap_or_else(|| "desktop".to_owned()),
+        };
+        Ok(Self { root, device })
+    }
+}

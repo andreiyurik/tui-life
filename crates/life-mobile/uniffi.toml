@@ -1,0 +1,11 @@
+[bindings.kotlin]
+package_name = "app.life.core"
+cdylib_name = "life_mobile"
+generate_immutable_records = true
+android = true
+
+[bindings.kotlin.custom_types.Date]
+type_name = "LocalDate"
+imports = ["java.time.LocalDate"]
+into_custom = "LocalDate.parse({})"
+from_custom = "{}.toString()"

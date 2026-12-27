@@ -1,0 +1,74 @@
+use crate::calendar::Calendar;
+use crate::capture::Known;
+use crate::health::Health;
+use crate::journal::Journal;
+use crate::library::Library;
+use crate::money::{Book, Money};
+use crate::need::{Need, needs};
+use crate::review::{Review, Sources};
+use crate::series;
+use crate::store::Store;
+use crate::today::Today;
+use jiff::civil::Date;
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Snapshot {
+    pub today: Today,
+    pub journal: Journal,
+    pub calendar: Calendar,
+    pub health: Health,
+    pub money: Money,
+    pub library: Library,
+    pub review: Review,
+    pub needs: Vec<Need>,
+    pub known: Known,
+}
+
+impl Snapshot {
+    pub fn of(store: &Store, day: Date, journal_day: Date) -> Self {
+        let measures = series::measures(store);
+        let book = Book::of(store);
+        let today = Today::with(store, &measures, &book, day);
+        let health = Health::of(store, &measures, &today.goals, day);
+        let money = Money::of(store, &book, day);
+        let library = Library::of(store, day);
+        let review = Review::of(
+            &Sources {
+                store,
+                measures: &measures,
+                book: &book,
+                goals: &today.goals,
+                habits: &today.habits,
+                library: &library,
+            },
+            day,
+        );
+        let mut known = Known::of(&book, &measures, &today.goals, day);
+        for budgeted in &money.categories {
+            known.categories.entry(budgeted.category.clone()).or_default();
+        }
+        Self {
+            needs: needs(&today.goals, &health, &money, &review, day),
+            known,
+            journal: Journal::of(store, journal_day, day),
+            calendar: Calendar::of(store, &money.bills, &today.goals, day),
+            today,
+            health,
+            money,
+            library,
+            review,
+        }
+    }
+
+    pub fn first_steps(&self) -> Vec<&'static str> {
+        [
+            (self.health.weight.is_some(), "weight 82.4"),
+            (!self.money.accounts.is_empty(), "balance bank 900 usd"),
+            (!self.today.goals.is_empty(), "goal Spanish 0..500 words @06-01"),
+            (!self.today.habits.is_empty(), "habit Read 20 pages, in bed"),
+        ]
+        .into_iter()
+        .filter_map(|(is_ready, example)| (!is_ready).then_some(example))
+        .collect()
+    }
+}

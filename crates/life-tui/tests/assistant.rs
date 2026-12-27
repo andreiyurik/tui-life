@@ -1,0 +1,518 @@
+use jiff::civil::{Date, date};
+use life_agent::agent::{Agent, Standing, ToolServer};
+use life_agent::keys::Keys;
+use life_agent::session::Link;
+use life_agent::tools::{DESK_VARIABLE, Tools};
+use life_core::location::Location;
+use life_core::{Author, Store, demo};
+use life_tui::chat::width_in;
+use life_tui::keys::Act;
+use life_tui::page::Page;
+use life_tui::screen::RowId;
+use life_tui::theme::Palette;
+use life_tui::ui::{Assistant, Options, Ui};
+use opentui::testing::TestApp;
+use serde_json::{Value, json};
+use std::cell::RefCell;
+use std::io::{BufRead, BufReader, Write};
+use std::os::unix::net::UnixStream;
+use std::path::PathBuf;
+use std::rc::Rc;
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::Duration;
+use tempfile::TempDir;
+
+const TODAY: Date = date(2026, 12, 27);
+const PATIENCE: Duration = Duration::from_secs(5);
+
+type Script = fn(&str, &mut Voice);
+
+struct Voice {
+    writer: UnixStream,
+    tools: Tools,
+    stopped: Arc<Mutex<bool>>,
+}
+
+impl Voice {
+    fn write(&mut self, message: &Value) {
+        let _ = writeln!(self.writer, "{message}");
+    }
+
+    fn say(&mut self, text: &str) {
+        let update =
+            json!({ "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": text } });
+        self.write(&json!({ "jsonrpc": "2.0", "method": "session/update", "params": { "update": update } }));
+    }
+
+    fn add(&mut self, line: &str) {
+        let told = self.tools.call("add", &json!({ "lines": [line] }));
+        self.say(&told.unwrap_or_else(|problem| problem));
+    }
+
+    fn wait_to_be_stopped(&self) {
+        while !*self.stopped.lock().unwrap() {
+            thread::sleep(Duration::from_millis(1));
+        }
+    }
+}
+
+fn tools_from(server: &ToolServer) -> Tools {
+    let find = |wanted: &str| {
+        let found = server.environment.iter().find(|(name, _)| name == wanted);
+        found.map(|(_, value)| value.clone()).unwrap()
+    };
+    let location = Location { root: PathBuf::from(find("LIFE_DIR")), device: find("LIFE_DEVICE") };
+    Tools { location, desk: Some(PathBuf::from(find(DESK_VARIABLE))), asks_always: false }
+}
+
+fn fake_agent(server: &ToolServer, script: Script, heard: Arc<Mutex<Vec<Value>>>) -> Link {
+    let (near, far) = UnixStream::pair().unwrap();
+    let stopped = Arc::new(Mutex::new(false));
+    let mut writer = far.try_clone().unwrap();
+    let voice = {
+        let (far, stopped, location) = (far.try_clone().unwrap(), stopped.clone(), tools_from(server));
+        move || Voice {
+            writer: far.try_clone().unwrap(),
+            tools: Tools {
+                location: Location {
+                    root: location.location.root.clone(),
+                    device: location.location.device.clone(),
+                },
+                desk: location.desk.clone(),
+                asks_always: false,
+            },
+            stopped: stopped.clone(),
+        }
+    };
+    thread::spawn(move || {
+        for line in BufReader::new(far).lines().map_while(Result::ok) {
+            let message: Value = serde_json::from_str(&line).unwrap();
+            heard.lock().unwrap().push(message.clone());
+            let models = |current: &Value| {
+                json!([{ "id": "model", "category": "model", "currentValue": current, "options": [
+                    { "value": "fast", "name": "Fast one" }, { "value": "deep", "name": "Deep one" },
+                ]}])
+            };
+            let result = match message["method"].as_str().unwrap_or_default() {
+                "initialize" => json!({ "protocolVersion": 1 }),
+                "session/new" => json!({ "sessionId": "s1", "configOptions": models(&json!("fast")) }),
+                "session/set_config_option" => {
+                    json!({ "configOptions": models(&message["params"]["value"]) })
+                }
+                "session/cancel" => {
+                    *stopped.lock().unwrap() = true;
+                    continue;
+                }
+                "session/prompt" => {
+                    let mut voice = voice();
+                    thread::spawn(move || {
+                        let texts = message["params"]["prompt"].as_array().unwrap().clone();
+                        let text: Vec<&str> = texts.iter().filter_map(|part| part["text"].as_str()).collect();
+                        script(&text.join("\n"), &mut voice);
+                        let reason = if *voice.stopped.lock().unwrap() { "cancelled" } else { "end_turn" };
+                        *voice.stopped.lock().unwrap() = false;
+                        let result = json!({ "stopReason": reason });
+                        voice.write(&json!({ "jsonrpc": "2.0", "id": message["id"], "result": result }));
+                    });
+                    continue;
+                }
+                _ => continue,
+            };
+            let _ =
+                writeln!(writer, "{}", json!({ "jsonrpc": "2.0", "id": message["id"], "result": result }));
+        }
+    });
+    Link { reader: Box::new(near.try_clone().unwrap()), writer: Box::new(near), process: None }
+}
+
+struct Stage {
+    app: TestApp,
+    ui: Ui,
+    folder: TempDir,
+    heard: Arc<Mutex<Vec<Value>>>,
+    started: Rc<RefCell<Vec<Agent>>>,
+}
+
+impl Stage {
+    fn new(width: u16, height: u16, script: Script) -> Self {
+        let folder = TempDir::new().unwrap();
+        let mut store = Store::open(folder.path().join("data"), "desktop").unwrap();
+        demo::fill(&mut store, TODAY).unwrap();
+        let heard = Arc::new(Mutex::new(Vec::new()));
+        let started = Rc::new(RefCell::new(Vec::new()));
+        let (listener, starts) = (heard.clone(), started.clone());
+        let options = Options {
+            clock: Box::new(|| TODAY.at(12, 40, 0, 0)),
+            palette: Box::new(Palette::default),
+            open_link: Box::new(|_| Ok(())),
+            page: Page::Cockpit,
+            is_demo: true,
+            assistant: Assistant {
+                connect: Box::new(move |agent, server| {
+                    starts.borrow_mut().push(agent);
+                    Ok((fake_agent(server, script, listener.clone()), json!({ "cwd": "/" })))
+                }),
+                standing: Arc::new(|_| Standing::Ready("installed".to_owned())),
+                keys: Arc::new(Keys::in_memory()),
+                program: PathBuf::from("life-tui"),
+                folder: folder.path().join("state"),
+            },
+        };
+        let app = TestApp::new(width, height);
+        let ui = Ui::new(&app, store, options);
+        let stage = Self { app, ui, folder, heard, started };
+        stage.settle();
+        stage
+    }
+
+    fn settle(&self) {
+        self.app.idle(Duration::from_millis(700));
+    }
+
+    fn press(&self, keys: &[&str]) {
+        for key in keys {
+            self.app.press(key);
+        }
+        self.settle();
+    }
+
+    fn ask(&self, text: &str) {
+        self.app.type_text(text);
+        self.press(&["enter"]);
+    }
+
+    fn wait(&self, what: &str, condition: impl FnMut() -> bool) {
+        assert!(self.app.wait_until(PATIENCE, condition), "{what} never happened\n{}", self.app.text());
+        self.settle();
+    }
+
+    fn wait_for_the_end(&self) {
+        self.wait("the end of the answer", || !self.ui.is_chat_busy());
+    }
+
+    fn wait_for_a_proposal(&self) {
+        self.wait("a proposal", || self.ui.proposal().is_some());
+    }
+
+    fn shows(&self, text: &str) -> bool {
+        self.app.text().contains(text)
+    }
+
+    fn must_show(&self, texts: &[&str]) {
+        for text in texts {
+            assert!(self.shows(text), "no {text:?} in\n{}", self.app.text());
+        }
+    }
+
+    fn store(&self) -> Store {
+        Store::open(self.folder.path().join("data"), "desktop").unwrap()
+    }
+
+    fn count(&self, kind: &str) -> usize {
+        self.store().records(kind).count()
+    }
+
+    fn sent(&self, method: &str) -> Vec<Value> {
+        self.heard.lock().unwrap().iter().filter(|message| message["method"] == method).cloned().collect()
+    }
+
+    fn last_prompt(&self) -> String {
+        let prompts = self.sent("session/prompt");
+        prompts.last().unwrap()["params"]["prompt"].as_array().unwrap().last().unwrap()["text"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    }
+}
+
+fn echo(_: &str, voice: &mut Voice) {
+    voice.say("**Hello** from ");
+    voice.say("the agent");
+}
+
+fn spend(_: &str, voice: &mut Voice) {
+    voice.add("coffee 4 usd");
+}
+
+fn remind(_: &str, voice: &mut Voice) {
+    voice.add("Water the plants");
+}
+
+fn never_end(_: &str, voice: &mut Voice) {
+    voice.say("Thinking about it");
+    voice.wait_to_be_stopped();
+}
+
+#[test]
+fn one_key_opens_the_chat_beside_the_page_and_an_answer_is_shown() {
+    let stage = Stage::new(150, 44, echo);
+    stage.press(&["c"]);
+    stage.must_show(&["Claude", "Ask about your data", "Cockpit", "Enter send"]);
+    stage.ask("Hi there");
+    stage.wait_for_the_end();
+    stage.must_show(&["› Hi there", "Hello from the agent", "Fast one"]);
+    assert!(!stage.shows("**Hello**"));
+    assert_eq!(stage.ui.chat_text(), "");
+}
+
+#[test]
+fn the_russian_layout_opens_the_chat_and_reads_commands() {
+    let stage = Stage::new(150, 44, echo);
+    stage.press(&["с"]);
+    stage.must_show(&["Ask about your data"]);
+    stage.ask("Привет, как дела?");
+    stage.wait_for_the_end();
+    stage.must_show(&["Привет, как дела?", "Hello from the agent"]);
+    stage.ask(".туц");
+    assert!(!stage.shows("Hello from the agent"));
+}
+
+#[test]
+fn letters_typed_in_the_chat_never_reach_the_page() {
+    let stage = Stage::new(150, 44, echo);
+    let before = stage.store().next_undo().map(|(by, _)| by);
+    stage.press(&["c"]);
+    stage.app.type_text("dd x u 5 q C");
+    stage.settle();
+    assert_eq!(stage.ui.chat_text(), "dd x u 5 q C");
+    assert_eq!(stage.store().next_undo().map(|(by, _)| by), before);
+    assert_eq!(stage.ui.screen().with(|screen| screen.page), Page::Cockpit);
+}
+
+#[test]
+fn the_agent_is_told_the_page_the_line_and_the_time() {
+    let stage = Stage::new(150, 44, echo);
+    let task = stage.ui.screen().with(|screen| screen.first_open().unwrap());
+    stage.ui.screen().update(|screen| screen.select(task.clone()));
+    let title = stage.ui.screen().with(|screen| screen.title_of(&task));
+    let RowId::Entry(reference) = task else { panic!("not a task") };
+    stage.press(&["c"]);
+    stage.ask("Move this to Friday");
+    stage.wait_for_the_end();
+    let prompt = stage.last_prompt();
+    for part in ["Sunday 2026-12-27, 12:40", "Page: Cockpit", &title, &reference, "Move this to Friday"] {
+        assert!(prompt.contains(part), "no {part:?} in {prompt}");
+    }
+    assert!(!stage.shows("Page: Cockpit"));
+}
+
+#[test]
+fn a_small_addition_is_saved_at_once_shown_and_undone_with_one_key() {
+    let stage = Stage::new(150, 44, remind);
+    let before = stage.count("entry");
+    stage.press(&["c"]);
+    stage.ask("Remind me about the plants");
+    stage.wait_for_the_end();
+    stage.wait("the receipt", || stage.app.text().contains("✓ New task: Water the plants"));
+    assert_eq!(stage.count("entry"), before + 1);
+    assert_eq!(stage.store().next_undo().unwrap().0, Author::Llm);
+    stage.press(&["escape", "u"]);
+    assert_eq!(stage.count("entry"), before);
+}
+
+#[test]
+fn money_waits_for_enter_and_is_saved_as_the_agents() {
+    let stage = Stage::new(150, 44, spend);
+    let before = stage.count("transaction");
+    stage.press(&["c"]);
+    stage.ask("Coffee, four dollars");
+    stage.wait_for_a_proposal();
+    stage.must_show(&["Save this?", "New expense: coffee, 4 USD", "waits for you", "Enter save"]);
+    assert_eq!(stage.count("transaction"), before);
+    let frame = stage.app.text();
+    let row_of = |text: &str| frame.lines().position(|line| line.contains(text)).unwrap();
+    let rows = row_of("Enter save") - row_of("Save this?");
+    assert!((3..=4).contains(&rows), "the card takes {rows} rows");
+    let in_the_chat = |line: &str| line.chars().skip(150 - width_in(150) as usize).collect::<String>();
+    let bars = frame.lines().filter(|line| in_the_chat(line).contains(['█', '▀', '▄'])).count();
+    assert_eq!(bars, 0, "a scroll bar with nothing to scroll\n{frame}");
+    stage.press(&["enter"]);
+    stage.wait_for_the_end();
+    stage.must_show(&["✓ New expense: coffee, 4 USD", "The person agreed"]);
+    assert!(!stage.shows("Save this?"));
+    assert_eq!(stage.count("transaction"), before + 1);
+    assert_eq!(stage.store().next_undo().unwrap().0, Author::Llm);
+}
+
+#[test]
+fn an_enter_pressed_before_the_proposal_could_be_read_saves_nothing() {
+    let stage = Stage::new(150, 44, spend);
+    let before = stage.count("transaction");
+    stage.press(&["c"]);
+    stage.app.type_text("Coffee");
+    stage.app.press("enter");
+    assert!(stage.app.wait_until(PATIENCE, || stage.ui.proposal().is_some()));
+    stage.app.press("enter");
+    assert!(stage.ui.proposal().is_some());
+    assert_eq!(stage.count("transaction"), before);
+}
+
+#[test]
+fn a_proposal_is_refused_with_escape_or_with_a_correction() {
+    let stage = Stage::new(150, 44, spend);
+    let before = stage.count("transaction");
+    stage.press(&["c"]);
+    stage.ask("Coffee");
+    stage.wait_for_a_proposal();
+    stage.press(&["escape"]);
+    stage.wait_for_the_end();
+    stage.must_show(&["Not saved", "The person refused"]);
+    stage.ask("Coffee again");
+    stage.wait_for_a_proposal();
+    stage.ask("it was five");
+    stage.wait_for_the_end();
+    stage.must_show(&["› it was five", "They say:"]);
+    assert_eq!(stage.app.text().matches("it was five").count(), 2);
+    assert_eq!(stage.count("transaction"), before);
+}
+
+#[test]
+fn a_proposal_that_arrives_while_the_person_is_on_the_page_calls_them_back() {
+    let stage = Stage::new(150, 44, spend);
+    stage.press(&["c"]);
+    stage.app.type_text("Coffee");
+    stage.app.press("enter");
+    stage.app.press("escape");
+    assert!(stage.app.wait_until(PATIENCE, || stage.ui.proposal().is_some()));
+    stage.app.idle(Duration::from_millis(100));
+    stage.must_show(&["Claude Code wants to save something"]);
+    let before = stage.count("transaction");
+    stage.press(&["c"]);
+    stage.press(&["enter"]);
+    stage.wait_for_the_end();
+    assert_eq!(stage.count("transaction"), before + 1);
+}
+
+#[test]
+fn a_running_answer_can_be_stopped() {
+    let stage = Stage::new(150, 44, never_end);
+    stage.press(&["c"]);
+    stage.ask("Think forever");
+    stage.wait("the first words", || stage.app.text().contains("Thinking about it"));
+    stage.must_show(&["Ctrl+C stop"]);
+    stage.press(&["ctrl+c"]);
+    stage.wait_for_the_end();
+    stage.must_show(&["Stopped"]);
+    assert_eq!(stage.sent("session/cancel").len(), 1);
+}
+
+#[test]
+fn a_message_written_during_an_answer_is_sent_after_it() {
+    let stage = Stage::new(150, 44, |text, voice| {
+        if text.contains("first") {
+            voice.wait_to_be_stopped();
+        } else {
+            voice.say("second heard");
+        }
+    });
+    stage.press(&["c"]);
+    stage.ask("first");
+    stage.wait("the first question", || !stage.sent("session/prompt").is_empty());
+    stage.ask("next one");
+    assert_eq!(stage.sent("session/prompt").len(), 1);
+    stage.heard.lock().unwrap().clear();
+    stage.press(&["ctrl+c"]);
+    stage.wait_for_the_end();
+    assert_eq!(stage.sent("session/prompt").len(), 0);
+    stage.ask("later one");
+    stage.wait_for_the_end();
+    stage.must_show(&["second heard"]);
+}
+
+#[test]
+fn commands_are_offered_and_choose_the_model_and_the_agent() {
+    let stage = Stage::new(150, 44, echo);
+    stage.press(&["c", "/"]);
+    stage.must_show(&["/morning", "/week", "/new", "/agent", "/model"]);
+    stage.press(&["ctrl+c"]);
+    stage.ask("Hi");
+    stage.wait_for_the_end();
+    stage.app.type_text("/model de");
+    stage.settle();
+    stage.must_show(&["Deep one"]);
+    stage.press(&["tab", "enter"]);
+    stage.wait("the new model", || !stage.sent("session/set_config_option").is_empty());
+    stage.wait("its name", || stage.app.text().contains("Deep one"));
+    stage.ask("/agent opencode");
+    stage.must_show(&["OpenCode"]);
+    stage.ask("Hi");
+    stage.wait_for_the_end();
+    assert_eq!(*stage.started.borrow(), [Agent::Claude, Agent::OpenCode]);
+    stage.ask("/agent claude");
+    stage.ask("Hi");
+    stage.wait("the remembered model", || stage.sent("session/set_config_option").len() == 2);
+}
+
+#[test]
+fn a_ready_made_helper_shows_its_name_and_sends_the_full_request() {
+    let stage = Stage::new(150, 44, echo);
+    stage.press(&["c"]);
+    stage.ask("/morning");
+    stage.wait_for_the_end();
+    stage.must_show(&["› /morning"]);
+    assert!(stage.last_prompt().contains("Help me plan today"));
+    assert!(!stage.shows("Help me plan today"));
+    stage.ask("/dance");
+    stage.must_show(&["No such command"]);
+    assert_eq!(stage.sent("session/prompt").len(), 1);
+}
+
+#[test]
+fn escape_goes_back_to_the_page_and_then_closes_the_chat() {
+    let stage = Stage::new(150, 44, echo);
+    let alone = stage.app.text();
+    stage.press(&["c", "escape"]);
+    stage.must_show(&["c type"]);
+    stage.press(&["2"]);
+    assert_eq!(stage.ui.screen().with(|screen| screen.page), Page::Journal);
+    stage.press(&["1", "escape"]);
+    assert_eq!(stage.app.text(), alone);
+}
+
+#[test]
+fn the_chat_fits_every_window_with_and_without_a_proposal() {
+    let stage = Stage::new(200, 60, spend);
+    stage.press(&["c"]);
+    for has_proposal in [false, true] {
+        if has_proposal {
+            stage.ask("Coffee");
+            stage.wait_for_a_proposal();
+        }
+        for (width, height) in
+            [(200, 60), (120, 40), (100, 30), (99, 30), (80, 24), (60, 16), (30, 10), (12, 5), (1, 1)]
+        {
+            stage.app.resize(width, height);
+            stage.settle();
+            for act in [Act::NextPane, Act::Help, Act::Close] {
+                stage.ui.perform(act);
+                stage.app.render();
+            }
+            stage.press(&["c"]);
+            if height >= 24 {
+                stage.must_show(&["Claude", "›", "Esc to the page"]);
+            }
+            if has_proposal && height >= 16 && width >= 60 {
+                stage.must_show(&["Save this?", "coffee, 4 USD", "Enter save"]);
+            }
+        }
+    }
+}
+
+#[test]
+fn an_agent_that_leaves_is_started_again_by_the_next_message() {
+    let stage = Stage::new(150, 44, |text, voice| {
+        if text.contains("leave") {
+            voice.writer.shutdown(std::net::Shutdown::Both).unwrap();
+        } else {
+            voice.say("I am back");
+        }
+    });
+    stage.press(&["c"]);
+    stage.ask("please leave");
+    stage.wait_for_the_end();
+    stage.must_show(&["Claude Code stopped"]);
+    stage.ask("Hello?");
+    stage.wait("the new answer", || stage.app.text().contains("I am back"));
+    assert_eq!(stage.started.borrow().len(), 2);
+}

@@ -1,0 +1,1104 @@
+use jiff::ToSpan;
+use jiff::civil::{Date, DateTime, date};
+use life_agent::agent::Standing;
+use life_agent::keys::Keys;
+use life_core::capture::RECIPES;
+use life_core::library::ItemState;
+use life_core::{Author, Change, Snapshot, Store, demo, fields};
+use life_tui::keys::{Act, SHORTCUTS};
+use life_tui::page::Page;
+use life_tui::screen::{Hit, RowId};
+use life_tui::theme::Palette;
+use life_tui::ui::{Assistant, Options, Ui};
+use opentui::testing::TestApp;
+use std::cell::{Cell, RefCell};
+use std::path::PathBuf;
+use std::rc::Rc;
+use std::sync::Arc;
+use std::time::Duration;
+use tempfile::TempDir;
+
+const TODAY: Date = date(2026, 12, 27);
+
+struct Stage {
+    app: TestApp,
+    ui: Ui,
+    folder: TempDir,
+    clock: Rc<Cell<DateTime>>,
+    opened: Rc<RefCell<Vec<String>>>,
+}
+
+impl Stage {
+    fn new(width: u16, height: u16, page: Page, fill: bool) -> Self {
+        let folder = TempDir::new().unwrap();
+        let mut store = Store::open(folder.path(), "desktop").unwrap();
+        if fill {
+            demo::fill(&mut store, TODAY).unwrap();
+        }
+        let app = TestApp::new(width, height);
+        let clock = Rc::new(Cell::new(TODAY.at(12, 40, 0, 0)));
+        let opened = Rc::new(RefCell::new(Vec::new()));
+        let (shown, links) = (clock.clone(), opened.clone());
+        let options = Options {
+            clock: Box::new(move || shown.get()),
+            palette: Box::new(Palette::default),
+            open_link: Box::new(move |link| {
+                links.borrow_mut().push(link.to_owned());
+                Ok(())
+            }),
+            page,
+            is_demo: fill,
+            assistant: Assistant {
+                connect: Box::new(|_, _| Err("no agent in this test".to_owned())),
+                standing: Arc::new(|_| Standing::Ready("installed".to_owned())),
+                keys: Arc::new(Keys::in_memory()),
+                program: PathBuf::new(),
+                folder: folder.path().join("state"),
+            },
+        };
+        let ui = Ui::new(&app, store, options);
+        let stage = Self { app, ui, folder, clock, opened };
+        stage.settle();
+        if !fill {
+            stage.press(&["escape"]);
+        }
+        stage
+    }
+
+    fn demo(page: Page) -> Self {
+        Self::new(130, 44, page, true)
+    }
+
+    fn empty(page: Page) -> Self {
+        Self::new(130, 44, page, false)
+    }
+
+    fn settle(&self) {
+        self.app.idle(Duration::from_millis(400));
+    }
+
+    fn press(&self, keys: &[&str]) {
+        for key in keys {
+            self.app.press(key);
+        }
+        self.settle();
+    }
+
+    fn enter(&self, text: &str) {
+        self.app.type_text(text);
+        self.press(&["enter"]);
+    }
+
+    fn add(&self, text: &str) {
+        self.press(&["a", "ctrl+u"]);
+        self.enter(text);
+    }
+
+    fn line_with(&self, text: &str) -> String {
+        let frame = self.app.text();
+        frame
+            .lines()
+            .find(|line| line.contains(text))
+            .unwrap_or_else(|| panic!("no {text:?} in\n{frame}"))
+            .to_owned()
+    }
+
+    fn shows(&self, text: &str) -> bool {
+        self.app.text().contains(text)
+    }
+
+    fn saved(&self) -> Snapshot {
+        Snapshot::of(&Store::open(self.folder.path(), "desktop").unwrap(), TODAY, TODAY)
+    }
+
+    fn tasks(&self) -> (usize, usize) {
+        self.saved().today.tasks_done_and_total()
+    }
+
+    fn selected(&self) -> RowId {
+        self.ui.screen().with(|screen| screen.selected().cloned().unwrap())
+    }
+
+    fn selected_title(&self) -> String {
+        self.ui.screen().with(|screen| screen.title_of(screen.selected().unwrap()))
+    }
+
+    fn select(&self, id: RowId) {
+        self.ui.screen().update(|screen| screen.select(id));
+        self.settle();
+    }
+
+    fn page(&self) -> Page {
+        self.ui.screen().with(|screen| screen.page)
+    }
+
+    fn place_of(&self, wanted: &Hit) -> (u16, u16) {
+        let (width, height) = self.app.size();
+        (0..height)
+            .flat_map(|y| (0..width).map(move |x| (x, y)))
+            .find(|(x, y)| {
+                let hit = self.ui.screen().with(|screen| screen.hit(i32::from(*x), i32::from(*y)));
+                hit.as_ref() == Some(wanted)
+            })
+            .unwrap_or_else(|| panic!("no {wanted:?} in\n{}", self.app.text()))
+    }
+
+    fn click(&self, wanted: &Hit) {
+        let (x, y) = self.place_of(wanted);
+        self.app.click(x, y);
+        self.settle();
+    }
+
+    fn drag(&self, from: &Hit, to: &Hit) {
+        self.app.drag(self.place_of(from), self.place_of(to));
+        self.settle();
+    }
+
+    fn shown_day(&self) -> Date {
+        self.ui.screen().with(|screen| screen.data.journal.day)
+    }
+
+    fn shown_month(&self) -> Date {
+        self.ui.screen().with(|screen| screen.shown_month())
+    }
+
+    fn planned(&self, text: &str) -> Option<Date> {
+        let store = Store::open(self.folder.path(), "desktop").unwrap();
+        let record = store.records("entry").find(|record| record.fields["text"] == text).unwrap();
+        record.fields.get("day").and_then(|day| day.as_str()?.parse().ok())
+    }
+
+    fn entry(&self, text: &str) -> RowId {
+        let store = Store::open(self.folder.path(), "desktop").unwrap();
+        let record = store.records("entry").find(|record| record.fields["text"] == text).unwrap();
+        RowId::Entry(record.reference.clone())
+    }
+}
+
+#[test]
+fn every_page_paints_at_every_size_with_and_without_data() {
+    for fill in [true, false] {
+        let stage = Stage::new(200, 60, Page::Cockpit, fill);
+        for (width, height) in [
+            (200, 60),
+            (160, 45),
+            (120, 40),
+            (90, 24),
+            (89, 24),
+            (80, 24),
+            (60, 20),
+            (40, 12),
+            (24, 8),
+            (10, 3),
+            (1, 1),
+        ] {
+            stage.app.resize(width, height);
+            for page in Page::ALL {
+                stage.ui.perform(Act::Go(page));
+                for _ in 0..4 {
+                    stage.ui.perform(Act::NextPane);
+                    stage.app.render();
+                }
+            }
+            stage.ui.perform(Act::Focus);
+            stage.app.render();
+            stage.ui.perform(Act::Help);
+            stage.app.render();
+            stage.ui.perform(Act::Close);
+            stage.ui.perform(Act::Focus);
+        }
+    }
+}
+
+#[test]
+fn numbers_letters_and_clicks_change_the_page() {
+    let stage = Stage::demo(Page::Cockpit);
+    for (number, page) in ["1", "2", "3", "4", "5", "6", "7"].into_iter().zip(Page::ALL) {
+        stage.press(&[number]);
+        assert_eq!(stage.page(), page);
+    }
+    stage.press(&["shift+l"]);
+    assert_eq!(stage.page(), Page::Cockpit);
+    stage.press(&["shift+h"]);
+    assert_eq!(stage.page(), Page::Review);
+    stage.press(&["escape"]);
+    assert_eq!(stage.page(), Page::Cockpit);
+    let column = stage.line_with("L I F E").find("Money").unwrap() as u16;
+    stage.app.click(column, 1);
+    assert_eq!(stage.page(), Page::Money);
+}
+
+#[test]
+fn the_cockpit_shows_every_area_at_once() {
+    let stage = Stage::demo(Page::Cockpit);
+    for text in
+        ["Day", "Health", "Money", "Goals", "Habits", "Needs you", "Look back at the week", "Weigh 78 kg"]
+    {
+        assert!(stage.shows(text), "{text}\n{}", stage.app.text());
+    }
+    assert!(stage.line_with("Finish the pricing page").contains("★"));
+}
+
+#[test]
+fn typing_every_first_step_sets_up_the_control_panel() {
+    let stage = Stage::empty(Page::Cockpit);
+    for step in
+        ["weight 82.4", "balance bank 900 usd", "goal Spanish 0..500 words", "habit Read 20 pages, in bed"]
+    {
+        let is_offered =
+            |stage: &Stage| stage.app.text().lines().any(|line| line.contains(&format!("›  {step}")));
+        assert!(is_offered(&stage), "{step}\n{}", stage.app.text());
+        stage.add(&if step.starts_with("goal") { format!("{step} @06-01") } else { step.to_owned() });
+        assert!(!is_offered(&stage), "{step}\n{}", stage.app.text());
+    }
+    assert!(!stage.shows("Start here") && stage.shows("Everything is under control"));
+}
+
+#[test]
+fn an_empty_app_says_how_to_start_on_every_page() {
+    let stage = Stage::empty(Page::Cockpit);
+    assert!(stage.shows("Press a to add the first thing") && stage.shows("Start here"));
+    for (page, hint) in [
+        (Page::Goals, "goal Learn Spanish"),
+        (Page::Health, "weight 82.4"),
+        (Page::Money, "balance bank 1200 usd"),
+        (Page::Library, "book Dune"),
+        (Page::Review, "What went well?"),
+    ] {
+        stage.ui.perform(Act::Go(page));
+        stage.settle();
+        assert!(stage.shows(hint), "{page:?}\n{}", stage.app.text());
+    }
+}
+
+#[test]
+fn space_finishes_a_task_and_u_brings_it_back() {
+    let stage = Stage::demo(Page::Cockpit);
+    let before = stage.tasks();
+    stage.press(&["space"]);
+    assert!(stage.line_with("Finish the pricing page").contains("×"));
+    assert_eq!(stage.tasks(), (before.0 + 1, before.1));
+    stage.press(&["u"]);
+    assert!(stage.line_with("Finish the pricing page").contains("★"));
+    assert_eq!(stage.tasks(), before);
+    stage.press(&["ctrl+r"]);
+    assert_eq!(stage.tasks(), (before.0 + 1, before.1));
+}
+
+#[test]
+fn focus_moves_on_to_the_next_task_and_ends_with_all_done() {
+    let stage = Stage::empty(Page::Cockpit);
+    stage.add("First");
+    stage.add("Second");
+    stage.press(&["f"]);
+    assert_eq!(stage.selected_title(), "Second");
+    stage.press(&["home", "space"]);
+    assert_eq!(stage.selected_title(), "Second");
+    stage.press(&["space"]);
+    assert!(stage.shows("Nothing is waiting for you"));
+    stage.press(&["escape", "escape"]);
+    assert!(stage.shows("L I F E"));
+}
+
+#[test]
+fn vim_sequences_move_and_drop() {
+    let stage = Stage::demo(Page::Cockpit);
+    stage.app.type_text("gg");
+    assert_eq!(stage.selected_title(), "Call with Marta");
+    stage.app.type_text("G");
+    assert_eq!(stage.selected_title(), "Asleep by 23:00");
+    stage.app.type_text("ggjjj");
+    assert_eq!(stage.selected_title(), "Send the invoice to Acme");
+    stage.app.type_text("d");
+    assert!(stage.line_with("Send the invoice to Acme").contains("•"));
+    stage.app.type_text("d");
+    stage.settle();
+    assert!(!stage.saved().today.entries.iter().any(|entry| entry.text == "Send the invoice to Acme"));
+    assert!(stage.shows("Dropped: Send the invoice to Acme"));
+}
+
+#[test]
+fn tab_and_h_l_walk_through_the_panels() {
+    let stage = Stage::demo(Page::Cockpit);
+    stage.press(&["tab"]);
+    assert!(matches!(stage.selected(), RowId::Need(..)));
+    stage.press(&["l"]);
+    assert!(matches!(stage.selected(), RowId::Goal(_)));
+    stage.press(&["tab"]);
+    assert!(matches!(stage.selected(), RowId::Habit(_)));
+    stage.press(&["tab"]);
+    assert_eq!(stage.selected_title(), "Finish the pricing page");
+    stage.press(&["h"]);
+    assert!(matches!(stage.selected(), RowId::Habit(_)));
+}
+
+#[test]
+fn every_hotkey_does_the_same_on_a_russian_layout() {
+    let after = |page: Page, before: &str, keys: &str| {
+        let stage = Stage::demo(page);
+        stage.app.feed(before.as_bytes());
+        stage.settle();
+        let untouched = stage.app.text();
+        stage.app.feed(keys.as_bytes());
+        stage.settle();
+        (untouched, stage.app.text())
+    };
+    for (page, before, english, russian) in [
+        (Page::Cockpit, "", "L", "Д"),
+        (Page::Goals, "", "H", "Р"),
+        (Page::Cockpit, "", "j", "о"),
+        (Page::Cockpit, "", "k", "л"),
+        (Page::Cockpit, "", "l", "д"),
+        (Page::Cockpit, "", "h", "р"),
+        (Page::Cockpit, "", "gg", "пп"),
+        (Page::Cockpit, "", "G", "П"),
+        (Page::Cockpit, "", "g", "п"),
+        (Page::Cockpit, "", "f", "а"),
+        (Page::Cockpit, "", "a", "ф"),
+        (Page::Cockpit, "", "o", "щ"),
+        (Page::Cockpit, "", "x", "ч"),
+        (Page::Cockpit, "", "i", "ш"),
+        (Page::Cockpit, "", "e", "у"),
+        (Page::Cockpit, "", "dd", "вв"),
+        (Page::Cockpit, "dd", "u", "г"),
+        (Page::Cockpit, "j", "!", "!"),
+        (Page::Cockpit, "", ">", "Ю"),
+        (Page::Cockpit, "jjjj", "t", "е"),
+        (Page::Cockpit, "", "C", "С"),
+        (Page::Library, "G", "r", "к"),
+        (Page::Library, "", "gx", "пч"),
+        (Page::Cockpit, "", "?", ","),
+    ] {
+        let (untouched, expected) = after(page, before, english);
+        let (_, shown) = after(page, before, russian);
+        assert!(expected != untouched, "{english} does nothing");
+        assert!(shown == expected, "{russian} is not {english}\n{shown}\n{expected}");
+    }
+}
+
+#[test]
+fn ctrl_keys_and_quit_work_on_a_russian_layout() {
+    const CTRL_R: &[u8] = b"\x1b[1082::114;5u";
+    const CTRL_C: &[u8] = b"\x1b[1089::99;5u";
+    let stage = Stage::demo(Page::Cockpit);
+    let total = stage.tasks().1;
+    stage.app.feed("ввг".as_bytes());
+    assert_eq!(stage.tasks().1, total);
+    stage.app.feed(CTRL_R);
+    assert_eq!(stage.tasks().1, total - 1);
+    stage.app.feed("ф".as_bytes());
+    assert!(stage.ui.is_typing());
+    stage.app.feed(CTRL_C);
+    assert!(!stage.ui.is_typing());
+    stage.app.feed("й".as_bytes());
+    assert!(stage.app.is_quitting());
+}
+
+#[test]
+fn russian_text_is_saved_as_typed() {
+    let stage = Stage::demo(Page::Cockpit);
+    stage.app.feed("фПозвонить Юле, забрать ёлку".as_bytes());
+    assert_eq!(stage.ui.capture_text(), "Позвонить Юле, забрать ёлку");
+    stage.press(&["enter"]);
+    assert!(stage.saved().today.entries.iter().any(|entry| entry.text == "Позвонить Юле, забрать ёлку"));
+}
+
+#[test]
+fn adding_previews_what_the_text_means_and_saves_it() {
+    let stage = Stage::demo(Page::Health);
+    stage.press(&["a"]);
+    assert_eq!(stage.ui.capture_text(), "weight ");
+    stage.app.type_text("80.2");
+    assert_eq!(stage.ui.capture_preview(), "measurement: Weight 80.2 kg, today");
+    stage.press(&["enter"]);
+    assert!(!stage.ui.is_typing());
+    assert_eq!(stage.saved().health.weight.unwrap().value, 80.2);
+    assert!(stage.shows("80.2 kg"));
+}
+
+#[test]
+fn tab_completes_the_word_and_enter_saves_the_line() {
+    let stage = Stage::demo(Page::Cockpit);
+    stage.press(&["a"]);
+    stage.app.type_text("we");
+    stage.settle();
+    assert!(stage.line_with("› we").contains("› weight"), "the rest of the word is shown after the cursor");
+    assert!(stage.shows("last time") && stage.line_with("last time").contains("Tab"));
+    stage.press(&["tab"]);
+    assert_eq!(stage.ui.capture_text(), "weight ");
+    assert!(!stage.shows("last time"));
+    stage.enter("80.2");
+    assert_eq!(stage.saved().health.weight.unwrap().value, 80.2);
+}
+
+#[test]
+fn enter_saves_what_was_typed_unless_a_suggestion_was_picked() {
+    let stage = Stage::demo(Page::Cockpit);
+    stage.press(&["a"]);
+    stage.enter("bo");
+    assert!(stage.saved().today.entries.iter().any(|entry| entry.text == "bo"));
+    stage.press(&["a"]);
+    stage.app.type_text("bo");
+    stage.press(&["down"]);
+    assert!(stage.line_with("› bo").contains("› body-fat"));
+    stage.press(&["enter"]);
+    assert_eq!(stage.ui.capture_text(), "body-fat ");
+    assert!(stage.ui.is_typing());
+}
+
+#[test]
+fn arrows_and_ctrl_keys_walk_through_the_suggestions_on_both_layouts() {
+    let stage = Stage::demo(Page::Cockpit);
+    for (keys, picked) in [
+        (&["down", "tab"][..], "@tomorrow"),
+        (&["up", "tab"], "@fri"),
+        (&["ctrl+n", "ctrl+n", "ctrl+p", "tab"], "@tomorrow"),
+        (&["ctrl+т", "right"], "@tomorrow"),
+        (&["down", "shift+tab", "tab"], "@today"),
+    ] {
+        stage.press(&["a", "ctrl+u"]);
+        stage.app.type_text("Call Anna @");
+        stage.press(keys);
+        assert_eq!(stage.ui.capture_text(), format!("Call Anna {picked} "), "{keys:?}");
+        stage.press(&["escape"]);
+    }
+}
+
+#[test]
+fn tab_on_an_empty_line_shows_every_command() {
+    let stage = Stage::demo(Page::Cockpit);
+    stage.press(&["a", "tab"]);
+    for recipe in RECIPES.iter().filter(|recipe| !recipe.word.is_empty()) {
+        assert!(stage.shows(recipe.example), "no {:?} in\n{}", recipe.example, stage.app.text());
+    }
+    stage.press(&["tab"]);
+    assert_eq!(stage.ui.capture_text(), "weight ");
+}
+
+#[test]
+fn a_line_typed_on_the_russian_layout_is_repaired_with_tab() {
+    let stage = Stage::demo(Page::Cockpit);
+    stage.app.feed("фцушпре 80ю2".as_bytes());
+    stage.settle();
+    assert!(stage.shows("weight 80.2") && stage.shows("typed on the Russian layout"));
+    stage.press(&["tab", "enter"]);
+    assert_eq!(stage.saved().health.weight.unwrap().value, 80.2);
+}
+
+#[test]
+fn old_text_and_the_middle_of_a_line_are_edited_without_suggestions() {
+    let stage = Stage::demo(Page::Cockpit);
+    stage.press(&["i", "ctrl+u"]);
+    stage.app.type_text("we");
+    stage.press(&["tab"]);
+    assert_eq!(stage.ui.capture_text(), "we");
+    stage.press(&["escape", "a"]);
+    stage.app.type_text("we");
+    stage.press(&["left", "tab"]);
+    assert_eq!(stage.ui.capture_text(), "we");
+    assert!(!stage.shows("last time"));
+    stage.press(&["right"]);
+    assert!(stage.shows("last time"));
+}
+
+#[test]
+fn suggestions_fit_every_window() {
+    for (width, height) in [(24, 8), (40, 12), (60, 16), (80, 24), (130, 44)] {
+        let stage = Stage::new(width, height, Page::Cockpit, true);
+        stage.press(&["a", "tab"]);
+        for _ in 0..20 {
+            stage.press(&["down"]);
+        }
+        stage.press(&["ctrl+u"]);
+        stage.app.type_text("Call Anna about the pricing page and the next release @to");
+        stage.settle();
+        let frame = stage.app.text();
+        assert!(frame.lines().all(|line| line.chars().count() <= usize::from(width)), "{width}x{height}");
+        stage.press(&["tab"]);
+        assert!(stage.ui.capture_text().ends_with("@today "), "{width}x{height}");
+    }
+}
+
+#[test]
+fn an_unfinished_line_explains_itself() {
+    let stage = Stage::demo(Page::Cockpit);
+    stage.press(&["a"]);
+    stage.app.type_text("goal");
+    assert!(stage.ui.capture_preview().contains("press Enter for a form"));
+    stage.app.type_text(" planning");
+    let preview = stage.ui.capture_preview();
+    assert!(preview.starts_with("task: goal planning, today. For a goal: goal Spanish"), "{preview}");
+}
+
+#[test]
+fn escape_leaves_typing_without_saving_and_letters_do_not_act_as_shortcuts() {
+    let stage = Stage::demo(Page::Cockpit);
+    let before = stage.saved();
+    stage.press(&["a"]);
+    stage.app.type_text("quit dd u 3");
+    stage.press(&["escape"]);
+    assert_eq!(stage.saved(), before);
+    assert!(!stage.app.is_quitting() && !stage.ui.is_typing());
+    assert_eq!(stage.page(), Page::Cockpit);
+}
+
+#[test]
+fn editing_starts_from_the_old_text() {
+    let stage = Stage::demo(Page::Cockpit);
+    stage.press(&["i"]);
+    stage.enter(" today");
+    assert!(stage.saved().today.entries.iter().any(|entry| entry.text == "Finish the pricing page today"));
+}
+
+#[test]
+fn a_new_goal_can_be_filled_in_as_a_form() {
+    let stage = Stage::empty(Page::Goals);
+    stage.press(&["a"]);
+    stage.press(&["enter"]);
+    assert!(stage.shows("New goal") && stage.shows("If-then plan"));
+    stage.app.type_text("Learn Spanish");
+    stage.press(&["enter"]);
+    assert!(stage.ui.is_typing(), "a goal without a target must not be saved");
+    assert!(stage.ui.form_hint().unwrap().contains("is needed"), "{:?}", stage.ui.form_hint());
+    stage.app.type_text("500");
+    stage.press(&["tab", "tab"]);
+    stage.app.type_text("j");
+    stage.press(&["backspace", "shift+tab"]);
+    stage.app.type_text("2027-06-01");
+    stage.press(&["enter"]);
+    assert!(!stage.ui.is_typing(), "{:?}\n{}", stage.ui.form_hint(), stage.app.text());
+    let goal = stage.saved().today.goals.remove(0);
+    assert_eq!((goal.title.as_str(), goal.measure.as_str()), ("Learn Spanish", "learn-spanish"));
+    assert_eq!((goal.target, goal.due), (500.0, date(2027, 6, 1)));
+}
+
+#[test]
+fn a_form_changes_only_what_was_typed_and_can_clear_a_field() {
+    let stage = Stage::demo(Page::Goals);
+    assert_eq!(stage.selected_title(), "Launch the product");
+    stage.press(&["i"]);
+    stage.press(&["ctrl+u"]);
+    stage.app.type_text("Ship the product");
+    stage.press(&["shift+tab", "ctrl+u", "enter"]);
+    let goal = stage.saved().today.goals.remove(0);
+    assert_eq!((goal.title.as_str(), goal.plan, goal.target), ("Ship the product", None, 8.0));
+    stage.press(&["i", "escape"]);
+    assert!(!stage.ui.is_typing());
+    stage.press(&["i", "enter"]);
+    assert!(stage.shows("Nothing changed"));
+}
+
+#[test]
+fn leftovers_can_be_planned_finished_or_cleared_at_once() {
+    let stage = Stage::demo(Page::Cockpit);
+    stage.press(&["shift+c"]);
+    assert!(stage.saved().today.leftovers.is_empty());
+    stage.press(&["u"]);
+    let before = stage.saved().today;
+    assert_eq!(before.leftovers.len(), 2);
+    stage.select(RowId::Leftover(before.leftovers[0].reference.clone()));
+    stage.press(&["t"]);
+    let after = stage.saved().today;
+    assert_eq!((after.leftovers.len(), after.entries.len()), (1, before.entries.len() + 1));
+}
+
+#[test]
+fn the_clock_never_covers_the_page_names() {
+    for width in [60, 80, 82, 84, 88, 90, 92, 94, 96, 130] {
+        let stage = Stage::new(width, 30, Page::Cockpit, true);
+        let frame = stage.app.text();
+        let header = frame.lines().find(|line| line.contains("1 Cockpit")).unwrap();
+        assert!(header.contains(" 12:40"), "{width}: {header}");
+        assert!(header.contains("7 Review ") || header.contains("6  7 "), "{width}: {header}");
+    }
+}
+
+#[test]
+fn a_habit_is_checked_from_the_list() {
+    let stage = Stage::demo(Page::Cockpit);
+    stage.press(&["shift+tab", "space"]);
+    assert!(stage.saved().today.habits[0].done_today);
+    stage.press(&[">"]);
+    assert!(stage.shows("That works on tasks, events and notes"));
+}
+
+#[test]
+fn a_click_selects_and_a_second_click_finishes() {
+    let stage = Stage::demo(Page::Cockpit);
+    let before = stage.tasks().0;
+    let frame = stage.app.text();
+    let row = frame.lines().position(|line| line.contains("Book the dentist")).unwrap() as u16;
+    stage.app.click(20, row);
+    assert_eq!(stage.tasks().0, before);
+    stage.app.click(20, row);
+    assert_eq!(stage.tasks().0, before + 1);
+}
+
+#[test]
+fn the_journal_turns_its_pages_and_comes_back() {
+    let stage = Stage::demo(Page::Journal);
+    assert!(stage.shows("Sunday") && stage.shows("Later") && stage.shows("Renew the passport"));
+    stage.press(&["l"]);
+    assert!(stage.shows("Monday") && stage.selected_title() == "Order the test prints");
+    stage.press(&["h", "h"]);
+    assert!(stage.shows("Saturday") && stage.shows("Reply to the landlord"));
+    stage.press(&["escape"]);
+    assert!(stage.shows("Sunday") && stage.page() == Page::Journal);
+    stage.press(&["escape"]);
+    assert_eq!(stage.page(), Page::Cockpit);
+}
+
+#[test]
+fn a_plan_for_later_can_be_pulled_into_today() {
+    let stage = Stage::empty(Page::Journal);
+    stage.add("Renew the passport @2027-03");
+    assert!(stage.shows("Some day in March 2027"));
+    stage.press(&["t"]);
+    let saved = stage.saved();
+    assert_eq!((saved.journal.later.len(), saved.today.entries.len()), (0, 1));
+    assert_eq!(saved.today.entries[0].month, None);
+}
+
+#[test]
+fn paying_a_bill_writes_the_expense_and_plans_the_next_one() {
+    let stage = Stage::demo(Page::Cockpit);
+    let need = stage.saved().needs.remove(0);
+    stage.select(RowId::Need(need.need_type, need.about.clone()));
+    stage.press(&["space"]);
+    assert_eq!((stage.page(), stage.selected()), (Page::Money, RowId::Bill(need.about.clone())));
+    let before = stage.saved().money;
+    stage.press(&["space"]);
+    let after = stage.saved().money;
+    let bill = |money: &life_core::money::Money| {
+        money.bills.iter().find(|bill| bill.reference == need.about).unwrap().next
+    };
+    assert_eq!(bill(&after), bill(&before).saturating_add(1.month()));
+    assert_eq!(after.recent[0].text, "Hosting");
+    assert_eq!(before.net_worth - after.net_worth, "24".parse().unwrap());
+    stage.press(&["u"]);
+    assert_eq!(stage.saved().money, before);
+}
+
+#[test]
+fn an_account_is_counted_again_from_its_line() {
+    let stage = Stage::demo(Page::Money);
+    stage.select(RowId::Account("cash".to_owned()));
+    stage.press(&["space"]);
+    assert_eq!(stage.ui.capture_text(), "balance cash ");
+    stage.enter("55");
+    let money = stage.saved().money;
+    assert_eq!(money.accounts[1].balance, "55".parse().unwrap());
+    assert!(stage.line_with("Cash").contains("55 USD"));
+}
+
+#[test]
+fn tape_measures_are_asked_one_after_another() {
+    let stage = Stage::demo(Page::Cockpit);
+    let tape = stage.saved().needs.into_iter().find(|need| need.text.starts_with("Measure")).unwrap();
+    stage.select(RowId::Need(tape.need_type, tape.about));
+    stage.press(&["space"]);
+    for (name, value) in [("waist ", "89"), ("neck ", "38.5"), ("chest ", "102")] {
+        assert_eq!(stage.ui.capture_text(), name);
+        stage.enter(value);
+    }
+    assert!(!stage.ui.is_typing());
+    let saved = stage.saved();
+    assert!(!saved.needs.iter().any(|need| need.text.starts_with("Measure")));
+    assert_eq!(saved.health.measure("waist").unwrap().value, 89.0);
+}
+
+#[test]
+fn a_book_goes_from_want_to_finished_with_a_thought_and_a_rating() {
+    let stage = Stage::empty(Page::Library);
+    stage.press(&["a"]);
+    stage.enter("Dune by Frank Herbert");
+    stage.press(&["space"]);
+    assert_eq!(stage.saved().library.items[0].state, ItemState::Now);
+    stage.press(&["space"]);
+    stage.enter("Fear is the mind-killer");
+    stage.press(&["r", "r"]);
+    let book = stage.saved().library.items.remove(0);
+    assert_eq!((book.state, book.rating, book.finished), (ItemState::Done, Some(4.0), Some(TODAY)));
+    assert_eq!(book.takeaway.as_deref(), Some("Fear is the mind-killer"));
+    assert_eq!(book.by.as_deref(), Some("Frank Herbert"));
+}
+
+#[test]
+fn gx_opens_only_web_links() {
+    let stage = Stage::demo(Page::Library);
+    stage.app.type_text("gx");
+    assert!(stage.opened.borrow().is_empty() && stage.shows("There is no web link here"));
+    let items = stage.saved().library.items;
+    let article = items.into_iter().find(|item| item.link.is_some()).unwrap();
+    stage.select(RowId::Item(article.reference));
+    stage.app.type_text("gx");
+    assert_eq!(*stage.opened.borrow(), [article.link.unwrap()]);
+}
+
+#[test]
+fn the_weekly_review_is_written_in_three_answers() {
+    let stage = Stage::demo(Page::Cockpit);
+    let review = stage.saved().needs.into_iter().find(|need| need.text.starts_with("Look back")).unwrap();
+    stage.select(RowId::Need(review.need_type, review.about));
+    stage.press(&["space"]);
+    assert_eq!(stage.page(), Page::Review);
+    stage.app.type_text("Shipped the page");
+    stage.press(&["tab"]);
+    stage.app.type_text("Fewer calls");
+    stage.press(&["tab"]);
+    stage.enter("Sleep");
+    let review = stage.saved().review;
+    let note = review.note.unwrap();
+    assert_eq!((note.went_well.as_deref(), note.focus.as_deref()), (Some("Shipped the page"), Some("Sleep")));
+    assert!(!review.is_due && stage.shows("Fewer calls"));
+}
+
+#[test]
+fn a_reached_goal_is_closed_with_space() {
+    let stage = Stage::empty(Page::Goals);
+    stage.add("goal Pages 0..10 pages @2027-06-01");
+    stage.press(&["space"]);
+    assert_eq!(stage.ui.capture_text(), "pages ");
+    stage.enter("10");
+    assert!(stage.saved().today.goals[0].is_reached());
+    stage.press(&["space"]);
+    assert!(stage.saved().today.goals.is_empty() && stage.shows("Well done"));
+}
+
+#[test]
+fn dropping_works_on_every_page_and_is_always_undone() {
+    let stage = Stage::demo(Page::Cockpit);
+    let snapshot = stage.saved();
+    for (page, id) in [
+        (Page::Goals, RowId::Goal(snapshot.today.goals[0].reference.clone())),
+        (Page::Goals, RowId::Habit(snapshot.today.habits[0].reference.clone())),
+        (Page::Health, RowId::Measure("weight".to_owned())),
+        (Page::Money, RowId::Account("euro".to_owned())),
+        (Page::Money, RowId::Bill(snapshot.money.bills[0].reference.clone())),
+        (Page::Money, RowId::Budget("food".to_owned())),
+        (Page::Money, RowId::Transaction(snapshot.money.recent[0].reference.clone())),
+        (Page::Library, RowId::Item(snapshot.library.items[0].reference.clone())),
+        (Page::Review, RowId::Review(snapshot.review.earlier[0].week)),
+    ] {
+        stage.ui.perform(Act::Go(page));
+        stage.select(id.clone());
+        stage.app.type_text("dd");
+        stage.settle();
+        assert_ne!(stage.saved(), snapshot, "{id:?}");
+        stage.press(&["u"]);
+        assert_eq!(stage.saved(), snapshot, "{id:?}");
+    }
+}
+
+#[test]
+fn changes_from_another_device_appear_by_themselves() {
+    let stage = Stage::demo(Page::Cockpit);
+    let task = fields! { "type": "task", "text": "Added on the phone", "state": "open", "day": TODAY };
+    let mut phone = Store::open(stage.folder.path(), "phone").unwrap();
+    phone.commit(Author::Me, vec![Change::create("entry", task)]).unwrap();
+    assert!(!stage.shows("Added on the phone"));
+    stage.app.advance(Duration::from_secs(2));
+    assert!(stage.shows("Added on the phone"));
+}
+
+#[test]
+fn a_new_day_turns_open_tasks_into_leftovers() {
+    let stage = Stage::demo(Page::Cockpit);
+    stage.clock.set(date(2026, 12, 28).at(0, 1, 0, 0));
+    stage.app.advance(Duration::from_secs(2));
+    assert!(stage.shows("Monday, 28 December"));
+    assert_eq!(stage.ui.screen().with(|screen| screen.data.today.leftovers.len()), 5);
+}
+
+#[test]
+fn an_idle_screen_does_not_repaint() {
+    let stage = Stage::demo(Page::Cockpit);
+    stage.app.idle(Duration::from_secs(2));
+    assert_eq!(stage.app.idle(Duration::from_secs(20)).frames, 0);
+}
+
+#[test]
+fn help_lists_every_shortcut_and_every_thing_to_type() {
+    let stage = Stage::demo(Page::Cockpit);
+    stage.press(&["?"]);
+    let frame = stage.app.text();
+    for shortcut in SHORTCUTS {
+        assert!(frame.contains(shortcut.does), "{}", shortcut.does);
+    }
+    for recipe in life_core::capture::RECIPES {
+        assert!(frame.contains(recipe.example), "{}", recipe.example);
+    }
+    stage.press(&["q"]);
+    assert!(!stage.app.is_quitting());
+    stage.press(&["q"]);
+    assert!(stage.app.is_quitting());
+}
+
+#[test]
+fn a_click_on_a_day_opens_it_and_a_second_click_adds_there() {
+    let stage = Stage::demo(Page::Journal);
+    let dentist = date(2026, 12, 31);
+    stage.click(&Hit::Day(dentist));
+    assert_eq!((stage.shown_day(), stage.selected()), (dentist, RowId::Calendar));
+    assert!(stage.shows("Thursday") && stage.shows("Dentist"));
+    stage.click(&Hit::Day(dentist));
+    stage.enter("Bring the X-ray");
+    assert_eq!(stage.planned("Bring the X-ray"), Some(dentist));
+    assert!(stage.shows("Bring the X-ray"));
+}
+
+#[test]
+fn days_of_the_next_month_can_be_clicked_and_the_calendar_follows() {
+    let stage = Stage::demo(Page::Journal);
+    assert_eq!(stage.shown_month(), date(2026, 12, 1));
+    stage.click(&Hit::Day(date(2027, 1, 5)));
+    assert_eq!((stage.shown_day(), stage.shown_month()), (date(2027, 1, 5), date(2027, 1, 1)));
+    assert!(stage.shows("January 2027") && stage.shows("Renew the domain"));
+    stage.click(&Hit::Today);
+    assert_eq!((stage.shown_day(), stage.shown_month()), (TODAY, date(2026, 12, 1)));
+}
+
+#[test]
+fn arrows_and_the_wheel_browse_months_without_leaving_the_day() {
+    let stage = Stage::demo(Page::Journal);
+    stage.click(&Hit::Month(1));
+    stage.click(&Hit::Month(1));
+    assert!(stage.shows("February 2027"));
+    assert_eq!(stage.shown_day(), TODAY);
+    let (x, y) = stage.place_of(&Hit::Day(date(2027, 2, 10)));
+    stage.app.scroll(x, y, false);
+    stage.app.scroll(x, y, false);
+    stage.settle();
+    assert_eq!(stage.shown_month(), date(2027, 1, 1));
+    stage.app.scroll(x, y, true);
+    stage.settle();
+    assert_eq!((stage.shown_month(), stage.shown_day()), (date(2027, 2, 1), TODAY));
+    stage.press(&["l"]);
+    assert_eq!((stage.shown_month(), stage.shown_day()), (date(2026, 12, 1), date(2026, 12, 28)));
+}
+
+#[test]
+fn the_calendar_is_steered_with_the_same_keys_on_both_layouts() {
+    for keys in [["l", "j", "k", "h", "]", "[", "v", "t"], ["д", "о", "л", "р", "ъ", "х", "м", "е"]] {
+        let stage = Stage::demo(Page::Journal);
+        stage.click(&Hit::Day(TODAY));
+        let mut days = Vec::new();
+        for key in &keys[..6] {
+            stage.press(&[key]);
+            days.push(stage.shown_day());
+        }
+        let expected = [(12, 28), (1, 4), (12, 28), (12, 27), (1, 27), (12, 27)];
+        let expected = expected.map(|(month, day)| date(if month == 1 { 2027 } else { 2026 }, month, day));
+        assert_eq!(days, expected);
+        assert_eq!(stage.selected(), RowId::Calendar);
+        stage.press(&[keys[1], keys[6]]);
+        assert!(stage.ui.screen().with(|screen| screen.is_month_view));
+        stage.press(&[keys[7]]);
+        assert_eq!(stage.shown_day(), TODAY);
+    }
+}
+
+#[test]
+fn tab_reaches_the_calendar_and_enter_goes_to_the_list_or_adds() {
+    let stage = Stage::demo(Page::Journal);
+    for _ in 0..2 {
+        stage.press(&["tab"]);
+    }
+    assert_eq!(stage.selected(), RowId::Calendar);
+    stage.press(&["l", "enter"]);
+    assert_eq!(stage.selected_title(), "Order the test prints");
+    stage.click(&Hit::Day(date(2027, 1, 7)));
+    stage.press(&["enter"]);
+    stage.enter("9:15 Haircut");
+    assert_eq!(stage.planned("Haircut"), Some(date(2027, 1, 7)));
+}
+
+#[test]
+fn a_new_plan_goes_to_the_shown_day_and_money_never_to_the_future() {
+    let stage = Stage::demo(Page::Journal);
+    stage.press(&["l", "l", "a"]);
+    stage.app.type_text("Buy a present");
+    stage.settle();
+    let preview = stage.app.text().lines().filter(|line| line.contains("Buy a present")).count();
+    assert!(preview >= 2);
+    stage.press(&["enter"]);
+    assert_eq!(stage.planned("Buy a present"), Some(date(2026, 12, 29)));
+    let before = stage.saved().today.spent;
+    stage.add("coffee 4 usd");
+    assert_ne!(stage.saved().today.spent, before);
+    stage.add("Call Anna @fri");
+    assert_eq!(stage.planned("Call Anna"), Some(date(2027, 1, 1)));
+    stage.press(&["1"]);
+    stage.add("Sweep the floor");
+    assert_eq!(stage.planned("Sweep the floor"), Some(TODAY));
+}
+
+#[test]
+fn any_day_can_be_typed_from_any_page() {
+    let stage = Stage::demo(Page::Money);
+    stage.press(&["g", "d"]);
+    assert!(stage.shows("Go to a day"));
+    stage.app.type_text("15 jan");
+    stage.settle();
+    assert!(stage.shows("Enter opens Friday, 15 January 2027"));
+    stage.press(&["enter"]);
+    assert_eq!((stage.page(), stage.shown_day()), (Page::Journal, date(2027, 1, 15)));
+    stage.press(&["g", "d"]);
+    stage.enter("20");
+    assert_eq!(stage.shown_day(), date(2027, 1, 20));
+    stage.press(&["g", "d"]);
+    stage.enter("soonish");
+    assert_eq!(stage.shown_day(), date(2027, 1, 20));
+    assert!(stage.shows("soonish is not a day"));
+}
+
+#[test]
+fn a_task_is_moved_by_choosing_a_day_with_keys() {
+    let stage = Stage::demo(Page::Cockpit);
+    stage.select(stage.entry("Book the dentist"));
+    stage.press(&["m"]);
+    assert!(stage.shows("Move: Book the dentist") && stage.shows("Esc cancel"));
+    stage.press(&["j", "l"]);
+    assert!(stage.shows("in 8 days"));
+    stage.press(&["escape"]);
+    assert_eq!((stage.planned("Book the dentist"), stage.page()), (Some(TODAY), Page::Cockpit));
+    stage.press(&["m", "j", "l", "enter"]);
+    assert_eq!(stage.planned("Book the dentist"), Some(date(2027, 1, 4)));
+    assert!(stage.shows("Moved to Monday, 4 January"));
+    stage.press(&["u"]);
+    assert_eq!(stage.planned("Book the dentist"), Some(TODAY));
+}
+
+#[test]
+fn a_task_is_moved_by_clicking_a_day_and_a_click_outside_cancels() {
+    let stage = Stage::demo(Page::Cockpit);
+    stage.select(stage.entry("Book the dentist"));
+    stage.press(&["m"]);
+    stage.app.click(0, 0);
+    stage.settle();
+    assert!(!stage.shows("Move: Book the dentist"));
+    stage.press(&["m"]);
+    stage.click(&Hit::Day(date(2026, 12, 30)));
+    assert_eq!(stage.planned("Book the dentist"), Some(date(2026, 12, 30)));
+}
+
+#[test]
+fn a_task_can_be_dragged_onto_a_day() {
+    let stage = Stage::demo(Page::Journal);
+    let task = Hit::Row(stage.entry("Book the dentist"));
+    let done = stage.tasks().0;
+    stage.drag(&task, &Hit::Day(date(2026, 12, 30)));
+    assert_eq!(stage.planned("Book the dentist"), Some(date(2026, 12, 30)));
+    assert_eq!((stage.shown_day(), stage.tasks().0), (TODAY, done));
+    let other = Hit::Row(stage.entry("Send the invoice to Acme"));
+    let start = stage.place_of(&other);
+    stage.app.drag(start, (start.0, start.1 + 1));
+    stage.settle();
+    assert_eq!((stage.planned("Send the invoice to Acme"), stage.tasks().0), (Some(TODAY), done));
+}
+
+#[test]
+fn dragging_where_no_calendar_is_shown_opens_one() {
+    let stage = Stage::demo(Page::Cockpit);
+    let (x, y) = stage.place_of(&Hit::Row(stage.entry("Book the dentist")));
+    let left = opentui::input::MouseButton::Left;
+    stage.app.mouse(opentui::input::MouseEventKind::Down(left), x, y);
+    stage.app.mouse(opentui::input::MouseEventKind::Drag(left), x + 3, y + 1);
+    stage.settle();
+    assert!(stage.shows("Move: Book the dentist"));
+    let (x, y) = stage.place_of(&Hit::Day(date(2027, 1, 2)));
+    stage.app.mouse(opentui::input::MouseEventKind::Drag(left), x, y);
+    stage.settle();
+    assert!(stage.shows("Move to Saturday, 2 January"));
+    stage.app.mouse(opentui::input::MouseEventKind::Up(left), x, y);
+    stage.settle();
+    assert_eq!(stage.planned("Book the dentist"), Some(date(2027, 1, 2)));
+    assert!(!stage.shows("Move: Book the dentist"));
+}
+
+#[test]
+fn the_whole_month_shows_plans_and_opens_a_day() {
+    let stage = Stage::demo(Page::Cockpit);
+    stage.press(&["v"]);
+    assert_eq!((stage.page(), stage.selected()), (Page::Journal, RowId::Calendar));
+    assert!(stage.shows("December 2026") && stage.shows("11:00 Plan") && stage.shows("Wednesday"));
+    stage.press(&["l"]);
+    assert!(stage.line_with("11:00 Planning with Olga").contains("Order the test prints"));
+    let RowId::Entry(prints) = stage.entry("Order the test prints") else { unreachable!() };
+    let monday = date(2026, 12, 28);
+    stage.drag(&Hit::Plan(prints.clone(), monday), &Hit::Day(date(2027, 1, 3)));
+    assert_eq!(stage.planned("Order the test prints"), Some(date(2027, 1, 3)));
+    stage.click(&Hit::Plan(prints.clone(), date(2027, 1, 3)));
+    assert_eq!(stage.shown_day(), date(2027, 1, 3));
+    stage.click(&Hit::Plan(prints.clone(), date(2027, 1, 3)));
+    assert_eq!(stage.selected(), RowId::Entry(prints));
+    assert!(stage.shows("Later"));
+    stage.app.idle(Duration::from_secs(5));
+    stage.press(&["v", "escape"]);
+    assert!(stage.shows("Later") && stage.shown_day() == date(2027, 1, 3));
+    stage.press(&["escape"]);
+    assert_eq!((stage.shown_day(), stage.page()), (TODAY, Page::Journal));
+    stage.press(&["escape"]);
+    assert_eq!(stage.page(), Page::Cockpit);
+}
+
+#[test]
+fn payments_and_deadlines_are_on_their_days() {
+    let stage = Stage::demo(Page::Journal);
+    let saved = stage.saved();
+    let bill = saved.money.bills.iter().find(|bill| bill.next > TODAY).unwrap();
+    stage.press(&["g", "d"]);
+    stage.enter(&bill.next.to_string());
+    assert!(stage.line_with(&bill.title).contains('▲') && stage.shows("payment"));
+    let goal = &saved.today.goals[0];
+    stage.press(&["g", "d"]);
+    stage.enter(&goal.due.to_string());
+    assert!(stage.shows("goal deadline") && stage.shows(&goal.title));
+}
+
+#[test]
+fn help_shows_every_key_in_a_usual_small_window() {
+    let stage = Stage::new(80, 24, Page::Journal, true);
+    stage.press(&["?"]);
+    for shortcut in SHORTCUTS.iter().filter(|shortcut| !shortcut.shown.is_empty()) {
+        assert!(stage.shows(shortcut.does), "{}", shortcut.does);
+    }
+}
+
+#[test]
+fn pointing_at_a_day_tells_its_plans_until_a_key_is_pressed() {
+    let stage = Stage::demo(Page::Journal);
+    let (x, y) = stage.place_of(&Hit::Day(date(2026, 12, 31)));
+    stage.app.hover(x, y);
+    stage.settle();
+    assert!(stage.shows("Thu 31 Dec  09:30 Dentist"));
+    stage.press(&["j"]);
+    assert!(!stage.shows("Thu 31 Dec") && stage.shows("○ event"));
+    assert_eq!(stage.shown_day(), TODAY);
+}
+
+#[test]
+fn a_narrow_window_keeps_a_clickable_week() {
+    let stage = Stage::new(80, 30, Page::Journal, true);
+    stage.click(&Hit::Day(date(2026, 12, 25)));
+    assert_eq!(stage.shown_day(), date(2026, 12, 25));
+    stage.press(&["v"]);
+    assert!(stage.shows("December 2026"));
+    stage.click(&Hit::Day(date(2026, 12, 31)));
+    assert_eq!(stage.shown_day(), date(2026, 12, 31));
+}
+
+#[test]
+fn the_calendar_and_the_move_window_paint_at_every_size() {
+    let stage = Stage::new(200, 60, Page::Journal, true);
+    for keys in [&["v"][..], &["escape", "g", "g", "m"]] {
+        stage.press(keys);
+        for (width, height) in [(200, 60), (130, 44), (90, 24), (80, 24), (60, 20), (40, 12), (12, 5), (1, 1)]
+        {
+            stage.app.resize(width, height);
+            stage.settle();
+        }
+        stage.app.resize(200, 60);
+        stage.settle();
+    }
+}

@@ -1,0 +1,601 @@
+use crate::canvas::{Area, Canvas, Ink};
+use crate::keys::SHORTCUTS;
+use crate::page::Page;
+use crate::pages;
+use crate::panel::card;
+use crate::theme::Palette;
+use jiff::civil::{Date, DateTime};
+use life_core::Snapshot;
+use life_core::capture::RECIPES;
+use life_core::goal::GoalNow;
+use life_core::health::MeasureNow;
+use life_core::library::{Item, ItemState};
+use life_core::money::{Bill, Transaction};
+use life_core::need::NeedType;
+use life_core::today::{Entry, EntryState, EntryType, HabitToday};
+use opentui::prelude::{Component, Painter};
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RowId {
+    Calendar,
+    Entry(String),
+    Leftover(String),
+    Habit(String),
+    Need(NeedType, String),
+    Goal(String),
+    Measure(String),
+    Account(String),
+    Bill(String),
+    Budget(String),
+    Transaction(String),
+    Item(String),
+    Review(Date),
+}
+
+#[derive(Clone, Copy)]
+pub enum DayRow<'a> {
+    Entry(&'a Entry),
+    Leftover(&'a Entry),
+    Habit(&'a HabitToday),
+}
+
+impl<'a> DayRow<'a> {
+    pub fn title(self) -> &'a str {
+        match self {
+            Self::Entry(entry) | Self::Leftover(entry) => &entry.text,
+            Self::Habit(habit) => &habit.title,
+        }
+    }
+
+    pub fn is_open(self) -> bool {
+        match self {
+            Self::Entry(entry) => entry.state == EntryState::Open && entry.entry_type != EntryType::Note,
+            Self::Leftover(_) => true,
+            Self::Habit(habit) => !habit.done_today,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Message {
+    pub text: String,
+    pub is_problem: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Hit {
+    Row(RowId),
+    Page(Page),
+    Day(Date),
+    Plan(String, Date),
+    Month(i32),
+    Today,
+    Calendar,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Picker {
+    pub reference: String,
+    pub title: String,
+    pub day: Date,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Drag {
+    pub reference: String,
+    pub title: String,
+}
+
+pub struct Screen {
+    pub data: Snapshot,
+    pub page: Page,
+    pub is_focused: bool,
+    pub palette: Palette,
+    pub now: DateTime,
+    pub reveal: f32,
+    pub sweep: Option<(RowId, f32)>,
+    pub help: bool,
+    pub message: Option<Message>,
+    pub pending_keys: String,
+    pub is_demo: bool,
+    pub issue_count: usize,
+    pub is_month_view: bool,
+    pub browsed_month: Option<Date>,
+    pub hovered_day: Option<Date>,
+    pub picker: Option<Picker>,
+    pub drag: Option<Drag>,
+    chosen: BTreeMap<Page, RowId>,
+    hits: RefCell<Vec<(Area, Hit)>>,
+}
+
+impl Screen {
+    pub fn new(data: Snapshot, now: DateTime, palette: Palette, page: Page, is_demo: bool) -> Self {
+        let mut screen = Self {
+            data,
+            page,
+            is_focused: false,
+            palette,
+            now,
+            reveal: 1.0,
+            sweep: None,
+            help: false,
+            message: None,
+            pending_keys: String::new(),
+            is_demo,
+            issue_count: 0,
+            is_month_view: false,
+            browsed_month: None,
+            hovered_day: None,
+            picker: None,
+            drag: None,
+            chosen: BTreeMap::new(),
+            hits: RefCell::default(),
+        };
+        screen.choose_something();
+        screen
+    }
+
+    fn place(&self) -> Page {
+        if self.is_focused { Page::Cockpit } else { self.page }
+    }
+
+    pub fn is_on_today(&self) -> bool {
+        self.data.journal.day == self.data.today.day
+    }
+
+    pub fn shown_month(&self) -> Date {
+        let chosen = self.picker.as_ref().map_or(self.data.journal.day, |picker| picker.day);
+        self.browsed_month.unwrap_or(chosen).first_of_month()
+    }
+
+    pub fn shows_calendar(&self) -> bool {
+        self.hits.borrow().iter().any(|(_, hit)| matches!(hit, Hit::Day(_)))
+    }
+
+    pub fn day_of_selected(&self) -> Option<Date> {
+        match self.selected()? {
+            RowId::Entry(reference) | RowId::Leftover(reference) => self.entry(reference)?.day,
+            _ => None,
+        }
+    }
+
+    pub fn leave_calendar(&mut self) {
+        self.chosen.remove(&self.place());
+        self.choose_something();
+    }
+
+    pub fn panes(&self) -> Vec<Vec<RowId>> {
+        let Snapshot { today, journal, health, money, library, review, needs, .. } = &self.data;
+        let entries = |entries: &[Entry]| -> Vec<RowId> {
+            entries.iter().map(|entry| RowId::Entry(entry.reference.clone())).collect()
+        };
+        let leftovers = || today.leftovers.iter().map(|entry| RowId::Leftover(entry.reference.clone()));
+        let habits = || today.habits.iter().map(|habit| RowId::Habit(habit.reference.clone())).collect();
+        let goals = || today.goals.iter().map(|goal| RowId::Goal(goal.reference.clone())).collect();
+        let day = || entries(&today.entries).into_iter().chain(leftovers()).collect::<Vec<_>>();
+        let dues = || {
+            let dues = self.data.calendar.due_on(journal.day).filter(|plan| !plan.expected);
+            dues.map(pages::journal::due_row).collect::<Vec<_>>()
+        };
+        let calendar = || if self.shows_calendar() { vec![RowId::Calendar] } else { Vec::new() };
+        let mut panes: Vec<Vec<RowId>> = match self.page {
+            _ if self.is_focused => vec![day(), habits()],
+            Page::Cockpit => {
+                let needs = needs.iter().map(|need| RowId::Need(need.need_type, need.about.clone()));
+                vec![day(), needs.collect(), goals(), habits()]
+            }
+            Page::Journal if self.is_month_view => vec![vec![RowId::Calendar]],
+            Page::Journal if self.is_on_today() => {
+                let mut day = entries(&today.entries);
+                day.extend(dues());
+                day.extend(leftovers());
+                vec![day, habits(), calendar(), entries(&journal.later)]
+            }
+            Page::Journal => {
+                let day = entries(&journal.entries).into_iter().chain(dues()).collect();
+                vec![day, calendar(), entries(&journal.later)]
+            }
+            Page::Goals => vec![goals(), habits()],
+            Page::Health => {
+                let measures = health.weight.iter().chain(&health.body_fat).chain(&health.tape);
+                vec![measures.map(|measure| RowId::Measure(measure.name.clone())).collect()]
+            }
+            Page::Money => vec![
+                money.accounts.iter().map(|account| RowId::Account(account.name.clone())).collect(),
+                money.categories.iter().map(|category| RowId::Budget(category.category.clone())).collect(),
+                money.bills.iter().map(|bill| RowId::Bill(bill.reference.clone())).collect(),
+                money.recent.iter().map(|spent| RowId::Transaction(spent.reference.clone())).collect(),
+            ],
+            Page::Library => {
+                vec![library.items.iter().map(|item| RowId::Item(item.reference.clone())).collect()]
+            }
+            Page::Review => {
+                let earlier = review.earlier.iter().map(|note| RowId::Review(note.week));
+                vec![vec![RowId::Review(review.week)], earlier.collect()]
+            }
+        };
+        panes.retain(|pane| !pane.is_empty());
+        panes
+    }
+
+    pub fn rows(&self) -> Vec<RowId> {
+        self.panes().into_iter().flatten().collect()
+    }
+
+    pub fn selected(&self) -> Option<&RowId> {
+        self.chosen.get(&self.place())
+    }
+
+    pub fn select(&mut self, id: RowId) {
+        self.chosen.insert(self.place(), id);
+    }
+
+    pub fn is_selected(&self, id: &RowId) -> bool {
+        self.selected() == Some(id)
+    }
+
+    pub fn is_pane_active(&self, holds: impl Fn(&RowId) -> bool) -> bool {
+        self.selected().is_some_and(holds)
+    }
+
+    pub fn choose_something(&mut self) {
+        let place = self.place();
+        let rows = self.rows();
+        if self.selected().is_some_and(|id| rows.contains(id)) {
+            return;
+        }
+        match self.first_open() {
+            Some(id) => self.chosen.insert(place, id),
+            None => self.chosen.remove(&place),
+        };
+    }
+
+    pub fn replace_data(&mut self, data: Snapshot) {
+        let place = self.selected().and_then(|selected| self.rows().iter().position(|row| row == selected));
+        self.data = data;
+        let rows = self.rows();
+        if self.selected().is_none_or(|id| !rows.contains(id)) {
+            match place.and_then(|place| rows.get(place.min(rows.len().saturating_sub(1)))) {
+                Some(id) => self.select(id.clone()),
+                None => self.choose_something(),
+            }
+        }
+    }
+
+    pub fn first_open(&self) -> Option<RowId> {
+        let rows = self.rows();
+        if !self.is_focused && !matches!(self.page, Page::Cockpit | Page::Journal) {
+            return rows.first().cloned();
+        }
+        let is_open_task = |id: &&RowId| match self.day_row(id) {
+            Some(DayRow::Entry(entry)) => entry.is_open_task(),
+            _ => false,
+        };
+        let rows: Vec<RowId> = if self.page == Page::Journal && !self.is_focused {
+            rows.into_iter().filter(|id| self.is_on_shown_day(id)).collect()
+        } else {
+            rows
+        };
+        let is_open = |id: &&RowId| self.day_row(id).is_some_and(DayRow::is_open);
+        rows.iter().find(is_open_task).or_else(|| rows.iter().find(is_open)).or(rows.first()).cloned()
+    }
+
+    fn is_on_shown_day(&self, id: &RowId) -> bool {
+        match id {
+            RowId::Calendar => self.is_month_view,
+            RowId::Entry(reference) => {
+                !self.data.journal.later.iter().any(|later| later.reference == *reference)
+                    || self.data.journal.entries.iter().any(|entry| entry.reference == *reference)
+            }
+            _ => true,
+        }
+    }
+
+    pub fn entry(&self, reference: &str) -> Option<&Entry> {
+        let Snapshot { today, journal, .. } = &self.data;
+        [&today.entries, &journal.entries, &journal.later, &today.leftovers]
+            .into_iter()
+            .flatten()
+            .find(|entry| entry.reference == reference)
+    }
+
+    pub fn day_row(&self, id: &RowId) -> Option<DayRow<'_>> {
+        match id {
+            RowId::Entry(reference) => self.entry(reference).map(DayRow::Entry),
+            RowId::Leftover(reference) => self.entry(reference).map(DayRow::Leftover),
+            RowId::Habit(reference) => self.habit(reference).map(DayRow::Habit),
+            _ => None,
+        }
+    }
+
+    pub fn selected_day_row(&self) -> Option<DayRow<'_>> {
+        self.day_row(self.selected()?)
+    }
+
+    pub fn habit(&self, reference: &str) -> Option<&HabitToday> {
+        self.data.today.habits.iter().find(|habit| habit.reference == reference)
+    }
+
+    pub fn goal(&self, reference: &str) -> Option<&GoalNow> {
+        self.data.today.goals.iter().find(|goal| goal.reference == reference)
+    }
+
+    pub fn bill(&self, reference: &str) -> Option<&Bill> {
+        self.data.money.bills.iter().find(|bill| bill.reference == reference)
+    }
+
+    pub fn transaction(&self, reference: &str) -> Option<&Transaction> {
+        self.data.money.recent.iter().find(|transaction| transaction.reference == reference)
+    }
+
+    pub fn item(&self, reference: &str) -> Option<&Item> {
+        self.data.library.items.iter().find(|item| item.reference == reference)
+    }
+
+    pub fn measure(&self, name: &str) -> Option<&MeasureNow> {
+        self.data.health.measure(name)
+    }
+
+    pub fn title_of(&self, id: &RowId) -> String {
+        let named = life_core::money::capitalized;
+        let found = match id {
+            RowId::Calendar => Some(self.data.journal.day.strftime("%A %-d %B %Y").to_string()),
+            RowId::Entry(_) | RowId::Leftover(_) | RowId::Habit(_) => {
+                self.day_row(id).map(|row| row.title().to_owned())
+            }
+            RowId::Need(need_type, about) => self
+                .data
+                .needs
+                .iter()
+                .find(|need| need.need_type == *need_type && need.about == *about)
+                .map(|need| need.text.clone()),
+            RowId::Goal(reference) => self.goal(reference).map(|goal| goal.title.clone()),
+            RowId::Measure(name) | RowId::Budget(name) => Some(named(name)),
+            RowId::Account(name) => {
+                let mut accounts = self.data.money.accounts.iter();
+                accounts.find(|account| account.name == *name).map(|account| account.title.clone())
+            }
+            RowId::Bill(reference) => self.bill(reference).map(|bill| bill.title.clone()),
+            RowId::Transaction(reference) => self.transaction(reference).map(|spent| spent.text.clone()),
+            RowId::Item(reference) => self.item(reference).map(|item| item.title.clone()),
+            RowId::Review(week) => Some(format!("Week of {}", week.strftime("%-d %B"))),
+        };
+        found.unwrap_or_default()
+    }
+
+    fn space_does(&self) -> &'static str {
+        let Some(id) = self.selected() else { return "done" };
+        match id {
+            RowId::Calendar if self.is_month_view => "open the day",
+            RowId::Calendar => "to the list",
+            RowId::Entry(_) | RowId::Leftover(_) | RowId::Habit(_) => "done",
+            RowId::Need(..) => "take care of it",
+            RowId::Goal(reference) => match self.goal(reference) {
+                Some(goal) if goal.is_reached() => "reached",
+                Some(goal) if goal.follows_money => "see the account",
+                _ => "new value",
+            },
+            RowId::Measure(_) => "new value",
+            RowId::Account(_) => "new balance",
+            RowId::Bill(_) => "paid",
+            RowId::Budget(_) | RowId::Transaction(_) => "edit",
+            RowId::Item(reference) => match self.item(reference).map(|item| item.state) {
+                Some(ItemState::Want) => "start",
+                Some(ItemState::Now) => "finish",
+                _ => "edit",
+            },
+            RowId::Review(_) => "write",
+        }
+    }
+
+    pub fn sweep_of(&self, id: &RowId) -> Option<f32> {
+        self.sweep.as_ref().filter(|(swept, _)| swept == id).map(|(_, progress)| *progress)
+    }
+
+    pub fn mark(&self, area: Area, hit: Hit) {
+        self.hits.borrow_mut().push((area, hit));
+    }
+
+    pub fn mark_row(&self, area: Area, id: RowId) {
+        self.mark(area, Hit::Row(id));
+    }
+
+    pub fn forget_hits(&self) {
+        self.hits.borrow_mut().clear();
+    }
+
+    pub fn hit(&self, x: i32, y: i32) -> Option<Hit> {
+        self.hits.borrow().iter().find(|(area, _)| area.contains(x, y)).map(|(_, hit)| hit.clone())
+    }
+
+    fn paint_header(&self, canvas: &mut Canvas<'_, '_>, area: Area) {
+        const ROOM_FOR_NAMES: i32 = 76;
+        const ROOM_FOR_TITLE: i32 = 86;
+        let palette = canvas.palette;
+        let shows_names = area.width >= ROOM_FOR_NAMES;
+        let mut x = area.x;
+        if area.width >= ROOM_FOR_TITLE {
+            x = canvas.text(x, area.y, "L I F E", Ink::new(palette.accent).bold()) + 3;
+        }
+        for page in Page::ALL {
+            let start = x;
+            let is_here = page == self.page;
+            let number = page.number().to_string();
+            x = canvas.text(
+                x,
+                area.y,
+                &number,
+                Ink::new(if is_here { palette.accent } else { palette.muted }),
+            );
+            if shows_names || is_here {
+                let ink = if is_here { Ink::new(palette.bright).bold() } else { Ink::new(palette.muted) };
+                x = canvas.text(x + 1, area.y, page.name(), ink);
+            }
+            if is_here {
+                canvas.text(start, area.y + 1, &"▔".repeat((x - start) as usize), Ink::new(palette.accent));
+            }
+            self.mark(Area::new(start, area.y, x - start, 1), Hit::Page(page));
+            x += 2;
+        }
+        let clock = self.now.strftime("%H:%M").to_string();
+        let end = canvas.right(area.right(), area.y, &clock, Ink::new(palette.bright).bold()) - 2;
+        let day = self.data.today.day;
+        let formats = ["%A, %-d %B", "%a %-d %b"];
+        let date = formats.iter().map(|format| day.strftime(format).to_string());
+        if let Some(date) = date.into_iter().find(|date| canvas.width_of(date) < end - x) {
+            let start = canvas.right(end, area.y, &date, Ink::new(palette.muted));
+            self.mark(Area::new(start, area.y, area.right() - start, 1), Hit::Today);
+        }
+    }
+
+    fn hints(&self) -> Vec<(&'static str, &'static str)> {
+        let mut hints = vec![("?", "all keys"), ("a", "add"), ("c", "ask"), ("Space", self.space_does())];
+        match self.selected() {
+            Some(RowId::Entry(_) | RowId::Leftover(_)) => {
+                hints.extend([
+                    (">", "tomorrow"),
+                    ("m", "move"),
+                    ("dd", "drop"),
+                    ("u", "undo"),
+                    ("f", "focus"),
+                ]);
+            }
+            Some(RowId::Calendar) => {
+                hints.extend([("hjkl", "choose"), ("[ ]", "month"), ("t", "today"), ("gd", "go to a day")]);
+                hints.push(("v", if self.is_month_view { "one day" } else { "whole month" }));
+                return hints;
+            }
+            Some(RowId::Need(..)) => hints.extend([("Tab", "next panel"), ("u", "undo")]),
+            Some(RowId::Item(_)) => {
+                hints.extend([("i", "edit"), ("r", "rate"), ("gx", "open the link"), ("dd", "drop")]);
+            }
+            Some(RowId::Review(_)) | None => hints.push(("u", "undo")),
+            Some(_) => hints.extend([("i", "edit"), ("dd", "drop"), ("Tab", "next panel"), ("u", "undo")]),
+        }
+        if self.page == Page::Journal && !self.is_focused {
+            hints.insert(3, ("h l", "day"));
+            hints.push(("v", "whole month"));
+        }
+        hints
+    }
+
+    fn paint_footer(&self, canvas: &mut Canvas<'_, '_>, area: Area) {
+        let palette = canvas.palette;
+        let mut end = area.right();
+        if self.is_demo {
+            end = canvas.right(end, area.y, "demo data", Ink::new(palette.warn)) - 2;
+        }
+        if !self.pending_keys.is_empty() {
+            end = canvas.right(end, area.y, &self.pending_keys, Ink::new(palette.accent).bold()) - 2;
+        }
+        let room = end - area.x;
+        if let Some(drag) = &self.drag {
+            let text = match self.hovered_day {
+                Some(day) => format!("Move to {}: {}", day.strftime("%A, %-d %B"), drag.title),
+                None => format!("Drop it on a day: {}", drag.title),
+            };
+            canvas.text(area.x, area.y, &canvas.fit(&text, room), Ink::new(palette.accent));
+            return;
+        }
+        if let Some(message) = &self.message {
+            let color = if message.is_problem { palette.warn } else { palette.good };
+            canvas.text(area.x, area.y, &canvas.fit(&message.text, room), Ink::new(color));
+            return;
+        }
+        if self.issue_count > 0 {
+            let text = format!("{} in your data files, run life check", counted(self.issue_count, "problem"));
+            canvas.text(area.x, area.y, &canvas.fit(&text, room), Ink::new(palette.warn));
+            return;
+        }
+        let mut x = area.x;
+        for (key, does) in self.hints() {
+            if x + canvas.width_of(key) + canvas.width_of(does) + 1 > end {
+                break;
+            }
+            x = canvas.text(x, area.y, key, Ink::new(palette.text)) + 1;
+            x = canvas.text(x, area.y, does, Ink::new(palette.muted)) + 3;
+        }
+    }
+
+    fn paint_help(&self, canvas: &mut Canvas<'_, '_>, area: Area) {
+        const KEYS_WIDTH: i32 = 34;
+        const RECIPES_WIDTH: i32 = 50;
+        let palette = canvas.palette;
+        let keys: Vec<(&str, &str)> = SHORTCUTS
+            .iter()
+            .filter(|shortcut| !shortcut.shown.is_empty())
+            .map(|shortcut| (shortcut.shown, shortcut.does))
+            .collect();
+        let recipes: Vec<(&str, &str)> =
+            RECIPES.iter().map(|recipe| (recipe.makes, recipe.example)).collect();
+        let columns = ((area.width - 6) / KEYS_WIDTH).clamp(1, 2);
+        let fits_beside =
+            area.width >= KEYS_WIDTH + RECIPES_WIDTH + 6 && area.height >= keys.len() as i32 + 6;
+        let rows = if fits_beside { keys.len() as i32 } else { (keys.len() as i32 + columns - 1) / columns };
+        let width = if fits_beside { KEYS_WIDTH + RECIPES_WIDTH } else { columns * KEYS_WIDTH } + 6;
+        let (width, height) = (width.min(area.width), (rows + 6).min(area.height));
+        let window = Area::new((area.width - width) / 2, (area.height - height) / 2, width, height);
+        canvas.fill(window, palette.base);
+        card(canvas, window);
+        let top = window.y + 1;
+        canvas.text(window.x + 3, top, "Keys", Ink::new(palette.accent).bold());
+        let line = |canvas: &mut Canvas<'_, '_>, x: i32, y: i32, name: &str, text: &str, gap: i32| {
+            if y < window.bottom() - 1 {
+                canvas.text(x, y, name, Ink::new(palette.bright));
+                canvas.text(x + gap, y, text, Ink::new(palette.muted));
+            }
+        };
+        for (index, (shown, does)) in keys.iter().enumerate() {
+            let (column, row) = (index as i32 / rows, index as i32 % rows);
+            line(canvas, window.x + 3 + column * KEYS_WIDTH, top + 2 + row, shown, does, 8);
+        }
+        if fits_beside {
+            let x = window.x + 3 + KEYS_WIDTH;
+            canvas.text(x, top, "Press a and type", Ink::new(palette.accent).bold());
+            for (index, (makes, example)) in recipes.iter().enumerate() {
+                line(canvas, x, top + 2 + index as i32, makes, example, 15);
+            }
+        }
+    }
+}
+
+impl Component for Screen {
+    fn paint(&self, painter: &mut Painter<'_>) {
+        self.forget_hits();
+        let mut canvas = Canvas::new(painter, self.palette, self.reveal);
+        let area = canvas.area();
+        canvas.fill(area, self.palette.base);
+        if area.width < 24 || area.height < 8 {
+            canvas.centered(area, area.height / 2, "Make the window bigger", Ink::new(self.palette.muted));
+            return;
+        }
+        let side = if area.width >= 80 { 3 } else { 1 };
+        let content = Area::new(side, 1, area.width - 2 * side, area.height - 3);
+        if self.is_focused {
+            pages::focus::paint(&mut canvas, Area::new(0, 0, area.width, area.height - 2), self);
+        } else {
+            self.paint_header(&mut canvas, content);
+            let body = Area::new(content.x, content.y + 2, content.width, content.height - 2);
+            match self.page {
+                Page::Cockpit => pages::cockpit::paint(&mut canvas, body, self),
+                Page::Journal => pages::journal::paint(&mut canvas, body, self),
+                Page::Goals => pages::goals::paint(&mut canvas, body, self),
+                Page::Health => pages::health::paint(&mut canvas, body, self),
+                Page::Money => pages::money::paint(&mut canvas, body, self),
+                Page::Library => pages::library::paint(&mut canvas, body, self),
+                Page::Review => pages::review::paint(&mut canvas, body, self),
+            }
+        }
+        self.paint_footer(&mut canvas, Area::new(side + 1, area.height - 1, content.width - 2, 1));
+        pages::calendar::paint_picker(&mut canvas, area, self);
+        if self.help {
+            self.paint_help(&mut canvas, area);
+        }
+    }
+}
+
+pub fn counted(count: usize, noun: &str) -> String {
+    life_core::need::counted(count as i64, noun)
+}

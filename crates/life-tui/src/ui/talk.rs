@@ -1,0 +1,735 @@
+use super::Ui;
+use crate::chat::{ChatPanel, Tone, width_in};
+use crate::keys::on_us_layout;
+use crate::orders::{self, Order};
+use crate::screen::{RowId, Screen};
+use crate::suggestions::SuggestionList;
+use crate::theme::Palette;
+use life_agent::agent::{Agent, Standing, ToolServer};
+use life_agent::desk::{Answer, Desk, Note, Reply};
+use life_agent::keys::Keys;
+use life_agent::preferences::Preferences;
+use life_agent::session::{Ending, Link, Models, Report, Session, Trouble};
+use life_agent::tools::{CAUTION_VARIABLE, DESK_VARIABLE};
+use life_core::{Author, Change};
+use opentui::prelude::*;
+use serde_json::Value;
+use std::cell::{Cell, RefCell};
+use std::collections::VecDeque;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::time::Duration;
+
+const BETWEEN_PROVIDER_AND_MODEL: &str = " / ";
+const TOOLS_ARGUMENT: &str = "tools";
+const PULSE: Duration = Duration::from_millis(120);
+const TIME_TO_READ: Duration = Duration::from_millis(600);
+const FRAMES: &[&str] = &["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+
+pub type Connect = Box<dyn Fn(Agent, &ToolServer) -> Result<(Link, Value), String>>;
+pub type Stand = Arc<dyn Fn(Agent) -> Standing + Send + Sync>;
+
+pub struct Assistant {
+    pub connect: Connect,
+    pub standing: Stand,
+    pub keys: Arc<Keys>,
+    pub program: PathBuf,
+    pub folder: PathBuf,
+}
+
+struct Wake;
+
+enum Heard {
+    Report(Report),
+    Note(Note, Reply),
+}
+
+struct Proposal {
+    changes: Vec<Change>,
+    told: Vec<String>,
+    reply: Reply,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Phase {
+    Resting,
+    Starting,
+    Thinking,
+    Writing,
+}
+
+pub(super) struct Chat {
+    panel: ChatPanel,
+    is_open: Cell<bool>,
+    phase: Cell<Phase>,
+    frame: Cell<usize>,
+    is_pulsing: Cell<bool>,
+    conversation: Cell<u64>,
+    shown_at: Cell<Option<std::time::Instant>>,
+    session: RefCell<Option<Session>>,
+    desk: RefCell<Option<Desk>>,
+    models: RefCell<Option<Models>>,
+    queued: RefCell<VecDeque<String>>,
+    proposals: RefCell<VecDeque<Proposal>>,
+    preferences: RefCell<Preferences>,
+    heard: Receiver<(u64, Heard)>,
+    tell: Sender<(u64, Heard)>,
+}
+
+impl Chat {
+    pub(super) fn new(app: &App, palette: Palette, folder: &Path) -> Self {
+        let (tell, heard) = channel();
+        Self {
+            panel: ChatPanel::new(app, palette),
+            is_open: Cell::new(false),
+            phase: Cell::new(Phase::Resting),
+            frame: Cell::new(0),
+            is_pulsing: Cell::new(false),
+            conversation: Cell::new(0),
+            shown_at: Cell::new(None),
+            session: RefCell::default(),
+            desk: RefCell::default(),
+            models: RefCell::default(),
+            queued: RefCell::default(),
+            proposals: RefCell::default(),
+            preferences: RefCell::new(Preferences::load(folder)),
+            heard,
+            tell,
+        }
+    }
+
+    pub(super) fn view(&self) -> &View {
+        &self.panel.panel
+    }
+
+    pub(super) fn has_focus(&self) -> bool {
+        self.panel.input.is_focused()
+    }
+
+    pub(super) fn is_open(&self) -> bool {
+        self.is_open.get()
+    }
+
+    pub(super) fn apply_palette(&self, palette: Palette) {
+        self.panel.apply_palette(palette);
+    }
+
+    pub(super) fn place(&self, window: (i32, i32)) -> i32 {
+        if !self.is_open() {
+            return window.0;
+        }
+        self.panel.place(window);
+        let left = window.0 - width_in(window.0);
+        if left > 0 { left } else { window.0 }
+    }
+
+    fn agent(&self) -> Agent {
+        self.preferences.borrow().agent()
+    }
+
+    fn is_busy(&self) -> bool {
+        self.phase.get() != Phase::Resting
+    }
+}
+
+impl Ui {
+    pub(super) fn listen_to_chat(&self) {
+        let chat = &self.0.chat;
+        chat.panel.input.bind("alt+enter", EditorAction::Newline).bind("shift+enter", EditorAction::Newline);
+        let ui = self.clone();
+        chat.panel.input.on_key(move |cx, key| {
+            if ui.steer_chat(&on_us_layout(key)) {
+                cx.stop_propagation();
+                cx.prevent_default();
+            }
+        });
+        let ui = self.clone();
+        chat.panel.input.on_change(move |_, text| ui.suggest_orders(text));
+        let ui = self.clone();
+        chat.panel.panel.on_mouse(move |_, event| {
+            if event.kind == MouseEventKind::Down(MouseButton::Left) && !ui.is_typing() {
+                ui.focus_chat();
+            }
+        });
+        let ui = self.clone();
+        self.0.app.on_message(move |_, _: &Wake| ui.hear());
+        self.show_chat_state();
+    }
+
+    pub(super) fn open_chat(&self) {
+        let was_open = self.0.chat.is_open.replace(true);
+        if !was_open && self.0.chat.shown_at.get().is_some() {
+            self.0.chat.shown_at.set(Some(self.0.app.now()));
+        }
+        self.0.chat.panel.panel.visible(true);
+        self.place_windows();
+        self.focus_chat();
+    }
+
+    pub(super) fn close_chat(&self) {
+        self.0.chat.is_open.set(false);
+        self.0.chat.panel.panel.visible(false);
+        self.place_windows();
+    }
+
+    fn focus_chat(&self) {
+        self.0.chat.panel.input.focus();
+        self.show_chat_state();
+    }
+
+    pub(super) fn leave_chat(&self) {
+        self.0.app.blur();
+        let window = i32::from(self.0.app.size().0);
+        if width_in(window) == window {
+            self.close_chat();
+        }
+        self.show_chat_state();
+    }
+
+    fn steer_chat(&self, key: &KeyEvent) -> bool {
+        let chat = &self.0.chat;
+        let list = &chat.panel.list;
+        let has_choice = list.with(|list| !list.is_empty());
+        let is_asking = !chat.proposals.borrow().is_empty();
+        let text = chat.panel.input.text();
+        match () {
+            () if key.matches("ctrl+c") && chat.is_busy() => self.stop_chat(),
+            () if key.matches("ctrl+c") && !text.is_empty() => self.write_in_chat(""),
+            () if key.matches("escape") && is_asking => self.refuse(""),
+            () if key.matches("escape") || key.matches("ctrl+c") => self.leave_chat(),
+            () if key.matches("return") && list.with(SuggestionList::is_chosen) => self.accept_order(),
+            () if key.matches("return") && is_asking && text.trim().is_empty() => self.agree(),
+            () if key.matches("return") => self.submit_chat(&text),
+            () if key.matches("tab") => {
+                if has_choice {
+                    self.accept_order();
+                }
+            }
+            () if has_choice && (key.matches("down") || key.matches("ctrl+n")) => {
+                list.update(|list| list.step(1));
+            }
+            () if has_choice && (key.matches("up") || key.matches("ctrl+p")) => {
+                list.update(|list| list.step(-1));
+            }
+            () if key.matches("pageup") => chat.panel.scroll(ScrollAction::PageUp),
+            () if key.matches("pagedown") => chat.panel.scroll(ScrollAction::PageDown),
+            () => return false,
+        }
+        true
+    }
+
+    fn write_in_chat(&self, text: &str) {
+        self.0.chat.panel.input.set_text(text);
+        self.suggest_orders(text);
+    }
+
+    fn suggest_orders(&self, text: &str) {
+        let completion = orders::suggest(text, self.0.chat.models.borrow().as_ref());
+        self.0.chat.panel.offer(completion);
+        self.place_windows();
+    }
+
+    fn accept_order(&self) {
+        let chat = &self.0.chat;
+        let text = chat.panel.input.text();
+        if let Some(completed) = chat.panel.list.with(|list| list.accepted(&text)) {
+            self.write_in_chat(&completed);
+        }
+    }
+
+    fn submit_chat(&self, text: &str) {
+        let text = text.trim();
+        if text.is_empty() {
+            return;
+        }
+        let order = orders::read(text);
+        if order.is_none() && text.starts_with('/') {
+            self.0.chat.panel.show_hint("No such command. Type / to see them all");
+            return;
+        }
+        self.write_in_chat("");
+        match order {
+            None if !self.0.chat.proposals.borrow().is_empty() => {
+                self.0.chat.panel.add_mine(text);
+                self.refuse(text);
+            }
+            None => self.send(text, text),
+            Some(Order::Ask(message)) => self.send(text, message),
+            Some(Order::StartAgain) => self.start_again(),
+            Some(Order::Settings) => self.open_settings(),
+            Some(Order::Agent(Some(agent))) => {
+                let mut preferences = self.0.chat.preferences.borrow_mut();
+                preferences.prefer_agent(agent);
+                drop(preferences);
+                self.remember_choice();
+                self.start_again();
+            }
+            Some(Order::Agent(None)) => self.write_in_chat("/agent "),
+            Some(Order::Model(Some(model))) => self.choose_model(&model),
+            Some(Order::Model(None)) => {
+                if self.0.chat.session.borrow().is_none() {
+                    self.start_session();
+                }
+                self.write_in_chat("/model ");
+            }
+        }
+    }
+
+    pub(super) fn preferences(&self) -> Preferences {
+        self.0.chat.preferences.borrow().clone()
+    }
+
+    pub(super) fn keep_preferences(&self, preferences: &Preferences) {
+        if *self.0.chat.preferences.borrow() != *preferences {
+            self.0.chat.preferences.replace(preferences.clone());
+            self.remember_choice();
+            self.show_chat_state();
+        }
+    }
+
+    fn remember_choice(&self) {
+        let saved = self.0.chat.preferences.borrow().save(&self.0.options.assistant.folder);
+        if let Err(error) = saved {
+            self.complain(&format!("Could not remember the choice: {error}"));
+        }
+    }
+
+    fn choose_model(&self, wanted: &str) {
+        let chat = &self.0.chat;
+        let setting = chat.models.borrow().as_ref().and_then(|models| {
+            let known = models.choices.iter().any(|model| model.id == wanted);
+            known.then(|| models.setting.clone())
+        });
+        let Some(setting) = setting else {
+            chat.panel
+                .add_fact(&format!("There is no model {wanted}. Type /model to choose one"), Tone::Problem);
+            return;
+        };
+        if let Some(session) = &*chat.session.borrow() {
+            session.choose_model(&setting, wanted);
+        }
+        let agent = chat.agent();
+        chat.preferences.borrow_mut().prefer_model(agent, wanted);
+        self.remember_choice();
+    }
+
+    pub(super) fn start_again(&self) {
+        self.end_session();
+        self.0.chat.panel.clear();
+        self.0.chat.models.take();
+        self.show_chat_state();
+    }
+
+    fn end_session(&self) {
+        let chat = &self.0.chat;
+        chat.conversation.set(chat.conversation.get() + 1);
+        chat.session.take();
+        chat.queued.borrow_mut().clear();
+        self.drop_proposals();
+        self.enter(Phase::Resting);
+    }
+
+    fn drop_proposals(&self) {
+        for proposal in self.0.chat.proposals.take() {
+            let _ = proposal.reply.send(&Answer::Refused(String::new()));
+        }
+        self.show_proposal();
+    }
+
+    fn send(&self, shown: &str, message: &str) {
+        let chat = &self.0.chat;
+        chat.panel.add_mine(shown);
+        chat.queued.borrow_mut().push_back(format!("{}\n\n{message}", self.whereabouts()));
+        if chat.session.borrow().is_none() {
+            self.start_session();
+        } else if !chat.is_busy() {
+            self.send_queued();
+        }
+    }
+
+    fn send_queued(&self) {
+        let chat = &self.0.chat;
+        let texts: Vec<String> = chat.queued.borrow_mut().drain(..).collect();
+        if texts.is_empty() {
+            self.enter(Phase::Resting);
+            return;
+        }
+        let is_sent = chat.session.borrow().as_ref().is_some_and(|session| session.prompt(&texts));
+        self.enter(if is_sent { Phase::Thinking } else { Phase::Resting });
+    }
+
+    fn whereabouts(&self) -> String {
+        self.0.screen.with(|screen| {
+            let selected = screen.selected().map_or_else(String::new, |id| {
+                format!(" Selected line: {} \"{}\"{}.", noun(id), screen.title_of(id), reference(id))
+            });
+            let shown_day = &screen.data.journal.day;
+            let page = match screen.page {
+                crate::page::Page::Journal => format!("Journal, showing {shown_day}"),
+                page => page.name().to_owned(),
+            };
+            let time = screen.now.strftime("%A %Y-%m-%d, %H:%M");
+            format!("[It is {time}. Page: {page}.{selected}]")
+        })
+    }
+
+    fn start_session(&self) {
+        let chat = &self.0.chat;
+        if chat.is_busy() {
+            return;
+        }
+        self.enter(Phase::Starting);
+        match self.connect() {
+            Ok(session) => {
+                chat.session.replace(Some(session));
+            }
+            Err(problem) => {
+                self.end_session();
+                chat.panel.add_fact(&problem, Tone::Problem);
+            }
+        }
+    }
+
+    fn connect(&self) -> Result<Session, String> {
+        let chat = &self.0.chat;
+        let conversation = chat.conversation.get();
+        let (proxy, tell) = (self.0.app.proxy(), chat.tell.clone());
+        self.open_session(chat.agent(), move |report| {
+            let _ = tell.send((conversation, Heard::Report(report)));
+            let _ = proxy.send(Wake);
+        })
+    }
+
+    pub(super) fn open_session(
+        &self,
+        agent: Agent,
+        report: impl Fn(Report) + Send + 'static,
+    ) -> Result<Session, String> {
+        let chat = &self.0.chat;
+        if chat.desk.borrow().is_none() {
+            let (proxy, tell) = (self.0.app.proxy(), chat.tell.clone());
+            let desk = Desk::open(move |note, reply| {
+                let _ = tell.send((0, Heard::Note(note, reply)));
+                let _ = proxy.send(Wake);
+            });
+            chat.desk.replace(Some(desk.map_err(|error| format!("Life could not open its desk: {error}"))?));
+        }
+        let mut environment = {
+            let store = self.0.store.borrow();
+            let root = std::path::absolute(store.root()).map_err(|error| error.to_string())?;
+            vec![
+                ("LIFE_DIR".to_owned(), root.display().to_string()),
+                ("LIFE_DEVICE".to_owned(), store.device().to_owned()),
+            ]
+        };
+        if let Some(desk) = &*chat.desk.borrow() {
+            environment.push((DESK_VARIABLE.to_owned(), desk.socket().display().to_string()));
+        }
+        if chat.preferences.borrow().asks_always {
+            environment.push((CAUTION_VARIABLE.to_owned(), "1".to_owned()));
+        }
+        let tools = ToolServer {
+            program: self.0.options.assistant.program.clone(),
+            arguments: vec![TOOLS_ARGUMENT.to_owned()],
+            environment,
+        };
+        let (link, opening) = (self.0.options.assistant.connect)(agent, &tools)?;
+        Ok(Session::open(link, opening, report))
+    }
+
+    fn hear(&self) {
+        while let Ok((conversation, heard)) = self.0.chat.heard.try_recv() {
+            match heard {
+                Heard::Report(report) if conversation == self.0.chat.conversation.get() => {
+                    self.hear_report(report);
+                }
+                Heard::Report(_) => {}
+                Heard::Note(note, reply) => self.hear_note(note, reply),
+            }
+        }
+    }
+
+    fn hear_report(&self, report: Report) {
+        let chat = &self.0.chat;
+        match report {
+            Report::Ready(models) => {
+                let preferred = chat.preferences.borrow().model(chat.agent()).map(str::to_owned);
+                let current = models.as_ref().map(|models| models.current.clone());
+                chat.models.replace(models);
+                if let Some(preferred) = preferred.filter(|preferred| Some(preferred) != current.as_ref()) {
+                    self.prefer(&preferred);
+                }
+                self.suggest_orders(&chat.panel.input.text());
+                self.send_queued();
+            }
+            Report::Thinking => self.enter_if_busy(Phase::Thinking),
+            Report::Said(text) => {
+                chat.panel.append_theirs(&text);
+                self.enter_if_busy(Phase::Writing);
+            }
+            Report::Barred(tool) => {
+                let text = format!("{} tried to use {tool}. It may only use Life", chat.agent().name());
+                chat.panel.add_fact(&text, Tone::Problem);
+            }
+            Report::Models(models) => {
+                chat.models.replace(Some(models));
+                self.show_chat_state();
+            }
+            Report::Finished(ending) => {
+                chat.panel.end_theirs();
+                self.drop_proposals();
+                let name = chat.agent().name();
+                match ending {
+                    Ending::Done => {}
+                    Ending::Stopped => chat.panel.add_fact("Stopped", Tone::Quiet),
+                    Ending::CutShort => {
+                        chat.panel.add_fact("The answer was cut short. Ask to go on", Tone::Quiet);
+                    }
+                    Ending::Declined => {
+                        chat.panel.add_fact(&format!("{name} declined to answer this"), Tone::Problem);
+                    }
+                }
+                self.send_queued();
+            }
+            Report::Failed(trouble) => self.hear_trouble(trouble),
+        }
+    }
+
+    fn prefer(&self, model: &str) {
+        let chat = &self.0.chat;
+        if let (Some(models), Some(session)) = (&*chat.models.borrow(), &*chat.session.borrow())
+            && models.choices.iter().any(|known| known.id == model)
+        {
+            session.choose_model(&models.setting, model);
+        }
+    }
+
+    fn hear_trouble(&self, trouble: Trouble) {
+        let chat = &self.0.chat;
+        let agent = chat.agent();
+        let was_starting = chat.phase.get() == Phase::Starting;
+        let was_busy = chat.is_busy();
+        let (text, is_over) = match trouble {
+            Trouble::NeedsLogin => {
+                (format!("{} needs you to log in. {}", agent.name(), agent.how_to_log_in()), true)
+            }
+            Trouble::Problem(problem) => (format!("{}: {problem}", agent.name()), was_starting),
+            Trouble::Left(last) if last.is_empty() => {
+                (format!("{} stopped. Your next message starts it again", agent.name()), true)
+            }
+            Trouble::Left(last) => (format!("{} stopped: {last}", agent.name()), true),
+        };
+        if is_over {
+            self.end_session();
+        } else {
+            self.drop_proposals();
+            self.enter(Phase::Resting);
+        }
+        if was_busy {
+            chat.panel.add_fact(&text, Tone::Problem);
+        }
+    }
+
+    fn hear_note(&self, note: Note, reply: Reply) {
+        let chat = &self.0.chat;
+        match note {
+            Note::Looked(what) => chat.panel.add_looked(&what),
+            Note::Saved(told) => {
+                chat.panel.add_fact(&checked(&told), Tone::Good);
+                self.refresh();
+            }
+            Note::Asks { .. } if !chat.is_busy() => {
+                let _ = reply.send(&Answer::Refused(String::new()));
+            }
+            Note::Asks { changes, told } => {
+                chat.panel.end_theirs();
+                chat.proposals.borrow_mut().push_back(Proposal { changes, told, reply });
+                if chat.proposals.borrow().len() == 1 {
+                    self.show_proposal();
+                }
+                if !chat.has_focus() {
+                    self.say(&format!("{} wants to save something. Press c to look", chat.agent().name()));
+                }
+            }
+        }
+    }
+
+    fn show_proposal(&self) {
+        let chat = &self.0.chat;
+        let proposals = chat.proposals.borrow();
+        chat.panel.show_card(proposals.front().map(|proposal| proposal.told.as_slice()));
+        chat.shown_at.set(proposals.front().map(|_| self.0.app.now()));
+        drop(proposals);
+        self.show_chat_state();
+    }
+
+    fn agree(&self) {
+        let chat = &self.0.chat;
+        let is_readable =
+            chat.shown_at.get().is_some_and(|shown| self.0.app.now().duration_since(shown) >= TIME_TO_READ);
+        if !is_readable {
+            return;
+        }
+        let Some(proposal) = chat.proposals.borrow_mut().pop_front() else { return };
+        let saved = self.0.store.borrow_mut().commit(Author::Llm, proposal.changes);
+        let answer = match saved {
+            Ok(references) => {
+                chat.panel.add_fact(&checked(&proposal.told), Tone::Good);
+                Answer::Saved(references)
+            }
+            Err(error) => {
+                chat.panel.add_fact(&format!("Not saved: {error}"), Tone::Problem);
+                Answer::Failed(error.to_string())
+            }
+        };
+        let _ = proposal.reply.send(&answer);
+        self.reload();
+        self.show_proposal();
+    }
+
+    fn refuse(&self, said: &str) {
+        let Some(proposal) = self.0.chat.proposals.borrow_mut().pop_front() else { return };
+        if said.is_empty() {
+            self.0.chat.panel.add_fact("Not saved", Tone::Quiet);
+        }
+        let _ = proposal.reply.send(&Answer::Refused(said.to_owned()));
+        self.show_proposal();
+    }
+
+    fn stop_chat(&self) {
+        let chat = &self.0.chat;
+        chat.queued.borrow_mut().clear();
+        if chat.phase.get() == Phase::Starting {
+            self.end_session();
+            chat.panel.add_fact("Stopped", Tone::Quiet);
+            return;
+        }
+        if let Some(session) = &*chat.session.borrow() {
+            session.stop();
+        }
+        self.drop_proposals();
+    }
+
+    fn enter_if_busy(&self, phase: Phase) {
+        if self.0.chat.is_busy() {
+            self.enter(phase);
+        }
+    }
+
+    fn enter(&self, phase: Phase) {
+        let chat = &self.0.chat;
+        if chat.phase.replace(phase) != phase {
+            self.show_chat_state();
+        }
+        if phase != Phase::Resting && !chat.is_pulsing.replace(true) {
+            self.pulse();
+        }
+    }
+
+    fn pulse(&self) {
+        let chat = &self.0.chat;
+        if !chat.is_busy() {
+            chat.is_pulsing.set(false);
+            return;
+        }
+        chat.frame.set((chat.frame.get() + 1) % FRAMES.len());
+        self.show_status();
+        let ui = self.clone();
+        self.0.app.set_timeout(PULSE, move |_| ui.pulse());
+    }
+
+    fn show_status(&self) {
+        let chat = &self.0.chat;
+        if !chat.proposals.borrow().is_empty() {
+            chat.panel.show_status("waits for you", true);
+            return;
+        }
+        let does = match chat.phase.get() {
+            Phase::Resting => {
+                chat.panel.show_status("", false);
+                return;
+            }
+            Phase::Starting => "starting",
+            Phase::Thinking => "thinking",
+            Phase::Writing => "writing",
+        };
+        chat.panel.show_status(&format!("{} {does}", FRAMES[chat.frame.get()]), false);
+    }
+
+    fn show_chat_state(&self) {
+        let chat = &self.0.chat;
+        let model = chat.models.borrow().as_ref().map(|models| {
+            let name = models.current_name();
+            name.rsplit(BETWEEN_PROVIDER_AND_MODEL).next().unwrap_or(name).to_owned()
+        });
+        chat.panel.show_agent(chat.agent().name(), &model.unwrap_or_default());
+        chat.panel.show_focus(chat.has_focus());
+        self.show_status();
+        chat.panel.show_hint(match (chat.has_focus(), chat.is_busy()) {
+            (false, _) => "c type   Esc close",
+            (true, true) => "Ctrl+C stop   Esc to the page",
+            (true, false) => "Enter send   / commands   Esc to the page",
+        });
+    }
+}
+
+fn checked(told: &[String]) -> String {
+    told.iter().map(|line| format!("✓ {line}")).collect::<Vec<_>>().join("\n")
+}
+
+fn noun(id: &RowId) -> &'static str {
+    match id {
+        RowId::Calendar => "day",
+        RowId::Entry(_) | RowId::Leftover(_) => "entry",
+        RowId::Habit(_) => "habit",
+        RowId::Need(..) => "what needs attention",
+        RowId::Goal(_) => "goal",
+        RowId::Measure(_) => "measure",
+        RowId::Account(_) => "account",
+        RowId::Bill(_) => "bill",
+        RowId::Budget(_) => "budget",
+        RowId::Transaction(_) => "transaction",
+        RowId::Item(_) => "item",
+        RowId::Review(_) => "review",
+    }
+}
+
+fn reference(id: &RowId) -> String {
+    match id {
+        RowId::Calendar => String::new(),
+        RowId::Need(_, about) if about.is_empty() => String::new(),
+        RowId::Need(_, about) => format!(", about {about}"),
+        RowId::Review(week) => format!(", ref {week}"),
+        RowId::Entry(reference)
+        | RowId::Leftover(reference)
+        | RowId::Habit(reference)
+        | RowId::Goal(reference)
+        | RowId::Measure(reference)
+        | RowId::Account(reference)
+        | RowId::Bill(reference)
+        | RowId::Budget(reference)
+        | RowId::Transaction(reference)
+        | RowId::Item(reference) => format!(", ref {reference}"),
+    }
+}
+
+impl Ui {
+    pub fn chat_text(&self) -> String {
+        self.0.chat.panel.input.text()
+    }
+
+    pub fn is_chat_busy(&self) -> bool {
+        self.0.chat.is_busy()
+    }
+
+    pub fn proposal(&self) -> Option<Vec<String>> {
+        self.0.chat.proposals.borrow().front().map(|proposal| proposal.told.clone())
+    }
+
+    pub(super) fn leave_chat_for(&self, screen: &Custom<Screen>) {
+        if self.0.chat.has_focus() && screen.is_visible() {
+            self.leave_chat();
+        }
+    }
+}

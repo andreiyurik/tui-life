@@ -1,0 +1,1200 @@
+use crate::event::{Change, Fields};
+use crate::fields;
+use crate::goal::GoalNow;
+use crate::money::{
+    AccountType, Book, NET_WORTH, Transaction, TransactionType, amount_text, capitalized, parse_amount, plain,
+};
+use crate::schema::{self, slug};
+use crate::series::Series;
+use jiff::ToSpan;
+use jiff::civil::{Date, Weekday};
+use rust_decimal::Decimal;
+use std::collections::BTreeMap;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CaptureKind {
+    Task,
+    Event,
+    Note,
+    Measure,
+    Target,
+    Book,
+    Film,
+    Article,
+    Goal,
+    Habit,
+    Expense,
+    Income,
+    Transfer,
+    Balance,
+    Budget,
+    Bill,
+    Rate,
+    Setting,
+}
+
+impl CaptureKind {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Task => "task",
+            Self::Event => "event",
+            Self::Note => "note",
+            Self::Measure => "measurement",
+            Self::Target => "target",
+            Self::Book => "book",
+            Self::Film => "film",
+            Self::Article => "article",
+            Self::Goal => "goal",
+            Self::Habit => "habit",
+            Self::Expense => "expense",
+            Self::Income => "income",
+            Self::Transfer => "transfer",
+            Self::Balance => "balance",
+            Self::Budget => "budget",
+            Self::Bill => "bill",
+            Self::Rate => "exchange rate",
+            Self::Setting => "setting",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Capture {
+    pub kind: CaptureKind,
+    pub summary: String,
+    pub when: Option<Date>,
+    pub changes: Vec<Change>,
+}
+
+impl Capture {
+    fn one(kind: CaptureKind, summary: String, when: Option<Date>, change: Change) -> Self {
+        Self { kind, summary, when, changes: vec![change] }
+    }
+
+    pub fn told(&self, today: Date) -> String {
+        let when = match self.when {
+            None => String::new(),
+            Some(day) if day == today => ", today".to_owned(),
+            Some(day) if day == today.saturating_add(1.day()) => ", tomorrow".to_owned(),
+            Some(day) if day.year() != today.year() => format!(", {}", day.strftime("%A %-d %B %Y")),
+            Some(day) => format!(", {}", day.strftime("%A %-d %B")),
+        };
+        format!("{}: {}{when}", self.kind.name(), self.summary)
+    }
+}
+
+pub struct Recipe {
+    pub word: &'static str,
+    pub example: &'static str,
+    pub makes: &'static str,
+    pub form: Option<&'static str>,
+}
+
+const fn recipe(
+    word: &'static str,
+    example: &'static str,
+    makes: &'static str,
+    form: Option<&'static str>,
+) -> Recipe {
+    Recipe { word, example, makes, form }
+}
+
+pub const RECIPES: &[Recipe] = &[
+    recipe("", "Call Anna tomorrow", "task", None),
+    recipe("", "9:30 Dentist @fri", "event", None),
+    recipe("", "- An idea", "note", None),
+    recipe("weight", "weight 82.4", "measurement", None),
+    recipe("target", "target weight 78", "target", None),
+    recipe("goal", "goal Spanish 0..500 words @06-01", "goal", Some("goal")),
+    recipe("habit", "habit Train 3x, after work", "habit", Some("habit")),
+    recipe("", "coffee 4 usd #food", "expense", None),
+    recipe("", "+2500 usd salary", "income", None),
+    recipe("balance", "balance mono 12000 uah", "account", Some("account")),
+    recipe("transfer", "transfer 500 @mono @savings", "transfer", None),
+    recipe("budget", "budget food 400 usd", "budget", Some("budget")),
+    recipe("bill", "bill Rent 800 usd monthly @01-05", "bill", Some("bill")),
+    recipe("rate", "rate eur 1.08 usd", "exchange rate", None),
+    recipe("book", "book Dune", "book", None),
+    recipe("film", "film Arrival", "film", None),
+    recipe("article", "article https://…", "article", None),
+];
+
+pub fn recipe_for(input: &str) -> Option<&'static Recipe> {
+    let word = input.split_whitespace().next()?.to_lowercase();
+    RECIPES.iter().find(|recipe| !recipe.word.is_empty() && recipe.word == word)
+}
+
+const COMMANDS: &[&str] =
+    &["goal", "habit", "target", "balance", "transfer", "budget", "bill", "rate", "currency", "sex"];
+
+pub(crate) const MEASURES: &[(&str, &str, &str)] = &[
+    ("weight", "weight", "kg"),
+    ("waist", "waist", "cm"),
+    ("neck", "neck", "cm"),
+    ("hips", "hips", "cm"),
+    ("chest", "chest", "cm"),
+    ("arm", "arm", "cm"),
+    ("thigh", "thigh", "cm"),
+    ("height", "height", "cm"),
+    ("bodyfat", "body-fat", "%"),
+    ("body-fat", "body-fat", "%"),
+];
+
+pub const TAPE_MEASURES: &[&str] = &["waist", "neck", "hips", "chest", "arm", "thigh"];
+
+pub(crate) const CURRENCIES: &[&str] = &[
+    "USD", "EUR", "GBP", "UAH", "PLN", "CHF", "CZK", "SEK", "NOK", "DKK", "RON", "HUF", "TRY", "GEL", "KZT",
+    "RUB", "CAD", "AUD", "NZD", "JPY", "CNY", "KRW", "INR", "BRL", "MXN", "ILS", "AED", "SGD", "HKD", "THB",
+    "BTC", "ETH", "USDT", "USDC",
+];
+
+const SYMBOLS: &[(char, &str)] =
+    &[('$', "USD"), ('€', "EUR"), ('£', "GBP"), ('₴', "UAH"), ('¥', "JPY"), ('₽', "RUB")];
+
+const MOST_WHOLE_DIGITS: usize = 9;
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct KnownAccount {
+    pub name: String,
+    pub title: String,
+    pub currency: String,
+    pub is_for_spending: bool,
+    pub balance: f64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct KnownMeasure {
+    pub unit: Option<String>,
+    pub latest: Option<f64>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct KnownGoal {
+    pub reference: String,
+    pub title: String,
+    pub name: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Used {
+    pub(crate) text: String,
+    pub(crate) times: usize,
+    pub(crate) category: Option<String>,
+    account: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Known {
+    pub currency: String,
+    pub accounts: Vec<KnownAccount>,
+    pub measures: BTreeMap<String, KnownMeasure>,
+    pub goals: Vec<KnownGoal>,
+    pub categories: BTreeMap<String, usize>,
+    pub(crate) spending: BTreeMap<String, Used>,
+    last_account: BTreeMap<String, String>,
+}
+
+impl Default for Known {
+    fn default() -> Self {
+        Self {
+            currency: "USD".to_owned(),
+            accounts: Vec::new(),
+            measures: BTreeMap::new(),
+            goals: Vec::new(),
+            categories: BTreeMap::new(),
+            spending: BTreeMap::new(),
+            last_account: BTreeMap::new(),
+        }
+    }
+}
+
+impl Known {
+    pub fn of(book: &Book, measures: &BTreeMap<String, Series>, goals: &[GoalNow], today: Date) -> Self {
+        let mut known = Self { currency: book.currency.clone(), ..Self::default() };
+        for goal in goals.iter().filter(|goal| !goal.follows_money) {
+            let unit = Some(goal.unit.clone()).filter(|unit| !unit.is_empty());
+            known.measures.insert(goal.measure.clone(), KnownMeasure { unit, latest: Some(goal.current) });
+        }
+        for (name, series) in measures {
+            let measure = known.measures.entry(name.clone()).or_default();
+            measure.unit = series.unit.clone().or(measure.unit.take());
+            measure.latest = series.latest(today).map(|(_, value)| value).or(measure.latest);
+        }
+        known.goals = goals
+            .iter()
+            .map(|goal| KnownGoal {
+                reference: goal.reference.clone(),
+                title: goal.title.clone(),
+                name: format!("{}-{}", goal.measure, slug(&goal.title)),
+            })
+            .collect();
+        known.accounts = book
+            .accounts
+            .iter()
+            .filter(|account| account.is_open)
+            .map(|account| KnownAccount {
+                name: account.name.clone(),
+                title: account.title.clone(),
+                currency: account.currency.clone(),
+                is_for_spending: account.account_type.is_for_spending(),
+                balance: plain(account.balance_on(today)),
+            })
+            .collect();
+        let is_transfer =
+            |transaction: &Transaction| transaction.transaction_type == TransactionType::Transfer;
+        for (_, transaction) in book.transactions.iter().filter(|(_, transaction)| !is_transfer(transaction))
+        {
+            let used = known.spending.entry(transaction.text.to_lowercase()).or_default();
+            used.text.clone_from(&transaction.text);
+            used.times += 1;
+            if let Some(category) = &transaction.category {
+                *known.categories.entry(category.clone()).or_default() += 1;
+            }
+            used.category = transaction.category.clone().or(used.category.take());
+            used.account = transaction.account.clone().or(used.account.take());
+            if let Some(account) = &transaction.account {
+                known.last_account.insert(transaction.currency.clone(), account.clone());
+            }
+        }
+        known
+    }
+
+    pub fn account(&self, typed: &str) -> Option<&KnownAccount> {
+        let typed = slug(typed);
+        if typed.is_empty() {
+            return None;
+        }
+        let mut starting = self.accounts.iter().filter(|account| account.name.starts_with(&typed));
+        self.accounts
+            .iter()
+            .find(|account| account.name == typed)
+            .or_else(|| starting.next().filter(|_| starting.next().is_none()))
+    }
+
+    fn usual_account(&self, text: &str, currency: &str) -> Option<&KnownAccount> {
+        let holds = |name: &String| {
+            self.accounts.iter().find(|account| account.name == *name && account.currency == currency)
+        };
+        let mut candidates =
+            self.accounts.iter().filter(|account| account.is_for_spending && account.currency == currency);
+        let used = self.spending.get(&text.to_lowercase()).and_then(|used| used.account.as_ref());
+        used.and_then(holds)
+            .or_else(|| self.last_account.get(currency).and_then(holds))
+            .or_else(|| candidates.next().filter(|_| candidates.next().is_none()))
+    }
+
+    fn usual_category(&self, text: &str) -> Option<String> {
+        self.spending.get(&text.to_lowercase())?.category.clone()
+    }
+
+    pub(crate) fn goal(&self, tag: &str) -> Option<&str> {
+        let tag = slug(tag);
+        let starts = |name: &str| name.split('-').any(|part| part.starts_with(&tag));
+        (!tag.is_empty())
+            .then(|| self.goals.iter().find(|goal| goal.name.starts_with(&tag) || starts(&goal.name)))
+            .flatten()
+            .map(|goal| goal.reference.as_str())
+    }
+
+    fn measure(&self, name: &str) -> Option<(f64, String)> {
+        if let Some(account) = self.accounts.iter().find(|account| account.name == name) {
+            return Some((account.balance, account.currency.clone()));
+        }
+        if name == NET_WORTH {
+            return None;
+        }
+        let measure = self.measures.get(name)?;
+        Some((measure.latest?, measure.unit.clone().or_else(|| usual_unit(name)).unwrap_or_default()))
+    }
+}
+
+fn usual_unit(name: &str) -> Option<String> {
+    MEASURES.iter().find(|(_, known, _)| *known == name).map(|(_, _, unit)| (*unit).to_owned())
+}
+
+#[derive(Clone, Copy)]
+struct Context<'a> {
+    today: Date,
+    planned: Date,
+    known: &'a Known,
+}
+
+impl Context<'_> {
+    fn happened(self) -> Date {
+        self.planned.min(self.today)
+    }
+}
+
+struct Line<'a> {
+    words: Vec<&'a str>,
+    tag: Option<&'a str>,
+    day: Option<Date>,
+    month: Option<String>,
+    accounts: Vec<&'a KnownAccount>,
+}
+
+impl<'a> Line<'a> {
+    fn read(input: &'a str, context: Context<'a>) -> Self {
+        let mut line = Self { words: Vec::new(), tag: None, day: None, month: None, accounts: Vec::new() };
+        let words: Vec<&str> = input.split(' ').collect();
+        for (index, word) in words.iter().enumerate() {
+            let is_last = index > 0 && index == words.len() - 1;
+            let marked = word.strip_prefix('@').unwrap_or_default();
+            if let Some(day) = named_day(&marked.to_lowercase(), context.today) {
+                line.day = Some(day);
+            } else if let Some(month) = month(marked) {
+                line.month = Some(month);
+            } else if let Some(account) = context.known.account(marked) {
+                line.accounts.push(account);
+            } else if is_last
+                && line.day.is_none()
+                && matches!(word.to_lowercase().as_str(), "today" | "tomorrow")
+            {
+                line.day = named_day(&word.to_lowercase(), context.today);
+            } else {
+                line.words.push(word);
+            }
+        }
+        if let Some(index) = line.words.iter().position(|word| word.len() > 1 && word.starts_with('#')) {
+            line.tag = Some(line.words[index]);
+        }
+        line
+    }
+
+    fn without_tag(&self) -> Vec<&'a str> {
+        self.words.iter().filter(|word| Some(**word) != self.tag).copied().collect()
+    }
+
+    fn category(&self) -> Option<String> {
+        self.tag.map(slug).filter(|tag| !tag.is_empty())
+    }
+}
+
+pub fn parse(input: &str, today: Date, known: &Known) -> Option<Capture> {
+    parse_for(input, today, today, known)
+}
+
+pub fn parse_for(input: &str, planned: Date, today: Date, known: &Known) -> Option<Capture> {
+    let input = input.split_whitespace().collect::<Vec<_>>().join(" ");
+    if input.is_empty() {
+        return None;
+    }
+    let context = Context { today, planned, known };
+    if let Some(note) = note(&input, planned) {
+        return Some(note);
+    }
+    let line = Line::read(&input, context);
+    if line.words.first().is_some_and(|word| COMMANDS.contains(&word.to_lowercase().as_str())) {
+        return command(&line, context).or_else(|| task_or_event(&line, context));
+    }
+    measure(&line, context)
+        .or_else(|| library(&input, today))
+        .or_else(|| income(&line, context))
+        .or_else(|| expense(&line, context))
+        .or_else(|| task_or_event(&line, context))
+}
+
+fn command(line: &Line<'_>, context: Context<'_>) -> Option<Capture> {
+    let (word, rest) = line.words.split_first()?;
+    match word.to_lowercase().as_str() {
+        "goal" => goal(rest, line, context),
+        "habit" => habit(rest, context),
+        "target" => target(rest, context),
+        "balance" => balance(rest, line, context),
+        "transfer" => transfer(rest, line, context),
+        "budget" => budget(rest, context),
+        "bill" => bill(line, context),
+        "rate" => rate(rest, line, context),
+        "currency" => match rest {
+            [code] if is_known_currency(code) => Some(setting("currency", &code.to_uppercase())),
+            _ => None,
+        },
+        "sex" => match rest {
+            [sex @ ("male" | "female")] => Some(setting("sex", sex)),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn setting(name: &str, value: &str) -> Capture {
+    let change = Change::create("setting", fields! { "name": name, "value": value });
+    Capture::one(CaptureKind::Setting, format!("{name} is {value}"), None, change)
+}
+
+fn goal(rest: &[&str], line: &Line<'_>, context: Context<'_>) -> Option<Capture> {
+    let month_end = line.month.as_ref().and_then(|month| format!("{month}-01").parse::<Date>().ok());
+    let due = line.day.or_else(|| month_end.map(Date::last_of_month)).filter(|due| *due > context.today)?;
+    let range = rest.iter().enumerate().find_map(|(index, word)| {
+        let (start, target) = word.split_once("..")?;
+        Some((index, number(start)?, number(target)?))
+    });
+    let measured = || {
+        let (name, value) = (slug(rest.first()?), number(rest.get(1)?)?);
+        let (latest, unit) = context.known.measure(&name)?;
+        (rest.len() <= 3).then_some((
+            name,
+            latest,
+            value,
+            rest.get(2).map_or(unit, |unit| (*unit).to_owned()),
+        ))
+    };
+    let (title, measure, start, target, unit) = if let Some((index, start, target)) = range {
+        let title = rest[..index].join(" ");
+        (title.clone(), slug(&title), start, target, rest[index + 1..].join(" "))
+    } else if let Some((name, latest, value, unit)) = measured() {
+        (format!("{} {} {unit}", capitalized(&name), trimmed(value)), name, latest, value, unit)
+    } else {
+        let title = rest.join(" ");
+        (title.clone(), slug(&title), 0.0, 100.0, "%".to_owned())
+    };
+    if measure.is_empty() || start == target {
+        return None;
+    }
+    let mut fields = fields! {
+        "title": title, "measure": measure, "start": start, "target": target,
+        "begin": context.today, "due": due, "state": "active",
+    };
+    if !unit.is_empty() {
+        fields.extend(fields! { "unit": unit });
+    }
+    let by = due.strftime("%-d %B %Y");
+    let summary = format!("{title}, from {} to {} {unit} by {by}", trimmed(start), trimmed(target));
+    Some(Capture::one(CaptureKind::Goal, summary.replace("  ", " "), None, Change::create("goal", fields)))
+}
+
+fn habit(rest: &[&str], context: Context<'_>) -> Option<Capture> {
+    let joined = rest.join(" ");
+    let (left, cue) = joined.split_once(',').map_or((joined.as_str(), ""), |(left, cue)| (left, cue.trim()));
+    let mut per_week = 7;
+    let mut title = Vec::new();
+    for word in left.split_whitespace() {
+        match word.to_lowercase().strip_suffix('x').and_then(|times| times.parse::<u32>().ok()) {
+            Some(times @ 1..=7) => per_week = times,
+            _ if word.eq_ignore_ascii_case("daily") => per_week = 7,
+            _ => title.push(word),
+        }
+    }
+    let title = title.join(" ");
+    if title.is_empty() {
+        return None;
+    }
+    let mut fields = fields! {
+        "title": title, "per_week": per_week, "since": context.today, "state": "active",
+    };
+    let mut summary = format!("{title}, {}", times_a_week(f64::from(per_week)));
+    if !cue.is_empty() {
+        fields.extend(fields! { "cue": cue });
+        summary = format!("{summary}, {cue}");
+    }
+    Some(Capture::one(CaptureKind::Habit, summary, None, Change::create("habit", fields)))
+}
+
+pub fn times_a_week(times: f64) -> String {
+    match trimmed(times).as_str() {
+        "7" => "every day".to_owned(),
+        "1" => "once a week".to_owned(),
+        times => format!("{times} times a week"),
+    }
+}
+
+fn known_measure(word: &str, known: &Known) -> Option<(String, String)> {
+    let word = slug(word);
+    if let Some((_, name, unit)) = MEASURES.iter().find(|(typed, _, _)| *typed == word) {
+        let used = known.measures.get(*name).and_then(|measure| measure.unit.clone());
+        return Some(((*name).to_owned(), used.unwrap_or_else(|| (*unit).to_owned())));
+    }
+    known.measures.get(&word).map(|measure| (word.clone(), measure.unit.clone().unwrap_or_default()))
+}
+
+fn measured_value(words: &[&str], known: &Known) -> Option<(String, f64, String)> {
+    let (word, value, unit) = match words {
+        [word, value] => (word, value, None),
+        [word, value, unit] => (word, value, Some(*unit)),
+        _ => return None,
+    };
+    let (name, usual) = known_measure(word, known)?;
+    let digits = value.trim_end_matches(|character: char| character.is_alphabetic() || character == '%');
+    let attached = &value[digits.len()..];
+    let unit = match (attached, unit) {
+        ("", None) => usual,
+        ("", Some(unit)) | (unit, None) => unit.to_owned(),
+        _ => return None,
+    };
+    Some((name, number(digits)?, unit))
+}
+
+fn measure(line: &Line<'_>, context: Context<'_>) -> Option<Capture> {
+    let (name, value, unit) = measured_value(&line.words, context.known)?;
+    let day = line.day.unwrap_or(context.happened());
+    let mut fields = fields! { "name": name, "day": day, "value": value };
+    if !unit.is_empty() {
+        fields.extend(fields! { "unit": unit });
+    }
+    let summary = format!("{} {} {unit}", capitalized(&name), trimmed(value));
+    Some(Capture::one(
+        CaptureKind::Measure,
+        summary.trim().to_owned(),
+        Some(day),
+        Change::create("measure", fields),
+    ))
+}
+
+fn target(rest: &[&str], context: Context<'_>) -> Option<Capture> {
+    let (name, value, unit) = measured_value(rest, context.known)?;
+    let summary = format!("{} {} {unit}", capitalized(&name), trimmed(value));
+    let change = Change::create("target", fields! { "name": name, "value": value, "unit": unit });
+    Some(Capture::one(CaptureKind::Target, summary, None, change))
+}
+
+fn library(input: &str, today: Date) -> Option<Capture> {
+    let (word, title) = input.split_once(' ')?;
+    let (kind, name) = match word.to_lowercase().as_str() {
+        "book" => (CaptureKind::Book, "book"),
+        "film" | "movie" => (CaptureKind::Film, "film"),
+        "article" | "paper" => (CaptureKind::Article, "article"),
+        _ => return None,
+    };
+    let mut fields = fields! { "type": name, "title": title, "state": "want", "added": today };
+    if title.starts_with("https://") || title.starts_with("http://") {
+        fields.extend(fields! { "link": title });
+    } else if let Some((title, by)) = title.rsplit_once(" by ") {
+        fields.extend(fields! { "title": title, "by": by });
+    }
+    Some(Capture::one(kind, format!("{title} to the library"), None, Change::create("item", fields)))
+}
+
+fn note(input: &str, today: Date) -> Option<Capture> {
+    let text = ["- ", "– ", "note "].iter().find_map(|prefix| strip_prefix_ignoring_case(input, prefix))?;
+    let change =
+        Change::create("entry", fields! { "type": "note", "text": text, "state": "open", "day": today });
+    Some(Capture::one(CaptureKind::Note, text.to_owned(), Some(today), change))
+}
+
+fn income(line: &Line<'_>, context: Context<'_>) -> Option<Capture> {
+    let words = line.without_tag();
+    let (at, amount, symbol) = words.iter().enumerate().find_map(|(index, word)| {
+        let typed = word.strip_prefix('+')?;
+        let (amount, code) = with_symbol(typed)
+            .map(|(amount, code)| (amount, Some(code)))
+            .or_else(|| Some((decimal(typed)?, None)))?;
+        Some((index, amount, code))
+    })?;
+    let code = words.get(at + 1).filter(|word| symbol.is_none() && is_known_currency(word));
+    let is_marked = symbol.is_some() || code.is_some() || line.tag.is_some() || !line.accounts.is_empty();
+    if !is_marked && at != 0 && at != words.len() - 1 {
+        return None;
+    }
+    let after = at + 1 + usize::from(code.is_some());
+    let text = [&words[..at], &words[after.min(words.len())..]].concat().join(" ");
+    let text = if text.is_empty() { "Income".to_owned() } else { text };
+    let currency = symbol.or_else(|| code.map(|code| code.to_uppercase()));
+    Some(flow(CaptureKind::Income, text, amount, currency, line, context))
+}
+
+fn expense(line: &Line<'_>, context: Context<'_>) -> Option<Capture> {
+    let words = line.without_tag();
+    let is_marked = line.tag.is_some() || !line.accounts.is_empty();
+    let (text, amount, currency) = match words.as_slice() {
+        [text @ .., amount, code] if !text.is_empty() && is_known_currency(code) => {
+            (text, decimal(amount)?, Some(code.to_uppercase()))
+        }
+        [text @ .., last] if !text.is_empty() => match with_symbol(last) {
+            Some((amount, currency)) => (text, amount, Some(currency)),
+            None if is_marked => (text, decimal(last)?, None),
+            None => return None,
+        },
+        _ => return None,
+    };
+    Some(flow(CaptureKind::Expense, text.join(" "), amount, currency, line, context))
+}
+
+fn flow(
+    kind: CaptureKind,
+    text: String,
+    amount: Decimal,
+    currency: Option<String>,
+    line: &Line<'_>,
+    context: Context<'_>,
+) -> Capture {
+    let known = context.known;
+    let named = line.accounts.first().copied();
+    let currency = currency
+        .or_else(|| named.map(|account| account.currency.clone()))
+        .unwrap_or_else(|| known.currency.clone());
+    let account = named.or_else(|| known.usual_account(&text, &currency));
+    let category = line.category().or_else(|| known.usual_category(&text));
+    let day = line.day.unwrap_or(context.happened());
+    let mut fields = fields! {
+        "type": kind.name(), "text": text, "amount": amount.to_string(), "currency": currency, "day": day,
+    };
+    let mut summary = format!("{text}, {} {currency}", amount_text(amount));
+    if let Some(category) = category {
+        summary = format!("{summary}, {category}");
+        fields.extend(fields! { "category": category });
+    }
+    if let Some(account) = account {
+        let way = if kind == CaptureKind::Income { "to" } else { "from" };
+        summary = format!("{summary}, {way} {}", account.title);
+        fields.extend(fields! { "account": account.name });
+    }
+    Capture::one(kind, summary, Some(day), Change::create("transaction", fields))
+}
+
+fn transfer(rest: &[&str], line: &Line<'_>, context: Context<'_>) -> Option<Capture> {
+    let [from, to] = line.accounts.as_slice() else { return None };
+    let (amount, rest) = rest.split_first()?;
+    let amount = decimal(amount)?;
+    let received = match rest {
+        [] => None,
+        [code] if is_known_currency(code) && code.to_uppercase() == from.currency => None,
+        [received] => Some(decimal(received)?),
+        _ => return None,
+    };
+    if from.name == to.name {
+        return None;
+    }
+    let day = line.day.unwrap_or(context.happened());
+    let mut fields = fields! {
+        "type": "transfer", "text": format!("{} to {}", from.title, to.title), "amount": amount.to_string(),
+        "currency": from.currency, "day": day, "account": from.name, "to": to.name,
+    };
+    let mut summary =
+        format!("{} {} from {} to {}", amount_text(amount), from.currency, from.title, to.title);
+    if let Some(received) = received {
+        fields.extend(fields! { "received": received.to_string() });
+        summary = format!("{summary}, received {} {}", amount_text(received), to.currency);
+    }
+    Some(Capture::one(CaptureKind::Transfer, summary, Some(day), Change::create("transaction", fields)))
+}
+
+fn balance(rest: &[&str], line: &Line<'_>, context: Context<'_>) -> Option<Capture> {
+    let (rest, code) = match rest {
+        [rest @ .., code] if is_known_currency(code) => (rest, Some(code.to_uppercase())),
+        _ => (rest, None),
+    };
+    let (typed, words) = rest.split_last()?;
+    let (amount, symbol) = match with_symbol(typed) {
+        Some((amount, currency)) => (amount, Some(currency)),
+        None => (signed(typed)?, None),
+    };
+    let currency = code.or(symbol);
+    let day = line.day.unwrap_or(context.happened());
+    let mut changes = Vec::new();
+    let named = line.accounts.first().copied().filter(|_| words.is_empty());
+    let known = named.or_else(|| context.known.account(&words.join(" ")));
+    let (name, title, currency) = match known {
+        Some(account) => {
+            if currency.is_some_and(|currency| currency != account.currency) {
+                return None;
+            }
+            (account.name.clone(), account.title.clone(), account.currency.clone())
+        }
+        None => {
+            let (name, title) = (slug(&words.join(" ")), words.join(" "));
+            if name.is_empty() {
+                return None;
+            }
+            let currency = currency.unwrap_or_else(|| context.known.currency.clone());
+            let account_type = guessed_type(&name);
+            changes.push(Change::create(
+                "account",
+                fields! {
+                    "name": name, "title": capitalized(&title), "type": account_type.name(),
+                    "currency": currency, "state": "open",
+                },
+            ));
+            (name, format!("new {} account {}", account_type.name(), capitalized(&title)), currency)
+        }
+    };
+    changes.push(Change::create(
+        "balance",
+        fields! { "account": name, "day": day, "amount": amount.to_string() },
+    ));
+    let summary = format!("{title}, {} {currency}", amount_text(amount));
+    Some(Capture { kind: CaptureKind::Balance, summary, when: Some(day), changes })
+}
+
+fn guessed_type(name: &str) -> AccountType {
+    let has = |parts: &[&str]| parts.iter().any(|part| name.contains(part));
+    match name {
+        _ if has(&["cash", "wallet"]) => AccountType::Cash,
+        _ if has(&["saving", "deposit"]) => AccountType::Savings,
+        _ if has(&["invest", "broker", "crypto", "stock", "btc"]) => AccountType::Investment,
+        _ if has(&["loan", "debt", "credit", "mortgage"]) => AccountType::Debt,
+        _ if has(&["card"]) => AccountType::Card,
+        _ => AccountType::Bank,
+    }
+}
+
+fn amount_and_currency(words: &[&str], known: &Known) -> Option<(Decimal, String)> {
+    match words {
+        [amount] => with_symbol(amount).or_else(|| Some((decimal(amount)?, known.currency.clone()))),
+        [amount, code] if is_known_currency(code) => Some((decimal(amount)?, code.to_uppercase())),
+        _ => None,
+    }
+}
+
+fn budget(rest: &[&str], context: Context<'_>) -> Option<Capture> {
+    let (category, rest) = rest.split_first()?;
+    let (amount, currency) = amount_and_currency(rest, context.known)?;
+    let category = slug(category);
+    if category.is_empty() {
+        return None;
+    }
+    let summary = format!("{}, {} {currency} a month", capitalized(&category), amount_text(amount));
+    let change = Change::create(
+        "budget",
+        fields! { "category": category, "amount": amount.to_string(), "currency": currency },
+    );
+    Some(Capture::one(CaptureKind::Budget, summary, None, change))
+}
+
+fn bill(line: &Line<'_>, context: Context<'_>) -> Option<Capture> {
+    let next = line.day?;
+    let mut every = "month";
+    let mut words = line.without_tag();
+    words.remove(0);
+    words.retain(|word| {
+        let found = match word.to_lowercase().as_str() {
+            "weekly" => "week",
+            "monthly" => "month",
+            "yearly" => "year",
+            _ => return true,
+        };
+        every = found;
+        false
+    });
+    let split = if words.last().is_some_and(|word| is_known_currency(word)) { 2 } else { 1 };
+    let at = words.len().checked_sub(split).filter(|at| *at > 0)?;
+    let (amount, currency) = amount_and_currency(&words[at..], context.known)?;
+    let title = words[..at].join(" ");
+    let mut fields = fields! {
+        "title": title, "amount": amount.to_string(), "currency": currency, "every": every, "next": next,
+        "state": "active",
+    };
+    if let Some(category) = line.category().or_else(|| context.known.usual_category(&title)) {
+        fields.extend(fields! { "category": category });
+    }
+    let account = line.accounts.first().copied().or_else(|| context.known.usual_account(&title, &currency));
+    if let Some(account) = account {
+        fields.extend(fields! { "account": account.name });
+    }
+    let summary = format!("{title}, {} {currency} every {every}, next", amount_text(amount));
+    Some(Capture::one(CaptureKind::Bill, summary, Some(next), Change::create("bill", fields)))
+}
+
+fn rate(rest: &[&str], line: &Line<'_>, context: Context<'_>) -> Option<Capture> {
+    let (currency, rest) = rest.split_first()?;
+    let (value, to) = amount_and_currency(rest, context.known)?;
+    let currency = currency.to_uppercase();
+    if !schema::is_currency(&currency) || currency == to {
+        return None;
+    }
+    let day = line.day.unwrap_or(context.happened());
+    let summary = format!("1 {currency} is {} {to}", value.normalize());
+    let change = Change::create(
+        "rate",
+        fields! { "currency": currency, "to": to, "day": day, "value": value.to_string() },
+    );
+    Some(Capture::one(CaptureKind::Rate, summary, Some(day), change))
+}
+
+fn task_or_event(line: &Line<'_>, context: Context<'_>) -> Option<Capture> {
+    let goal = line.tag.and_then(|tag| context.known.goal(tag));
+    let words = if goal.is_some() { line.without_tag() } else { line.words.clone() };
+    let rest = words.join(" ");
+    let (rest, top) = match rest.strip_prefix('!') {
+        Some(rest) => (rest.trim_start(), true),
+        None => (rest.as_str(), false),
+    };
+    let (time, text) = match rest.split_once(' ') {
+        Some((first, text)) if clock_time(first).is_some() => (clock_time(first), text),
+        _ => (None, rest),
+    };
+    if text.is_empty() {
+        return None;
+    }
+    let mut fields: Fields = fields! { "text": text, "state": "open" };
+    let when = match &line.month {
+        Some(month) if line.day.is_none() => {
+            fields.extend(fields! { "month": month });
+            None
+        }
+        _ => {
+            let day = line.day.unwrap_or(context.planned);
+            fields.extend(fields! { "day": day });
+            Some(day)
+        }
+    };
+    let (kind, mut summary) = match &time {
+        Some(time) => {
+            fields.extend(fields! { "type": "event", "time": time });
+            (CaptureKind::Event, format!("{time} {text}"))
+        }
+        None => {
+            fields.extend(fields! { "type": "task" });
+            (CaptureKind::Task, text.to_owned())
+        }
+    };
+    if let (None, Some(month)) = (when, &line.month) {
+        summary = format!("{summary}, in {month}");
+    }
+    if let Some(goal) = goal {
+        summary = format!("{summary}, for a goal");
+        fields.extend(fields! { "goal": goal });
+    }
+    if top {
+        fields.extend(fields! { "top": true });
+    }
+    Some(Capture::one(kind, summary, when, Change::create("entry", fields)))
+}
+
+pub fn day_from_text(text: &str, today: Date) -> Option<Date> {
+    let text = text.trim().to_lowercase();
+    named_day(text.strip_prefix('@').unwrap_or(&text), today)
+}
+
+fn named_day(word: &str, today: Date) -> Option<Date> {
+    let weekday = match word {
+        "today" => return Some(today),
+        "tomorrow" => return today.tomorrow().ok(),
+        "mon" | "monday" => Weekday::Monday,
+        "tue" | "tuesday" => Weekday::Tuesday,
+        "wed" | "wednesday" => Weekday::Wednesday,
+        "thu" | "thursday" => Weekday::Thursday,
+        "fri" | "friday" => Weekday::Friday,
+        "sat" | "saturday" => Weekday::Saturday,
+        "sun" | "sunday" => Weekday::Sunday,
+        _ => return dated(word, today),
+    };
+    today.nth_weekday(1, weekday).ok()
+}
+
+fn dated(word: &str, today: Date) -> Option<Date> {
+    if word.len() == 10 {
+        return word.parse().ok();
+    }
+    let (month, day) = word.split_once('-')?;
+    if month.len() > 2 || day.len() > 2 {
+        return None;
+    }
+    let (month, day) = (month.parse().ok()?, day.parse().ok()?);
+    let this_year = Date::new(today.year(), month, day).ok()?;
+    if this_year >= today { Some(this_year) } else { this_year.checked_add(1.year()).ok() }
+}
+
+fn month(word: &str) -> Option<String> {
+    let is_month = word.len() == 7 && format!("{word}-01").parse::<Date>().is_ok();
+    is_month.then(|| word.to_owned())
+}
+
+fn clock_time(word: &str) -> Option<String> {
+    let (hour, minute) = word.split_once(':')?;
+    if hour.is_empty() || hour.len() > 2 || minute.len() != 2 {
+        return None;
+    }
+    let time = format!("{hour:0>2}:{minute}");
+    schema::is_clock_time(&time).then_some(time)
+}
+
+fn is_known_currency(code: &str) -> bool {
+    CURRENCIES.contains(&code.to_uppercase().as_str())
+}
+
+fn with_symbol(word: &str) -> Option<(Decimal, String)> {
+    SYMBOLS.iter().find_map(|(symbol, code)| {
+        let amount = word.strip_prefix(*symbol).or_else(|| word.strip_suffix(*symbol))?;
+        Some((decimal(amount)?, (*code).to_owned()))
+    })
+}
+
+pub(crate) fn decimal(text: &str) -> Option<Decimal> {
+    let is_plain = text.starts_with(|character: char| character.is_ascii_digit());
+    is_plain
+        .then(|| parse_amount(text))
+        .flatten()
+        .filter(|amount| !amount.is_zero() && amount.trunc().to_string().len() <= MOST_WHOLE_DIGITS)
+}
+
+fn signed(text: &str) -> Option<Decimal> {
+    let digits = text.strip_prefix('-').unwrap_or(text);
+    let amount =
+        parse_amount(digits).filter(|_| digits.starts_with(|character: char| character.is_ascii_digit()))?;
+    Some(if digits.len() < text.len() { -amount } else { amount })
+}
+
+fn number(text: &str) -> Option<f64> {
+    let starts_well = text.starts_with(|character: char| character.is_ascii_digit() || character == '-');
+    starts_well
+        .then(|| text.replace(',', ".").parse::<f64>().ok())
+        .flatten()
+        .filter(|number| number.is_finite())
+}
+
+fn strip_prefix_ignoring_case<'a>(input: &'a str, prefix: &str) -> Option<&'a str> {
+    let head = input.get(..prefix.len())?;
+    head.eq_ignore_ascii_case(prefix).then(|| &input[prefix.len()..]).filter(|rest| !rest.is_empty())
+}
+
+pub fn trimmed(value: f64) -> String {
+    let text = format!("{value:.2}");
+    let text = text.trim_end_matches('0').trim_end_matches('.');
+    if text == "-0" { "0".to_owned() } else { text.to_owned() }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use jiff::civil::date;
+    use serde_json::Value;
+
+    const SUNDAY: Date = date(2026, 12, 27);
+
+    fn known() -> Known {
+        let account = |name: &str, currency: &str, is_for_spending| KnownAccount {
+            name: name.to_owned(),
+            title: capitalized(name),
+            currency: currency.to_owned(),
+            is_for_spending,
+            balance: 4000.0,
+        };
+        let weight = KnownMeasure { unit: Some("kg".to_owned()), latest: Some(84.0) };
+        let used =
+            Used { text: "Coffee".to_owned(), times: 1, category: Some("food".to_owned()), account: None };
+        Known {
+            accounts: vec![
+                account("mono", "UAH", true),
+                account("card", "USD", true),
+                account("savings", "USD", false),
+            ],
+            measures: BTreeMap::from([("weight".to_owned(), weight)]),
+            goals: vec![KnownGoal {
+                reference: "g1".to_owned(),
+                title: "Launch the product".to_owned(),
+                name: "milestones-launch-the-product".to_owned(),
+            }],
+            spending: BTreeMap::from([("coffee".to_owned(), used)]),
+            ..Known::default()
+        }
+    }
+
+    fn captured_with(input: &str, known: &Known) -> (CaptureKind, Fields) {
+        let capture = parse(input, SUNDAY, known).unwrap_or_else(|| panic!("{input:?} was not understood"));
+        for change in &capture.changes {
+            let Change::Set { kind, fields, .. } = change else { panic!("a capture always sets") };
+            assert_eq!(schema::problems(kind, fields), Vec::<String>::new(), "{input}");
+        }
+        let Some(Change::Set { fields, .. }) = capture.changes.into_iter().next_back() else {
+            unreachable!()
+        };
+        (capture.kind, fields)
+    }
+
+    fn captured(input: &str) -> (CaptureKind, Fields) {
+        captured_with(input, &Known::default())
+    }
+
+    fn text<'a>(fields: &'a Fields, name: &str) -> &'a str {
+        fields.get(name).and_then(Value::as_str).unwrap_or_default()
+    }
+
+    #[test]
+    fn plain_text_is_a_task_for_today() {
+        let (kind, fields) = captured("Call the bank");
+        assert_eq!(
+            (kind, text(&fields, "text"), text(&fields, "day")),
+            (CaptureKind::Task, "Call the bank", "2026-12-27")
+        );
+    }
+
+    #[test]
+    fn a_leading_time_makes_an_event() {
+        let (kind, fields) = captured("9:30 Dentist tomorrow");
+        assert_eq!(kind, CaptureKind::Event);
+        assert_eq!((text(&fields, "time"), text(&fields, "day")), ("09:30", "2026-12-28"));
+        assert_eq!(text(&fields, "text"), "Dentist");
+    }
+
+    #[test]
+    fn measures_accept_units_and_decimal_commas() {
+        for input in ["weight 82.4", "Weight 82,4 kg", "weight 82.4kg"] {
+            let (kind, fields) = captured(input);
+            assert_eq!((kind, fields["value"].as_f64()), (CaptureKind::Measure, Some(82.4)), "{input}");
+            assert_eq!(text(&fields, "unit"), "kg");
+        }
+        assert_eq!(captured("bodyfat 18").1["name"], "body-fat");
+    }
+
+    #[test]
+    fn sentences_that_start_with_a_measure_stay_tasks() {
+        assert_eq!(captured("weight training at the gym").0, CaptureKind::Task);
+        assert_eq!(captured("chest day").0, CaptureKind::Task);
+    }
+
+    #[test]
+    fn expenses_need_a_currency() {
+        for input in ["coffee 4 usd", "coffee $4", "coffee 4$"] {
+            let (kind, fields) = captured(input);
+            assert_eq!(
+                (kind, text(&fields, "amount"), text(&fields, "currency")),
+                (CaptureKind::Expense, "4", "USD")
+            );
+        }
+        assert_eq!(captured("Read chapter 4").0, CaptureKind::Task);
+        assert_eq!(captured("lunch 12,50 eur").1["amount"], "12.50");
+    }
+
+    #[test]
+    fn library_words_choose_the_type_and_keep_links() {
+        assert_eq!(captured("book Dune").0, CaptureKind::Book);
+        assert_eq!(captured("movie Arrival").0, CaptureKind::Film);
+        let (kind, fields) = captured("article https://example.com/paper");
+        assert_eq!((kind, text(&fields, "link")), (CaptureKind::Article, "https://example.com/paper"));
+    }
+
+    #[test]
+    fn named_days_are_in_the_future() {
+        assert_eq!(captured("Plan the week @mon").1["day"], "2026-12-28");
+        assert_eq!(captured("Plan the week @sun").1["day"], "2027-01-03");
+        assert_eq!(captured("Renew the domain @01-15").1["day"], "2027-01-15");
+        assert_eq!(captured("Email me @work").1["text"], "Email me @work");
+    }
+
+    #[test]
+    fn a_shown_day_is_used_for_plans_and_for_past_facts_unless_another_is_named() {
+        let (friday, monday) = (date(2027, 1, 1), date(2026, 12, 21));
+        let day_of = |input: &str, shown: Date| {
+            let capture = parse_for(input, shown, SUNDAY, &known()).unwrap();
+            let Change::Set { fields, .. } = capture.changes.last().unwrap() else { panic!("{input}") };
+            fields["day"].as_str().unwrap().to_owned()
+        };
+        for input in ["Call Anna", "9:30 Dentist", "- An idea"] {
+            assert_eq!(
+                (day_of(input, friday), day_of(input, monday)),
+                ("2027-01-01".into(), "2026-12-21".into())
+            );
+        }
+        for input in ["coffee 4 usd", "weight 82", "+2500 usd salary"] {
+            assert_eq!(
+                (day_of(input, friday), day_of(input, monday)),
+                ("2026-12-27".into(), "2026-12-21".into())
+            );
+        }
+        assert_eq!(day_of("Call Anna tomorrow", friday), "2026-12-28");
+        assert_eq!(day_of("Call Anna @01-15", friday), "2027-01-15");
+    }
+
+    #[test]
+    fn an_exclamation_mark_makes_a_task_the_top_one() {
+        let (_, fields) = captured("! Ship it");
+        assert_eq!((fields["top"].as_bool(), text(&fields, "text")), (Some(true), "Ship it"));
+    }
+
+    #[test]
+    fn every_script_is_accepted_and_nothing_is_not() {
+        assert_eq!(captured("Подзвонити мамі").0, CaptureKind::Task);
+        assert_eq!(captured("– ідея").0, CaptureKind::Note);
+        for input in ["", "   ", "!", "note "] {
+            assert!(
+                parse(input, SUNDAY, &Known::default()).is_none_or(|capture| capture.summary == "note"),
+                "{input:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn expenses_remember_the_category_and_choose_the_account_by_currency() {
+        let (_, fields) = captured_with("Coffee 4 usd", &known());
+        assert_eq!((text(&fields, "category"), text(&fields, "account")), ("food", "card"));
+        let (_, fields) = captured_with("Taxi 90 #transport @mono", &known());
+        assert_eq!((text(&fields, "category"), text(&fields, "account")), ("transport", "mono"));
+        assert_eq!((text(&fields, "currency"), text(&fields, "text")), ("UAH", "Taxi"));
+        assert_eq!(captured_with("Read chapter 4", &known()).0, CaptureKind::Task);
+    }
+
+    #[test]
+    fn a_plus_means_income_but_a_phone_number_does_not() {
+        for input in ["+2500 usd salary", "salary +2500", "salary +$2500"] {
+            let (kind, fields) = captured_with(input, &known());
+            assert_eq!((kind, text(&fields, "amount")), (CaptureKind::Income, "2500"), "{input}");
+            assert_eq!((text(&fields, "text"), text(&fields, "account")), ("salary", "card"), "{input}");
+        }
+        assert_eq!(captured("Call +380501234567").0, CaptureKind::Task);
+        assert_eq!(captured("Call +1 555 1234 about rent").0, CaptureKind::Task);
+    }
+
+    #[test]
+    fn a_balance_updates_a_known_account_or_opens_a_new_one() {
+        let known = known();
+        let changes = |input: &str| parse(input, SUNDAY, &known).unwrap().changes.len();
+        assert_eq!(changes("balance mono 12,000"), 1);
+        assert_eq!(captured_with("balance mono 12,000", &known).1["amount"], "12000");
+        assert_eq!(changes("balance crypto wallet 300 usd"), 2);
+        assert_eq!(captured_with("balance card -35.2", &known).1["amount"], "-35.2");
+        assert_eq!(captured_with("balance the books", &known).0, CaptureKind::Task);
+        assert_eq!(captured_with("balance mono 5 eur", &known).0, CaptureKind::Task);
+    }
+
+    #[test]
+    fn transfers_name_two_accounts_and_may_exchange_money() {
+        let (kind, fields) = captured_with("transfer 500 usd @card @savings", &known());
+        assert_eq!(
+            (kind, text(&fields, "account"), text(&fields, "to")),
+            (CaptureKind::Transfer, "card", "savings")
+        );
+        let (_, fields) = captured_with("transfer 100 @card @mono 4100", &known());
+        assert_eq!((text(&fields, "currency"), text(&fields, "received")), ("USD", "4100"));
+    }
+
+    #[test]
+    fn goals_take_a_range_a_measure_or_become_a_percentage() {
+        let (kind, fields) = captured("goal Learn Spanish 0..500 words @2027-06-01");
+        assert_eq!((kind, text(&fields, "title")), (CaptureKind::Goal, "Learn Spanish"));
+        assert_eq!((fields["target"].as_f64(), text(&fields, "unit")), (Some(500.0), "words"));
+        let (_, fields) = captured_with("goal weight 78 @2027-03", &known());
+        assert_eq!((fields["start"].as_f64(), text(&fields, "due")), (Some(84.0), "2027-03-31"));
+        let (_, fields) = captured("goal Write a book @2027-06-01");
+        assert_eq!((fields["target"].as_f64(), text(&fields, "unit")), (Some(100.0), "%"));
+        assert_eq!(captured("goal planning with Ann").0, CaptureKind::Task);
+    }
+
+    #[test]
+    fn habits_take_a_frequency_and_a_cue() {
+        let (_, fields) = captured("habit Train 3x, after work");
+        assert_eq!((text(&fields, "title"), text(&fields, "cue")), ("Train", "after work"));
+        assert_eq!(fields["per_week"], 3);
+        assert_eq!(captured("habit Read").1["per_week"], 7);
+    }
+
+    #[test]
+    fn money_plans_are_one_line_each() {
+        let (_, fields) = captured("bill Rent 800 usd @01-05");
+        assert_eq!((text(&fields, "every"), text(&fields, "next")), ("month", "2027-01-05"));
+        assert_eq!(captured("bill Domain 12 yearly @03-01").1["every"], "year");
+        assert_eq!(captured("budget eating-out 200").1["currency"], "USD");
+        assert_eq!(captured("rate eur 1.08").1["to"], "USD");
+        assert_eq!(captured("currency uah").0, CaptureKind::Setting);
+        assert_eq!(captured_with("target weight 78", &known()).0, CaptureKind::Target);
+    }
+
+    #[test]
+    fn tags_link_tasks_to_goals_and_stay_in_the_text_otherwise() {
+        let (_, fields) = captured_with("Write the page #launch", &known());
+        assert_eq!((text(&fields, "goal"), text(&fields, "text")), ("g1", "Write the page"));
+        assert_eq!(captured_with("Fix issue #42", &known()).1["text"], "Fix issue #42");
+        assert_eq!(captured("Renew the passport @2027-03").1["month"], "2027-03");
+    }
+
+    #[test]
+    fn every_recipe_is_understood_as_what_it_promises() {
+        for recipe in RECIPES {
+            let example = recipe.example.replace("@01-05", "@2027-01-05").replace("@06-01", "@2027-06-01");
+            let kind = parse(&example, SUNDAY, &known()).unwrap().kind.name();
+            assert!(
+                kind == recipe.makes || (kind, recipe.makes) == ("balance", "account"),
+                "{example}: {kind}"
+            );
+        }
+    }
+}

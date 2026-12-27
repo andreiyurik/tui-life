@@ -1,0 +1,4 @@
+-keep class com.sun.jna.** { *; }
+-keepclassmembers class * extends com.sun.jna.** { public *; }
+-keep class app.life.core.** { *; }
+-dontwarn java.awt.**

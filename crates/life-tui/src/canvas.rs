@@ -1,0 +1,161 @@
+use crate::theme::{Palette, Rgb};
+use opentui::prelude::{Attributes, Painter, Style};
+
+#[derive(Clone, Copy, Debug)]
+pub struct Ink {
+    pub color: Rgb,
+    attributes: Attributes,
+}
+
+impl Ink {
+    pub const fn new(color: Rgb) -> Self {
+        Self { color, attributes: Attributes::NONE }
+    }
+
+    pub const fn bold(self) -> Self {
+        Self { attributes: self.attributes.union(Attributes::BOLD), ..self }
+    }
+
+    pub const fn italic(self) -> Self {
+        Self { attributes: self.attributes.union(Attributes::ITALIC), ..self }
+    }
+
+    pub const fn struck(self) -> Self {
+        Self { attributes: self.attributes.union(Attributes::STRIKETHROUGH), ..self }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Area {
+    pub x: i32,
+    pub y: i32,
+    pub width: i32,
+    pub height: i32,
+}
+
+impl Area {
+    pub const fn new(x: i32, y: i32, width: i32, height: i32) -> Self {
+        Self { x, y, width, height }
+    }
+
+    pub const fn inset(self, x: i32, y: i32) -> Self {
+        Self { x: self.x + x, y: self.y + y, width: self.width - 2 * x, height: self.height - 2 * y }
+    }
+
+    pub const fn right(self) -> i32 {
+        self.x + self.width
+    }
+
+    pub const fn bottom(self) -> i32 {
+        self.y + self.height
+    }
+
+    pub const fn contains(self, x: i32, y: i32) -> bool {
+        x >= self.x && x < self.right() && y >= self.y && y < self.bottom()
+    }
+}
+
+fn is_line_or_block(character: char) -> bool {
+    matches!(character, '\u{2500}'..='\u{259f}' | '\u{2800}'..='\u{28ff}')
+}
+
+pub struct Canvas<'c, 'p> {
+    painter: &'c mut Painter<'p>,
+    pub palette: Palette,
+    reveal: f32,
+}
+
+impl<'c, 'p> Canvas<'c, 'p> {
+    pub fn new(painter: &'c mut Painter<'p>, palette: Palette, reveal: f32) -> Self {
+        Self { painter, palette, reveal }
+    }
+
+    pub fn area(&self) -> Area {
+        let (width, height) = self.painter.size();
+        Area::new(0, 0, width as i32, height as i32)
+    }
+
+    pub fn width_of(&self, text: &str) -> i32 {
+        self.painter.text_width(text) as i32
+    }
+
+    pub fn fill(&mut self, area: Area, color: Rgb) {
+        if area.width > 0 && area.height > 0 {
+            self.painter.fill(area.x, area.y, area.width as u32, area.height as u32, color.color());
+        }
+    }
+
+    pub fn text(&mut self, x: i32, y: i32, text: &str, ink: Ink) -> i32 {
+        let shown = self.revealed(ink.color, y);
+        if text.chars().all(is_line_or_block) {
+            let style = Style::new().fg(shown.color()).add(ink.attributes);
+            for (index, character) in text.chars().enumerate() {
+                self.painter.cell(x + index as i32, y, character, style);
+            }
+            return x + text.chars().count() as i32;
+        }
+        self.painter.text(x, y, text, Style::new().fg(shown.color()).add(ink.attributes));
+        x + self.width_of(text)
+    }
+
+    pub fn right(&mut self, end: i32, y: i32, text: &str, ink: Ink) -> i32 {
+        let start = end - self.width_of(text);
+        self.text(start, y, text, ink);
+        start
+    }
+
+    pub fn centered(&mut self, area: Area, y: i32, text: &str, ink: Ink) {
+        let text = self.fit(text, area.width);
+        let x = area.x + (area.width - self.width_of(&text)) / 2;
+        self.text(x, y, &text, ink);
+    }
+
+    pub fn gradient(&mut self, x: i32, y: i32, text: &str, from: Rgb, to: Rgb) {
+        let last = text.chars().count().saturating_sub(1).max(1) as f32;
+        for (index, character) in text.chars().enumerate() {
+            if character != ' ' {
+                let color = self.revealed(from.mix(to, index as f32 / last), y);
+                self.painter.cell(x + index as i32, y, character, Style::new().fg(color.color()));
+            }
+        }
+    }
+
+    pub fn fit(&self, text: &str, width: i32) -> String {
+        if self.width_of(text) <= width {
+            return text.to_owned();
+        }
+        let mut fitted = String::new();
+        for character in text.chars() {
+            fitted.push(character);
+            if self.width_of(&fitted) >= width {
+                fitted.pop();
+                break;
+            }
+        }
+        if width > 0 { format!("{}…", fitted.trim_end()) } else { String::new() }
+    }
+
+    pub fn bar(&mut self, area: Area, progress: f64, expected: Option<f64>, color: Rgb) {
+        let cells = area.width.max(0);
+        let halves = (progress.clamp(0.0, 1.0) * f64::from(cells * 2)).round() as i32;
+        let (full, half) = (halves / 2, halves % 2);
+        let faint = Ink::new(self.palette.faint);
+        self.text(area.x, area.y, &"━".repeat(full as usize), Ink::new(color));
+        if half == 1 {
+            self.text(area.x + full, area.y, "╸", Ink::new(color));
+        }
+        self.text(area.x + full + half, area.y, &"─".repeat((cells - full - half).max(0) as usize), faint);
+        if let Some(expected) = expected {
+            let tick = (expected.clamp(0.0, 1.0) * f64::from(cells - 1)).round() as i32;
+            self.text(area.x + tick, area.y, "┃", Ink::new(self.palette.bright));
+        }
+    }
+
+    fn revealed(&self, color: Rgb, y: i32) -> Rgb {
+        if self.reveal >= 1.0 {
+            return color;
+        }
+        let depth = y as f32 / self.painter.height().max(1) as f32;
+        self.palette.base.mix(color, self.reveal * 2.0 - depth)
+    }
+}
