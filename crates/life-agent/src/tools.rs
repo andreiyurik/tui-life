@@ -5,6 +5,7 @@ use jiff::Zoned;
 use jiff::civil::Date;
 use life_core::action::as_meant;
 use life_core::event::Value;
+use life_core::filter::Filter;
 use life_core::location::Location;
 use life_core::store::Record;
 use life_core::{Author, Change, Snapshot, Store, capture, exchange, schema};
@@ -47,6 +48,7 @@ pub const TOOLS: &[Tool] = &[
                 json!({
                     "area": { "type": "string", "enum": exchange::AREAS },
                     "day": { "type": "string", "description": "Only for journal: the day, like 2026-12-27" },
+                    "which": { "type": "string", "description": "Only for tasks, to read less: today, tomorrow, next (7 days), inbox, all, done, a list like ~work or a tag like #calls. Tasks come in their groups and in their order" },
                 }),
                 &["area"],
             )
@@ -155,8 +157,14 @@ impl Tools {
             "show" => {
                 let area = text(given, "area").ok_or("show needs an area")?;
                 let shown_day = date(given, "day")?.unwrap_or(day);
-                let shown = exchange::area(&Snapshot::of(&store, day, shown_day), area)
-                    .ok_or_else(|| format!("unknown area, use one of {}", exchange::AREAS.join(", ")))?;
+                let snapshot = Snapshot::of(&store, day, shown_day);
+                let which = text(given, "which").map(str::trim).filter(|which| !which.is_empty());
+                let shown = match which.filter(|_| area == "tasks") {
+                    Some(which) => exchange::tasks(&snapshot, which)
+                        .ok_or_else(|| format!("unknown list \"{which}\", use one of {}", Filter::NAMES))?,
+                    None => exchange::area(&snapshot, area)
+                        .ok_or_else(|| format!("unknown area, use one of {}", exchange::AREAS.join(", ")))?,
+                };
                 self.tell(Note::Looked(area.to_owned()));
                 Ok(shown.to_string())
             }

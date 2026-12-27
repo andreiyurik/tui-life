@@ -3,6 +3,7 @@ use crate::habit;
 use crate::library::{ItemState, Library};
 use crate::money::{Book, TransactionType};
 use crate::occurrence::{Course, series_and_day, settle};
+use crate::rank;
 use crate::remind::{Reminder, moment_text};
 use crate::repeat::Repeat;
 use crate::series::{self, Series};
@@ -89,6 +90,8 @@ pub struct Entry {
     pub remind: Vec<Reminder>,
     #[serde(default, skip_serializing_if = "Option::is_none", serialize_with = "as_moment")]
     pub snooze: Option<DateTime>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub order: String,
     #[serde(default, skip_deserializing, skip_serializing_if = "Option::is_none")]
     pub series: Option<String>,
     #[serde(default, skip_deserializing, skip_serializing_if = "std::ops::Not::not")]
@@ -145,17 +148,44 @@ pub fn every_entry(store: &Store, today: Date) -> Vec<Entry> {
     let mut records: Vec<&Record> = store.records("entry").collect();
     records.sort_by(|left, right| left.created.cmp(&right.created));
     let read = |record: &Record| {
-        Some(Entry { reference: record.reference.clone(), moves: record.moves, ..record.read()? })
+        let mut entry: Entry = record.read()?;
+        entry.reference.clone_from(&record.reference);
+        entry.moves = record.moves;
+        if entry.order.is_empty() && entry.entry_type == EntryType::Task {
+            entry.order = rank::of_creation(&record.created);
+        }
+        Some(entry)
     };
     let mut entries = settle(records.into_iter().filter_map(read).collect(), today);
     let parents: BTreeMap<String, Option<String>> =
         entries.iter().map(|entry| (entry.reference.clone(), entry.parent.clone())).collect();
-    let mut subtasks: BTreeMap<String, Vec<Entry>> = BTreeMap::new();
     for entry in entries.iter_mut().filter(|entry| entry.parent.is_some()) {
         entry.parent = topmost_parent(&entry.reference, &parents);
-        if let Some(parent) = entry.parent.clone().filter(|_| entry.state != EntryState::Dropped) {
+    }
+    let is_known = |list: &String| store.record("list", list).is_some();
+    for entry in entries.iter_mut().filter(|entry| !entry.list.as_ref().is_none_or(is_known)) {
+        entry.list = None;
+        entry.section = None;
+    }
+    let named: BTreeSet<&str> = entries.iter().filter_map(|entry| entry.parent.as_deref()).collect();
+    let places: BTreeMap<String, (Option<String>, Option<String>)> = entries
+        .iter()
+        .filter(|entry| named.contains(entry.reference.as_str()))
+        .map(|entry| (entry.reference.clone(), (entry.list.clone(), entry.section.clone())))
+        .collect();
+    let mut subtasks: BTreeMap<String, Vec<Entry>> = BTreeMap::new();
+    for entry in &mut entries {
+        let Some(parent) = entry.parent.clone() else { continue };
+        if let Some((list, section)) = places.get(&parent) {
+            entry.list.clone_from(list);
+            entry.section.clone_from(section);
+        }
+        if entry.state != EntryState::Dropped {
             subtasks.entry(parent).or_default().push(entry.clone());
         }
+    }
+    for inside in subtasks.values_mut() {
+        inside.sort_by(|one, other| one.order.cmp(&other.order));
     }
     for entry in &mut entries {
         entry.subtasks = subtasks.remove(&entry.reference).unwrap_or_default();
@@ -289,7 +319,9 @@ pub(crate) fn entries_on(entries: &[Entry], day: Date, today: Date) -> Vec<Entry
         let others = entry.other_days(day, day, today);
         found.extend(others.into_iter().map(|day| entry.occurrence_on(day, today)));
     }
-    found.sort_by(|left, right| rank(left).cmp(&rank(right)));
+    found.sort_by(|left, right| {
+        importance(left).cmp(&importance(right)).then_with(|| left.order.cmp(&right.order))
+    });
     found
 }
 
@@ -305,7 +337,7 @@ fn leftovers(entries: &[Entry], day: Date) -> Vec<Entry> {
     found
 }
 
-pub(crate) fn rank(entry: &Entry) -> (EntryType, bool, bool, &str, u8, &str) {
+pub(crate) fn importance(entry: &Entry) -> (EntryType, bool, bool, &str, u8, &str) {
     let time = entry.time.as_deref().unwrap_or("99:99");
     let (event_time, task_time) = match entry.entry_type {
         EntryType::Event => (time, ""),

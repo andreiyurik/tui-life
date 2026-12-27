@@ -181,3 +181,15 @@ fn a_repeating_task_is_finished_once_and_its_rule_is_explained_when_it_is_wrong(
     let problem = change("stretch", json!({ "repeat": "now and then" })).unwrap_err();
     assert!(problem.contains("every 2 weeks") && problem.contains("repeat"), "{problem}");
 }
+
+#[test]
+fn one_list_is_shown_in_its_groups_and_an_unknown_one_is_explained() {
+    let home = home();
+    let show = |which: &str| home.tools.call("show", &json!({ "area": "tasks", "which": which }));
+    let work: Value = serde_json::from_str(&show("~work").unwrap()).unwrap();
+    assert_eq!((&work["title"], &work["groups"][1]["group"]), (&json!("Work"), &json!("Clients")));
+    assert!(work["groups"][0]["tasks"][0]["order"].is_string());
+    assert!(show("~nothing").unwrap_err().contains("a list like ~work"));
+    let all: Value = serde_json::from_str(&show("").unwrap()).unwrap();
+    assert!(all["lists"].is_array() && all["open"].is_array());
+}

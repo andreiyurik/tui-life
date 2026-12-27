@@ -7,6 +7,7 @@ life                              open the app (add --demo to try it with sample
 life add \"text\" [\"text\" ...]      add tasks, events, notes, weight, books, expenses
 life today [--json]               show today and what needs you
 life show <area>                  goals, health, money, library, review, journal or needs, as JSON
+life show tasks [which]           every task, or today, tomorrow, next, inbox, all, done, \"~list\", \"#tag\"
 life due [--notify]               rare things that wait for you, also as a desktop notification
 life remind [--once]              stay and send each reminder as a desktop notification, or look once
 life remind --service             print a systemd user service that does this while Life is closed
@@ -34,7 +35,7 @@ pub enum Command {
     Interface(Vec<String>),
     Add(Vec<String>),
     Today,
-    Show(String),
+    Show { area: String, which: Option<String> },
     Due { notify: bool },
     Remind(Reminding),
     Apply,
@@ -76,7 +77,11 @@ pub fn parse(mut words: Vec<String>) -> Result<Arguments, String> {
     let command = match (name.as_str(), rest.len()) {
         ("add", 1..) => Command::Add(rest),
         ("today", 0) => Command::Today,
-        ("show", 1) => Command::Show(rest.remove(0)),
+        ("show", 1) => Command::Show { area: rest.remove(0), which: None },
+        ("show", 2..) if rest[0] == "tasks" => {
+            let which = rest.split_off(1).join(" ");
+            Command::Show { area: rest.remove(0), which: Some(which) }
+        }
         ("due", 0) => Command::Due { notify },
         ("remind", 0) => Command::Remind(match (is_once, is_service) {
             (_, true) => Reminding::Service,
@@ -156,6 +161,18 @@ mod tests {
     fn the_assistant_flag_works_anywhere() {
         let arguments = parsed(&["add", "Call", "--llm"]).unwrap();
         assert_eq!((arguments.author, arguments.command), (Author::Llm, Command::Add(vec!["Call".into()])));
+    }
+
+    #[test]
+    fn tasks_can_be_narrowed_to_one_list() {
+        let show = |area: &str, which: Option<&str>| Command::Show {
+            area: area.to_owned(),
+            which: which.map(str::to_owned),
+        };
+        assert_eq!(parsed(&["show", "tasks"]).unwrap().command, show("tasks", None));
+        assert_eq!(parsed(&["show", "tasks", "~work"]).unwrap().command, show("tasks", Some("~work")));
+        assert_eq!(parsed(&["show", "tasks", "day", "job"]).unwrap().command, show("tasks", Some("day job")));
+        assert!(parsed(&["show", "money", "food"]).is_err());
     }
 
     #[test]

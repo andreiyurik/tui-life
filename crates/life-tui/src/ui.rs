@@ -1,9 +1,14 @@
 mod act;
 mod calendar;
+mod carry;
+mod choose;
+mod lists;
 mod remind;
 mod sheet;
 mod suggest;
 mod talk;
+mod tasks;
+mod writing;
 
 use crate::form::{Context, Form};
 use crate::keys::{SHORTCUTS, on_us_layout};
@@ -11,14 +16,18 @@ use crate::page::Page;
 use crate::screen::{Message, RowId, Screen};
 use crate::suggestions::SuggestionList;
 use crate::theme::Palette;
+use choose::Chooser;
 use jiff::Zoned;
 use jiff::civil::Date;
 use life_core::action;
 use life_core::calendar::day_to_go;
-use life_core::capture::{self, Capture, recipe_for};
+use life_core::capture::{self, Capture, Target, recipe_for};
+use life_core::filter::Filter;
 use life_core::remind::{Alert, Told};
 use life_core::today::{Entry, find_entry};
+use life_core::views::Views;
 use life_core::{Author, Change, Fields, Snapshot, Store, fields};
+use lists::Naming;
 use opentui::keymap::{Binding, Disposer, Keymap, Layer, addons};
 use opentui::prelude::*;
 use sheet::Overlay;
@@ -28,6 +37,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 use talk::Chat;
 pub use talk::{Assistant, Connect};
+use writing::Writer;
 
 const REVEAL: Duration = Duration::from_millis(260);
 const SWEEP: Duration = Duration::from_millis(280);
@@ -40,6 +50,8 @@ const CAPTURE_PADDING: i32 = 3;
 const CAPTURE_PROMPT: &str = "› ";
 const CAPTURE_HINT: &str = "Try: Call Anna tomorrow, weight 82.4, coffee 4 usd. Tab shows more";
 const ROWS_KEPT_FREE: i32 = 4;
+const LINE_MARK: &str = "⏎";
+const LONGEST_PASTE: usize = 100_000;
 
 pub type OpenLink = Box<dyn Fn(&str) -> std::io::Result<()>>;
 pub type Notify = Box<dyn Fn(&str, &str)>;
@@ -51,6 +63,7 @@ pub struct Options {
     pub notify: Notify,
     pub told: Told,
     pub page: Page,
+    pub views: Views,
     pub is_demo: bool,
     pub assistant: Assistant,
 }
@@ -74,6 +87,9 @@ enum Typing {
     Editing(String),
     Takeaway(String),
     GoToDay,
+    Naming(Naming),
+    Choosing,
+    Writing,
 }
 
 struct Inner {
@@ -82,6 +98,8 @@ struct Inner {
     screen: Custom<Screen>,
     capture: CapturePanel,
     chat: Chat,
+    chooser: Chooser,
+    writer: Writer,
     typing: RefCell<Typing>,
     form: RefCell<Option<Rc<Form>>>,
     overlay: Overlay,
@@ -99,17 +117,18 @@ struct Inner {
 pub struct Ui(Rc<Inner>);
 
 impl Ui {
-    pub fn new(app: &App, store: Store, options: Options) -> Self {
+    pub fn new(app: &App, store: Store, mut options: Options) -> Self {
         let now = (options.clock)().datetime();
         let data = Snapshot::of(&store, now.date(), now.date());
         let palette = (options.palette)();
-        let mut screen = Screen::new(data, now, palette, options.page, options.is_demo);
+        let views = std::mem::take(&mut options.views);
+        let mut screen = Screen::new(data, now, palette, options.page, views, options.is_demo);
         screen.issue_count = store.issues().len();
         let screen = Custom::new(app, screen).absolute().size(Length::percent(100.0), Length::percent(100.0));
         let capture = CapturePanel {
             panel: View::new(app).absolute().padding_x(CAPTURE_PADDING as u32).padding_y(1).visible(false),
             prompt: Text::new(app, CAPTURE_PROMPT).bold(),
-            input: Input::new(app).scroll_margin(0.0).grow(1.0),
+            input: Input::new(app).scroll_margin(0.0).grow(1.0).max_length(LONGEST_PASTE),
             ghost: Text::new(app, "").absolute().position(Edge::Bottom, 2),
             preview: Text::new(app, CAPTURE_HINT).wrap(WrapMode::Word).truncate(true),
             list: Custom::new(app, SuggestionList::new(palette)).shrink(0.0).visible(false),
@@ -117,7 +136,10 @@ impl Ui {
         let line = View::new(app).row().height(1).child(&capture.prompt).child(&capture.input);
         capture.panel.add(&capture.list).add(&line).add(&capture.preview).add(&capture.ghost);
         let chat = Chat::new(app, palette, &options.assistant.folder);
-        app.root().add(&screen).add(chat.view()).add(&capture.panel);
+        app.root().add(&screen);
+        let writer = Writer::new(app);
+        app.root().add(chat.view()).add(&capture.panel);
+        let chooser = Chooser::new(app, palette);
         let overlay = Overlay::new(app, palette);
         let is_new = store.event_count() == 0 && !options.is_demo;
 
@@ -127,6 +149,8 @@ impl Ui {
             screen,
             capture,
             chat,
+            chooser,
+            writer,
             typing: RefCell::new(Typing::Nothing),
             form: RefCell::new(None),
             overlay,
@@ -226,6 +250,21 @@ impl Ui {
             ui.suggest(text);
         });
         let ui = self.clone();
+        self.0.capture.input.on_paste(move |cx, text| {
+            if let Some(line) = in_one_line(text).filter(|_| ui.takes_several()) {
+                ui.0.capture.input.insert(line);
+                cx.prevent_default();
+            }
+        });
+        let ui = self.clone();
+        app.on_paste(move |cx, text| {
+            if !ui.is_typing() && !ui.is_reminding() && !text.trim().is_empty() {
+                let line = in_one_line(text).unwrap_or_else(|| text.trim().to_owned());
+                ui.open_capture(Typing::New, &line);
+                cx.prevent_default();
+            }
+        });
+        let ui = self.clone();
         self.0.capture.input.on_cursor_change(move |_, _, _| ui.suggest(&ui.capture_text()));
         let ui = self.clone();
         self.0.capture.input.on_submit(move |_, text| ui.submit(text));
@@ -233,6 +272,8 @@ impl Ui {
         self.0.screen.on_mouse(move |_, event| {
             if event.kind == MouseEventKind::Down(MouseButton::Left) {
                 ui.leave_chat_for(&ui.0.screen);
+                ui.close_chooser();
+                ui.finish_writing();
             }
             if !ui.is_typing() {
                 ui.point(event);
@@ -246,6 +287,12 @@ impl Ui {
         app.set_interval(REFRESH, move |_| ui.refresh());
         self.listen_to_chat();
         self.listen_to_sheet();
+        self.listen_to_chooser();
+        self.listen_to_writer();
+    }
+
+    pub fn keep_what_is_typed(&self) {
+        self.finish_writing();
     }
 
     fn today(&self) -> Date {
@@ -254,6 +301,10 @@ impl Ui {
 
     fn selected(&self) -> Option<RowId> {
         self.0.screen.with(|screen| screen.selected().cloned())
+    }
+
+    fn shows(&self, id: &RowId) -> bool {
+        self.0.screen.with(|screen| screen.shows(id))
     }
 
     fn select(&self, id: Option<RowId>) {
@@ -266,9 +317,7 @@ impl Ui {
         let is_new = self.0.screen.with(|screen| screen.page != page || screen.is_focused);
         if is_new {
             self.0.screen.update(|screen| {
-                screen.page = page;
-                screen.is_focused = false;
-                screen.choose_something();
+                screen.open(page);
             });
             self.reveal();
         }
@@ -307,6 +356,7 @@ impl Ui {
             screen.replace_data(data);
         });
         drop(store);
+        self.place_writer();
         self.forget_answered_reminders();
     }
 
@@ -344,6 +394,8 @@ impl Ui {
         list.update(|list| list.palette = palette);
         self.0.chat.apply_palette(palette);
         self.0.overlay.apply_palette(palette);
+        self.0.chooser.apply_palette(palette);
+        self.0.writer.apply_palette(palette);
         if let Some(form) = &*self.0.form.borrow() {
             form.apply_palette(palette);
         }
@@ -373,6 +425,8 @@ impl Ui {
             form.place((across.max(1) as u16, height));
         }
         self.place_sheet();
+        self.place_chooser();
+        self.place_writer();
     }
 
     fn open_capture(&self, typing: Typing, text: &str) {
@@ -390,14 +444,30 @@ impl Ui {
         self.0.capture.panel.visible(false);
     }
 
+    fn takes_several(&self) -> bool {
+        matches!(*self.0.typing.borrow(), Typing::New | Typing::Subtask(_))
+    }
+
     fn understand(&self, text: &str) -> Option<Capture> {
         self.0.screen.with(|screen| {
-            let today = screen.data.today.day;
+            let (today, known) = (screen.data.today.day, &screen.data.known);
             let is_journal = screen.page == Page::Journal && !screen.is_focused;
             let planned = if is_journal { screen.data.journal.day } else { today };
+            let target = if screen.is_on_tasks() {
+                Self::target_of_new(screen)
+            } else {
+                Target { day: Some(planned), ..Target::default() }
+            };
+            let lines = || text.split(LINE_MARK).map(str::trim).filter(|line| !line.is_empty());
             match &*self.0.typing.borrow() {
-                Typing::Subtask(parent) => capture::parse_subtask(text, parent, today, &screen.data.known),
-                _ => capture::parse_for(text, planned, today, &screen.data.known),
+                Typing::Subtask(parent) if text.contains(LINE_MARK) => {
+                    capture::parse_subtasks(lines(), parent, today, known)
+                }
+                Typing::Subtask(parent) => capture::parse_subtask(text, parent, today, known),
+                Typing::New if text.contains(LINE_MARK) => {
+                    capture::parse_several(lines(), &target, today, known)
+                }
+                _ => capture::parse_into(text, &target, today, known),
             }
         })
     }
@@ -408,6 +478,7 @@ impl Ui {
             Typing::GoToDay => self.told_day(text),
             Typing::Takeaway(_) => "One thing worth remembering. Enter saves it, Esc skips it".to_owned(),
             Typing::Subtask(parent) => self.told_subtask(text, parent),
+            Typing::Naming(naming) => self.told_name(naming),
             _ => self.preview_of(text),
         };
         self.0.capture.preview.set_text(preview);
@@ -416,10 +487,7 @@ impl Ui {
     fn told_subtask(&self, text: &str, parent: &str) -> String {
         match self.understand(text) {
             Some(capture) => format!("sub{}", capture.told(self.today())),
-            None => format!(
-                "Subtask of {}. Enter adds it, Esc ends",
-                self.title_of(&RowId::Entry(parent.to_owned()))
-            ),
+            None => format!("Subtask of {}. Enter adds it, Esc ends", self.title_of_entry(parent)),
         }
     }
 
@@ -454,7 +522,7 @@ impl Ui {
     }
 
     fn submit(&self, text: &str) {
-        let subtask = self.understand(text);
+        let understood = self.understand(text);
         let typing = self.0.typing.replace(Typing::Nothing);
         self.close_capture();
         let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -477,30 +545,34 @@ impl Ui {
                 None => self.complain(&format!("{text} is not a day. Try fri, 15 or 15 jan")),
             },
             Typing::Subtask(parent) => {
-                if let Some(capture) = subtask
+                if let Some(capture) = understood
                     && self.commit(capture.changes).is_some()
                 {
                     self.open_capture(Typing::Subtask(parent), "");
                 }
             }
-            Typing::New | Typing::TapeRound => self.add(&text, typing == Typing::TapeRound),
-            Typing::Nothing => {}
+            Typing::Naming(naming) => self.give_name(naming, &text),
+            Typing::New | Typing::TapeRound => self.add(understood, &text, typing == Typing::TapeRound),
+            Typing::Nothing | Typing::Choosing | Typing::Writing => {}
         }
     }
 
-    fn add(&self, text: &str, is_tape_round: bool) {
+    fn add(&self, understood: Option<Capture>, text: &str, is_tape_round: bool) {
         let is_bare = !text.contains(' ');
         if let Some(kind) = recipe_for(text).filter(|_| is_bare).and_then(|recipe| recipe.form) {
             self.open_form(kind, None);
             return;
         }
-        let Some(capture) = self.understand(text) else { return };
+        let Some(capture) = understood else { return };
         let said = capture.told(self.today());
         let Some(references) = self.commit(capture.changes.clone()) else { return };
-        let rows = self.0.screen.with(Screen::rows);
-        if let (Some(change), Some(reference)) = (capture.changes.last(), references.last()) {
-            self.select(row_for(change, reference).filter(|id| rows.contains(id)));
+        let mut new =
+            capture.changes.iter().zip(&references).filter_map(|(change, new)| row_for(change, new));
+        let chosen = if capture.count > 1 { new.next() } else { new.next_back() };
+        if let Some(RowId::Entry(task)) = chosen.as_ref().filter(|id| !self.shows(id)) {
+            self.unfold(task);
         }
+        self.select(chosen.filter(|id| self.shows(id)));
         self.say(&format!("Added {said}"));
         if is_tape_round {
             self.measure_next();
@@ -611,9 +683,8 @@ impl Ui {
         match self.try_commit(changes) {
             Ok(references) => {
                 self.close_form();
-                let rows = self.0.screen.with(Screen::rows);
                 let new = references.last().and_then(|reference| row_for(&change, reference));
-                self.select(new.filter(|id| rows.contains(id)));
+                self.select(new.filter(|id| self.shows(id)));
                 let saved = if is_only_this_one { "Saved only this one" } else { "Saved the" };
                 self.say(&format!("{saved} {}", form.kind()));
             }
@@ -704,6 +775,11 @@ fn form_context(screen: &Screen) -> Context<'_> {
     Context { today: screen.data.today.day, known: &screen.data.known, goals: &screen.data.today.goals }
 }
 
+fn in_one_line(text: &str) -> Option<String> {
+    let lines: Vec<&str> = text.lines().filter(|line| !line.trim().is_empty()).collect();
+    (lines.len() > 1).then(|| lines.join(&format!(" {LINE_MARK} ")))
+}
+
 fn rows_of(text: &str, width: i32) -> i32 {
     let mut rows = 1;
     let mut used = 0;
@@ -730,6 +806,7 @@ fn row_for(change: &Change, reference: &str) -> Option<RowId> {
         "budget" => RowId::Budget(reference),
         "transaction" => RowId::Transaction(reference),
         "item" => RowId::Item(reference),
+        "list" => RowId::List(Filter::List(reference)),
         "account" | "target" => RowId::Account(reference),
         "balance" => RowId::Account(fields.get("account")?.as_str()?.to_owned()),
         "measure" => RowId::Measure(fields.get("name")?.as_str()?.to_owned()),

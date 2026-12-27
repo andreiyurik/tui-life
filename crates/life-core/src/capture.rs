@@ -71,12 +71,13 @@ pub struct Capture {
     pub summary: String,
     pub when: Option<Date>,
     pub repeats: bool,
+    pub count: usize,
     pub changes: Vec<Change>,
 }
 
 impl Capture {
     fn one(kind: CaptureKind, summary: String, when: Option<Date>, change: Change) -> Self {
-        Self { kind, summary, when, repeats: false, changes: vec![change] }
+        Self { kind, summary, when, repeats: false, count: 1, changes: vec![change] }
     }
 
     pub fn told(&self, today: Date) -> String {
@@ -88,7 +89,11 @@ impl Capture {
         });
         let from = if self.repeats { "from " } else { "" };
         let when = when.map(|day| format!(", {from}{day}")).unwrap_or_default();
-        format!("{}: {}{when}", self.kind.name(), self.summary)
+        let kind = self.kind.name();
+        match self.count {
+            0 | 1 => format!("{kind}: {}{when}", self.summary),
+            count => format!("{count} {kind}s: {}{when}", self.summary),
+        }
     }
 }
 
@@ -327,15 +332,36 @@ fn usual_unit(name: &str) -> Option<String> {
     MEASURES.iter().find(|(_, known, _)| *known == name).map(|(_, _, unit)| (*unit).to_owned())
 }
 
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Target {
+    pub day: Option<Date>,
+    pub list: Option<String>,
+    pub section: Option<String>,
+    pub tag: Option<String>,
+}
+
 #[derive(Clone, Copy)]
 struct Context<'a> {
     today: Date,
     planned: Date,
     known: &'a Known,
     parent: Option<&'a str>,
+    target: Option<&'a Target>,
 }
 
-impl Context<'_> {
+impl<'a> Context<'a> {
+    fn into_target(target: &'a Target, today: Date, known: &'a Known) -> Self {
+        Self { today, planned: target.day.unwrap_or(today), known, parent: None, target: Some(target) }
+    }
+
+    fn inside(parent: &'a str, today: Date, known: &'a Known) -> Self {
+        Self { today, planned: today, known, parent: Some(parent), target: None }
+    }
+
+    fn gives_no_day(self) -> bool {
+        self.parent.is_some() || self.target.is_some_and(|target| target.day.is_none())
+    }
+
     fn happened(self) -> Date {
         self.planned.min(self.today)
     }
@@ -401,11 +427,28 @@ pub fn parse(input: &str, today: Date, known: &Known) -> Option<Capture> {
 }
 
 pub fn parse_for(input: &str, planned: Date, today: Date, known: &Known) -> Option<Capture> {
+    parse_in(input, Context { today, planned, known, parent: None, target: None })
+}
+
+pub fn parse_into(input: &str, target: &Target, today: Date, known: &Known) -> Option<Capture> {
+    parse_in(input, Context::into_target(target, today, known))
+}
+
+pub fn parse_several<'a>(
+    lines: impl IntoIterator<Item = &'a str>,
+    target: &Target,
+    today: Date,
+    known: &Known,
+) -> Option<Capture> {
+    task::several(lines, Context::into_target(target, today, known))
+}
+
+fn parse_in(input: &str, context: Context<'_>) -> Option<Capture> {
+    let Context { today, planned, .. } = context;
     let input = input.split_whitespace().collect::<Vec<_>>().join(" ");
     if input.is_empty() {
         return None;
     }
-    let context = Context { today, planned, known, parent: None };
     if let Some(note) = note(&input, planned) {
         return Some(note);
     }
@@ -420,10 +463,26 @@ pub fn parse_for(input: &str, planned: Date, today: Date, known: &Known) -> Opti
         .or_else(|| task_or_event(&line, context))
 }
 
+pub fn time_and_length(typed: &str) -> Option<(String, Option<u32>)> {
+    let joined = typed.split_whitespace().collect::<String>();
+    let is_bare_hour =
+        !joined.is_empty() && joined.len() <= 2 && joined.bytes().all(|byte| byte.is_ascii_digit());
+    task::span(&if is_bare_hour { format!("{joined}:00") } else { joined.replace("to", "-") })
+}
+
 pub fn parse_subtask(input: &str, parent: &str, today: Date, known: &Known) -> Option<Capture> {
     let input = input.split_whitespace().collect::<Vec<_>>().join(" ");
-    let context = Context { today, planned: today, known, parent: Some(parent) };
+    let context = Context::inside(parent, today, known);
     task_or_event(&Line::read(&input, context), context)
+}
+
+pub fn parse_subtasks<'a>(
+    lines: impl IntoIterator<Item = &'a str>,
+    parent: &str,
+    today: Date,
+    known: &Known,
+) -> Option<Capture> {
+    task::several(lines, Context::inside(parent, today, known))
 }
 
 fn command(line: &Line<'_>, context: Context<'_>) -> Option<Capture> {
@@ -746,7 +805,7 @@ fn balance(rest: &[&str], line: &Line<'_>, context: Context<'_>) -> Option<Captu
         fields! { "account": name, "day": day, "amount": amount.to_string() },
     ));
     let summary = format!("{title}, {} {currency}", amount_text(amount));
-    Some(Capture { kind: CaptureKind::Balance, summary, when: Some(day), repeats: false, changes })
+    Some(Capture { kind: CaptureKind::Balance, summary, when: Some(day), repeats: false, count: 1, changes })
 }
 
 fn guessed_type(name: &str) -> AccountType {
@@ -926,6 +985,19 @@ mod tests {
     use serde_json::Value;
 
     const SUNDAY: Date = date(2026, 12, 27);
+
+    #[test]
+    fn a_time_alone_is_typed_in_the_usual_ways() {
+        let read = |typed: &str| time_and_length(typed);
+        assert_eq!(read("9:30"), Some(("09:30".to_owned(), None)));
+        assert_eq!(read(" 15 "), Some(("15:00".to_owned(), None)));
+        assert_eq!(read("3pm"), Some(("15:00".to_owned(), None)));
+        assert_eq!(read("15:00 - 16:30"), Some(("15:00".to_owned(), Some(90))));
+        assert_eq!(read("15:00 to 16:30"), read("15:00-16:30"));
+        for typed in ["", "noon", "25", "9:75"] {
+            assert_eq!(read(typed), None, "{typed}");
+        }
+    }
 
     fn known() -> Known {
         let account = |name: &str, currency: &str, is_for_spending| KnownAccount {

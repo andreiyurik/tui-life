@@ -11,6 +11,7 @@ use life_agent::keys::Keys;
 use life_agent::preferences::Preferences;
 use life_agent::session::{Ending, Link, Models, Report, Session, Trouble};
 use life_agent::tools::{CAUTION_VARIABLE, DESK_VARIABLE};
+use life_core::filter::Filter;
 use life_core::{Author, Change};
 use opentui::prelude::*;
 use serde_json::Value;
@@ -361,16 +362,21 @@ impl Ui {
 
     fn whereabouts(&self) -> String {
         self.0.screen.with(|screen| {
-            let selected = screen.selected().map_or_else(String::new, |id| {
+            let task = screen.selected().and_then(|id| screen.entry_named_by(id));
+            let task = task.map(|task| RowId::Entry(task.to_owned()));
+            let selected = task.as_ref().or(screen.selected()).map_or_else(String::new, |id| {
                 format!(" Selected line: {} \"{}\"{}.", noun(id), screen.title_of(id), reference(id))
             });
+            let marked = screen.tasks.marked_in_order().join(", ");
+            let marked = if marked.is_empty() { marked } else { format!(" Marked tasks: ref {marked}.") };
             let shown_day = &screen.data.journal.day;
             let page = match screen.page {
                 crate::page::Page::Journal => format!("Journal, showing {shown_day}"),
+                crate::page::Page::Tasks => format!("Tasks, showing {}", screen.tasks.which.name()),
                 page => page.name().to_owned(),
             };
             let time = screen.now.strftime("%A %Y-%m-%d, %H:%M");
-            format!("[It is {time}. Page: {page}.{selected}]")
+            format!("[It is {time}. Page: {page}.{selected}{marked}]")
         })
     }
 
@@ -681,7 +687,10 @@ fn checked(told: &[String]) -> String {
 fn noun(id: &RowId) -> &'static str {
     match id {
         RowId::Calendar => "day",
-        RowId::Entry(_) | RowId::Leftover(_) => "entry",
+        RowId::Entry(_) | RowId::Leftover(_) | RowId::Detail(_) => "entry",
+        RowId::List(_) => "list",
+        RowId::Folder(_) => "folder of lists",
+        RowId::Group(_) => "group of tasks",
         RowId::Habit(_) => "habit",
         RowId::Need(..) => "what needs attention",
         RowId::Goal(_) => "goal",
@@ -697,7 +706,10 @@ fn noun(id: &RowId) -> &'static str {
 
 fn reference(id: &RowId) -> String {
     match id {
-        RowId::Calendar => String::new(),
+        RowId::List(Filter::List(list)) => format!(", ref {list}"),
+        RowId::Calendar | RowId::List(_) | RowId::Folder(_) | RowId::Group(_) | RowId::Detail(_) => {
+            String::new()
+        }
         RowId::Need(_, about) if about.is_empty() => String::new(),
         RowId::Need(_, about) => format!(", about {about}"),
         RowId::Review(week) => format!(", ref {week}"),

@@ -4,6 +4,7 @@ use life_agent::keys::Keys;
 use life_agent::tools::Tools;
 use life_core::location::{Location, state_folder};
 use life_core::remind::{Told, notify_desktop};
+use life_core::views::Views;
 use life_core::{Store, demo};
 use life_tui::page::Page;
 use life_tui::theme::Palette;
@@ -17,7 +18,7 @@ use std::process::{Command, ExitCode, Stdio};
 use std::sync::Arc;
 use std::thread;
 
-const USAGE: &str = "life-tui [--demo] [--page cockpit|journal|goals|health|money|library|review]";
+const USAGE: &str = "life-tui [--demo] [--page cockpit|tasks|journal|goals|health|money|library|review]";
 
 struct Arguments {
     is_demo: bool,
@@ -85,18 +86,21 @@ fn run(arguments: &Arguments) -> Result<(), Box<dyn Error>> {
         }
     };
     let app = App::new(AppOptions::default().with_title("Life"))?;
+    let state = demo_folder.as_ref().map_or_else(state_folder, |folder| folder.path().into());
     let options = Options {
         clock: Box::new(Zoned::now),
         palette: Box::new(Palette::current),
         open_link: Box::new(open_link),
         notify: if arguments.is_demo { Box::new(|_, _| {}) } else { Box::new(notify_in_background) },
-        told: Told::in_folder(demo_folder.as_ref().map_or_else(state_folder, |folder| folder.path().into())),
+        told: Told::in_folder(state.clone()),
         page: arguments.page,
+        views: Views::in_folder(state),
         is_demo: arguments.is_demo,
         assistant: assistant(state_folder())?,
     };
-    Ui::new(&app, store, options);
+    let ui = Ui::new(&app, store, options);
     app.run()?;
+    ui.keep_what_is_typed();
     Ok(())
 }
 

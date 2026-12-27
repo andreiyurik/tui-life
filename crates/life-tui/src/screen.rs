@@ -1,23 +1,30 @@
 use crate::canvas::{Area, Canvas, Ink};
+use crate::details::{self, Detail, Room};
 use crate::keys::{Act, SHORTCUTS};
 use crate::list::nested;
 use crate::page::Page;
 use crate::pages;
 use crate::panel::card;
 use crate::reminder::{self, Answer, Reminding};
+use crate::tasks::{Carried, Column, Spot, TasksPage};
 use crate::theme::Palette;
 use jiff::civil::{Date, DateTime};
 use life_core::Snapshot;
+use life_core::arrange::GroupKey;
 use life_core::capture::RECIPES;
+use life_core::filter::Filter;
 use life_core::goal::GoalNow;
 use life_core::health::MeasureNow;
 use life_core::library::{Item, ItemState};
 use life_core::money::{Bill, Transaction};
 use life_core::need::NeedType;
 use life_core::today::{Entry, EntryState, EntryType, HabitToday};
+use life_core::views::Views;
 use opentui::prelude::{Component, Painter};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
+
+const ROOM_FOR_STOPS: i32 = 40;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RowId {
@@ -34,6 +41,10 @@ pub enum RowId {
     Transaction(String),
     Item(String),
     Review(Date),
+    List(Filter),
+    Folder(String),
+    Group(GroupKey),
+    Detail(Detail),
 }
 
 #[derive(Clone, Copy)]
@@ -77,11 +88,16 @@ pub enum Hit {
     Calendar,
     Act(Act),
     Answer(Answer),
+    Column(Column),
+    Box(String),
+    Fold(String),
+    Chip(Detail),
+    Drop(Spot),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Picker {
-    pub reference: String,
+    pub references: Vec<String>,
     pub title: String,
     pub day: Date,
     pub repeats: bool,
@@ -112,12 +128,22 @@ pub struct Screen {
     pub picker: Option<Picker>,
     pub drag: Option<Drag>,
     pub reminding: Option<Reminding>,
+    pub tasks: TasksPage,
+    pub writing: Option<(Detail, i32)>,
+    pub writing_hint: Option<Message>,
     chosen: BTreeMap<Page, RowId>,
     hits: RefCell<Vec<(Area, Hit)>>,
 }
 
 impl Screen {
-    pub fn new(data: Snapshot, now: DateTime, palette: Palette, page: Page, is_demo: bool) -> Self {
+    pub fn new(
+        data: Snapshot,
+        now: DateTime,
+        palette: Palette,
+        page: Page,
+        views: Views,
+        is_demo: bool,
+    ) -> Self {
         let mut screen = Self {
             data,
             page,
@@ -137,15 +163,28 @@ impl Screen {
             picker: None,
             drag: None,
             reminding: None,
+            tasks: TasksPage::new(views),
+            writing: None,
+            writing_hint: None,
             chosen: BTreeMap::new(),
             hits: RefCell::default(),
         };
-        screen.choose_something();
+        screen.open(page);
         screen
     }
 
     fn place(&self) -> Page {
         if self.is_focused { Page::Cockpit } else { self.page }
+    }
+
+    pub fn is_on_tasks(&self) -> bool {
+        self.place() == Page::Tasks
+    }
+
+    pub fn open(&mut self, page: Page) {
+        self.page = page;
+        self.is_focused = false;
+        self.choose_something();
     }
 
     pub fn is_on_today(&self) -> bool {
@@ -164,6 +203,15 @@ impl Screen {
     pub fn day_of_selected(&self) -> Option<Date> {
         match self.selected()? {
             RowId::Entry(reference) | RowId::Leftover(reference) => self.entry(reference)?.day,
+            _ => None,
+        }
+    }
+
+    pub fn entry_named_by<'a>(&'a self, id: &'a RowId) -> Option<&'a str> {
+        match id {
+            RowId::Entry(reference) | RowId::Leftover(reference) => Some(reference),
+            RowId::Detail(Detail::Subtask(reference)) => Some(reference),
+            RowId::Detail(_) => self.tasks.shown_task(),
             _ => None,
         }
     }
@@ -220,6 +268,7 @@ impl Screen {
             Page::Library => {
                 vec![library.items.iter().map(|item| RowId::Item(item.reference.clone())).collect()]
             }
+            Page::Tasks => Vec::new(),
             Page::Review => {
                 let earlier = review.earlier.iter().map(|note| RowId::Review(note.week));
                 vec![vec![RowId::Review(review.week)], earlier.collect()]
@@ -234,11 +283,15 @@ impl Screen {
     }
 
     pub fn selected(&self) -> Option<&RowId> {
-        self.chosen.get(&self.place())
+        if self.is_on_tasks() { self.tasks.selected() } else { self.chosen.get(&self.place()) }
     }
 
     pub fn select(&mut self, id: RowId) {
-        self.chosen.insert(self.place(), id);
+        if self.is_on_tasks() {
+            self.tasks.select(id, &self.data);
+        } else {
+            self.chosen.insert(self.place(), id);
+        }
     }
 
     pub fn is_selected(&self, id: &RowId) -> bool {
@@ -249,7 +302,33 @@ impl Screen {
         self.selected().is_some_and(holds)
     }
 
+    pub fn shows(&self, id: &RowId) -> bool {
+        if self.is_on_tasks() { self.tasks.shows(id) } else { self.rows().contains(id) }
+    }
+
+    fn stops_in_details(&self) -> Vec<Detail> {
+        let task = self.tasks.shown_task().and_then(|task| self.entry(task));
+        let count = |text: &str| text.chars().count() as i32;
+        let room = Room { width: ROOM_FOR_STOPS, ..Room::default() };
+        task.map(|task| details::stops(&details::rows(self, task, room, &count))).unwrap_or_default()
+    }
+
+    pub fn step_detail(&mut self, by: isize) {
+        let stops = self.stops_in_details();
+        self.tasks.step_detail(&stops, by);
+    }
+
+    pub fn choose_a_detail(&mut self) {
+        self.step_detail(0);
+    }
+
     pub fn choose_something(&mut self) {
+        if self.is_on_tasks() {
+            if self.tasks.is_stale() {
+                self.tasks.learn(&self.data);
+            }
+            return;
+        }
         let place = self.place();
         let rows = self.rows();
         if self.selected().is_some_and(|id| rows.contains(id)) {
@@ -262,6 +341,13 @@ impl Screen {
     }
 
     pub fn replace_data(&mut self, data: Snapshot) {
+        self.tasks.forget();
+        if self.is_on_tasks() {
+            self.data = data;
+            self.tasks.learn(&self.data);
+            self.choose_a_detail();
+            return;
+        }
         let place = self.selected().and_then(|selected| self.rows().iter().position(|row| row == selected));
         self.data = data;
         let rows = self.rows();
@@ -306,6 +392,9 @@ impl Screen {
     }
 
     pub fn entry(&self, reference: &str) -> Option<&Entry> {
+        if self.is_on_tasks() {
+            return self.tasks.entry(&self.data, reference);
+        }
         let Snapshot { today, journal, tasks, .. } = &self.data;
         [&today.entries, &journal.entries, &journal.later, &today.leftovers, &tasks.open]
             .into_iter()
@@ -319,6 +408,7 @@ impl Screen {
             RowId::Entry(reference) => self.entry(reference).map(DayRow::Entry),
             RowId::Leftover(reference) => self.entry(reference).map(DayRow::Leftover),
             RowId::Habit(reference) => self.habit(reference).map(DayRow::Habit),
+            RowId::Detail(_) => self.entry(self.entry_named_by(id)?).map(DayRow::Entry),
             _ => None,
         }
     }
@@ -362,9 +452,12 @@ impl Screen {
         let named = life_core::money::capitalized;
         let found = match id {
             RowId::Calendar => Some(self.data.journal.day.strftime("%A %-d %B %Y").to_string()),
-            RowId::Entry(_) | RowId::Leftover(_) | RowId::Habit(_) => {
+            RowId::Entry(_) | RowId::Leftover(_) | RowId::Habit(_) | RowId::Detail(_) => {
                 self.day_row(id).map(|row| row.title().to_owned())
             }
+            RowId::List(filter) => Some(filter.title(&self.data.tasks)),
+            RowId::Folder(name) => Some(name.clone()),
+            RowId::Group(key) => Some(key.title(&self.data.tasks, self.data.today.day)),
             RowId::Need(need_type, about) => self
                 .data
                 .needs
@@ -410,6 +503,10 @@ impl Screen {
                 _ => "edit",
             },
             RowId::Review(_) => "write",
+            RowId::List(_) => "open",
+            RowId::Folder(_) | RowId::Group(_) => "fold",
+            RowId::Detail(Detail::Title | Detail::Subtask(_)) => "done",
+            RowId::Detail(_) => "change",
         }
     }
 
@@ -429,13 +526,21 @@ impl Screen {
         self.hits.borrow_mut().clear();
     }
 
+    pub fn column_at(&self, x: i32, y: i32) -> Option<Column> {
+        let hits = self.hits.borrow();
+        hits.iter().rev().filter(|(area, _)| area.contains(x, y)).find_map(|(_, hit)| match hit {
+            Hit::Column(column) => Some(*column),
+            _ => None,
+        })
+    }
+
     pub fn hit(&self, x: i32, y: i32) -> Option<Hit> {
         self.hits.borrow().iter().find(|(area, _)| area.contains(x, y)).map(|(_, hit)| hit.clone())
     }
 
     fn paint_header(&self, canvas: &mut Canvas<'_, '_>, area: Area) {
-        const ROOM_FOR_NAMES: i32 = 76;
-        const ROOM_FOR_TITLE: i32 = 86;
+        const ROOM_FOR_NAMES: i32 = 85;
+        const ROOM_FOR_TITLE: i32 = 95;
         let palette = canvas.palette;
         let shows_names = area.width >= ROOM_FOR_NAMES;
         let mut x = area.x;
@@ -473,7 +578,60 @@ impl Screen {
         }
     }
 
+    fn hints_on_tasks(&self) -> Vec<(&'static str, &'static str)> {
+        let page = &self.tasks;
+        if !page.marked.is_empty() {
+            let mut hints = vec![("Space", "done"), (">", "tomorrow"), ("m", "day"), ("M", "list")];
+            hints.extend([("p", "priority"), ("#", "tag"), ("dd", "drop"), ("Esc", "no marks")]);
+            return hints;
+        }
+        let mut hints = vec![("?", "all keys"), ("a", "add")];
+        match page.selected() {
+            Some(RowId::List(Filter::List(_))) => hints.extend([
+                ("Enter", "open"),
+                ("i", "rename"),
+                ("p", "color"),
+                ("M", "folder"),
+                ("A", "section"),
+                ("J K", "order"),
+                ("dd", "archive or drop"),
+                ("o", "new list"),
+            ]),
+            Some(RowId::Folder(_)) => hints.extend([("Enter", "fold"), ("i", "rename"), ("o", "new list")]),
+            Some(RowId::List(_)) => {
+                hints.extend([("Enter", "open"), ("o", "new list"), ("S", "group and sort")])
+            }
+            Some(RowId::Group(GroupKey::Section(Some(_)))) => hints.extend([
+                ("z", "fold"),
+                ("i", "rename"),
+                ("J K", "order"),
+                ("A", "new section"),
+                ("dd", "remove"),
+            ]),
+            Some(RowId::Group(_)) => hints.extend([("z", "fold"), ("S", "group and sort")]),
+            Some(RowId::Detail(detail)) => {
+                hints.extend([("Enter", "change"), ("Esc", "back")]);
+                if matches!(detail, Detail::Title | Detail::Subtask(_)) {
+                    hints.push(("Space", "done"));
+                }
+                hints.push(("A", "subtask"));
+                if matches!(detail, Detail::Subtask(_)) {
+                    hints.extend([("J K", "order"), ("dd", "drop")]);
+                }
+            }
+            Some(_) => {
+                hints.extend([("Space", "done"), ("Enter", "details"), ("h", "lists"), ("m", "day")]);
+                hints.extend([("M", "list"), ("p", "priority"), ("J K", "order"), ("V", "mark several")]);
+            }
+            None => hints.extend([("h", "lists"), ("S", "group and sort"), ("u", "undo")]),
+        }
+        hints
+    }
+
     fn hints(&self) -> Vec<(&'static str, &'static str)> {
+        if self.is_on_tasks() {
+            return self.hints_on_tasks();
+        }
         let mut hints = vec![("?", "all keys"), ("a", "add"), ("c", "ask"), ("Space", self.space_does())];
         match self.selected() {
             Some(RowId::Entry(_) | RowId::Leftover(_)) => {
@@ -508,6 +666,19 @@ impl Screen {
         hints
     }
 
+    fn carrying_told(&self) -> Option<String> {
+        let carrying = self.tasks.carrying.as_ref()?;
+        let title = &carrying.title;
+        Some(match &carrying.spot {
+            None => format!("Drop it on a list, a group or between two lines: {title}"),
+            Some(Spot::On(id)) => format!("Move to {}: {title}", self.title_of(id)),
+            Some(Spot::Before(_) | Spot::After(_)) => match carrying.what {
+                Carried::List(_) => format!("Move the list {title} here"),
+                _ => format!("Move here: {title}"),
+            },
+        })
+    }
+
     fn paint_footer(&self, canvas: &mut Canvas<'_, '_>, area: Area) {
         let palette = canvas.palette;
         let mut end = area.right();
@@ -518,6 +689,16 @@ impl Screen {
             end = canvas.right(end, area.y, &self.pending_keys, Ink::new(palette.accent).bold()) - 2;
         }
         let room = end - area.x;
+        let reminding = self.reminding.as_ref().filter(|reminding| !reminding.is_open);
+        if let Some(hint) = self.writing_hint.as_ref().filter(|hint| hint.is_problem || reminding.is_none()) {
+            let color = if hint.is_problem { palette.warn } else { palette.muted };
+            canvas.text(area.x, area.y, &canvas.fit(&hint.text, room), Ink::new(color));
+            return;
+        }
+        if let Some(text) = self.carrying_told() {
+            canvas.text(area.x, area.y, &canvas.fit(&text, room), Ink::new(palette.accent));
+            return;
+        }
         if let Some(drag) = &self.drag {
             let text = match self.hovered_day {
                 Some(day) => format!("Move to {}: {}", day.strftime("%A, %-d %B"), drag.title),
@@ -526,7 +707,7 @@ impl Screen {
             canvas.text(area.x, area.y, &canvas.fit(&text, room), Ink::new(palette.accent));
             return;
         }
-        if let Some(reminding) = self.reminding.as_ref().filter(|reminding| !reminding.is_open) {
+        if let Some(reminding) = reminding {
             let text = format!("♪ {}: {}", reminding.title, reminding.when);
             canvas.text(area.x, area.y, &canvas.fit(&text, room), Ink::new(palette.accent).bold());
             return;
@@ -557,7 +738,7 @@ impl Screen {
         let palette = canvas.palette;
         let keys: Vec<(&str, &str)> = SHORTCUTS
             .iter()
-            .filter(|shortcut| !shortcut.shown.is_empty())
+            .filter(|shortcut| !shortcut.shown.is_empty() && shortcut.told.holds(self.page))
             .map(|shortcut| (shortcut.shown, shortcut.does))
             .collect();
         let recipes: Vec<(&str, &str)> =
@@ -593,6 +774,14 @@ impl Screen {
     }
 }
 
+impl Screen {
+    pub fn inside(area: Area) -> (i32, Area, Area) {
+        let side = if area.width >= 80 { 3 } else { 1 };
+        let content = Area::new(side, 1, area.width - 2 * side, area.height - 3);
+        (side, content, Area::new(content.x, content.y + 2, content.width, content.height - 2))
+    }
+}
+
 impl Component for Screen {
     fn paint(&self, painter: &mut Painter<'_>) {
         self.forget_hits();
@@ -603,15 +792,14 @@ impl Component for Screen {
             canvas.centered(area, area.height / 2, "Make the window bigger", Ink::new(self.palette.muted));
             return;
         }
-        let side = if area.width >= 80 { 3 } else { 1 };
-        let content = Area::new(side, 1, area.width - 2 * side, area.height - 3);
+        let (side, content, body) = Self::inside(area);
         if self.is_focused {
             pages::focus::paint(&mut canvas, Area::new(0, 0, area.width, area.height - 2), self);
         } else {
             self.paint_header(&mut canvas, content);
-            let body = Area::new(content.x, content.y + 2, content.width, content.height - 2);
             match self.page {
                 Page::Cockpit => pages::cockpit::paint(&mut canvas, body, self),
+                Page::Tasks => pages::tasks::paint(&mut canvas, body, self),
                 Page::Journal => pages::journal::paint(&mut canvas, body, self),
                 Page::Goals => pages::goals::paint(&mut canvas, body, self),
                 Page::Health => pages::health::paint(&mut canvas, body, self),

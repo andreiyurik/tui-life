@@ -21,12 +21,13 @@ An empty Life starts with a few questions: your main goal, a habit, your body, y
 | Key | Page | What it shows |
 | --- | --- | --- |
 | `1` | Cockpit | One gauge per area, today, and what needs you |
-| `2` | Journal | One day, the calendar and what comes later. `v` shows the whole month |
-| `3` | Goals | Progress against the pace you need, with a forecast |
-| `4` | Health | Weight, body fat and tape measurements with targets |
-| `5` | Money | Net worth, accounts, budgets, bills and transactions |
-| `6` | Library | Books, films and articles |
-| `7` | Review | The week in numbers and three questions |
+| `2` | Tasks | Your lists, their tasks, and everything about the selected task |
+| `3` | Journal | One day, the calendar and what comes later. `v` shows the whole month |
+| `4` | Goals | Progress against the pace you need, with a forecast |
+| `5` | Health | Weight, body fat and tape measurements with targets |
+| `6` | Money | Net worth, accounts, budgets, bills and transactions |
+| `7` | Library | Books, films and articles |
+| `8` | Review | The week in numbers and three questions |
 
 `f` shows only the most important task. `a` adds anything: `Call Anna tomorrow`, `weight 82.4`, `coffee 4 usd #food`, `book Dune`. While you type, Life suggests commands, days, accounts, categories, goals and past expenses: `Tab` takes the first one, `Down` and `Up` pick another, and `Tab` on an empty line lists every command. A command typed on the Russian layout by mistake, such as `цушпре 82`, is offered as `weight 82`. `Space` does the main action for the selected line, `i` edits it, `u` undoes the last change. Hotkeys follow the position of the key, so they work the same on a Russian layout.
 
@@ -44,6 +45,44 @@ One line sets everything about a task: `Write the report ~work/website #writing 
 | `@fri`, `@01-15`, `@2027-03`, `@someday` | Day, month or no date |
 
 `A` adds subtasks to the selected task, one after another, until `Esc`. Finishing a task finishes its subtasks. `e` shows every field, with details of several lines. `list Work: To do, Waiting` makes a list with sections. Tasks without a date wait under "Later" in the Journal; `t` brings one to today.
+
+## The Tasks page
+
+The left column has Today, Tomorrow, Next 7 days, Inbox, All and Done, then your lists in their folders and your tags. The middle column has the tasks of the chosen one, the right column has everything about the selected task. `h` `l`, `Tab` and a click move between them. `Enter` goes in, `Esc` goes back. A window narrower than 118 columns shows two of the three, and one narrower than 86 shows one.
+
+`a` adds to what is chosen: to the list and the section of the selected task, to today, or with the tag. The line below says where it goes. Paste several lines to add several tasks at once.
+
+| Key | What it does |
+| --- | --- |
+| `J` `K` | Moves the task by hand, also into the next section |
+| `M` | Moves it to another list or section. Type a new name to make one, `work/Waiting` makes a section |
+| `p` `#` | Priority and tags |
+| `V`, then `j` `k` | Marks several tasks. The next key changes all of them, and one `u` takes it back |
+| `S` | Groups and sorts. Every list remembers its own choice |
+| `z` `Z` | Folds a group, a folder or the subtasks, and all groups |
+| `{` `}` | Previous and next group |
+
+`Space`, `m`, `t`, `>`, `n`, `!`, `A`, `e` and `dd` work as on the other pages. `M`, `p` and `#` work there too, and `gl` opens a task from another page in its list.
+
+In the right column `Enter` changes the selected line in place and `dd` takes it away. In the details `Enter` starts a new line, and `Esc` or a click elsewhere saves. When the text changed on another device meanwhile, both versions are kept.
+
+With a list selected in the left column:
+
+| Key | What it does |
+| --- | --- |
+| `o` | New list |
+| `i` `p` `M` | New name, color, folder |
+| `A` | New section. On the name of a section `i` renames it, `J` `K` move it, and `dd` removes it but keeps its tasks |
+| `J` `K` | Moves the list up and down |
+| `dd` | Archives the list, or deletes it and moves its tasks to the Inbox |
+
+| Mouse | What it does |
+| --- | --- |
+| Click the box | Finishes the task |
+| Click a task, then click it again | Selects it, then opens it |
+| Drag a task | To another place, a section, a day, a list or a tag |
+| `Ctrl`+click, `Shift`+click | Marks one more, or everything between. Many terminals keep `Shift`+click for themselves |
+| Right click | Shows what you can do |
 
 ## Repeating
 
@@ -163,6 +202,7 @@ With the Claude API, Life uses Claude Opus 5.6 unless you choose another model. 
 ```sh
 life today
 life show money
+life show tasks ~work
 life add "coffee 4 usd #food"
 life due --notify
 life remind
@@ -170,7 +210,7 @@ life ledger > life.journal
 life guide
 ```
 
-`life due --notify` sends a desktop notification only when something is due: a bill, a deadline, the weekly review, a tape measurement or old account balances. `life remind` waits for reminders and sends each one on time; `life remind --once` sends what is due now and ends. `life ledger` exports the money as an hledger journal. `life guide` prints the instructions for an LLM assistant, and `life apply` lets it write many changes at once, all or nothing.
+`life show tasks` prints the tasks of one list: `today`, `tomorrow`, `next`, `inbox`, `all`, `done`, `~work` or `#calls`. `life due --notify` sends a desktop notification only when something is due: a bill, a deadline, the weekly review, a tape measurement or old account balances. `life remind` waits for reminders and sends each one on time; `life remind --once` sends what is due now and ends. `life ledger` exports the money as an hledger journal. `life guide` prints the instructions for an LLM assistant, and `life apply` lets it write many changes at once, all or nothing.
 
 ## Parts
 
@@ -193,7 +233,9 @@ A device writes only to its own folder, so copying folders between devices never
 
 `life schema` prints every kind and its fields. `life check` finds damaged lines. `LIFE_DIR` changes the data folder and `LIFE_DEVICE` the device name.
 
-A repeating task or event is one record with a rule in plain words, such as `"repeat": "every 3 days"`, and `day` is its next date. One of its dates gets a record of its own, `k3f9a2xq/2026-12-27`, only when it was finished, skipped or changed, so two devices that finish the same date write the same record. Which reminders were already shown is kept on this computer in `~/.local/state/life/reminders.json`, outside the data.
+A repeating task or event is one record with a rule in plain words, such as `"repeat": "every 3 days"`, and `day` is its next date. One of its dates gets a record of its own, `k3f9a2xq/2026-12-27`, only when it was finished, skipped or changed, so two devices that finish the same date write the same record. `order` keeps the place of a task or a list that was moved by hand. It is a short text that sorts between the two neighbours, so moving one task changes one record. Without it a task stands where it was added.
+
+How each list is grouped, sorted and folded is kept on this computer in `~/.local/state/life/views.json`. Which reminders were already shown is kept on this computer in `~/.local/state/life/reminders.json`. Both are outside the data.
 
 ## Test
 

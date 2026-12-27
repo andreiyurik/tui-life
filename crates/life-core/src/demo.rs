@@ -115,7 +115,12 @@ pub fn fill(store: &mut Store, today: Date) -> Result<()> {
         entry("note", "The onboarding text is too long, cut it in half", today, Fields::new()),
         entry("task", "Send the draft to Olga", ago(5), fields! { "state": "done", "goal": goals[1] }),
         entry("task", "Write the pricing outline", ago(4), fields! { "state": "done", "goal": goals[1] }),
-        entry("task", "Fix the signup form", ago(4), fields! { "state": "done", "goal": goals[1] }),
+        entry(
+            "task",
+            "Fix the signup form",
+            ago(4),
+            fields! { "state": "done", "goal": goals[1], "list": "work", "section": "Website" },
+        ),
         entry("task", "Buy running shoes", ago(2), fields! { "state": "done", "goal": goals[0] }),
         entry("task", "Reply to the landlord", ago(1), fields! { "state": "done" }),
         entry(
@@ -124,7 +129,12 @@ pub fn fill(store: &mut Store, today: Date) -> Result<()> {
             ahead(1),
             fields! { "time": "11:00", "repeat": "every week", "remind": ["10m"] },
         ),
-        entry("task", "Order the test prints", ahead(1), fields! { "goal": goals[1] }),
+        entry(
+            "task",
+            "Order the test prints",
+            ahead(1),
+            fields! { "goal": goals[1], "list": "work", "section": "Website" },
+        ),
         entry("event", "Dentist", ahead(4), fields! { "time": "09:30" }),
         entry("task", "Renew the domain", ahead(9), Fields::new()),
         waiting("Ask two clients for a quote", fields! {
@@ -161,7 +171,10 @@ fn plants(day: Date, more: Fields) -> Fields {
 
 fn lists() -> Vec<Change> {
     let list = |reference: &str, title: &str, color: &str, sections: &[&str]| {
-        let fields = fields! { "title": title, "state": "active", "color": color, "sections": sections };
+        let mut fields = fields! { "title": title, "state": "active", "color": color, "sections": sections };
+        if reference != "work" {
+            fields.extend(fields! { "folder": "House" });
+        }
         Change::set("list", reference, fields)
     };
     vec![

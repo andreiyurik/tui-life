@@ -6,6 +6,7 @@ use life_agent::keys::Keys;
 use life_core::capture::RECIPES;
 use life_core::library::ItemState;
 use life_core::remind::{Snooze, Told};
+use life_core::views::Views;
 use life_core::{Author, Change, Snapshot, Store, demo, fields};
 use life_tui::keys::{Act, SHORTCUTS};
 use life_tui::page::Page;
@@ -62,6 +63,7 @@ impl Stage {
             }),
             notify: Box::new(move |title, text| sent.borrow_mut().push(format!("{title}, {text}"))),
             told: Told::in_folder(folder.path().join("state")),
+            views: Views::in_folder(folder.path().join("state")),
             page,
             is_demo: fill,
             assistant: Assistant {
@@ -229,7 +231,7 @@ fn every_page_paints_at_every_size_with_and_without_data() {
 #[test]
 fn numbers_letters_and_clicks_change_the_page() {
     let stage = Stage::demo(Page::Cockpit);
-    for (number, page) in ["1", "2", "3", "4", "5", "6", "7"].into_iter().zip(Page::ALL) {
+    for (number, page) in ["1", "2", "3", "4", "5", "6", "7", "8"].into_iter().zip(Page::ALL) {
         stage.press(&[number]);
         assert_eq!(stage.page(), page);
     }
@@ -361,7 +363,7 @@ fn every_hotkey_does_the_same_on_a_russian_layout() {
     };
     for (page, before, english, russian) in [
         (Page::Cockpit, "", "L", "Д"),
-        (Page::Goals, "", "H", "Р"),
+        (Page::Journal, "", "H", "Р"),
         (Page::Cockpit, "", "j", "о"),
         (Page::Cockpit, "", "k", "л"),
         (Page::Cockpit, "", "l", "д"),
@@ -386,6 +388,22 @@ fn every_hotkey_does_the_same_on_a_russian_layout() {
         (Page::Cockpit, "aWalk every day\r", "n", "т"),
         (Page::Cockpit, "aWalk every day\rml", "e", "у"),
         (Page::Cockpit, "", "?", ","),
+        (Page::Cockpit, "jj", "gl", "пд"),
+        (Page::Cockpit, "", "M", "Ь"),
+        (Page::Cockpit, "", "p", "з"),
+        (Page::Cockpit, "", "#", "№"),
+        (Page::Tasks, "", "z", "я"),
+        (Page::Tasks, "", "Z", "Я"),
+        (Page::Tasks, "", "S", "Ы"),
+        (Page::Tasks, "", "V", "М"),
+        (Page::Tasks, "", "M", "Ь"),
+        (Page::Tasks, "", "p", "з"),
+        (Page::Tasks, "", "#", "№"),
+        (Page::Tasks, "", "}", "Ъ"),
+        (Page::Tasks, "}", "{", "Х"),
+        (Page::Tasks, "hG", "o", "щ"),
+        (Page::Tasks, "hjjjjjj", "J", "О"),
+        (Page::Tasks, "hjjjjjjj", "K", "Л"),
     ] {
         let (untouched, expected) = after(page, before, english);
         let (_, shown) = after(page, before, russian);
@@ -614,7 +632,8 @@ fn a_row_shows_its_list_length_details_and_subtasks() {
         for part in ["1/3", "1h30m", "≡", "Work"] {
             assert!(row.contains(part), "no {part:?} on {page:?} in {row:?}");
         }
-        assert!(stage.line_with("Write the headline").contains("×  Write the headline"));
+        let finished = stage.line_with("Write the headline");
+        assert!(finished.contains("×  Write the headline") && !finished.contains("Work"), "{finished}");
         assert!(stage.line_with("Compare the three plans").contains("◦  Compare the three plans"));
         assert!(stage.line_with("Send the invoice to Acme").contains("!  Send the invoice"));
     }
@@ -806,7 +825,7 @@ fn the_clock_never_covers_the_page_names() {
         let frame = stage.app.text();
         let header = frame.lines().find(|line| line.contains("1 Cockpit")).unwrap();
         assert!(header.contains(" 12:40"), "{width}: {header}");
-        assert!(header.contains("7 Review ") || header.contains("6  7 "), "{width}: {header}");
+        assert!(header.contains("8 Review ") || header.contains("7  8 "), "{width}: {header}");
     }
 }
 
@@ -1016,12 +1035,16 @@ fn an_idle_screen_does_not_repaint() {
 
 #[test]
 fn help_lists_every_shortcut_and_every_thing_to_type() {
+    for page in [Page::Tasks, Page::Cockpit] {
+        let stage = Stage::demo(page);
+        stage.press(&["?"]);
+        for shortcut in SHORTCUTS.iter().filter(|shortcut| shortcut.told.holds(page)) {
+            assert!(stage.shows(shortcut.does), "{}", shortcut.does);
+        }
+    }
     let stage = Stage::demo(Page::Cockpit);
     stage.press(&["?"]);
     let frame = stage.app.text();
-    for shortcut in SHORTCUTS {
-        assert!(frame.contains(shortcut.does), "{}", shortcut.does);
-    }
     for recipe in life_core::capture::RECIPES {
         assert!(frame.contains(recipe.example), "{}", recipe.example);
     }
@@ -1255,10 +1278,12 @@ fn payments_and_deadlines_are_on_their_days() {
 
 #[test]
 fn help_shows_every_key_in_a_usual_small_window() {
-    let stage = Stage::new(80, 24, Page::Journal, true);
-    stage.press(&["?"]);
-    for shortcut in SHORTCUTS.iter().filter(|shortcut| !shortcut.shown.is_empty()) {
-        assert!(stage.shows(shortcut.does), "{}", shortcut.does);
+    for page in [Page::Journal, Page::Tasks] {
+        let stage = Stage::new(80, 24, page, true);
+        stage.press(&["?"]);
+        for shortcut in SHORTCUTS.iter().filter(|shortcut| shortcut.told.holds(page)) {
+            assert!(stage.shows(shortcut.does), "{}", shortcut.does);
+        }
     }
 }
 

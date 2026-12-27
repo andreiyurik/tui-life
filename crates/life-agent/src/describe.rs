@@ -12,6 +12,7 @@ use life_core::{Change, Store};
 const TITLES: &[&str] = &["text", "title", "name", "category"];
 const SPEAK_FOR_THEMSELVES: &[&str] =
     &["day", "category", "type", "time", "month", "value", "unit", "minutes", "tags", "repeat"];
+const PLACE_BY_HAND: &str = "order";
 const EXPECTED_AT_FIRST: &[(&str, &str)] =
     &[("state", "open"), ("state", "active"), ("state", "want"), ("top", "false")];
 
@@ -62,6 +63,9 @@ fn day_text(day: Date) -> String {
 }
 
 fn edit(kind: &str, name: &str, before: Option<&Value>, after: &Value, store: &Store) -> String {
+    if name == PLACE_BY_HAND {
+        return format!("another place in {}", if kind == "list" { "the lists" } else { "its list" });
+    }
     let field = field(kind, name);
     let shown = |value: &Value| match shown(field, value, store) {
         text if text.is_empty() => "nothing".to_owned(),
@@ -102,7 +106,7 @@ fn with_details(kind: &str, fields: &Fields, store: &Store, is_new: bool) -> Str
         let is_expected =
             is_new && EXPECTED_AT_FIRST.iter().any(|(name, usual)| *name == field.name && *usual == text);
         let is_said = text == title
-            || field.name == "currency"
+            || ["currency", PLACE_BY_HAND].contains(&field.name)
             || (field.name == "type" && noun(kind, fields).contains(&text));
         if text.is_empty() || is_expected || is_said {
             continue;
@@ -182,6 +186,28 @@ mod tests {
             TITLES.iter().any(|name| record.fields.get(*name).and_then(Value::as_str) == Some(title))
         };
         store.records(kind).find(holds).unwrap().reference.clone()
+    }
+
+    #[test]
+    fn a_new_place_and_a_new_state_of_a_list_are_told_in_words() {
+        let (_folder, store) = store();
+        for (change, told) in [
+            (
+                Change::set("entry", "pricing-page", fields! { "order": "0jq5k" }),
+                "Task Finish the pricing page: another place in its list",
+            ),
+            (
+                Change::set("list", "work", fields! { "order": "0jq5k" }),
+                "List Work: another place in the lists",
+            ),
+            (
+                Change::set("list", "work", fields! { "sections": ["Website"], "state": "archived" }),
+                "List Work: sections Website, Clients → Website, state active → archived",
+            ),
+            (Change::set("list", "work", fields! { "title": "Day job" }), "List Work: title Work → Day job"),
+        ] {
+            assert_eq!(describe(&change, &store), told);
+        }
     }
 
     #[test]

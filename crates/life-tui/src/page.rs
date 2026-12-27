@@ -2,6 +2,7 @@
 pub enum Page {
     #[default]
     Cockpit,
+    Tasks,
     Journal,
     Goals,
     Health,
@@ -11,12 +12,21 @@ pub enum Page {
 }
 
 impl Page {
-    pub const ALL: [Self; 7] =
-        [Self::Cockpit, Self::Journal, Self::Goals, Self::Health, Self::Money, Self::Library, Self::Review];
+    pub const ALL: [Self; 8] = [
+        Self::Cockpit,
+        Self::Tasks,
+        Self::Journal,
+        Self::Goals,
+        Self::Health,
+        Self::Money,
+        Self::Library,
+        Self::Review,
+    ];
 
     pub fn name(self) -> &'static str {
         match self {
             Self::Cockpit => "Cockpit",
+            Self::Tasks => "Tasks",
             Self::Journal => "Journal",
             Self::Goals => "Goals",
             Self::Health => "Health",
@@ -44,7 +54,7 @@ impl Page {
             Self::Goals => "goal ",
             Self::Health => "weight ",
             Self::Library => "book ",
-            Self::Cockpit | Self::Journal | Self::Money | Self::Review => "",
+            Self::Cockpit | Self::Tasks | Self::Journal | Self::Money | Self::Review => "",
         }
     }
 }
@@ -55,7 +65,7 @@ mod tests {
 
     #[test]
     fn pages_are_numbered_in_order_and_go_around() {
-        assert_eq!(Page::ALL.map(Page::number), [1, 2, 3, 4, 5, 6, 7]);
+        assert_eq!(Page::ALL.map(Page::number), [1, 2, 3, 4, 5, 6, 7, 8]);
         assert_eq!(Page::Cockpit.beside(-1), Page::Review);
         assert_eq!(Page::Review.beside(1), Page::Cockpit);
         assert_eq!(Page::named("money"), Some(Page::Money));

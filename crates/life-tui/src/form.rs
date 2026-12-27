@@ -50,7 +50,7 @@ pub struct Context<'a> {
 fn is_hidden(kind: &str, field: &str, is_new: bool, is_one_of_many: bool) -> bool {
     match (kind, field) {
         ("entry", "repeat") => is_one_of_many,
-        ("entry", "snooze") => true,
+        ("entry", "snooze") | (_, "order") => true,
         (_, "state" | "begin" | "since" | "added" | "finished" | "week") | ("measure", "name" | "day") => {
             true
         }
@@ -85,7 +85,7 @@ fn label(kind: &str, field: &str) -> String {
     .to_owned()
 }
 
-fn help(kind: &str, field: &Field) -> String {
+pub fn help(kind: &str, field: &Field) -> String {
     match (kind, field.name) {
         ("goal", "plan") => "If it is 8:00, I open the editor before the mail".to_owned(),
         ("habit", "cue") => "Something that already happens, like: after coffee".to_owned(),
@@ -377,7 +377,7 @@ fn list_of(text: &str, context: &Context<'_>) -> (life_core::event::Value, Optio
     }
 }
 
-fn value_of(field: &Field, text: &str, context: &Context<'_>) -> life_core::event::Value {
+pub fn value_of(field: &Field, text: &str, context: &Context<'_>) -> life_core::event::Value {
     let typed = text.to_lowercase();
     match field.field_type {
         FieldType::Day if !text.is_empty() => {

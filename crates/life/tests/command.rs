@@ -268,3 +268,17 @@ fn done_from_the_command_line_moves_a_repeating_task_on() {
     let problem = String::from_utf8_lossy(&wrong.stderr).into_owned();
     assert!(!wrong.status.success() && problem.contains("every 3 days"), "{problem}");
 }
+
+#[test]
+fn one_list_of_tasks_is_shown_by_its_name() {
+    let folder = TempDir::new().unwrap();
+    life(folder.path(), &["add", "list Work: To do, Waiting"]);
+    life(folder.path(), &["add", "Write ~work/waiting", "Call Anna @someday"]);
+    let shown = |which: &str| -> serde_json::Value {
+        serde_json::from_slice(&life(folder.path(), &["show", "tasks", which]).stdout).unwrap()
+    };
+    assert_eq!(shown("~work")["groups"][1]["tasks"][0]["text"], "Write");
+    assert_eq!(shown("inbox")["groups"][0]["group"], "Without a date");
+    let wrong = life(folder.path(), &["show", "tasks", "~nothing"]);
+    assert!(String::from_utf8_lossy(&wrong.stderr).contains("unknown list"), "{wrong:?}");
+}

@@ -1,0 +1,182 @@
+use super::{Typing, Ui};
+use crate::choices::{Choice, ChoiceList, Maker, Pick};
+use crate::theme::Palette;
+use opentui::prelude::*;
+use std::cell::RefCell;
+
+const LEAST_WIDTH: i32 = 38;
+const MOST_WIDTH: i32 = 64;
+const PADDING: i32 = 2;
+const ROWS_AROUND: i32 = 7;
+const MOST_ROWS: i32 = 14;
+const ROOM_BESIDE_LABELS: i32 = 14;
+const HINT: &str = "Enter picks, Esc cancels";
+
+pub(super) struct Chooser {
+    panel: View,
+    title: Text,
+    input: Input,
+    list: Custom<ChoiceList>,
+    hint: Text,
+    targets: RefCell<Vec<String>>,
+}
+
+impl Chooser {
+    pub fn new(app: &App, palette: Palette) -> Self {
+        let chooser = Self {
+            panel: View::new(app).absolute().padding_x(PADDING as u32).padding_y(1).visible(false),
+            title: Text::new(app, "").bold().truncate(true),
+            input: Input::new(app).scroll_margin(0.0).grow(1.0).placeholder("Type to find"),
+            list: Custom::new(app, ChoiceList::new(palette)).shrink(0.0),
+            hint: Text::new(app, HINT).truncate(true),
+            targets: RefCell::default(),
+        };
+        let line = View::new(app).row().height(1).child(&Text::new(app, " ")).child(&chooser.input);
+        chooser.panel.add(&chooser.title).add(&line).add(&Text::new(app, " "));
+        chooser.panel.add(&chooser.list).add(&Text::new(app, " ")).add(&chooser.hint);
+        app.root().add(&chooser.panel);
+        chooser
+    }
+
+    pub fn apply_palette(&self, palette: Palette) {
+        self.panel.bg(palette.raised.mix(palette.text, 0.06).color());
+        self.title.fg(palette.accent.color());
+        self.input
+            .focused_colors(palette.bright.color(), Color::TRANSPARENT)
+            .cursor_color(palette.accent.color())
+            .placeholder_color(palette.muted.color());
+        self.hint.fg(palette.muted.color());
+        self.list.update(|list| list.palette = palette);
+    }
+
+    fn rows(&self) -> i32 {
+        self.list.with(|list| list.len().max(1) as i32)
+    }
+}
+
+impl Ui {
+    pub(super) fn listen_to_chooser(&self) {
+        let chooser = &self.0.chooser;
+        let ui = self.clone();
+        chooser.input.on_key(move |cx, key| {
+            if ui.steer_choice(key) {
+                cx.stop_propagation();
+                cx.prevent_default();
+            }
+        });
+        let ui = self.clone();
+        chooser.input.on_change(move |_, text| {
+            ui.0.chooser.list.update(|list| {
+                list.narrow(text);
+                if !text.trim().is_empty() {
+                    list.offer_new(text);
+                }
+            });
+            ui.place_chooser();
+        });
+        let ui = self.clone();
+        chooser.list.on_mouse(move |cx, event| {
+            let list = &ui.0.chooser.list;
+            match event.kind {
+                MouseEventKind::ScrollUp => list.update(|list| list.step(-1)),
+                MouseEventKind::ScrollDown => list.update(|list| list.step(1)),
+                MouseEventKind::Down(MouseButton::Left) => {
+                    let rect = list.rect();
+                    let row = (f64::from(event.y) - rect.screen_y).max(0.0) as usize;
+                    let pick = list.update(|list| list.point_at(row, rect.height as usize));
+                    ui.finish_choice(pick);
+                    cx.prevent_default();
+                }
+                _ => return,
+            }
+            cx.stop_propagation();
+        });
+    }
+
+    pub(super) fn choose(
+        &self,
+        title: &str,
+        targets: Vec<String>,
+        choices: Vec<Choice>,
+        maker: Option<Maker>,
+    ) {
+        let chooser = &self.0.chooser;
+        chooser.title.set_text(title);
+        let hint = if maker.is_some() { "Enter picks, or type a new name" } else { HINT };
+        chooser.hint.set_text(hint);
+        *chooser.targets.borrow_mut() = targets;
+        chooser.input.set_value("");
+        chooser.list.update(|list| list.offer(choices, maker));
+        *self.0.typing.borrow_mut() = Typing::Choosing;
+        chooser.panel.visible(true);
+        chooser.input.focus();
+        self.place_chooser();
+    }
+
+    pub fn offered(&self) -> Vec<String> {
+        let labels = |list: &ChoiceList| list.labels().into_iter().map(str::to_owned).collect();
+        if self.is_choosing() { self.0.chooser.list.with(labels) } else { Vec::new() }
+    }
+
+    pub(super) fn place_chooser(&self) {
+        let chooser = &self.0.chooser;
+        let (width, height) = (i32::from(self.0.app.size().0), i32::from(self.0.app.size().1));
+        let measure = |text: &str| self.width_of(text);
+        let widest = chooser.list.with(|list| list.widest(measure)).max(measure(&chooser.title.text()));
+        let told = measure(&chooser.hint.text()) + 2 * PADDING;
+        let own = (widest + ROOM_BESIDE_LABELS).max(told).clamp(LEAST_WIDTH, MOST_WIDTH);
+        let own = own.min(width - 2).max(1);
+        let rows = chooser.rows().min(MOST_ROWS).min(height - ROWS_AROUND - 1).max(1);
+        let tall = rows + ROWS_AROUND;
+        chooser.list.height(rows as u32);
+        chooser
+            .panel
+            .width(own as u32)
+            .height(tall as u32)
+            .position(Edge::Left, ((width - own) / 2).max(0) as u32)
+            .position(Edge::Top, ((height - tall) / 3).max(0) as u32);
+    }
+
+    pub(super) fn is_choosing(&self) -> bool {
+        *self.0.typing.borrow() == Typing::Choosing
+    }
+
+    pub(super) fn close_chooser(&self) {
+        if self.is_choosing() {
+            *self.0.typing.borrow_mut() = Typing::Nothing;
+            self.0.app.blur();
+            self.0.chooser.panel.visible(false);
+        }
+    }
+
+    fn steer_choice(&self, key: &KeyEvent) -> bool {
+        let list = &self.0.chooser.list;
+        let is_empty = self.0.chooser.input.value().is_empty();
+        let numbered = match key.code {
+            KeyCode::Char(digit) if is_empty && key.modifiers.is_empty() => {
+                list.with(|list| list.numbered(digit))
+            }
+            _ => None,
+        };
+        match () {
+            () if key.matches("escape") || key.matches("ctrl+c") => self.close_chooser(),
+            () if numbered.is_some() => self.finish_choice(numbered),
+            () if key.matches("return") => self.finish_choice(list.with(ChoiceList::picked)),
+            () if key.matches("down") || key.matches("ctrl+n") || key.matches("tab") => {
+                list.update(|list| list.step(1));
+            }
+            () if key.matches("up") || key.matches("ctrl+p") || key.matches("shift+tab") => {
+                list.update(|list| list.step(-1));
+            }
+            () => return false,
+        }
+        true
+    }
+
+    fn finish_choice(&self, pick: Option<Pick>) {
+        let Some(pick) = pick else { return };
+        self.close_chooser();
+        let targets = self.0.chooser.targets.take();
+        self.follow_pick(pick, &targets);
+    }
+}

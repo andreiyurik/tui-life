@@ -1,5 +1,6 @@
 use crate::event::Change;
 use crate::fields;
+use crate::rank;
 use crate::schema::slug;
 use crate::store::{Record, Store};
 use crate::today::{Entry, EntryState, EntryType};
@@ -27,6 +28,8 @@ pub struct List {
     pub color: Option<String>,
     #[serde(default)]
     pub sections: Vec<String>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub order: String,
     #[serde(default)]
     pub open: usize,
 }
@@ -60,15 +63,23 @@ pub struct Tasks {
     pub lists: Vec<List>,
     pub tags: BTreeMap<String, usize>,
     pub open: Vec<Entry>,
+    #[serde(skip)]
+    pub done: Vec<Entry>,
 }
 
 impl Tasks {
     pub fn of(store: &Store, entries: &[Entry]) -> Self {
-        let mut records: Vec<&Record> = store.records("list").collect();
-        records.sort_by(|left, right| left.created.cmp(&right.created));
-        let read =
-            |record: &Record| Some(List { reference: record.reference.clone(), ..record.read::<List>()? });
-        let mut tasks = Self { lists: records.into_iter().filter_map(read).collect(), ..Self::default() };
+        let read = |record: &Record| {
+            let mut list: List = record.read()?;
+            list.reference.clone_from(&record.reference);
+            if list.order.is_empty() {
+                list.order = rank::of_creation(&record.created);
+            }
+            Some(list)
+        };
+        let mut lists: Vec<List> = store.records("list").filter_map(read).collect();
+        lists.sort_by(|one, other| (&one.order, &one.reference).cmp(&(&other.order, &other.reference)));
+        let mut tasks = Self { lists, ..Self::default() };
         for entry in entries {
             if entry.state == EntryState::Dropped {
                 continue;
@@ -86,13 +97,24 @@ impl Tasks {
                 {
                     list.sections.push(section.clone());
                 }
-                list.open += usize::from(entry.is_open_task());
+                list.open += usize::from(entry.is_open_task() && entry.parent.is_none());
             }
-            if entry.is_open_task() && entry.stands_alone() {
-                tasks.open.push(entry.clone());
+            if entry.entry_type == EntryType::Task && entry.stands_alone() {
+                let is_open = entry.state == EntryState::Open;
+                if is_open { &mut tasks.open } else { &mut tasks.done }.push(entry.clone());
             }
         }
         tasks
+    }
+
+    pub fn all(&self) -> impl Iterator<Item = &Entry> {
+        self.open.iter().chain(&self.done)
+    }
+
+    pub fn find(&self, reference: &str) -> Option<&Entry> {
+        self.all().find(|entry| entry.reference == reference).or_else(|| {
+            self.all().flat_map(|entry| &entry.subtasks).find(|subtask| subtask.reference == reference)
+        })
     }
 
     pub fn list(&self, reference: &str) -> Option<&List> {
@@ -105,10 +127,6 @@ impl Tasks {
             Some(section) => format!("{} / {section}", list.title),
             None => list.title.clone(),
         })
-    }
-
-    pub fn in_inbox(&self) -> impl Iterator<Item = &Entry> {
-        self.open.iter().filter(|entry| entry.entry_type == EntryType::Task && entry.list.is_none())
     }
 }
 
@@ -154,7 +172,7 @@ mod tests {
         let list = tasks.list("work").unwrap();
         assert_eq!((list.open, list.sections.join(", ")), (2, "To do, Waiting".to_owned()));
         assert_eq!(tasks.tags, BTreeMap::from([("calls".to_owned(), 1), ("deep".to_owned(), 2)]));
-        assert_eq!(tasks.in_inbox().map(|entry| entry.text.as_str()).collect::<Vec<_>>(), ["e"]);
+        assert_eq!(tasks.done.iter().map(|entry| entry.text.as_str()).collect::<Vec<_>>(), ["c"]);
         assert_eq!(tasks.place_of(&tasks.open[1]).unwrap(), "Work / Waiting");
     }
 
@@ -172,6 +190,39 @@ mod tests {
         let subtasks: Vec<&str> = tasks.open[0].subtasks.iter().map(|entry| entry.text.as_str()).collect();
         assert_eq!(subtasks, ["tickets", "hotel"]);
         assert_eq!(tasks.open[0].subtasks_done_and_total(), (1, 2));
+    }
+
+    #[test]
+    fn a_subtask_is_always_in_the_list_of_its_task() {
+        let (_folder, store) = store_with(vec![
+            work(),
+            task("trip", fields! { "list": "work", "section": "To do" }),
+            task("hotel", fields! { "parent": "trip", "day": "2026-12-30" }),
+        ]);
+        let tasks = tasks_in(&store);
+        assert_eq!(tasks.place_of(tasks.find("hotel").unwrap()).unwrap(), "Work / To do");
+        assert_eq!(tasks.lists[0].open, 1, "the subtask is counted with its task");
+    }
+
+    #[test]
+    fn a_task_whose_list_is_gone_is_in_the_inbox() {
+        let (_folder, mut store) = store_with(vec![work(), task("a", fields! { "list": "work" })]);
+        store.commit(Author::Me, vec![Change::drop("list", "work")]).unwrap();
+        assert_eq!(tasks_in(&store).open[0].list, None);
+    }
+
+    #[test]
+    fn lists_stand_in_the_order_a_person_gave_them() {
+        let list = |name: &str| new_list(name, &[]);
+        let (_folder, mut store) = store_with(vec![list("Work"), list("Home"), list("Garden")]);
+        let titles = |store: &Store| {
+            tasks_in(store).lists.into_iter().map(|list| list.title).collect::<Vec<_>>().join(" ")
+        };
+        assert_eq!(titles(&store), "Work Home Garden");
+        let first = tasks_in(&store).lists[0].order.clone();
+        let order = rank::between(None, Some(&first), "garden");
+        store.commit(Author::Me, vec![Change::set("list", "garden", fields! { "order": order })]).unwrap();
+        assert_eq!(titles(&store), "Garden Work Home");
     }
 
     #[test]

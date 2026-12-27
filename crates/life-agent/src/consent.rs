@@ -9,10 +9,10 @@ const FREE_TO_CHANGE: &[(&str, &[&str])] = &[
         "entry",
         &[
             "state", "day", "month", "time", "minutes", "top", "priority", "list", "section", "tags", "goal",
-            "parent", "repeat", "remind", "snooze",
+            "parent", "repeat", "remind", "snooze", "order",
         ],
     ),
-    ("list", &["sections", "folder", "color"]),
+    ("list", &["sections", "folder", "color", "order"]),
     ("item", &["state", "rating", "finished"]),
     ("check", &["habit", "day", "done"]),
 ];
@@ -66,6 +66,8 @@ mod tests {
         let entry = fields! { "type": "task", "text": "Call", "state": "open", "day": "2026-12-27" };
         let item = fields! { "type": "book", "title": "Dune", "state": "want", "added": "2026-12-27" };
         let weight = fields! { "name": "weight", "day": "2026-12-27", "value": 82, "unit": "kg" };
+        let list = fields! { "title": "Home", "state": "active", "sections": ["Kitchen"] };
+        store.commit(Author::Me, vec![Change::set("list", "home", list)]).unwrap();
         let changes = vec![
             Change::create("entry", entry),
             Change::create("item", item),
@@ -91,6 +93,8 @@ mod tests {
             ),
             Change::set("entry", &home.task, fields! { "details": "Ask about the price" }),
             Change::set("list", "work", fields! { "title": "Work", "state": "active" }),
+            Change::set("list", "home", fields! { "folder": "House", "color": "red", "order": "0jq5k" }),
+            Change::set("entry", &home.task, fields! { "list": "home", "section": "Kitchen", "order": "m" }),
             Change::set("item", &home.book, fields! { "state": "now" }),
             Change::create("measure", fields! { "name": "waist", "day": "2026-12-27", "value": 90 }),
         ] {
@@ -130,6 +134,9 @@ mod tests {
             Change::set("entry", &home.task, fields! { "state": "dropped" }),
             Change::set("entry", &home.task, fields! { "text": "Call Anna" }),
             Change::set("item", &home.book, fields! { "takeaway": "Sand" }),
+            Change::set("list", "home", fields! { "title": "House" }),
+            Change::set("list", "home", fields! { "state": "archived" }),
+            Change::drop("list", "home"),
             Change::create("measure", fields! { "name": "weight", "day": "2026-12-27", "value": 70 }),
         ] {
             assert!(needs_consent(std::slice::from_ref(&change), &home.store), "{change:?}");

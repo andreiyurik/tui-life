@@ -6,6 +6,7 @@ use life_agent::session::Link;
 use life_agent::tools::{DESK_VARIABLE, Tools};
 use life_core::location::Location;
 use life_core::remind::Told;
+use life_core::views::Views;
 use life_core::{Author, Store, demo};
 use life_tui::chat::width_in;
 use life_tui::keys::Act;
@@ -150,6 +151,7 @@ impl Stage {
             open_link: Box::new(|_| Ok(())),
             notify: Box::new(|_, _| {}),
             told: Told::in_folder(folder.path().join("state")),
+            views: Views::in_folder(folder.path().join("state")),
             page: Page::Cockpit,
             is_demo: true,
             assistant: Assistant {
@@ -468,7 +470,7 @@ fn escape_goes_back_to_the_page_and_then_closes_the_chat() {
     let alone = stage.app.text();
     stage.press(&["c", "escape"]);
     stage.must_show(&["c type"]);
-    stage.press(&["2"]);
+    stage.press(&["3"]);
     assert_eq!(stage.ui.screen().with(|screen| screen.page), Page::Journal);
     stage.press(&["1", "escape"]);
     assert_eq!(stage.app.text(), alone);

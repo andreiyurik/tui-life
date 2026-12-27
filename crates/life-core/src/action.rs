@@ -203,6 +203,15 @@ pub fn stop(store: &Store, series: &Entry) -> Vec<Change> {
     changes
 }
 
+pub fn let_go(store: &Store, entry: &Entry) -> Vec<Change> {
+    if entry.is_repeating() {
+        return stop(store, entry);
+    }
+    let open = entry.subtasks.iter().filter(|subtask| subtask.is_open_task());
+    let all = open.chain([entry]);
+    all.map(|one| Change::set("entry", &one.reference, fields! { "state": "dropped" })).collect()
+}
+
 pub fn as_meant(store: &Store, changes: Vec<Change>, today: Date) -> Vec<Change> {
     let is_about_an_entry =
         |change: &Change| matches!(change, Change::Set { kind, reference: Some(_), .. } if kind == "entry");
@@ -363,6 +372,24 @@ mod tests {
         assert_eq!(shown(&store, TODAY)[0].subtasks_done_and_total(), (2, 2));
         store.undo(Author::Me).unwrap();
         assert_eq!(shown(&store, TODAY)[0].subtasks_done_and_total(), (1, 2));
+    }
+
+    #[test]
+    fn a_dropped_task_takes_its_open_subtasks_with_it() {
+        let task = |reference: &str, more: Fields| {
+            let mut fields = fields! { "type": "task", "text": reference, "state": "open" };
+            fields.extend(more);
+            Change::set("entry", reference, fields)
+        };
+        let (_folder, mut store) = store_with(vec![
+            task("trip", fields! { "day": TODAY }),
+            task("tickets", fields! { "parent": "trip", "state": "done", "day": TODAY }),
+            task("hotel", fields! { "parent": "trip", "day": date(2026, 12, 30) }),
+        ]);
+        let trip = shown(&store, TODAY).into_iter().find(|entry| entry.text == "trip").unwrap();
+        store.commit(Author::Me, let_go(&store, &trip)).unwrap();
+        assert_eq!(shown(&store, TODAY).len(), 1, "what is done stays");
+        assert_eq!(shown(&store, date(2026, 12, 30)), []);
     }
 
     #[test]

@@ -11,6 +11,7 @@ use crate::today::Priority;
 use jiff::ToSpan;
 use jiff::civil::{Date, Time};
 
+const MOST_TEXTS_TOLD: usize = 3;
 const NEVER_AFTER_A_LEADING_REPEAT: &[&str] = &["of", "is"];
 
 struct Place {
@@ -53,6 +54,13 @@ impl Place {
         }
         let change = (!fields.is_empty()).then(|| Change::set("list", &list.reference, fields));
         Self { list: Some((list.reference.clone(), list.title.clone())), section, change, is_new: false }
+    }
+
+    fn of_target(context: Context<'_>) -> Option<Self> {
+        let target = context.target?;
+        let list = context.known.lists.iter().find(|list| Some(&list.reference) == target.list.as_ref())?;
+        let list = Some((list.reference.clone(), list.title.clone()));
+        Some(Self { list, section: target.section.clone(), change: None, is_new: false })
     }
 
     fn told(&self) -> Option<String> {
@@ -260,6 +268,12 @@ pub(super) fn task_or_event(line: &Line<'_>, context: Context<'_>) -> Option<Cap
     let mut parts = Parts::read(line, context);
     if context.parent.is_some() {
         parts.place = None;
+    } else if parts.place.is_none() {
+        parts.place = Place::of_target(context);
+    }
+    if let Some(tag) = context.target.and_then(|target| target.tag.clone()) {
+        parts.tags.retain(|typed| *typed != tag);
+        parts.tags.insert(0, tag);
     }
     let day = line.day.or(parts.day);
     let text = parts.words.join(" ");
@@ -277,7 +291,7 @@ pub(super) fn task_or_event(line: &Line<'_>, context: Context<'_>) -> Option<Cap
         when = Some(first);
     } else if let Some(month) = line.month.as_ref().filter(|_| day.is_none()) {
         fields.extend(fields! { "month": month });
-    } else if day.is_some() || parts.is_event || !(line.is_undated || context.parent.is_some()) {
+    } else if day.is_some() || parts.is_event || !(line.is_undated || context.gives_no_day()) {
         let planned = day.unwrap_or(context.planned);
         fields.extend(fields! { "day": planned });
         when = Some(planned);
@@ -338,7 +352,54 @@ pub(super) fn task_or_event(line: &Line<'_>, context: Context<'_>) -> Option<Cap
     }
     let mut changes: Vec<Change> = parts.place.and_then(|place| place.change).into_iter().collect();
     changes.push(Change::create("entry", fields));
-    Some(Capture { kind, summary: told.join(", "), when, repeats, changes })
+    Some(Capture { kind, summary: told.join(", "), when, repeats, count: 1, changes })
+}
+
+pub(super) fn several<'a>(lines: impl IntoIterator<Item = &'a str>, context: Context<'_>) -> Option<Capture> {
+    let mut found: Vec<(String, Capture)> = Vec::new();
+    for line in lines {
+        let (text, is_done) = without_marks(line);
+        let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        let Some(mut capture) = task_or_event(&Line::read(&text, context), context) else { continue };
+        let Some(Change::Set { fields, .. }) = capture.changes.last_mut() else { continue };
+        if is_done {
+            fields.extend(fields! { "state": "done" });
+        }
+        let text = fields.get("text").and_then(|text| text.as_str()).unwrap_or_default().to_owned();
+        found.push((text, capture));
+    }
+    if found.len() < 2 {
+        return found.pop().map(|(_, capture)| capture);
+    }
+    let count = found.len();
+    let texts: Vec<&str> = found.iter().take(MOST_TEXTS_TOLD).map(|(text, _)| text.as_str()).collect();
+    let mut summary = texts.join(", ");
+    if count > texts.len() {
+        summary = format!("{summary} and {} more", count - texts.len());
+    }
+    if let Some(place) = Place::of_target(context).and_then(|place| place.told()) {
+        summary = format!("{summary}, {place}");
+    }
+    let first = found[0].1.when;
+    let when = first.filter(|_| found.iter().all(|(_, capture)| capture.when == first));
+    let changes = found.into_iter().flat_map(|(_, capture)| capture.changes).collect();
+    Some(Capture { kind: CaptureKind::Task, summary, when, repeats: false, count, changes })
+}
+
+fn without_marks(line: &str) -> (&str, bool) {
+    let line = line.trim();
+    let is_number = |text: &str| !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit());
+    let numbered = line.split_once(['.', ')']).filter(|(number, _)| is_number(number));
+    let rest = ["-", "*", "+", "•"].iter().find_map(|bullet| line.strip_prefix(bullet));
+    let rest = rest.or(numbered.map(|(_, rest)| rest)).filter(|rest| rest.starts_with(char::is_whitespace));
+    let line = rest.map_or(line, str::trim_start);
+    let unchecked = ["[ ]", "[]", "☐", "□"].iter().find_map(|mark| line.strip_prefix(mark));
+    let checked = ["[x]", "[X]", "☑", "✓", "✔"].iter().find_map(|mark| line.strip_prefix(mark));
+    match (unchecked, checked) {
+        (Some(rest), _) => (rest, false),
+        (None, Some(rest)) => (rest, true),
+        (None, None) => (line, false),
+    }
 }
 
 pub(super) fn list(rest: &[&str], context: Context<'_>) -> Option<Capture> {
@@ -408,7 +469,7 @@ fn length(words: &[&str]) -> Option<(u32, usize)> {
         .or_else(|| Some((minutes_from_text(typed)?, 2)))
 }
 
-fn span(word: &str) -> Option<(String, Option<u32>)> {
+pub(super) fn span(word: &str) -> Option<(String, Option<u32>)> {
     let Some((start, end)) = word.split_once(['-', '–']) else { return Some((clock_time(word)?, None)) };
     let (start, end) = (clock_time(start)?, clock_time(end)?);
     let minute = |time: &str| time.parse::<Time>().ok().map(minute_of);
@@ -447,7 +508,7 @@ pub(crate) fn clock_time(word: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{CaptureKind, parse, parse_subtask};
+    use super::super::{CaptureKind, Target, parse, parse_into, parse_several, parse_subtask};
     use super::*;
     use crate::schema::problems;
     use crate::tasks::ListState;
@@ -465,6 +526,7 @@ mod tests {
             folder: None,
             color: None,
             sections: sections.iter().map(|section| (*section).to_owned()).collect(),
+            order: String::new(),
             open: 0,
         };
         Known {
@@ -813,5 +875,63 @@ mod tests {
         let (capture, fields) = captured("list work: waiting, done");
         assert_eq!(capture.changes[0].reference().as_deref(), Some("work"));
         assert_eq!(fields["sections"], json!(["To do", "Waiting", "Done"]));
+    }
+
+    fn saved(capture: &Capture) -> Vec<&Fields> {
+        let mut saved = Vec::new();
+        for change in &capture.changes {
+            if let Change::Set { fields, .. } = change {
+                saved.push(fields);
+            }
+        }
+        saved
+    }
+
+    #[test]
+    fn a_line_goes_where_the_person_is_unless_it_says_otherwise() {
+        let known = known();
+        let target = |list: Option<&str>, section: Option<&str>, day, tag: Option<&str>| Target {
+            day,
+            list: list.map(str::to_owned),
+            section: section.map(str::to_owned),
+            tag: tag.map(str::to_owned),
+        };
+        let work = target(Some("work"), Some("Waiting"), None, None);
+        let capture = parse_into("Send the plan", &work, SUNDAY, &known).unwrap();
+        assert_eq!(capture.told(SUNDAY), "task: Send the plan, in Work / Waiting, without a date");
+        let fields = saved(&capture)[0];
+        assert_eq!((&fields["list"], &fields["section"]), (&json!("work"), &json!("Waiting")));
+        assert!(!fields.contains_key("day"));
+        let capture = parse_into("Send the plan tomorrow", &work, SUNDAY, &known).unwrap();
+        assert_eq!(capture.when, Some(date(2026, 12, 28)));
+        let capture = parse_into("Send the plan ~inbox", &work, SUNDAY, &known).unwrap();
+        assert_eq!(capture.told(SUNDAY), "task: Send the plan, without a date");
+        let today = target(None, None, Some(SUNDAY), None);
+        assert_eq!(parse_into("Call Anna", &today, SUNDAY, &known).unwrap().when, Some(SUNDAY));
+        let calls = target(None, None, None, Some("calls"));
+        let capture = parse_into("Anna #deep", &calls, SUNDAY, &known).unwrap();
+        assert_eq!(saved(&capture)[0]["tags"], json!(["calls", "deep"]));
+        let capture = parse_into("Water the plants every 3 days", &work, SUNDAY, &known).unwrap();
+        assert_eq!(capture.when, Some(SUNDAY), "something that repeats needs its first day");
+        let capture = parse_into("coffee 4 usd #food", &work, SUNDAY, &known).unwrap();
+        assert_eq!(capture.kind, CaptureKind::Expense);
+    }
+
+    #[test]
+    fn several_lines_become_several_tasks_without_their_marks() {
+        let known = known();
+        let text =
+            "- Milk\n* [ ] Bread !high\n\n1. Call Anna tomorrow\n2) coffee 4 usd\n[x] Butter\n- 10-12 eggs";
+        let list = Target { list: Some("work".to_owned()), ..Target::default() };
+        let capture = parse_several(text.lines(), &list, SUNDAY, &known).unwrap();
+        assert_eq!(capture.told(SUNDAY), "6 tasks: Milk, Bread, Call Anna and 3 more, in Work");
+        let fields = saved(&capture);
+        let texts: Vec<&str> = fields.iter().map(|fields| fields["text"].as_str().unwrap()).collect();
+        assert_eq!(texts, ["Milk", "Bread", "Call Anna", "coffee 4 usd", "Butter", "10-12 eggs"]);
+        assert_eq!((&fields[1]["priority"], &fields[4]["state"]), (&json!("high"), &json!("done")));
+        assert!(fields.iter().all(|fields| fields["list"] == "work" && fields["type"] == "task"));
+        let one = parse_several("- Milk\n\n".lines(), &list, SUNDAY, &known).unwrap();
+        assert_eq!(one.told(SUNDAY), "task: Milk, in Work, without a date");
+        assert_eq!(parse_several("\n  \n".lines(), &list, SUNDAY, &known), None);
     }
 }

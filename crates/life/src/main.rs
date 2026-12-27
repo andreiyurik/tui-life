@@ -7,6 +7,7 @@ use jiff::Zoned;
 use life_core::action::as_meant;
 use life_core::capture;
 use life_core::exchange::{self, HELP_GUIDE, LINES_GUIDE};
+use life_core::filter::Filter;
 use life_core::ledger::hledger_journal;
 use life_core::location::Location;
 use life_core::money::Book;
@@ -98,10 +99,16 @@ fn run(command: Command, author: Author, wants_json: bool) -> Result<ExitCode, B
                 print!("{}", report::markdown(&snapshot));
             }
         }
-        Command::Show(name) => {
-            let area = exchange::area(&Snapshot::of(&store, day, day), &name);
-            print_json(&area.ok_or_else(|| {
-                format!("unknown area \"{name}\": use one of {}", exchange::AREAS.join(", "))
+        Command::Show { which: Some(which), .. } => {
+            let shown = exchange::tasks(&Snapshot::of(&store, day, day), &which);
+            print_json(
+                &shown.ok_or_else(|| format!("unknown list \"{which}\": use one of {}", Filter::NAMES))?,
+            )?;
+        }
+        Command::Show { area, which: None } => {
+            let shown = exchange::area(&Snapshot::of(&store, day, day), &area);
+            print_json(&shown.ok_or_else(|| {
+                format!("unknown area \"{area}\": use one of {}", exchange::AREAS.join(", "))
             })?)?;
         }
         Command::Due { notify: wants_notification } => {

@@ -23,6 +23,9 @@ impl Ui {
         if self.steer_picker(act) {
             return;
         }
+        if self.is_on_tasks() && self.act_on_tasks(act) {
+            return;
+        }
         let is_calendar = self.selected() == Some(RowId::Calendar);
         match act {
             Act::Down if is_calendar => self.show_day(self.shown_day().saturating_add(1.week())),
@@ -36,6 +39,10 @@ impl Ui {
             Act::GoToDay => self.open_capture(Typing::GoToDay, ""),
             Act::Move => self.open_picker(),
             Act::Skip => self.skip(),
+            Act::PutInList => self.choose_place(),
+            Act::Priority => self.choose_priority(),
+            Act::Tag => self.choose_tag(),
+            Act::ShowInList => self.show_in_list(),
             Act::Down => self.step(1),
             Act::Up => self.step(-1),
             Act::First => self.select(self.lines().into_iter().next()),
@@ -48,8 +55,8 @@ impl Ui {
             Act::NextPage => self.go(self.page().beside(1)),
             Act::PreviousPage => self.go(self.page().beside(-1)),
             Act::Focus => self.toggle_focus(),
-            Act::Toggle => self.toggle(),
-            Act::Add => {
+            Act::Toggle | Act::Open => self.toggle(),
+            Act::Add | Act::AddList => {
                 let words = if self.is_focused() { "" } else { self.page().first_words() };
                 self.open_capture(Typing::New, words);
             }
@@ -72,6 +79,14 @@ impl Ui {
             Act::Help => self.0.screen.update(|screen| screen.help = true),
             Act::Close => self.back(),
             Act::Quit => self.0.app.quit(),
+            Act::MoveDown
+            | Act::MoveUp
+            | Act::Mark
+            | Act::Fold
+            | Act::FoldAll
+            | Act::NextGroup
+            | Act::PreviousGroup
+            | Act::Arrange => self.say("That key works on the Tasks page. Press 2 to open it"),
         }
     }
 
@@ -95,6 +110,10 @@ impl Ui {
 
     pub(super) fn title_of(&self, id: &RowId) -> String {
         self.0.screen.with(|screen| screen.title_of(id))
+    }
+
+    pub(super) fn title_of_entry(&self, reference: &str) -> String {
+        self.title_of(&RowId::Entry(reference.to_owned()))
     }
 
     fn back(&self) {
@@ -185,6 +204,7 @@ impl Ui {
             RowId::Bill(reference) => self.pay(&reference),
             RowId::Item(reference) => self.advance_item(&reference),
             RowId::Budget(_) | RowId::Transaction(_) | RowId::Review(_) => self.edit(),
+            RowId::List(_) | RowId::Folder(_) | RowId::Group(_) | RowId::Detail(_) => {}
         }
     }
 
@@ -231,7 +251,7 @@ impl Ui {
         own.filter(|own| self.rows().contains(own)).unwrap_or(RowId::Entry(entry.reference.clone()))
     }
 
-    fn what_comes_after(&self, entry: &Entry) -> String {
+    pub(super) fn what_comes_after(&self, entry: &Entry) -> String {
         let next =
             self.entry_now(&entry.reference).filter(|next| next.is_repeating() && next.day != entry.day);
         match next.and_then(|next| next.day) {
@@ -390,13 +410,14 @@ impl Ui {
     }
 
     pub(super) fn entry_reference(&self) -> Option<String> {
-        match self.selected()? {
-            RowId::Entry(reference) | RowId::Leftover(reference) => Some(reference),
-            _ => {
-                self.say("That works on tasks, events and notes");
-                None
-            }
+        let reference = self.0.screen.with(|screen| {
+            let named = screen.selected().and_then(|id| screen.entry_named_by(id));
+            named.map(str::to_owned)
+        });
+        if reference.is_none() {
+            self.say("That works on tasks, events and notes");
         }
+        reference
     }
 
     fn change_entry(&self, fields: Fields, said: &str) {
@@ -458,6 +479,7 @@ impl Ui {
                 self.say("Choose a line first. Tab goes to the list");
                 return;
             }
+            RowId::List(_) | RowId::Folder(_) | RowId::Group(_) | RowId::Detail(_) => return,
             RowId::Need(..) => {
                 self.say("This goes away once you take care of it. Press Space");
                 return;
@@ -581,6 +603,7 @@ impl Ui {
             }
             RowId::Need(need_type, about) => self.take_care(need_type, about),
             RowId::Calendar => self.open_capture(Typing::New, ""),
+            RowId::List(_) | RowId::Folder(_) | RowId::Group(_) | RowId::Detail(_) => {}
         }
     }
 }

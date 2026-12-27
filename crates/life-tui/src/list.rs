@@ -195,6 +195,10 @@ pub fn time_text(start: &str, end: Option<String>) -> String {
 pub const REPEATS: &str = "↻";
 
 fn notes(screen: &Screen, entry: &Entry) -> String {
+    every_note(screen, entry).join("  ")
+}
+
+pub fn every_note(screen: &Screen, entry: &Entry) -> Vec<String> {
     let mut notes = Vec::new();
     if let (done, total @ 1..) = entry.subtasks_done_and_total() {
         notes.push(format!("{done}/{total}"));
@@ -216,11 +220,11 @@ fn notes(screen: &Screen, entry: &Entry) -> String {
         None if !entry.remind.is_empty() && entry.state == EntryState::Open => notes.push("♪".to_owned()),
         None => {}
     }
-    notes.join("  ")
+    notes
 }
 
 pub fn place(palette: Palette, screen: &Screen, entry: &Entry) -> Option<(String, Ink)> {
-    if let Some(parent) = entry.parent.as_deref().filter(|_| entry.has_date()) {
+    if let Some(parent) = entry.parent.as_deref() {
         return Some((format!("‹ {}", screen.entry(parent)?.text), Ink::new(palette.muted)));
     }
     let list = screen.data.tasks.list(entry.list.as_deref()?)?;
@@ -233,7 +237,9 @@ fn facts(palette: Palette, screen: &Screen, entry: &Entry, done: bool) -> Vec<(S
     if entry.moves >= 2 && !done {
         facts.push((format!("moved {} times", entry.moves), Ink::new(palette.warn)));
     }
-    facts.extend(place(palette, screen, entry).map(|(place, ink)| (place, if done { muted } else { ink })));
+    let is_under_its_task = entry.parent.is_some() && !entry.has_date();
+    let place = place(palette, screen, entry).filter(|_| !is_under_its_task);
+    facts.extend(place.map(|(place, ink)| (place, if done { muted } else { ink })));
     if !entry.tags.is_empty() {
         let tags = entry.tags.iter().map(|tag| format!("#{tag}")).collect::<Vec<_>>().join(" ");
         facts.push((tags, muted));

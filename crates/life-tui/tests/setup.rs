@@ -4,6 +4,7 @@ use life_agent::agent::{Agent, Connector, Standing};
 use life_agent::keys::{Keys, Secret};
 use life_agent::preferences::Preferences;
 use life_core::remind::Told;
+use life_core::views::Views;
 use life_core::{Snapshot, Store, demo};
 use life_tui::page::Page;
 use life_tui::sheet::{Row, Spot, StepState};
@@ -53,6 +54,7 @@ impl Stage {
             open_link: Box::new(|_| Ok(())),
             notify: Box::new(|_, _| {}),
             told: Told::in_folder(folder.path().join("state")),
+            views: Views::in_folder(folder.path().join("state")),
             page: Page::Cockpit,
             is_demo,
             assistant: Assistant {

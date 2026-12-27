@@ -37,9 +37,33 @@ pub fn signed_amount(amount: Decimal) -> String {
     if amount > Decimal::ZERO && text != "0" { format!("+{text}") } else { text }
 }
 
+pub fn merged(before: &str, mine: &str, theirs: &str) -> String {
+    if theirs == before || theirs == mine {
+        return mine.to_owned();
+    }
+    if mine == before {
+        return theirs.to_owned();
+    }
+    let is_new = |line: &&str| {
+        !line.trim().is_empty() && !before.lines().chain(mine.lines()).any(|known| known == *line)
+    };
+    let added = theirs.lines().filter(is_new);
+    std::iter::once(mine.trim_end()).chain(added).collect::<Vec<_>>().join("\n")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn two_people_who_write_at_once_both_keep_their_lines() {
+        let before = "Milk\nBread";
+        assert_eq!(merged(before, "Milk\nBread\nTea", before), "Milk\nBread\nTea");
+        assert_eq!(merged(before, before, "Milk\nBread\nJam"), "Milk\nBread\nJam");
+        assert_eq!(merged(before, "Milk\nRye bread", "Milk\nBread\nJam"), "Milk\nRye bread\nJam");
+        assert_eq!(merged("", "Mine", "Theirs"), "Mine\nTheirs");
+        assert_eq!(merged("", "Same", "Same"), "Same");
+    }
 
     #[test]
     fn a_change_shows_its_direction_unless_it_rounds_to_nothing() {

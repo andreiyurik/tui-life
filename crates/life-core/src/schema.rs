@@ -1,6 +1,7 @@
 use crate::capture::clock_time;
 use crate::event::Fields;
 use crate::money::parse_amount;
+use crate::rank::is_rank;
 use crate::remind::{Reminder, moment_from_text, moment_text};
 use crate::repeat::Repeat;
 use jiff::civil::{Date, Time, Weekday};
@@ -21,6 +22,7 @@ pub enum FieldType {
     Repeat,
     Reminders,
     Moment,
+    Rank,
     Number,
     Money,
     Balance,
@@ -83,6 +85,7 @@ pub const KINDS: &[Kind] = &[
             may("repeat", FieldType::Repeat),
             may("remind", FieldType::Reminders),
             may("snooze", FieldType::Moment),
+            may("order", FieldType::Rank),
         ],
     },
     Kind {
@@ -94,6 +97,7 @@ pub const KINDS: &[Kind] = &[
             may("sections", FieldType::Names),
             may("folder", FieldType::Text),
             may("color", FieldType::OneOf(LIST_COLORS)),
+            may("order", FieldType::Rank),
         ],
     },
     Kind {
@@ -481,7 +485,7 @@ pub fn value_from_text(field_type: FieldType, text: &str) -> Value {
     }
 }
 
-fn accepts(field_type: FieldType, value: &Value) -> bool {
+pub fn accepts(field_type: FieldType, value: &Value) -> bool {
     let text = value.as_str();
     let is_line = |text: &str| !text.trim().is_empty() && !text.contains(['\n', '\r']);
     let all = |accepts: &dyn Fn(&str) -> bool| {
@@ -498,6 +502,7 @@ fn accepts(field_type: FieldType, value: &Value) -> bool {
         FieldType::Repeat => text.is_some_and(|text| Repeat::parse(text).is_some()),
         FieldType::Reminders => all(&|text| Reminder::parse(text).is_some()),
         FieldType::Moment => text.is_some_and(|text| moment_from_text(text).is_some()),
+        FieldType::Rank => text.is_some_and(is_rank),
         FieldType::Slug => text.is_some_and(is_slug),
         FieldType::Day => text.is_some_and(|text| text.len() == 10 && text.parse::<Date>().is_ok()),
         FieldType::Month => {
@@ -527,6 +532,7 @@ pub fn describe(field_type: FieldType) -> String {
         FieldType::Repeat => REPEAT_EXAMPLES.into(),
         FieldType::Reminders => "a list like [\"on time\", \"10m\", \"1h\", \"1d\"] of how long before it starts, or \"09:00\" and \"1d 18:00\" for a clock time that day or a day before".into(),
         FieldType::Moment => "a moment like 2026-12-27T15:30".into(),
+        FieldType::Rank => "where it stands when people order by hand: small letters and digits compared like words, not ending in 0. Take one between the \"order\" of the neighbours, such as \"0jq5m\" between \"0jq5k\" and \"0jq5p\"; without one it stands where it was added".into(),
         FieldType::Slug => "a short name like weight or body-fat".into(),
         FieldType::Day => "a day like 2026-12-27".into(),
         FieldType::Month => "a month like 2027-01".into(),

@@ -6,6 +6,7 @@ You help one person run their life through the `life` command. Everything you ch
 
 - `life today` shows the day, goals, habits and what needs attention. Add `--json` for refs and exact values.
 - `life show tasks|goals|health|money|library|review|journal|calendar|needs` prints one area as JSON.
+- `life show tasks today|tomorrow|next|inbox|all|done|~list|#tag` prints only those tasks, in their groups and in their order.
 - `life list <kind>` prints raw records and `life schema` lists every kind and field.
 
 ## Change
@@ -15,6 +16,8 @@ Add `--llm` to every change, so the person can see it was yours.
 - `life add --llm "Call Anna tomorrow" "weight 82.4" "coffee 4 usd #food"` takes plain lines. Several lines are one change to undo.
 - `life set --llm entry <ref> state=done` changes a record, `life set --llm goal new title=...` creates one, and `field=null` clears a field.
 - A subtask is an entry whose `parent` is the ref of its task. `life set --llm entry <ref> tags=calls,home minutes=45m` sets a list of tags and a length.
+- `life set --llm entry <ref> list=work section=Website` moves a task, `list=null section=null` puts it in the Inbox. The order by hand is `order`, a short text compared like words: give a task one between the `order` of its new neighbours and leave theirs alone.
+- A list has `sections`, `folder`, `color` and `order`. `state=archived` hides it, `life drop list <ref>` puts its tasks in the Inbox. To rename a section, change it in the list and in its tasks with one `life apply`.
 - Something that repeats is one entry with `repeat`, and its `day` is the next date: `life set --llm entry <ref> repeat="every 2 weeks on fri"`. `state=done` finishes only this time and moves it on. One date has the ref with the day, like `<ref>/2026-12-30`: `day=2026-12-31` moves only that one, `state=dropped` skips it.
 - `life set --llm entry <ref> remind=10m,1d` sets reminders before the start, `remind=09:00` at a clock time that day.
 - `life apply --llm` reads many changes from standard input, one JSON object per line, and saves all of them or none:

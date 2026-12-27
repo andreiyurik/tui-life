@@ -1,4 +1,6 @@
+use crate::arrange::{Arrangement, groups};
 use crate::event::Fields;
+use crate::filter::Filter;
 use crate::snapshot::Snapshot;
 use crate::store::Record;
 use serde::Serialize;
@@ -24,6 +26,19 @@ pub fn area(snapshot: &Snapshot, name: &str) -> Option<Value> {
     })
 }
 
+pub fn tasks(snapshot: &Snapshot, which: &str) -> Option<Value> {
+    let (tasks, day) = (&snapshot.tasks, snapshot.today.day);
+    let filter = Filter::read(which, tasks)?;
+    let groups: Vec<Value> = groups(tasks, &filter, Arrangement::usual(&filter, tasks), day)
+        .into_iter()
+        .map(|group| match group.title.as_str() {
+            "" => json!({ "tasks": group.tasks }),
+            title => json!({ "group": title, "tasks": group.tasks }),
+        })
+        .collect();
+    Some(json!({ "which": filter.name(), "title": filter.title(tasks), "groups": groups }))
+}
+
 pub fn today(snapshot: &Snapshot) -> Value {
     let mut today = as_json(&snapshot.today);
     today["needs"] = as_json(&snapshot.needs);
@@ -39,4 +54,26 @@ pub fn record(record: &Record) -> Value {
 
 fn as_json(view: &impl Serialize) -> Value {
     serde_json::to_value(view).unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Store, demo};
+    use jiff::civil::date;
+
+    #[test]
+    fn a_list_a_tag_and_a_day_are_shown_by_name() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut store = Store::open(folder.path(), "desktop").unwrap();
+        let day = date(2026, 12, 27);
+        demo::fill(&mut store, day).unwrap();
+        let snapshot = Snapshot::of(&store, day, day);
+        let work = tasks(&snapshot, "~work").unwrap();
+        assert_eq!((&work["title"], &work["groups"][0]["group"]), (&json!("Work"), &json!("Website")));
+        assert_eq!(work["groups"][0]["tasks"][0]["text"], "Finish the pricing page");
+        assert_eq!(tasks(&snapshot, "#calls").unwrap()["which"], "#calls");
+        assert_eq!(tasks(&snapshot, "today").unwrap()["groups"][0]["group"], "Left from earlier");
+        assert_eq!(tasks(&snapshot, "~nothing"), None);
+    }
 }

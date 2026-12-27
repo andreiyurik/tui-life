@@ -7,6 +7,7 @@ pub mod journal;
 pub mod library;
 pub mod money;
 pub mod review;
+pub mod tasks;
 
 use crate::canvas::Area;
 
