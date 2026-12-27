@@ -1,4 +1,5 @@
 use crate::canvas::{Area, Canvas, Ink};
+use crate::chips::{Chip, chip, placed};
 use crate::panel::wrapped;
 use crate::screen::{Hit, Screen};
 use jiff::Zoned;
@@ -51,58 +52,21 @@ impl Reminding {
     }
 }
 
-struct Chip {
-    key: String,
-    name: String,
-    answer: Answer,
-}
-
-fn chip(key: &str, name: impl Into<String>, answer: Answer) -> Chip {
-    Chip { key: key.to_owned(), name: name.into(), answer }
-}
-
-impl Chip {
-    fn width(&self, canvas: &Canvas<'_, '_>) -> i32 {
-        canvas.width_of(&self.key) + canvas.width_of(&self.name) + 3
-    }
-
-    fn paint(&self, canvas: &mut Canvas<'_, '_>, x: i32, y: i32, screen: &Screen) {
-        let palette = canvas.palette;
-        let area = Area::new(x, y, self.width(canvas), 1);
-        canvas.fill(area, palette.raised.mix(palette.text, 0.2));
-        let after = canvas.text(x + 1, y, &self.key, Ink::new(palette.accent).bold());
-        canvas.text(after + 1, y, &self.name, Ink::new(palette.bright));
-        screen.mark(area, Hit::Answer(self.answer));
-    }
-}
-
 fn answers(reminding: &Reminding) -> [(&'static str, Vec<Chip>); 2] {
+    let answer = |key: &str, name: &str, answer: Answer| chip(key, name, Hit::Answer(answer));
     let mut now = Vec::new();
     if reminding.can_be_finished {
-        now.push(chip("Space", "done", Answer::Done));
+        now.push(answer("Space", "done", Answer::Done));
     }
-    now.push(chip("Esc", "dismiss", Answer::Dismiss));
+    now.push(answer("Esc", "dismiss", Answer::Dismiss));
     if reminding.others > 0 {
-        now.push(chip("0", format!("dismiss all {}", reminding.others + 1), Answer::DismissAll));
+        let all = format!("dismiss all {}", reminding.others + 1);
+        now.push(answer("0", &all, Answer::DismissAll));
     }
     let snoozes = Snooze::ALL.iter().enumerate();
     let later =
-        snoozes.map(|(index, snooze)| chip(&(index + 1).to_string(), snooze.name(), Answer::Snooze(*snooze)));
+        snoozes.map(|(at, snooze)| answer(&(at + 1).to_string(), &snooze.name(), Answer::Snooze(*snooze)));
     [("Now", now), ("Later", later.collect())]
-}
-
-fn placed(canvas: &Canvas<'_, '_>, chips: Vec<Chip>, width: i32) -> Vec<(i32, i32, Chip)> {
-    let (mut x, mut y) = (0, 0);
-    let mut placed = Vec::new();
-    for chip in chips {
-        let wide = chip.width(canvas);
-        if x > 0 && x + wide > width {
-            (x, y) = (0, y + 1);
-        }
-        placed.push((x, y, chip));
-        x += wide + 1;
-    }
-    placed
 }
 
 pub fn paint(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
@@ -114,7 +78,7 @@ pub fn paint(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
     let mut title = wrapped(canvas, &reminding.title, room);
     title.truncate(MOST_TITLE_LINES);
     let rows = answers(reminding).map(|(label, chips)| (label, placed(canvas, chips, room - LABEL_WIDTH)));
-    let rows_of_chips: i32 = rows.iter().map(|(_, chips)| chips.last().map_or(0, |(_, y, _)| y + 1)).sum();
+    let rows_of_chips: i32 = rows.iter().map(|(_, chips)| chips.len() as i32).sum();
     let height = (title.len() as i32 + rows_of_chips + 7).min(area.height);
     let window = Area::new((area.width - width) / 2, (area.height - height) / 2, width, height);
     canvas.fill(window, palette.raised.mix(palette.text, 0.08));
@@ -134,10 +98,12 @@ pub fn paint(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
     y += 2;
     for (label, chips) in rows {
         canvas.text(x, y, label, Ink::new(palette.muted));
-        let used = chips.last().map_or(0, |(_, row, _)| row + 1);
-        for (across, row, chip) in chips {
-            chip.paint(canvas, x + LABEL_WIDTH + across, y + row, screen);
+        for row in chips {
+            for (across, chip) in row {
+                chip.paint(canvas, x + LABEL_WIDTH + across, y, screen);
+            }
+            y += 1;
         }
-        y += used + 1;
+        y += 1;
     }
 }

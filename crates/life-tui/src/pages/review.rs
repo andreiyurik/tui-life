@@ -2,10 +2,11 @@ use super::{TWO_COLUMNS_FROM, side_by_side, stacked};
 use crate::canvas::{Area, Canvas, Ink};
 use crate::list::{self, Item};
 use crate::panel::{panel, wrapped};
-use crate::screen::{RowId, Screen};
+use crate::screen::{RowId, Screen, counted};
 use life_core::money::amount_text;
 use life_core::review::{Review, ReviewNote};
-use life_core::text::{signed, value_text};
+use life_core::text::{length_text, signed, value_text};
+use std::cmp::Ordering;
 
 const QUESTIONS: [&str; 3] = ["What went well?", "What will you change?", "What matters next week?"];
 
@@ -81,12 +82,25 @@ fn paint_week(canvas: &mut Canvas<'_, '_>, area: Area, review: &Review) {
     if let Some(change) = review.weight_change {
         row(canvas, &mut y, "Weight", &signed(change), palette.text);
     }
+    if review.focus.minutes + review.focus_before.minutes > 0 {
+        row(canvas, &mut y, "Focus", &focus_told(review), palette.text);
+    }
     let (income, spent) = (amount_text(review.income), amount_text(review.spent));
     let money = format!("{income} {0} in, {spent} {0} out", review.currency);
     row(canvas, &mut y, "Money", &money, palette.text);
     if !review.finished.is_empty() {
         row(canvas, &mut y, "Finished", &review.finished.join(", "), palette.good);
     }
+}
+
+fn focus_told(review: &Review) -> String {
+    let (now, before) = (review.focus.minutes, review.focus_before.minutes);
+    let change = match now.cmp(&before) {
+        Ordering::Greater => format!(", {} more", length_text(now - before)),
+        Ordering::Less => format!(", {} less", length_text(before - now)),
+        Ordering::Equal => String::new(),
+    };
+    format!("{} in {}{change}", length_text(now), counted(review.focus.rounds as usize, "round"))
 }
 
 fn answers(note: &ReviewNote) -> [Option<&String>; 3] {

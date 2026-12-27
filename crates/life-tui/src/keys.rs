@@ -33,6 +33,8 @@ pub enum Act {
     NextPeriod,
     GoToDay,
     Focus,
+    StopTimer,
+    TakeBreak,
     Toggle,
     Open,
     Add,
@@ -83,12 +85,18 @@ pub enum Where {
     NotOnCalendar,
     NotOnTasks,
     Elsewhere,
+    InFocus,
+    OutsideFocus,
 }
 
 impl Where {
-    pub fn holds(self, page: Page) -> bool {
+    pub fn holds(self, page: Page, is_focused: bool) -> bool {
         match self {
             Self::Everywhere => true,
+            Self::InFocus => is_focused,
+            Self::NotOnCalendar if is_focused => true,
+            _ if is_focused => false,
+            Self::OutsideFocus => true,
             Self::OnTasks => page == Page::Tasks,
             Self::OnCalendar => page == Page::Calendar,
             Self::NotOnCalendar => page != Page::Calendar,
@@ -127,7 +135,25 @@ const fn on_calendar(act: Act, shown: &'static str, does: &'static str) -> Short
     told(Where::OnCalendar, shortcut(act, &[], shown, does))
 }
 
+const fn in_focus(act: Act, shown: &'static str, does: &'static str) -> Shortcut {
+    told(Where::InFocus, shortcut(act, &[], shown, does))
+}
+
+const fn outside(shortcut: Shortcut) -> Shortcut {
+    told(Where::OutsideFocus, shortcut)
+}
+
 pub const SHORTCUTS: &[Shortcut] = &[
+    in_focus(Act::Open, "Enter", "start, pause, go on"),
+    told(Where::InFocus, shortcut(Act::StopTimer, &["0"], "0", "stop and save the time")),
+    told(Where::InFocus, shortcut(Act::TakeBreak, &["b"], "b", "take a break")),
+    in_focus(Act::Skip, "n", "skip the break"),
+    in_focus(Act::Longer, "+ -", "5 minutes more or less"),
+    in_focus(Act::Focus, "f", "another task or habit"),
+    in_focus(Act::NextView, "v", "rounds or a stopwatch"),
+    in_focus(Act::NextPane, "Tab", "statistics and back"),
+    in_focus(Act::PreviousPeriod, "[ ] v", "days in statistics"),
+    in_focus(Act::Settings, "s", "lengths of rounds"),
     shortcut(Act::Go(Page::Cockpit), &["1"], "1 to 9", "go to a page"),
     hidden(Act::Go(Page::Tasks), &["2"]),
     hidden(Act::Go(Page::Calendar), &["3"]),
@@ -145,9 +171,9 @@ pub const SHORTCUTS: &[Shortcut] = &[
     told(Where::OnTasks, shortcut(Act::NextGroup, &["}"], "{ }", "previous and next group")),
     on_calendar(Act::NextGroup, "{ }", "previous and next thing"),
     hidden(Act::PreviousGroup, &["{"]),
-    shortcut(Act::Right, &["l", "right"], "h l", "column, panel or day"),
+    outside(shortcut(Act::Right, &["l", "right"], "h l", "column, panel or day")),
     hidden(Act::Left, &["h", "left"]),
-    shortcut(Act::NextPane, &["tab"], "Tab", "next panel"),
+    outside(shortcut(Act::NextPane, &["tab"], "Tab", "next panel")),
     hidden(Act::PreviousPane, &["shift+tab"]),
     shortcut(Act::First, &["gg", "home"], "gg G", "first and last line"),
     hidden(Act::Last, &["shift+g", "end"]),
@@ -167,7 +193,7 @@ pub const SHORTCUTS: &[Shortcut] = &[
     told(Where::OnCalendar, shortcut(Act::ToPlan, &["shift+p"], "P", "tasks to plan")),
     on_calendar(Act::Arrange, "S", "what is shown"),
     on_calendar(Act::Fold, "z", "show the night hours"),
-    shortcut(Act::Focus, &["f"], "f", "focus on one thing"),
+    outside(shortcut(Act::Focus, &["f"], "f", "focus, with a timer")),
     shortcut(Act::Add, &["a"], "a", "add anything"),
     told(Where::OnTasks, shortcut(Act::AddList, &["o"], "o", "new list, among the lists")),
     shortcut(Act::AddSubtask, &["shift+a"], "A", "add a subtask"),
@@ -192,11 +218,11 @@ pub const SHORTCUTS: &[Shortcut] = &[
     told(Where::OnTasks, shortcut(Act::Fold, &["z"], "z Z", "fold one, fold all")),
     hidden(Act::FoldAll, &["shift+z"]),
     told(Where::OnTasks, shortcut(Act::Arrange, &["shift+s"], "S", "group and sort")),
-    shortcut(Act::Skip, &["n"], "n", "skip a repeating one once"),
+    outside(shortcut(Act::Skip, &["n"], "n", "skip a repeating one once")),
     told(Where::Elsewhere, shortcut(Act::ClearLeftovers, &["shift+c"], "C", "drop everything left over")),
     told(Where::Elsewhere, shortcut(Act::Rate, &["r"], "r", "rate a book or film")),
     told(Where::Elsewhere, shortcut(Act::OpenLink, &["gx"], "gx", "open the link")),
-    shortcut(Act::Settings, &["s"], "s", "assistant and first setup"),
+    outside(shortcut(Act::Settings, &["s"], "s", "settings")),
     shortcut(Act::Help, &["?"], "?", "this help"),
     shortcut(Act::Close, &["escape"], "Esc", "back"),
     shortcut(Act::Quit, &["q"], "q", "quit"),

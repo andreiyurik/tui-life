@@ -6,10 +6,12 @@ use life_agent::keys::Keys;
 use life_core::capture::RECIPES;
 use life_core::library::ItemState;
 use life_core::remind::{Snooze, Told};
+use life_core::timer::Keeper;
 use life_core::views::Views;
 use life_core::{Author, Change, Snapshot, Store, demo, fields};
 use life_tui::keys::{Act, SHORTCUTS};
 use life_tui::page::Page;
+use life_tui::pixels::Squares;
 use life_tui::reminder::Answer;
 use life_tui::screen::{Hit, RowId};
 use life_tui::theme::Palette;
@@ -64,6 +66,8 @@ impl Stage {
             notify: Box::new(move |title, text| sent.borrow_mut().push(format!("{title}, {text}"))),
             told: Told::in_folder(folder.path().join("state")),
             views: Views::in_folder(folder.path().join("state")),
+            keeper: Keeper::in_folder(folder.path().join("state")),
+            squares: Squares::default(),
             page,
             is_demo: fill,
             assistant: Assistant {
@@ -223,7 +227,7 @@ fn every_page_paints_at_every_size_with_and_without_data() {
             stage.ui.perform(Act::Help);
             stage.app.render();
             stage.ui.perform(Act::Close);
-            stage.ui.perform(Act::Focus);
+            stage.ui.perform(Act::Close);
         }
     }
 }
@@ -425,6 +429,20 @@ fn every_hotkey_does_the_same_on_a_russian_layout() {
         (Page::Calendar, "", "gg", "пп"),
         (Page::Calendar, "", "G", "П"),
         (Page::Calendar, "", "gd", "пв"),
+        (Page::Cockpit, "f", "f", "а"),
+        (Page::Cockpit, "f", "v", "м"),
+        (Page::Cockpit, "f", "s", "ы"),
+        (Page::Cockpit, "f", "b", "и"),
+        (Page::Cockpit, "fb", "n", "т"),
+        (Page::Cockpit, "fb", "0", "0"),
+        (Page::Cockpit, "f", "+", "+"),
+        (Page::Cockpit, "f\t", "v", "м"),
+        (Page::Cockpit, "f\t", "h", "р"),
+        (Page::Cockpit, "f\th", "l", "д"),
+        (Page::Cockpit, "f\t", "[", "х"),
+        (Page::Cockpit, "f\t", "S", "Ы"),
+        (Page::Cockpit, "f\t", "dd", "вв"),
+        (Page::Cockpit, "f\t", "gd", "пв"),
     ] {
         let (untouched, expected) = after(page, before, english);
         let (_, shown) = after(page, before, russian);
@@ -1056,10 +1074,15 @@ fn an_idle_screen_does_not_repaint() {
 
 #[test]
 fn help_lists_every_shortcut_and_every_thing_to_type() {
-    for page in [Page::Tasks, Page::Calendar, Page::Cockpit] {
+    for (page, is_focused) in
+        [(Page::Tasks, false), (Page::Calendar, false), (Page::Cockpit, false), (Page::Cockpit, true)]
+    {
         let stage = Stage::demo(page);
+        if is_focused {
+            stage.press(&["f"]);
+        }
         stage.press(&["?"]);
-        for shortcut in SHORTCUTS.iter().filter(|shortcut| shortcut.told.holds(page)) {
+        for shortcut in SHORTCUTS.iter().filter(|shortcut| shortcut.told.holds(page, is_focused)) {
             assert!(stage.shows(shortcut.does), "{}", shortcut.does);
         }
     }
@@ -1274,10 +1297,15 @@ fn payments_and_deadlines_are_on_their_days() {
 
 #[test]
 fn help_shows_every_key_in_a_usual_small_window() {
-    for page in [Page::Journal, Page::Tasks, Page::Calendar] {
+    for (page, is_focused) in
+        [(Page::Journal, false), (Page::Tasks, false), (Page::Calendar, false), (Page::Journal, true)]
+    {
         let stage = Stage::new(80, 24, page, true);
+        if is_focused {
+            stage.press(&["f"]);
+        }
         stage.press(&["?"]);
-        for shortcut in SHORTCUTS.iter().filter(|shortcut| shortcut.told.holds(page)) {
+        for shortcut in SHORTCUTS.iter().filter(|shortcut| shortcut.told.holds(page, is_focused)) {
             assert!(stage.shows(shortcut.does), "{}", shortcut.does);
         }
     }

@@ -60,6 +60,9 @@ pub const ACCOUNT_TYPES: &[&str] = &["bank", "cash", "card", "savings", "investm
 
 pub const LIST_COLORS: &[&str] = &["red", "orange", "yellow", "green", "teal", "blue", "purple", "pink"];
 pub const PRIORITIES: &[&str] = &["high", "medium", "low"];
+pub const SETTINGS: &[&str] =
+    &["currency", "sex", "focus-round", "focus-break", "focus-long-break", "focus-rounds", "focus-next"];
+pub const MOST_ROUNDS: u32 = 12;
 pub const MOST_MINUTES: u32 = 24 * 60;
 pub const MOST_DAYS_LONG: i64 = 366;
 const REPEAT_EXAMPLES: &str = "a rule like \"every day\", \"every 3 days\", \"every weekday\", \"every mon, thu\", \"every 2 weeks on fri\", \"every month on 5\", \"every month on last day\", \"every month on last fri\", \"every month on 2nd tue\" or \"every year on 03-08\", with \"after finishing\" at the end of a plain interval to count from the day it was done, and \"until 2027-06-01\" or \"for 10 times\" to end";
@@ -245,8 +248,21 @@ pub const KINDS: &[Kind] = &[
     },
     Kind {
         name: "setting",
-        about: "currency is the main one, such as USD; sex is male or female and is used for body fat",
-        fields: &[must("name", FieldType::OneOf(&["currency", "sex"])), must("value", FieldType::Text)],
+        about: "currency is the main one, such as USD; sex is male or female and is used for body fat; the focus timer uses focus-round, focus-break and focus-long-break, which are lengths like 25m, focus-rounds, the rounds before the long break, and focus-next, by-hand or by-itself, for how the next round or break starts",
+        fields: &[must("name", FieldType::OneOf(SETTINGS)), must("value", FieldType::Text)],
+    },
+    Kind {
+        name: "focus",
+        about: "Finished time of focused work: the day and time it began and how many minutes it took. entry or habit is what it was for; for one date of a repeating task it is the ref with the day, like water/2026-12-27. round is true when a whole round of the focus timer ended with it; note says in a few words what it was about, mostly when there is no task",
+        fields: &[
+            must("day", FieldType::Day),
+            must("minutes", FieldType::Minutes),
+            may("time", FieldType::ClockTime),
+            may("entry", FieldType::RefTo("entry")),
+            may("habit", FieldType::RefTo("habit")),
+            may("round", FieldType::Flag),
+            may("note", FieldType::Text),
+        ],
     },
     Kind {
         name: "review",
@@ -343,6 +359,10 @@ fn rule_problems(kind: &str, fields: &Fields) -> Vec<String> {
         }
         "transaction" => require(text("to").is_none(), "only a transfer has \"to\""),
         "rate" => require(text("currency") != text("to"), "a rate needs two different currencies"),
+        "focus" => require(
+            text("entry").is_none() || text("habit").is_none(),
+            "focus is for an \"entry\" or for a \"habit\", not for both",
+        ),
         "review" => require(
             day("week").is_none_or(|day| day.weekday() == Weekday::Monday),
             "review.week must be a Monday",
@@ -353,6 +373,21 @@ fn rule_problems(kind: &str, fields: &Fields) -> Vec<String> {
             }
             Some("sex") => {
                 require(matches!(text("value"), Some("male" | "female")), "sex must be male or female");
+            }
+            Some("focus-rounds") => {
+                let rounds = text("value").and_then(|value| value.parse::<u32>().ok());
+                require(
+                    rounds.is_some_and(|rounds| (1..=MOST_ROUNDS).contains(&rounds)),
+                    "focus-rounds must be a number from 1 to 12",
+                );
+            }
+            Some("focus-next") => {
+                let is_known = matches!(text("value"), Some("by-hand" | "by-itself"));
+                require(is_known, "focus-next must be by-hand or by-itself");
+            }
+            Some(name) if name.starts_with("focus-") => {
+                let length = text("value").and_then(minutes_from_text);
+                require(length.is_some(), "a length of the focus timer must be like 25m or 1h30m");
             }
             _ => {}
         },

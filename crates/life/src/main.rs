@@ -101,12 +101,13 @@ fn run(command: Command, author: Author, wants_json: bool) -> Result<ExitCode, B
         }
         Command::Show { area, which: Some(which) } => {
             let snapshot = Snapshot::of(&store, day, day);
-            let shown = if area == "calendar" {
-                exchange::calendar(&snapshot, &which)
-                    .ok_or_else(|| format!("unclear days \"{which}\": use {}", exchange::PERIODS))?
-            } else {
-                exchange::tasks(&snapshot, &which)
-                    .ok_or_else(|| format!("unknown list \"{which}\": use one of {}", Filter::NAMES))?
+            let shown = match area.as_str() {
+                "calendar" => exchange::calendar(&snapshot, &which)
+                    .ok_or_else(|| format!("unclear days \"{which}\": use {}", exchange::PERIODS))?,
+                "focus" => exchange::focus(&snapshot, &which)
+                    .ok_or_else(|| format!("unclear period \"{which}\": use {}", exchange::FOCUS_PERIODS))?,
+                _ => exchange::tasks(&snapshot, &which)
+                    .ok_or_else(|| format!("unknown list \"{which}\": use one of {}", Filter::NAMES))?,
             };
             print_json(&shown)?;
         }

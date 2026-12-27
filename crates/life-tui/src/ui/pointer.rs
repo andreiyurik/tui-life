@@ -121,6 +121,9 @@ impl Ui {
         match &hit {
             Hit::Column(column) => self.focus_column(*column),
             Hit::Page(page) => self.go(*page),
+            Hit::Timer => self.show_timer(),
+            Hit::Statistics(..) => {}
+            Hit::Row(_) if self.holds_a_task() => {}
             _ if is_over_calendar => {}
             Hit::Act(_) | Hit::Answer(_) | Hit::Box(_) | Hit::Fold(_) | Hit::Chip(_) | Hit::Drop(_) => {}
             Hit::Row(id) if self.would_slide(id) => {}
@@ -207,6 +210,8 @@ impl Ui {
             Hit::Act(act) if self.is_on_calendar() => self.perform(act),
             Hit::Answer(answer) => self.answer(answer),
             _ if self.is_over_calendar() => self.click_on_calendar(press),
+            Hit::Statistics(period, day) => self.look_at(period, day),
+            Hit::Row(id) if self.holds_a_task() => self.offer_to_switch(&id),
             Hit::Act(Act::AddList) => self.name_a_list(),
             Hit::Act(act) => self.perform(act),
             Hit::Day(day) if self.is_picking() => {

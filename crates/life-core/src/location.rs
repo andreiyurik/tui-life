@@ -1,8 +1,8 @@
 use crate::clock::{device_name_from, is_device_name};
 use crate::error::{Error, Result};
 use std::env;
-use std::fs;
-use std::path::PathBuf;
+use std::fs::{self, File, OpenOptions};
+use std::path::{Path, PathBuf};
 
 pub fn own_folder(variable: &str, usual: &str) -> PathBuf {
     env::var_os(variable)
@@ -14,6 +14,18 @@ pub fn own_folder(variable: &str, usual: &str) -> PathBuf {
 
 pub fn state_folder() -> PathBuf {
     own_folder("XDG_STATE_HOME", ".local/state")
+}
+
+pub(crate) fn locked(path: &Path) -> Result<File> {
+    let file =
+        OpenOptions::new().create(true).truncate(false).write(true).open(path).map_err(Error::io(path))?;
+    file.lock().map_err(Error::io(path))?;
+    Ok(file)
+}
+
+pub(crate) fn replace_file(folder: &Path, name: &str, text: &str) -> Result<()> {
+    let (path, fresh) = (folder.join(name), folder.join(format!(".{name}.new")));
+    fs::write(&fresh, text).and_then(|()| fs::rename(&fresh, &path)).map_err(Error::io(&path))
 }
 
 pub struct Location {

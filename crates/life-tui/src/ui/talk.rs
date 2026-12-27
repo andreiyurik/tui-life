@@ -706,6 +706,7 @@ fn noun(id: &RowId) -> &'static str {
         RowId::Bill(_) => "bill",
         RowId::Budget(_) => "budget",
         RowId::Transaction(_) => "transaction",
+        RowId::Session(_) => "focus record",
         RowId::Item(_) => "item",
         RowId::Review(_) => "review",
     }
@@ -729,6 +730,7 @@ fn reference(id: &RowId) -> String {
         | RowId::Bill(reference)
         | RowId::Budget(reference)
         | RowId::Transaction(reference)
+        | RowId::Session(reference)
         | RowId::Item(reference) => format!(", ref {reference}"),
     }
 }

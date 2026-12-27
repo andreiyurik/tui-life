@@ -287,6 +287,10 @@ impl Ui {
         let keys = self.0.options.assistant.keys.clone();
         match wish {
             Wish::SetupAgain => self.open_setup(),
+            Wish::FocusTimer => {
+                self.close_sheet();
+                self.choose_rhythm(None);
+            }
             Wish::RestartChat => {
                 self.end_trial();
                 self.start_again();

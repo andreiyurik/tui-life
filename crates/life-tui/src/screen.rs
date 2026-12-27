@@ -1,11 +1,13 @@
 use crate::calendar::CalendarPage;
 use crate::canvas::{Area, Canvas, Ink};
 use crate::details::{self, Detail, Room};
+use crate::focus::{FocusPage, Stage};
 use crate::keys::{Act, SHORTCUTS};
 use crate::list::nested;
 use crate::page::Page;
 use crate::pages;
 use crate::panel::card;
+use crate::pixels::Squares;
 use crate::reminder::{self, Answer, Reminding};
 use crate::tasks::{Carried, Column, Scroll, Spot, TasksPage};
 use crate::theme::Palette;
@@ -15,6 +17,7 @@ use life_core::Snapshot;
 use life_core::arrange::GroupKey;
 use life_core::capture::RECIPES;
 use life_core::filter::Filter;
+use life_core::focus::Period;
 use life_core::goal::GoalNow;
 use life_core::health::MeasureNow;
 use life_core::library::{Item, ItemState};
@@ -43,6 +46,7 @@ pub enum RowId {
     Transaction(String),
     Item(String),
     Review(Date),
+    Session(String),
     List(Filter),
     Folder(String),
     Group(GroupKey),
@@ -100,6 +104,8 @@ pub enum Hit {
     Fold(String),
     Chip(Detail),
     Drop(Spot),
+    Timer,
+    Statistics(Period, Date),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -136,6 +142,8 @@ pub struct Screen {
     pub reminding: Option<Reminding>,
     pub tasks: TasksPage,
     pub calendar: CalendarPage,
+    pub focus: FocusPage,
+    pub squares: Squares,
     pub writing: Option<(Detail, i32)>,
     pub writing_hint: Option<Message>,
     chosen: BTreeMap<Page, RowId>,
@@ -153,6 +161,8 @@ impl Screen {
     ) -> Self {
         let mut screen = Self {
             calendar: CalendarPage::new(data.today.day),
+            focus: FocusPage::new(data.today.day),
+            squares: Squares::default(),
             data,
             page,
             is_focused: false,
@@ -281,9 +291,13 @@ impl Screen {
             let dues = self.data.calendar.due_on(journal.day).filter(|plan| !plan.expected);
             dues.map(pages::journal::due_row).collect::<Vec<_>>()
         };
+        if self.is_focused {
+            let mut panes = self.panes_in_focus(day(), habits());
+            panes.retain(|pane| !pane.is_empty());
+            return panes;
+        }
         let calendar = || if self.shows_calendar() { vec![RowId::Calendar] } else { Vec::new() };
         let mut panes: Vec<Vec<RowId>> = match self.page {
-            _ if self.is_focused => vec![day(), habits()],
             Page::Cockpit => {
                 let needs = needs.iter().map(|need| RowId::Need(need.need_type, need.about.clone()));
                 vec![day(), needs.collect(), goals(), habits()]
@@ -328,6 +342,7 @@ impl Screen {
 
     pub fn selected(&self) -> Option<&RowId> {
         match () {
+            () if self.is_focused => self.selected_in_focus(),
             () if self.is_on_tasks() => self.tasks.selected(),
             () if self.is_on_calendar() => self.calendar.selected(),
             () => self.chosen.get(&self.place()),
@@ -335,7 +350,9 @@ impl Screen {
     }
 
     pub fn select(&mut self, id: RowId) {
-        if self.is_on_tasks() {
+        if self.is_focused {
+            self.select_in_focus(Some(id));
+        } else if self.is_on_tasks() {
             self.tasks.select(id, &self.data);
         } else if self.is_on_calendar() {
             self.select_on_calendar(id);
@@ -391,11 +408,16 @@ impl Screen {
             }
             return;
         }
-        let place = self.place();
         let rows = self.rows();
         if self.selected().is_some_and(|id| rows.contains(id)) {
             return;
         }
+        if self.is_focused {
+            let first = self.first_open();
+            self.select_in_focus(first);
+            return;
+        }
+        let place = self.place();
         match self.first_open() {
             Some(id) => self.chosen.insert(place, id),
             None => self.chosen.remove(&place),
@@ -429,6 +451,9 @@ impl Screen {
 
     pub fn first_open(&self) -> Option<RowId> {
         let rows = self.rows();
+        if self.is_on_statistics() {
+            return rows.first().cloned();
+        }
         if !self.is_focused && !matches!(self.page, Page::Cockpit | Page::Journal) {
             return rows.first().cloned();
         }
@@ -436,7 +461,7 @@ impl Screen {
             Some(DayRow::Entry(entry)) => entry.is_open_task(),
             _ => false,
         };
-        let rows: Vec<RowId> = if self.page == Page::Journal && !self.is_focused {
+        let rows: Vec<RowId> = if self.page == Page::Journal {
             rows.into_iter().filter(|id| self.is_on_shown_day(id)).collect()
         } else {
             rows
@@ -467,11 +492,12 @@ impl Screen {
             return self.calendar.entry(&self.data, reference);
         }
         let Snapshot { today, journal, tasks, .. } = &self.data;
-        [&today.entries, &journal.entries, &journal.later, &today.leftovers, &tasks.open]
+        let guest = self.focus.guest.iter().filter(|_| self.is_focused);
+        let known = [&today.entries, &journal.entries, &journal.later, &today.leftovers, &tasks.open]
             .into_iter()
             .flatten()
-            .flat_map(|entry| std::iter::once(entry).chain(&entry.subtasks))
-            .find(|entry| entry.reference == reference)
+            .flat_map(|entry| std::iter::once(entry).chain(&entry.subtasks));
+        known.chain(guest).find(|entry| entry.reference == reference)
     }
 
     pub fn day_row(&self, id: &RowId) -> Option<DayRow<'_>> {
@@ -545,6 +571,9 @@ impl Screen {
             RowId::Bill(reference) => self.bill(reference).map(|bill| bill.title.clone()),
             RowId::Transaction(reference) => self.transaction(reference).map(|spent| spent.text.clone()),
             RowId::Item(reference) => self.item(reference).map(|item| item.title.clone()),
+            RowId::Session(reference) => {
+                self.data.focus.session(reference).map(|session| session.name().to_owned())
+            }
             RowId::Review(week) => Some(format!("Week of {}", week.strftime("%-d %B"))),
         };
         found.unwrap_or_default()
@@ -568,7 +597,7 @@ impl Screen {
             RowId::Measure(_) => "new value",
             RowId::Account(_) => "new balance",
             RowId::Bill(_) => "paid",
-            RowId::Budget(_) | RowId::Transaction(_) => "edit",
+            RowId::Budget(_) | RowId::Transaction(_) | RowId::Session(_) => "edit",
             RowId::Item(reference) => match self.item(reference).map(|item| item.state) {
                 Some(ItemState::Want) => "start",
                 Some(ItemState::Now) => "finish",
@@ -636,9 +665,11 @@ impl Screen {
         const ROOM_FOR_NAMES: i32 = 97;
         const ROOM_FOR_TITLE: i32 = 107;
         let palette = canvas.palette;
-        let shows_names = area.width >= ROOM_FOR_NAMES;
+        let sign = self.focus.sign(self.rhythm());
+        let room = area.width - sign.as_ref().map_or(0, |sign| canvas.width_of(sign) + 4);
+        let shows_names = room >= ROOM_FOR_NAMES;
         let mut x = area.x;
-        if area.width >= ROOM_FOR_TITLE {
+        if room >= ROOM_FOR_TITLE {
             x = canvas.text(x, area.y, "L I F E", Ink::new(palette.accent).bold()) + 3;
         }
         for page in Page::ALL {
@@ -662,7 +693,10 @@ impl Screen {
             x += 2;
         }
         let clock = self.now.strftime("%H:%M").to_string();
-        let end = canvas.right(area.right(), area.y, &clock, Ink::new(palette.bright).bold()) - 2;
+        let mut end = canvas.right(area.right(), area.y, &clock, Ink::new(palette.bright).bold()) - 2;
+        if let Some(sign) = sign {
+            end = self.paint_sign(canvas, end, area.y, &sign);
+        }
         let day = self.data.today.day;
         let formats = ["%A, %-d %B", "%a %-d %b"];
         let date = formats.iter().map(|format| day.strftime(format).to_string());
@@ -670,6 +704,29 @@ impl Screen {
             let start = canvas.right(end, area.y, &date, Ink::new(palette.muted));
             self.mark(Area::new(start, area.y, area.right() - start, 1), Hit::Today);
         }
+    }
+
+    fn paint_sign(&self, canvas: &mut Canvas<'_, '_>, end: i32, y: i32, sign: &str) -> i32 {
+        let palette = canvas.palette;
+        let stage = self.focus.stage();
+        let paused = matches!(stage, Stage::Paused | Stage::BreakPaused | Stage::Waiting);
+        let color = match () {
+            () if paused => palette.muted,
+            () if stage.is_break() => palette.cool,
+            () => palette.accent,
+        };
+        let text = format!(" {sign} ");
+        let start = end - canvas.width_of(&text);
+        let area = Area::new(start, y, end - start, 1);
+        let ink = if stage.is_over() || stage == Stage::Unsure {
+            canvas.fill(area, color);
+            Ink::new(palette.on(color)).bold()
+        } else {
+            Ink::new(color).bold()
+        };
+        canvas.text(start, y, &text, ink);
+        self.mark(area, Hit::Timer);
+        start - 1
     }
 
     fn hints_on_tasks(&self) -> Vec<(&'static str, &'static str)> {
@@ -728,6 +785,39 @@ impl Screen {
         }
         if self.is_on_calendar() {
             return self.hints_on_calendar();
+        }
+        if self.is_on_statistics() {
+            return vec![
+                ("?", "all keys"),
+                ("v", "period"),
+                ("h l", "before, after"),
+                ("a", "add"),
+                ("i", "correct"),
+                ("dd", "drop"),
+                ("S", "tasks, lists, tags"),
+                ("gd", "a day"),
+                ("Esc", "timer"),
+            ];
+        }
+        if self.is_on_timer()
+            && let Some(run) = self.focus.run()
+        {
+            let is_paused = run.is_paused();
+            return vec![
+                ("?", "all keys"),
+                ("Esc", if is_paused { "leave" } else { "leave, the time goes on" }),
+                ("a", "add"),
+                ("u", "undo"),
+                ("c", "ask"),
+            ];
+        }
+        if self.is_on_timer() {
+            let mut hints = vec![("?", "all keys"), ("j k", "another one"), ("a", "add"), ("c", "ask")];
+            if self.selected().is_some() {
+                hints.extend([(">", "tomorrow"), ("dd", "drop")]);
+            }
+            hints.extend([("u", "undo"), ("Esc", "back")]);
+            return hints;
         }
         let mut hints = vec![("?", "all keys"), ("a", "add"), ("c", "ask"), ("Space", self.space_does())];
         match self.selected() {
@@ -839,7 +929,7 @@ impl Screen {
         let palette = canvas.palette;
         let keys: Vec<(&str, &str)> = SHORTCUTS
             .iter()
-            .filter(|shortcut| !shortcut.shown.is_empty() && shortcut.told.holds(self.page))
+            .filter(|shortcut| !shortcut.shown.is_empty() && shortcut.told.holds(self.page, self.is_focused))
             .map(|shortcut| (shortcut.shown, shortcut.does))
             .collect();
         let recipes: Vec<(&str, &str)> =

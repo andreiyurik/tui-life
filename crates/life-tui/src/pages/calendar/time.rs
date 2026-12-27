@@ -402,11 +402,41 @@ fn paint_scale(
             canvas.text(frame.x(index), y, "│", faint);
         }
     }
+    if screen.choices().shows_focus {
+        paint_focus(canvas, area, screen, frame, rows, offset);
+    }
     if offset > 0 {
         canvas.text(area.x, area.y, "↑", muted);
     }
     if offset + area.height < rows.count() {
         canvas.text(area.x, area.bottom() - 1, "↓", muted);
+    }
+}
+
+fn paint_focus(
+    canvas: &mut Canvas<'_, '_>,
+    area: Area,
+    screen: &Screen,
+    frame: &Frame,
+    rows: Rows,
+    offset: i32,
+) {
+    let ink = Ink::new(canvas.palette.accent);
+    for (index, day) in frame.days.iter().enumerate() {
+        let marks: Vec<(i32, i32)> =
+            screen.data.focus.marks_on(*day).into_iter().map(|mark| rows.drawn(mark).exact).collect();
+        let covers = |half: i32| marks.iter().any(|(top, bottom)| (*top..*bottom).contains(&half));
+        for y in area.y..area.bottom().min(area.y + rows.count() - offset) {
+            let row = offset + y - area.y;
+            let mark = match (covers(2 * row), covers(2 * row + 1)) {
+                _ if rows.is_folded(row) => continue,
+                (true, true) => "┃",
+                (true, false) => "╿",
+                (false, true) => "╽",
+                (false, false) => continue,
+            };
+            canvas.text(frame.x(index), y, mark, ink);
+        }
     }
 }
 

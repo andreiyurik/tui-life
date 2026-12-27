@@ -124,6 +124,15 @@ impl Ui {
         self.place_chooser();
     }
 
+    pub(super) fn hint_in_chooser(&self, hint: &str) {
+        self.0.chooser.hint.set_text(hint);
+        self.place_chooser();
+    }
+
+    pub(super) fn stand_in_chooser(&self, pick: &Pick) {
+        self.0.chooser.list.update(|list| list.stand_on(pick));
+    }
+
     pub fn offered(&self) -> Vec<String> {
         let labels = |list: &ChoiceList| list.labels().into_iter().map(str::to_owned).collect();
         if self.is_choosing() { self.0.chooser.list.with(labels) } else { Vec::new() }

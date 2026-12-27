@@ -284,7 +284,7 @@ impl Ui {
             }
         });
         let what = told(&entries);
-        self.say(&match (reopens, entries.len(), first.is_repeating()) {
+        self.say_done(&match (reopens, entries.len(), first.is_repeating()) {
             (true, _, _) => format!("Open again: {what}"),
             (false, 1, true) => format!("Done: {what}. {}", self.what_comes_after(first)),
             _ => format!("Done: {what}. Press u to undo"),
@@ -608,6 +608,10 @@ impl Ui {
             Pick::Field(detail) => self.change_detail(&detail),
             Pick::Act(act) => self.perform(act),
             Pick::Show(layer) => self.turn_layer(layer),
+            Pick::Focus(subject) => self.work_on(subject),
+            Pick::Keep(kept) => self.keep_time(kept),
+            Pick::Rhythm(part) => self.choose_rhythm_value(part),
+            Pick::RhythmValue(part, value) => self.change_rhythm(part, value),
             Pick::Folder(_) | Pick::Color(_) | Pick::Archive | Pick::BringBack | Pick::DropList => {
                 self.change_list(pick, targets);
             }

@@ -83,6 +83,7 @@ fn noun(kind: &str, fields: &Fields) -> String {
     match (kind, own_type) {
         ("entry" | "transaction" | "item", Some(own_type)) => own_type.to_owned(),
         ("account", Some(own_type)) => format!("{own_type} account"),
+        ("focus", _) => "focus time".to_owned(),
         _ => kind.to_owned(),
     }
 }
@@ -93,7 +94,11 @@ fn title(kind: &str, fields: &Fields, store: &Store) -> String {
         let own = schema::kind(kind)?.fields.iter().find(|field| field.required)?;
         Some(shown(Some(own), fields.get(own.name)?, store))
     };
-    named.map(str::to_owned).or_else(referred).unwrap_or_default()
+    let focused = || {
+        let on = |name: &str| Some(shown(field(kind, name), fields.get(name)?, store));
+        ["entry", "habit", "note"].into_iter().find_map(on).unwrap_or_else(|| "no task".to_owned())
+    };
+    if kind == "focus" { focused() } else { named.map(str::to_owned).or_else(referred).unwrap_or_default() }
 }
 
 fn with_details(kind: &str, fields: &Fields, store: &Store, is_new: bool) -> String {
@@ -114,6 +119,8 @@ fn with_details(kind: &str, fields: &Fields, store: &Store, is_new: bool) -> Str
         let currency = fields.get("currency").and_then(Value::as_str);
         details.push(match (field.name, currency) {
             ("amount", Some(currency)) => format!("{text} {currency}"),
+            ("round", _) if text == "true" => "a whole round".to_owned(),
+            ("round", _) => continue,
             (name, _) if SPEAK_FOR_THEMSELVES.contains(&name) => text,
             (name, _) => format!("{} {text}", name.replace('_', " ")),
         });
@@ -161,7 +168,7 @@ fn shown(field: Option<&Field>, value: &Value, store: &Store) -> String {
             .map_or(text, |moment| moment.strftime("until %a %-d %b %H:%M").to_string()),
         Some(FieldType::LongText) => text.split_whitespace().collect::<Vec<_>>().join(" "),
         Some(FieldType::RefTo(kind)) => store
-            .record(kind, &text)
+            .once_known(kind, &text)
             .and_then(|record| TITLES.iter().find_map(|name| record.fields.get(*name)?.as_str()))
             .map_or(text, str::to_owned),
         _ => text,
@@ -284,6 +291,26 @@ mod tests {
         ] {
             assert_eq!(describe(&Change::set("entry", reference, fields), &store), told);
         }
+    }
+
+    #[test]
+    fn focus_time_is_told_with_the_name_of_its_task() {
+        let (_folder, mut store) = store();
+        let fields = fields! {
+            "day": "2026-12-27", "time": "09:00", "minutes": 45, "entry": "pricing-page", "round": true,
+        };
+        let record = Change::set("focus", "one", fields);
+        assert_eq!(
+            describe(&record, &store),
+            "New focus time: Finish the pricing page, Sun 27 Dec 2026, 45 min, 09:00, a whole round"
+        );
+        store.commit(Author::Me, vec![record]).unwrap();
+        let longer = Change::set("focus", "one", fields! { "minutes": 60 });
+        assert_eq!(describe(&longer, &store), "Focus time Finish the pricing page: minutes 45 min → 1 h");
+        let free = Change::create("focus", fields! { "day": "2026-12-27", "minutes": 20 });
+        assert_eq!(describe(&free, &store), "New focus time: no task, Sun 27 Dec 2026, 20 min");
+        let water = fields! { "day": "2026-12-27", "minutes": 20, "entry": "water-plants/2026-12-31" };
+        assert!(describe(&Change::create("focus", water), &store).contains("Water the plants"));
     }
 
     #[test]

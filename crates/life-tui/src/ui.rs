@@ -2,6 +2,7 @@ mod act;
 mod calendar;
 mod carry;
 mod choose;
+mod focus;
 mod lists;
 mod pointer;
 mod remind;
@@ -14,17 +15,20 @@ mod writing;
 use crate::form::{Context, Form};
 use crate::keys::{SHORTCUTS, on_us_layout};
 use crate::page::Page;
+use crate::pixels::Squares;
 use crate::screen::{Message, RowId, Screen};
 use crate::suggestions::SuggestionList;
 use crate::theme::Palette;
 use choose::Chooser;
-use jiff::Zoned;
 use jiff::civil::Date;
+use jiff::{Timestamp, Zoned};
 use life_core::action;
 use life_core::calendar::day_to_go;
 use life_core::capture::{self, Capture, Target, recipe_for};
 use life_core::filter::Filter;
+use life_core::focus::Period;
 use life_core::remind::{Alert, Told};
+use life_core::timer::Keeper;
 use life_core::today::{Entry, find_entry};
 use life_core::views::Views;
 use life_core::{Author, Change, Fields, Snapshot, Store, fields};
@@ -35,7 +39,7 @@ use sheet::Overlay;
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::rc::Rc;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 use talk::Chat;
 pub use talk::{Assistant, Connect};
 use writing::Writer;
@@ -65,6 +69,8 @@ pub struct Options {
     pub told: Told,
     pub page: Page,
     pub views: Views,
+    pub keeper: Keeper,
+    pub squares: Squares,
     pub is_demo: bool,
     pub assistant: Assistant,
 }
@@ -112,6 +118,10 @@ struct Inner {
     reminders: RefCell<VecDeque<Alert>>,
     is_away: Cell<bool>,
     touched_at: Cell<Option<Instant>>,
+    timer_version: Cell<Option<(SystemTime, u64)>>,
+    tick: Cell<Option<TimerId>>,
+    asked_about: Cell<Option<Timestamp>>,
+    focus_note: RefCell<Option<String>>,
     options: Options,
 }
 
@@ -126,6 +136,7 @@ impl Ui {
         let views = std::mem::take(&mut options.views);
         let mut screen = Screen::new(data, now, palette, options.page, views, options.is_demo);
         screen.issue_count = store.issues().len();
+        screen.squares = options.squares;
         let screen = Custom::new(app, screen).absolute().size(Length::percent(100.0), Length::percent(100.0));
         let capture = CapturePanel {
             panel: View::new(app).absolute().padding_x(CAPTURE_PADDING as u32).padding_y(1).visible(false),
@@ -164,6 +175,10 @@ impl Ui {
             reminders: RefCell::default(),
             is_away: Cell::new(false),
             touched_at: Cell::new(None),
+            timer_version: Cell::new(None),
+            tick: Cell::new(None),
+            asked_about: Cell::new(None),
+            focus_note: RefCell::default(),
             options,
         }));
         ui.apply_palette(palette);
@@ -174,6 +189,7 @@ impl Ui {
         } else {
             ui.reveal();
         }
+        ui.watch_timer();
         ui.notice_reminders();
         ui.show_reminder();
         ui
@@ -287,7 +303,11 @@ impl Ui {
         let ui = self.clone();
         app.on_resize(move |_, _, _| ui.place_windows());
         let ui = self.clone();
-        app.set_interval(REFRESH, move |_| ui.refresh());
+        app.set_interval(REFRESH, move |_| {
+            if ui.0.tick.get().is_none() {
+                ui.refresh();
+            }
+        });
         self.listen_to_chat();
         self.listen_to_sheet();
         self.listen_to_chooser();
@@ -297,6 +317,7 @@ impl Ui {
     pub fn keep_what_is_typed(&self) {
         self.settle_nudges();
         self.finish_writing();
+        self.show_sign_of_life();
     }
 
     fn today(&self) -> Date {
@@ -338,6 +359,10 @@ impl Ui {
     }
 
     fn try_commit(&self, changes: Vec<Change>) -> Result<Vec<String>, String> {
+        self.0.focus_note.take();
+        if let Some(finished) = self.commit_and_tell_timer(changes.clone()) {
+            return finished;
+        }
         let result = self.0.store.borrow_mut().commit(Author::Me, changes);
         let references = result.map_err(|error| error.to_string())?;
         self.reload();
@@ -360,6 +385,7 @@ impl Ui {
             screen.replace_data(data);
         });
         drop(store);
+        self.settle_focus();
         self.place_writer();
         self.forget_answered_reminders();
     }
@@ -382,6 +408,7 @@ impl Ui {
             Ok(_) => {}
             Err(error) => self.complain(&error.to_string()),
         }
+        self.watch_timer();
         self.show_reminder();
     }
 
@@ -506,9 +533,12 @@ impl Ui {
     }
 
     fn typed_day(&self, text: &str) -> Option<Date> {
-        let calendar_day =
-            self.0.screen.with(|screen| screen.is_on_calendar().then_some(screen.calendar.day));
-        day_to_go(text, calendar_day.unwrap_or(self.shown_day()), self.today())
+        let day = self.0.screen.with(|screen| match () {
+            () if screen.is_on_calendar() => screen.calendar.day,
+            () if screen.is_on_statistics() => screen.focus.day,
+            () => screen.data.journal.day,
+        });
+        day_to_go(text, day, self.today())
     }
 
     fn hint(&self) -> String {
@@ -563,6 +593,7 @@ impl Ui {
             }
             Typing::GoToDay => match self.typed_day(&text) {
                 Some(day) if self.is_on_calendar() => self.go_on_calendar(day),
+                Some(day) if self.is_on_focus_statistics() => self.look_at(Period::Day, day),
                 Some(day) => self.open_day(day),
                 None => self.complain(&format!("{text} is not a day. Try fri, 15 or 15 jan")),
             },
@@ -708,7 +739,8 @@ impl Ui {
                 let new = references.last().and_then(|reference| row_for(&change, reference));
                 self.select(new.filter(|id| self.shows(id)));
                 let saved = if is_only_this_one { "Saved only this one" } else { "Saved the" };
-                self.say(&format!("{saved} {}", form.kind()));
+                let name = if form.kind() == "focus" { "focus record" } else { form.kind() };
+                self.say(&format!("{saved} {name}"));
             }
             Err(problem) => form.complain(&problem),
         }
@@ -794,7 +826,12 @@ impl Ui {
 }
 
 fn form_context(screen: &Screen) -> Context<'_> {
-    Context { today: screen.data.today.day, known: &screen.data.known, goals: &screen.data.today.goals }
+    Context {
+        today: screen.data.today.day,
+        known: &screen.data.known,
+        goals: &screen.data.today.goals,
+        sessions: &screen.data.focus.sessions,
+    }
 }
 
 fn in_one_line(text: &str) -> Option<String> {
@@ -823,6 +860,7 @@ fn row_for(change: &Change, reference: &str) -> Option<RowId> {
     Some(match kind.as_str() {
         "entry" => RowId::Entry(reference),
         "habit" => RowId::Habit(reference),
+        "focus" => RowId::Session(reference),
         "goal" => RowId::Goal(reference),
         "bill" => RowId::Bill(reference),
         "budget" => RowId::Budget(reference),

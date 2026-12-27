@@ -209,3 +209,17 @@ fn some_days_are_shown_with_their_free_time() {
     assert_eq!(free, [["07:00", "11:00"], ["11:30", "14:00"], ["15:30", "21:00"]]);
     assert!(show("whenever").unwrap_err().contains("mon..fri"));
 }
+
+#[test]
+fn focus_time_can_be_read_and_added_and_nothing_else_is_offered_for_the_timer() {
+    let home = home();
+    let show = |which: &str| home.tools.call("show", &json!({ "area": "focus", "which": which }));
+    let year: Value = serde_json::from_str(&show("year").unwrap()).unwrap();
+    assert!(year["minutes"].as_u64().unwrap() > 0 && year["lists"].is_array());
+    assert!(show("whenever").unwrap_err().contains("last week"));
+    let said = home.tools.call("add", &json!({ "lines": ["focus 45m Book the dentist"] })).unwrap();
+    assert!(said.contains("Book the dentist") && said.contains("45 min"), "{said}");
+    let today: Value = serde_json::from_str(&show("today").unwrap()).unwrap();
+    assert!(today["tasks"].as_array().unwrap().iter().any(|share| share["title"] == "Book the dentist"));
+    assert!(TOOLS.iter().all(|tool| !tool.name.contains("timer")));
+}

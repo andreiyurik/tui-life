@@ -1,0 +1,701 @@
+use jiff::civil::{Date, DateTime, date};
+use jiff::tz::TimeZone;
+use jiff::{Timestamp, ToSpan};
+use life_agent::agent::Standing;
+use life_agent::keys::Keys;
+use life_core::focus::{Period, Session};
+use life_core::remind::Told;
+use life_core::timer::Keeper;
+use life_core::today::EntryState;
+use life_core::views::Views;
+use life_core::{Author, Change, Fields, Snapshot, Store, demo, fields};
+use life_tui::focus::Stage as Moment;
+use life_tui::keys::Act;
+use life_tui::page::Page;
+use life_tui::pixels::Squares;
+use life_tui::screen::{Hit, RowId, Screen};
+use life_tui::theme::Palette;
+use life_tui::ui::{Assistant, Options, Ui};
+use opentui::testing::TestApp;
+use std::cell::{Cell, RefCell};
+use std::path::PathBuf;
+use std::rc::Rc;
+use std::sync::Arc;
+use std::time::Duration;
+use tempfile::TempDir;
+
+const TODAY: Date = date(2026, 12, 27);
+const USUAL: (u16, u16) = (130, 40);
+const SMALL: (u16, u16) = (80, 24);
+const REPORT: &str = "report";
+const LETTER: &str = "letter";
+const READING: &str = "reading";
+
+fn long_ago() -> Timestamp {
+    "2026-12-01T08:00:00Z".parse().unwrap()
+}
+
+fn three_things() -> Vec<Change> {
+    let task = |text: &str, more: Fields| {
+        let mut fields = fields! { "type": "task", "text": text, "day": TODAY, "state": "open" };
+        fields.extend(more);
+        fields
+    };
+    vec![
+        Change::set("entry", REPORT, task("Write the report", fields! { "top": true, "minutes": 90 })),
+        Change::set("entry", LETTER, task("Answer the letter", Fields::new())),
+        Change::set(
+            "habit",
+            READING,
+            fields! { "title": "Read 20 pages", "per_week": 7, "state": "active", "since": TODAY },
+        ),
+    ]
+}
+
+struct Stage {
+    app: TestApp,
+    ui: Ui,
+    folder: Rc<TempDir>,
+    clock: Rc<Cell<DateTime>>,
+    notified: Rc<RefCell<Vec<String>>>,
+}
+
+impl Stage {
+    fn open(folder: Rc<TempDir>, clock: Rc<Cell<DateTime>>, size: (u16, u16), is_demo: bool) -> Self {
+        let store = Store::open(folder.path(), "desktop").unwrap().with_clock(long_ago);
+        let app = TestApp::new(size.0, size.1);
+        let notified = Rc::new(RefCell::new(Vec::new()));
+        let (shown, sent, state) = (clock.clone(), notified.clone(), folder.path().join("state"));
+        let options = Options {
+            clock: Box::new(move || shown.get().to_zoned(TimeZone::UTC).unwrap()),
+            palette: Box::new(Palette::default),
+            open_link: Box::new(|_| Ok(())),
+            notify: Box::new(move |title, text| sent.borrow_mut().push(format!("{title}: {text}"))),
+            told: Told::in_folder(state.clone()),
+            views: Views::in_folder(state.clone()),
+            keeper: Keeper::in_folder(state.clone()),
+            squares: Squares::default(),
+            page: Page::Cockpit,
+            is_demo,
+            assistant: Assistant {
+                connect: Box::new(|_, _| Err("no agent in this test".to_owned())),
+                standing: Arc::new(|_| Standing::Ready("installed".to_owned())),
+                keys: Arc::new(Keys::in_memory()),
+                program: PathBuf::new(),
+                folder: state,
+            },
+        };
+        let ui = Ui::new(&app, store, options);
+        let stage = Self { app, ui, folder, clock, notified };
+        stage.settle();
+        stage
+    }
+
+    fn with(changes: Vec<Change>, size: (u16, u16)) -> Self {
+        let folder = TempDir::new().unwrap();
+        let mut store = Store::open(folder.path(), "desktop").unwrap().with_clock(long_ago);
+        store.commit(Author::Me, changes).unwrap();
+        Self::open(Rc::new(folder), Rc::new(Cell::new(TODAY.at(12, 40, 0, 0))), size, false)
+    }
+
+    fn new() -> Self {
+        Self::with(three_things(), USUAL)
+    }
+
+    fn with_rhythm(settings: &[(&str, &str)]) -> Self {
+        let mut changes = three_things();
+        changes.extend(
+            settings.iter().map(|(name, value)| {
+                Change::set("setting", *name, fields! { "name": *name, "value": *value })
+            }),
+        );
+        Self::with(changes, USUAL)
+    }
+
+    fn demo(size: (u16, u16)) -> Self {
+        let folder = TempDir::new().unwrap();
+        let mut store = Store::open(folder.path(), "desktop").unwrap().with_clock(long_ago);
+        demo::fill(&mut store, TODAY).unwrap();
+        Self::open(Rc::new(folder), Rc::new(Cell::new(TODAY.at(12, 40, 0, 0))), size, true)
+    }
+
+    fn beside(&self) -> Self {
+        Self::open(self.folder.clone(), self.clock.clone(), USUAL, false)
+    }
+
+    fn closed_for(self, minutes: i64) -> Self {
+        let Self { app, ui, folder, clock, .. } = self;
+        app.press("q");
+        drop((app, ui));
+        clock.set(clock.get().saturating_add(minutes.minutes()));
+        Self::open(folder, clock, USUAL, false)
+    }
+
+    fn settle(&self) {
+        self.app.idle(Duration::from_millis(400));
+    }
+
+    fn press(&self, keys: &[&str]) {
+        for key in keys {
+            self.app.press(key);
+        }
+        self.settle();
+    }
+
+    fn enter(&self, text: &str) {
+        self.app.type_text(text);
+        self.press(&["enter"]);
+    }
+
+    fn sleep(&self, minutes: i64) {
+        self.clock.set(self.clock.get().saturating_add(minutes.minutes()));
+        self.app.idle(Duration::from_millis(2100));
+    }
+
+    fn pass(&self, minutes: i64) {
+        for _ in 0..minutes {
+            self.sleep(1);
+        }
+    }
+
+    fn work(&self, id: &str) {
+        self.focus_on(id);
+        self.press(&["enter"]);
+    }
+
+    fn focus_on(&self, id: &str) {
+        self.select(id);
+        self.press(&["f"]);
+    }
+
+    fn select(&self, id: &str) {
+        let row = if id == READING { RowId::Habit(id.to_owned()) } else { RowId::Entry(id.to_owned()) };
+        self.ui.screen().update(|screen| screen.select(row));
+        self.settle();
+    }
+
+    fn moment(&self) -> Moment {
+        self.ui.screen().with(|screen| screen.focus.stage())
+    }
+
+    fn time(&self) -> String {
+        self.ui.screen().with(|screen| screen.focus.time_text(screen.rhythm()))
+    }
+
+    fn sign(&self) -> String {
+        self.ui.screen().with(|screen| screen.focus.sign(screen.rhythm())).unwrap_or_default()
+    }
+
+    fn is_focused(&self) -> bool {
+        self.ui.screen().with(|screen| screen.is_focused)
+    }
+
+    fn saved(&self) -> Snapshot {
+        Snapshot::of(&Store::open(self.folder.path(), "desktop").unwrap(), TODAY, TODAY)
+    }
+
+    fn sessions(&self) -> Vec<Session> {
+        self.saved().focus.sessions
+    }
+
+    fn told(&self) -> Vec<String> {
+        let told = |session: &Session| {
+            let round = if session.round { " round" } else { "" };
+            let time = session.time.as_deref().unwrap_or("no time");
+            format!("{time} {}m {}{round}", session.minutes, session.name())
+        };
+        self.sessions().iter().map(told).collect()
+    }
+
+    fn state_of(&self, id: &str) -> EntryState {
+        let entries = self.saved().today.entries;
+        entries.iter().find(|entry| entry.reference == id).unwrap().state
+    }
+
+    fn shows(&self, text: &str) -> bool {
+        self.app.text().contains(text)
+    }
+
+    fn must_show(&self, texts: &[&str]) {
+        for text in texts {
+            assert!(self.shows(text), "no {text:?} in\n{}", self.app.text());
+        }
+    }
+
+    fn line_with(&self, text: &str) -> String {
+        let frame = self.app.text();
+        let found = frame.lines().find(|line| line.contains(text));
+        found.unwrap_or_else(|| panic!("no {text:?} in\n{frame}")).to_owned()
+    }
+
+    fn click(&self, wanted: &Hit) {
+        let (width, height) = self.app.size();
+        let mut places = (0..height).flat_map(|y| (0..width).map(move |x| (x, y)));
+        let is_wanted = |(x, y): &(u16, u16)| {
+            let hit = self.ui.screen().with(|screen| screen.hit(i32::from(*x), i32::from(*y)));
+            hit.as_ref() == Some(wanted)
+        };
+        let place = places.find(is_wanted);
+        let (x, y) = place.unwrap_or_else(|| panic!("no {wanted:?} in\n{}", self.app.text()));
+        self.app.click(x, y);
+        self.settle();
+    }
+}
+
+#[test]
+fn f_on_a_task_and_enter_start_pause_and_go_on() {
+    let stage = Stage::new();
+    stage.focus_on(LETTER);
+    assert_eq!((stage.moment(), stage.time().as_str()), (Moment::Rest, "25:00"));
+    stage.must_show(&["25 min round", "start", "another task"]);
+    stage.press(&["enter"]);
+    assert_eq!(stage.moment(), Moment::Work);
+    stage.must_show(&["Answer the letter", "until 13:05", "pause"]);
+    stage.pass(10);
+    assert_eq!(stage.time(), "15:00");
+    stage.press(&["enter"]);
+    assert_eq!(stage.moment(), Moment::Paused);
+    stage.pass(7);
+    assert_eq!(stage.time(), "15:00");
+    stage.press(&["enter"]);
+    stage.must_show(&["until 13:12"]);
+    stage.press(&["+"]);
+    stage.must_show(&["until 13:17"]);
+    stage.press(&["-", "-"]);
+    stage.must_show(&["until 13:07"]);
+    assert!(stage.sessions().is_empty());
+}
+
+#[test]
+fn a_stopped_round_is_saved_and_u_takes_it_back() {
+    let stage = Stage::new();
+    stage.work(REPORT);
+    stage.pass(12);
+    stage.press(&["0"]);
+    assert_eq!(stage.told(), ["12:40 12m Write the report"]);
+    assert_eq!(stage.moment(), Moment::Rest);
+    stage.must_show(&["Saved 12 min on Write the report. u takes it back", "12 min of 1 h 30 min"]);
+    stage.press(&["u"]);
+    assert!(stage.sessions().is_empty());
+    stage.press(&["ctrl+r"]);
+    assert_eq!(stage.sessions().len(), 1);
+}
+
+#[test]
+fn less_than_two_minutes_is_not_saved_and_life_says_so() {
+    let stage = Stage::new();
+    stage.work(REPORT);
+    stage.pass(1);
+    stage.press(&["0"]);
+    stage.must_show(&["Less than 2 minutes, so it is not saved"]);
+    assert!(stage.sessions().is_empty());
+}
+
+#[test]
+fn a_round_that_is_over_is_told_once_and_counts_on_until_the_break() {
+    let stage = Stage::new();
+    stage.work(REPORT);
+    stage.press(&["2"]);
+    stage.pass(25);
+    assert_eq!(*stage.notified.borrow(), ["The round is over: Write the report. Time for a break of 5 min"]);
+    stage.must_show(&["The round is over", "● +00:00"]);
+    stage.pass(4);
+    assert_eq!((stage.sign().as_str(), stage.notified.borrow().len()), ("● +04:00", 1));
+    stage.click(&Hit::Timer);
+    stage.must_show(&["T H E   R O U N D   I S   O V E R", "break of 5 min", "go on"]);
+    stage.press(&["enter"]);
+    assert_eq!(stage.told(), ["12:40 29m Write the report round"]);
+    assert_eq!((stage.moment(), stage.time().as_str()), (Moment::Break, "05:00"));
+    stage.pass(5);
+    assert_eq!(stage.moment(), Moment::BreakOver);
+    assert_eq!(stage.notified.borrow()[1], "The break is over: Write the report. Ready for the next round?");
+    stage.press(&["enter"]);
+    assert_eq!((stage.moment(), stage.time().as_str()), (Moment::Work, "25:00"));
+    stage.must_show(&["● ○ ○ ○", "29 min of 1 h 30 min"]);
+}
+
+#[test]
+fn n_goes_on_without_a_break_and_b_takes_one_early() {
+    let stage = Stage::new();
+    stage.work(REPORT);
+    stage.pass(26);
+    stage.press(&["n"]);
+    assert_eq!((stage.moment(), stage.sessions().len()), (Moment::Work, 1));
+    stage.pass(3);
+    stage.press(&["b"]);
+    assert_eq!((stage.moment(), stage.sessions().len()), (Moment::Break, 2));
+    stage.press(&["n"]);
+    assert_eq!(stage.moment(), Moment::Work);
+    assert_eq!(stage.told(), ["12:40 26m Write the report round", "13:06 3m Write the report"]);
+}
+
+#[test]
+fn the_next_one_starts_by_itself_when_asked_to() {
+    let stage = Stage::with_rhythm(&[("focus-round", "10m"), ("focus-next", "by-itself")]);
+    stage.work(REPORT);
+    stage.pass(12);
+    assert_eq!((stage.moment(), stage.time().as_str()), (Moment::Break, "03:00"));
+    assert_eq!(stage.told(), ["12:40 10m Write the report round"]);
+    stage.pass(4);
+    assert_eq!((stage.moment(), stage.time().as_str()), (Moment::Work, "09:00"));
+}
+
+#[test]
+fn finishing_the_task_saves_its_time_and_one_undo_takes_back_both() {
+    let stage = Stage::new();
+    stage.work(REPORT);
+    stage.pass(12);
+    stage.press(&["space"]);
+    assert_eq!((stage.state_of(REPORT), stage.told().len()), (EntryState::Done, 1));
+    assert_eq!(stage.moment(), Moment::Waiting);
+    stage.must_show(&["D O N E ,   W H A T   I S   N E X T ?", "Answer the letter", "12 min of focus saved"]);
+    stage.press(&["enter"]);
+    stage.pass(13);
+    assert_eq!(stage.moment(), Moment::RoundOver);
+    stage.press(&["enter"]);
+    assert_eq!(stage.told(), ["12:40 12m Write the report", "12:52 13m Answer the letter round"]);
+    let stage = Stage::new();
+    stage.work(REPORT);
+    stage.pass(12);
+    stage.press(&["escape", "1"]);
+    stage.select(REPORT);
+    stage.press(&["space"]);
+    stage.must_show(&["12 min of focus saved"]);
+    assert_eq!((stage.state_of(REPORT), stage.told().len()), (EntryState::Done, 1));
+    stage.press(&["u"]);
+    assert_eq!((stage.state_of(REPORT), stage.told().len()), (EntryState::Open, 0));
+}
+
+#[test]
+fn f_on_another_task_offers_it_and_the_time_is_split() {
+    let stage = Stage::new();
+    stage.work(REPORT);
+    stage.pass(8);
+    stage.press(&["escape"]);
+    assert!(!stage.is_focused());
+    stage.focus_on(LETTER);
+    stage.must_show(&["What are you working on?", "Answer the letter"]);
+    stage.press(&["enter"]);
+    stage.pass(6);
+    stage.press(&["f"]);
+    stage.enter("read 20");
+    stage.pass(4);
+    stage.press(&["0"]);
+    assert_eq!(
+        stage.told(),
+        ["12:40 8m Write the report", "12:48 6m Answer the letter", "12:54 4m Read 20 pages"]
+    );
+}
+
+#[test]
+fn a_habit_and_no_task_at_all_can_be_timed() {
+    let stage = Stage::new();
+    stage.work(READING);
+    stage.must_show(&["Read 20 pages"]);
+    stage.pass(5);
+    stage.press(&["0", "f"]);
+    stage.enter("no task");
+    stage.press(&["enter"]);
+    stage.pass(3);
+    stage.must_show(&["No task"]);
+    stage.press(&["space"]);
+    stage.must_show(&["There is no task here. f chooses one"]);
+    stage.press(&["0"]);
+    assert_eq!(stage.told(), ["12:40 5m Read 20 pages", "12:45 3m No task"]);
+}
+
+#[test]
+fn every_page_shows_the_time_left_in_a_small_window() {
+    let stage = Stage::demo(SMALL);
+    for page in Page::ALL {
+        stage.ui.perform(Act::Go(page));
+        stage.settle();
+        assert_eq!(stage.sign(), "");
+    }
+    stage.press(&["1", "f", "enter"]);
+    stage.pass(3);
+    for page in Page::ALL {
+        stage.ui.perform(Act::Go(page));
+        stage.settle();
+        let header = stage.app.text().lines().take(2).collect::<String>();
+        assert!(header.contains("● 22:00") && header.contains("12:43"), "{page:?}\n{}", stage.app.text());
+        assert!(!stage.is_focused());
+        stage.click(&Hit::Timer);
+        assert!(stage.is_focused(), "{page:?}");
+    }
+}
+
+#[test]
+fn nothing_repaints_while_nothing_runs_and_once_a_second_while_it_does() {
+    let stage = Stage::new();
+    let run = |seconds: i64| {
+        let mut frames = 0;
+        for _ in 0..seconds {
+            stage.clock.set(stage.clock.get().saturating_add(1.second()));
+            frames += stage.app.idle(Duration::from_secs(1)).frames;
+        }
+        frames
+    };
+    stage.focus_on(REPORT);
+    run(2);
+    assert_eq!(run(20), 0);
+    stage.press(&["enter"]);
+    run(2);
+    let running = run(20);
+    assert!((19..=21).contains(&running), "{running}");
+    stage.press(&["escape"]);
+    run(2);
+    let elsewhere = run(20);
+    assert!((19..=21).contains(&elsewhere), "{elsewhere}");
+    stage.press(&["f", "enter"]);
+    run(2);
+    assert_eq!(run(20), 0);
+}
+
+#[test]
+fn a_running_round_goes_on_after_life_was_closed() {
+    let stage = Stage::new();
+    stage.work(REPORT);
+    stage.pass(5);
+    let stage = stage.closed_for(10);
+    assert_eq!((stage.moment(), stage.sign().as_str()), (Moment::Work, "● 10:00"));
+    let stage = stage.closed_for(50);
+    assert_eq!(
+        (stage.moment(), stage.told()),
+        (Moment::Rest, vec!["12:40 25m Write the report round".to_owned()])
+    );
+    stage.must_show(&["Saved 25 min on Write the report, the round ended while Life was away"]);
+}
+
+#[test]
+fn a_stopwatch_left_alone_asks_how_much_to_keep() {
+    let left_alone = || {
+        let stage = Stage::new();
+        stage.focus_on(REPORT);
+        stage.press(&["v", "enter"]);
+        stage.must_show(&["S T O P W A T C H"]);
+        stage.pass(6);
+        assert_eq!(stage.time(), "06:00");
+        stage.sleep(60);
+        stage.must_show(&["How long did you work on Write the report?", "Until Life was away, 12:46"]);
+        stage
+    };
+    let stage = left_alone();
+    stage.press(&["enter", "0"]);
+    assert_eq!(stage.told(), ["12:40 6m Write the report"]);
+    let stage = left_alone();
+    stage.press(&["down", "enter"]);
+    assert_eq!((stage.moment(), stage.time().as_str()), (Moment::Work, "1:06:00"));
+    let stage = left_alone();
+    stage.enter("40m");
+    assert_eq!((stage.moment(), stage.time().as_str()), (Moment::Paused, "40:00"));
+    let stage = left_alone();
+    stage.press(&["escape"]);
+    assert_eq!((stage.moment(), stage.sign().as_str()), (Moment::Unsure, "● how long?"));
+    stage.press(&["enter"]);
+    stage.must_show(&["How long did you work on Write the report?"]);
+}
+
+#[test]
+fn two_windows_share_one_timer_and_save_a_round_once() {
+    let one = Stage::new();
+    let two = one.beside();
+    one.work(REPORT);
+    two.app.idle(Duration::from_millis(2100));
+    assert_eq!(two.sign(), "● 25:00");
+    for _ in 0..26 {
+        one.sleep(1);
+        two.app.idle(Duration::from_millis(2100));
+    }
+    assert_eq!((one.moment(), two.moment()), (Moment::RoundOver, Moment::RoundOver));
+    assert_eq!(one.notified.borrow().len() + two.notified.borrow().len(), 1);
+    one.press(&["0"]);
+    two.press(&["f", "0"]);
+    assert_eq!(one.told(), ["12:40 26m Write the report round"]);
+    assert_eq!(two.moment(), Moment::Rest);
+}
+
+#[test]
+fn the_lengths_are_changed_from_focus_and_from_the_settings() {
+    let stage = Stage::new();
+    stage.press(&["f", "s"]);
+    stage.must_show(&["Focus timer", "A round", "25 min", "Rounds before the long break"]);
+    stage.press(&["enter"]);
+    stage.enter("50m");
+    stage.must_show(&["A round", "50 min"]);
+    stage.press(&["escape"]);
+    assert_eq!(stage.time(), "50:00");
+    stage.press(&["u"]);
+    assert_eq!(stage.time(), "25:00");
+    stage.press(&["escape", "escape", "s", "k", "k", "enter"]);
+    stage.must_show(&["Focus timer", "The next one starts by itself"]);
+    stage.press(&["5"]);
+    assert!(stage.saved().focus.rhythm.goes_on);
+}
+
+#[test]
+fn a_changed_length_is_only_for_the_next_round() {
+    let stage = Stage::new();
+    stage.press(&["f", "+", "+"]);
+    assert_eq!(stage.time(), "35:00");
+    stage.press(&["enter"]);
+    stage.pass(35);
+    stage.press(&["n"]);
+    assert_eq!(stage.time(), "25:00");
+}
+
+#[test]
+fn statistics_show_a_day_a_week_a_month_and_a_year() {
+    let stage = Stage::demo(USUAL);
+    let looked_at = || stage.ui.screen().with(|screen: &Screen| (screen.focus.period, screen.focus.day));
+    stage.press(&["f", "tab"]);
+    stage.must_show(&[
+        "21 to 27 December",
+        "Time per day",
+        "Hours",
+        "By task",
+        "By list",
+        "By tag",
+        "Records",
+    ]);
+    stage.press(&["h"]);
+    stage.must_show(&["14 to 20 December", "the week before"]);
+    stage.press(&["l", "l"]);
+    stage.must_show(&["There is nothing later yet", "21 to 27 December"]);
+    stage.press(&["v"]);
+    stage.must_show(&["December 2026"]);
+    stage.press(&["["]);
+    stage.must_show(&["November 2026"]);
+    stage.press(&["t", "v"]);
+    stage.must_show(&["Every day", "Jan", "Dec"]);
+    stage.click(&Hit::Statistics(Period::Day, date(2026, 12, 21)));
+    assert_eq!(looked_at(), (Period::Day, date(2026, 12, 21)));
+    stage.must_show(&["Monday, 21 December"]);
+    stage.click(&Hit::Statistics(Period::Week, date(2026, 12, 21)));
+    stage.click(&Hit::Act(Act::PreviousPeriod));
+    stage.must_show(&["14 to 20 December"]);
+    stage.press(&["tab", "tab", "escape"]);
+    assert!(stage.is_focused());
+    stage.press(&["escape", "escape"]);
+    assert!(!stage.is_focused());
+}
+
+#[test]
+fn an_empty_page_of_statistics_says_how_to_begin() {
+    let stage = Stage::new();
+    stage.press(&["f", "tab"]);
+    stage.must_show(&["Press f on a task and Enter to begin, or a to write down time that has passed"]);
+    stage.press(&["a"]);
+    stage.enter("45m Write the report");
+    assert_eq!(stage.told().len(), 1);
+    stage.must_show(&["These records have no time of day"]);
+    stage.press(&["h"]);
+    stage.must_show(&["No focus time in this week. Press a to add some, h for the week before"]);
+}
+
+#[test]
+fn a_record_is_added_corrected_and_dropped() {
+    let stage = Stage::new();
+    stage.press(&["f", "tab", "a"]);
+    stage.enter("45m Write the report");
+    let added = stage.sessions().remove(0);
+    assert_eq!((added.minutes, added.entry.as_deref(), added.day), (45, Some(REPORT), TODAY));
+    stage.press(&["i"]);
+    stage.must_show(&["How long", "Write the report", "Whole round"]);
+    stage.press(&["tab", "ctrl+u"]);
+    stage.enter("1h");
+    let corrected = stage.sessions().remove(0);
+    assert_eq!((corrected.minutes, corrected.entry.as_deref()), (60, Some(REPORT)));
+    stage.press(&["d", "d"]);
+    assert!(stage.sessions().is_empty());
+    stage.press(&["u"]);
+    assert_eq!(stage.sessions(), [corrected]);
+}
+
+#[test]
+fn a_task_tells_how_much_was_planned_and_done() {
+    let stage = Stage::demo(USUAL);
+    assert!(stage.line_with("Finish the pricing page").contains("50m/1h30m"));
+    stage.ui.screen().update(|screen| screen.select(RowId::Entry("pricing-page".to_owned())));
+    stage.press(&["f"]);
+    stage.must_show(&["50 min of 1 h 30 min, 2 rounds to go"]);
+    stage.press(&["enter"]);
+    stage.pass(10);
+    stage.must_show(&["1 h of 1 h 30 min, 2 rounds to go"]);
+    stage.press(&["escape", "2"]);
+    stage.ui.screen().update(|screen| screen.select(RowId::Entry("pricing-page".to_owned())));
+    stage.settle();
+    assert!(stage.line_with("Focus  ").contains("1 h of 1 h 30 min"));
+    stage.must_show(&["2 rounds to go"]);
+}
+
+#[test]
+fn the_calendar_and_the_review_know_the_time_in_focus() {
+    let stage = Stage::demo(USUAL);
+    stage.press(&["9"]);
+    assert!(stage.line_with("Focus ").contains("rounds"));
+    stage.press(&["3", "["]);
+    assert!(!stage.shows("┃"));
+    stage.press(&["shift+s"]);
+    stage.must_show(&["Focus time"]);
+    stage.enter("focus");
+    stage.press(&["escape"]);
+    assert!(stage.shows("┃"), "{}", stage.app.text());
+}
+
+#[test]
+fn every_moment_paints_at_every_size() {
+    let moments: [(&[&str], i64, &[&str]); 7] = [
+        (&["f"], 0, &[]),
+        (&["f", "enter"], 3, &[]),
+        (&["f", "enter"], 3, &["enter"]),
+        (&["f", "enter"], 27, &[]),
+        (&["f", "enter"], 27, &["enter"]),
+        (&["f", "enter"], 5, &["space"]),
+        (&["f", "v", "enter"], 5, &[]),
+    ];
+    for (before, minutes, after) in moments {
+        let stage = Stage::demo((200, 60));
+        stage.press(before);
+        stage.pass(minutes);
+        stage.press(after);
+        for size in [
+            (200, 60),
+            (160, 45),
+            (120, 40),
+            (89, 24),
+            (80, 24),
+            (60, 20),
+            (40, 12),
+            (24, 8),
+            (10, 3),
+            (1, 1),
+        ] {
+            stage.app.resize(size.0, size.1);
+            for page in Page::ALL {
+                stage.ui.perform(Act::Go(page));
+                stage.app.render();
+            }
+            stage.click_timer_or_focus();
+            stage.app.render();
+            stage.ui.perform(Act::NextPane);
+            for _ in Period::ALL {
+                stage.ui.perform(Act::NextView);
+                stage.app.render();
+            }
+            stage.ui.perform(Act::Close);
+            stage.ui.perform(Act::Close);
+        }
+    }
+}
+
+impl Stage {
+    fn click_timer_or_focus(&self) {
+        self.ui.perform(Act::Go(Page::Cockpit));
+        self.ui.perform(Act::Focus);
+        self.ui.perform(Act::Close);
+        if !self.is_focused() {
+            self.ui.perform(Act::Focus);
+        }
+    }
+}

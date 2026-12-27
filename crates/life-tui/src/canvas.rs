@@ -139,6 +139,11 @@ impl<'c, 'p> Canvas<'c, 'p> {
         }
     }
 
+    pub fn cell(&mut self, x: i32, y: i32, character: char, ink: Rgb, paper: Rgb) {
+        let (ink, paper) = (self.revealed(ink, y), self.revealed(paper, y));
+        self.painter.cell(x, y, character, Style::new().fg(ink.color()).bg(paper.color()));
+    }
+
     pub fn text(&mut self, x: i32, y: i32, text: &str, ink: Ink) -> i32 {
         let shown = self.revealed(ink.color, y);
         if text.chars().all(is_line_or_block) {

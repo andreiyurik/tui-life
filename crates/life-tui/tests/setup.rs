@@ -4,9 +4,11 @@ use life_agent::agent::{Agent, Connector, Standing};
 use life_agent::keys::{Keys, Secret};
 use life_agent::preferences::Preferences;
 use life_core::remind::Told;
+use life_core::timer::Keeper;
 use life_core::views::Views;
 use life_core::{Snapshot, Store, demo};
 use life_tui::page::Page;
+use life_tui::pixels::Squares;
 use life_tui::sheet::{Row, Spot, StepState};
 use life_tui::theme::Palette;
 use life_tui::ui::{Assistant, Options, Ui};
@@ -55,6 +57,8 @@ impl Stage {
             notify: Box::new(|_, _| {}),
             told: Told::in_folder(folder.path().join("state")),
             views: Views::in_folder(folder.path().join("state")),
+            keeper: Keeper::in_folder(folder.path().join("state")),
+            squares: Squares::default(),
             page: Page::Cockpit,
             is_demo,
             assistant: Assistant {
@@ -339,7 +343,7 @@ fn the_mouse_can_do_the_whole_setup() {
     while stage.step() < ASSISTANT {
         stage.click(Spot::Next);
     }
-    stage.click(Spot::Item(6));
+    stage.click(Spot::Item(7));
     stage.must_show(&["Launch the shop, counted in percent"]);
     stage.click(Spot::Step(HEALTH));
     assert_eq!(stage.step(), HEALTH);
@@ -384,7 +388,7 @@ fn a_service_is_connected_with_its_address_and_key() {
 fn a_local_server_needs_no_key_and_a_failed_try_changes_nothing() {
     let address = service("");
     let stage = Stage::new(120, 40, true);
-    stage.press(&["s", "k", "k", "k", "enter"]);
+    stage.press(&["s", "k", "k", "k", "k", "enter"]);
     stage.must_show(&["Local model", "found automatically", "stays on this computer"]);
     stage.write(&["127.0.0.1:9"]);
     stage.wait_for("There is no answer from 127.0.0.1:9");
@@ -412,7 +416,7 @@ fn a_saved_key_can_be_forgotten() {
 #[test]
 fn asking_before_every_change_is_remembered() {
     let stage = Stage::new(120, 40, true);
-    stage.press(&["s", "k", "k", "space"]);
+    stage.press(&["s", "k", "k", "k", "space"]);
     assert!(stage.preferences().asks_always);
     stage.press(&["space"]);
     assert!(!stage.preferences().asks_always);
@@ -473,9 +477,9 @@ fn a_draft_that_was_not_added_yet_is_not_lost() {
 #[test]
 fn the_setup_can_be_answered_again_from_the_settings() {
     let stage = Stage::new(120, 40, true);
-    stage.press(&["s", "k", "k", "k"]);
+    stage.press(&["s", "k", "k", "k", "k"]);
     let (goals, accounts) = (stage.saved().today.goals.len(), stage.saved().money.accounts.len());
-    stage.press(&["j", "j", "enter"]);
+    stage.press(&["j", "j", "j", "enter"]);
     stage.must_show(&["Let's set up your control panel"]);
     stage.go_to(GOAL);
     stage.write(&["Run 10 km"]);

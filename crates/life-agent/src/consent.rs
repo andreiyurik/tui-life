@@ -3,7 +3,7 @@ use life_core::occurrence::origin;
 use life_core::{Change, Store};
 
 const MOST_SAVED_AT_ONCE: usize = 12;
-const FREE_TO_CREATE: &[&str] = &["entry", "list", "item", "measure", "check", "review", "habit"];
+const FREE_TO_CREATE: &[&str] = &["entry", "list", "item", "measure", "check", "review", "habit", "focus"];
 const FREE_TO_CHANGE: &[(&str, &[&str])] = &[
     (
         "entry",
@@ -15,9 +15,10 @@ const FREE_TO_CHANGE: &[(&str, &[&str])] = &[
     ("list", &["sections", "folder", "color", "order"]),
     ("item", &["state", "rating", "finished"]),
     ("check", &["habit", "day", "done"]),
+    ("focus", &["entry", "habit"]),
 ];
 
-const FREE_WHILE_EMPTY: &[(&str, &str)] = &[("entry", "details")];
+const FREE_WHILE_EMPTY: &[(&str, &str)] = &[("entry", "details"), ("focus", "note")];
 
 pub fn needs_consent(changes: &[Change], store: &Store) -> bool {
     changes.len() > MOST_SAVED_AT_ONCE || changes.iter().any(|change| !is_small(change, store))
@@ -101,6 +102,21 @@ mod tests {
         ] {
             assert!(!needs_consent(std::slice::from_ref(&change), &home.store), "{change:?}");
         }
+    }
+
+    #[test]
+    fn a_new_focus_record_is_free_and_a_corrected_one_is_not() {
+        let mut home = home();
+        let record = fields! { "day": "2026-12-27", "minutes": 45 };
+        assert!(!needs_consent(&[Change::create("focus", record.clone())], &home.store));
+        home.store.commit(Author::Me, vec![Change::set("focus", "one", record)]).unwrap();
+        let asks = |fields: Fields| needs_consent(&[Change::set("focus", "one", fields)], &home.store);
+        assert!(!asks(fields! { "entry": home.task, "note": "The outline" }));
+        assert!(asks(fields! { "minutes": 90 }));
+        assert!(needs_consent(&[Change::drop("focus", "one")], &home.store));
+        let round = fields! { "name": "focus-round", "value": "50m" };
+        assert!(needs_consent(&[Change::create("setting", round)], &home.store));
+        assert!(may_undo(["focus"]));
     }
 
     #[test]

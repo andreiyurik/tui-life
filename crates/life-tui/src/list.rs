@@ -205,7 +205,7 @@ pub fn every_note(screen: &Screen, entry: &Entry) -> Vec<String> {
         notes.push(format!("{done}/{total}"));
     }
     if entry.time.is_none() {
-        notes.extend(entry.minutes.map(short_length));
+        notes.extend(length_note(screen, entry));
     }
     if entry.details.is_some() {
         notes.push("≡".to_owned());
@@ -222,6 +222,13 @@ pub fn every_note(screen: &Screen, entry: &Entry) -> Vec<String> {
         None => {}
     }
     notes
+}
+
+fn length_note(screen: &Screen, entry: &Entry) -> Option<String> {
+    let planned = short_length(entry.minutes?);
+    let done = screen.progress_on(entry).done;
+    let is_open = entry.state == EntryState::Open;
+    Some(if done > 0 && is_open { format!("{}/{planned}", short_length(done)) } else { planned })
 }
 
 pub fn place(palette: Palette, screen: &Screen, entry: &Entry) -> Option<(String, Ink)> {

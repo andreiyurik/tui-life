@@ -8,6 +8,7 @@ pub mod library;
 pub mod money;
 pub mod review;
 pub mod small_month;
+pub mod statistics;
 pub mod tasks;
 
 use crate::canvas::Area;

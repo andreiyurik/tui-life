@@ -30,7 +30,7 @@ An empty Life starts with a few questions: your main goal, a habit, your body, y
 | `8` | Library | Books, films and articles |
 | `9` | Review | The week in numbers and three questions |
 
-`f` shows only the most important task. `a` adds anything: `Call Anna tomorrow`, `weight 82.4`, `coffee 4 usd #food`, `book Dune`. While you type, Life suggests commands, days, accounts, categories, goals and past expenses: `Tab` takes the first one, `Down` and `Up` pick another, and `Tab` on an empty line lists every command. A command typed on the Russian layout by mistake, such as `цушпре 82`, is offered as `weight 82`. `Space` does the main action for the selected line, `i` edits it, `u` undoes the last change. Hotkeys follow the position of the key, so they work the same on a Russian layout.
+`f` shows only one task and times the work on it. `a` adds anything: `Call Anna tomorrow`, `weight 82.4`, `coffee 4 usd #food`, `book Dune`. While you type, Life suggests commands, days, accounts, categories, goals and past expenses: `Tab` takes the first one, `Down` and `Up` pick another, and `Tab` on an empty line lists every command. A command typed on the Russian layout by mistake, such as `цушпре 82`, is offered as `weight 82`. `Space` does the main action for the selected line, `i` edits it, `u` undoes the last change. Hotkeys follow the position of the key, so they work the same on a Russian layout.
 
 ## Tasks
 
@@ -169,11 +169,37 @@ A drag moves by the rows you see: 30 minutes in a usual window, 15 in a tall one
 | `Enter` | Opens a thing, or a day in Month and Year. `Esc` goes back |
 | `z` | Opens and folds the night hours |
 | `P` | Shows and hides "To plan" |
-| `S` | Chooses what is shown: lists, finished things, payments, deadlines |
+| `S` | Chooses what is shown: lists, finished things, payments, deadlines, focus time |
 
 `a` adds at the chosen day and time, and the line below says so. What you type wins: `15:00 Call Anna @fri` goes to Friday. `Space`, `m`, `M`, `p`, `#`, `!`, `>`, `n`, `i`, `e` and `dd` work as on the Tasks page. `J J J` is one change, so one `u` takes it back. When something repeats, Life asks whether to move only this one or every one.
 
 "To plan" lists the tasks without a day and those left from earlier. Drag one onto a time or a day, or choose it and press `Enter`: it goes to the chosen time, and the next one goes right after it. Drag a block back there to take its day away. In a small window the list takes the place of the hours until you choose a task.
+
+## Focus and the timer
+
+`f` on a task or a habit opens Focus with that one, and `Enter` starts a round of 25 minutes. The time left stands in the header of every page, and a click on it brings you back. `Esc` leaves Focus, and the time goes on.
+
+| Key | What it does |
+| --- | --- |
+| `Enter` | Starts, pauses and goes on. At the end of a round it takes the break, at the end of a break it starts the next round |
+| `Space` | Finishes the task and saves the time so far |
+| `+` `-` | 5 minutes more or less, for this round |
+| `0` | Stops and saves the time |
+| `b` `n` | Takes a break now, skips the break |
+| `f` | Another task or habit, or none. The time is split between them |
+| `v` | Rounds, or a stopwatch that counts up |
+| `s` | Lengths of rounds and breaks, the rounds before the long break, and whether the next one starts by itself |
+| `Tab` | Statistics and back |
+
+The end of a round does not interrupt you: a notification comes, the sign in the header lights up, and the time counts on until you take the break or go on. That extra time belongs to the round. `u` takes back a saved round. Less than 2 minutes is not saved.
+
+A running round survives closing Life. When Life opens again after its end, the round counts with its planned length. A stopwatch that ran while the computer slept or Life was closed asks how much of it to keep. A round over midnight belongs to the day it began.
+
+With a length in the plan, `for 1h30m`, Focus and the details of the task show how much is done: "50 min of 1 h 30 min, 2 rounds to go".
+
+The statistics show a day, a week, a month or a year: the total and the period before, the time per day, the hours you focus most, the time by task, list and tag, and every record. `v` changes the period, `h` `l` go to the one before and after, `S` changes the split, a click on a day opens it. `a` adds a record, `i` corrects it, `dd` drops it. `focus 45m Write the report` adds one from anywhere, and `focus 9:00-9:45 Write the report @yesterday` one with its time.
+
+`S` in the Calendar can show the time in focus as a thin line beside the day, and the Review counts the hours of the week.
 
 ## The small month in the Journal
 
@@ -239,6 +265,7 @@ life today
 life show money
 life show tasks ~work
 life show calendar mon..fri
+life show focus "last week"
 life add "coffee 4 usd #food"
 life due --notify
 life remind
@@ -246,7 +273,7 @@ life ledger > life.journal
 life guide
 ```
 
-`life show tasks` prints the tasks of one list: `today`, `tomorrow`, `next`, `inbox`, `all`, `done`, `~work` or `#calls`. `life show calendar` prints some days with their things, how long they take and the free time between 7:00 and 21:00: `2026-12-28..2027-01-03`, `mon..fri`, `tomorrow`, `next` or `2027-01`. `life due --notify` sends a desktop notification only when something is due: a bill, a deadline, the weekly review, a tape measurement or old account balances. `life remind` waits for reminders and sends each one on time; `life remind --once` sends what is due now and ends. `life ledger` exports the money as an hledger journal. `life guide` prints the instructions for an LLM assistant, and `life apply` lets it write many changes at once, all or nothing.
+`life show tasks` prints the tasks of one list: `today`, `tomorrow`, `next`, `inbox`, `all`, `done`, `~work` or `#calls`. `life show calendar` prints some days with their things, how long they take and the free time between 7:00 and 21:00: `2026-12-28..2027-01-03`, `mon..fri`, `tomorrow`, `next` or `2027-01`. `life show focus` prints the focused time of `today`, `week`, `month`, `year` or `"last week"` by list, tag and task. `life due --notify` sends a desktop notification only when something is due: a bill, a deadline, the weekly review, a tape measurement or old account balances. `life remind` waits for reminders and sends each one on time; `life remind --once` sends what is due now and ends. `life ledger` exports the money as an hledger journal. `life guide` prints the instructions for an LLM assistant, and `life apply` lets it write many changes at once, all or nothing.
 
 ## Parts
 
@@ -273,7 +300,9 @@ Something of several days is one record with `day` and `last_day`. `minutes` say
 
 A repeating task or event is one record with a rule in plain words, such as `"repeat": "every 3 days"`, and `day` is its next date. One of its dates gets a record of its own, `k3f9a2xq/2026-12-27`, only when it was finished, skipped or changed, so two devices that finish the same date write the same record. `order` keeps the place of a task or a list that was moved by hand. It is a short text that sorts between the two neighbours, so moving one task changes one record. Without it a task stands where it was added.
 
-How each list is grouped, sorted and folded, and what the Calendar shows, is kept on this computer in `~/.local/state/life/views.json`. Which reminders were already shown is kept on this computer in `~/.local/state/life/reminders.json`. Both are outside the data.
+Finished focus time is a `focus` record: `day`, `minutes`, the `time` it began, the `entry` or `habit` it was for, and `round` when it was a whole round of the timer. Its name is made of the moment it began and the device, so two windows or a crash never save the same round twice, and two devices never mix theirs up. The lengths are `setting` records: `focus-round`, `focus-break`, `focus-long-break`, `focus-rounds` and `focus-next`.
+
+How each list is grouped, sorted and folded, and what the Calendar shows, is kept on this computer in `~/.local/state/life/views.json`. Which reminders were already shown is kept on this computer in `~/.local/state/life/reminders.json`, and what the timer runs now in `~/.local/state/life/focus.json`. All three are outside the data.
 
 ## Test
 

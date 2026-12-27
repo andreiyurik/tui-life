@@ -9,6 +9,7 @@ pub mod error;
 pub mod event;
 pub mod exchange;
 pub mod filter;
+pub mod focus;
 pub mod goal;
 pub mod habit;
 pub mod health;
@@ -33,6 +34,7 @@ pub mod snapshot;
 pub mod store;
 pub mod tasks;
 pub mod text;
+pub mod timer;
 pub mod today;
 pub mod views;
 

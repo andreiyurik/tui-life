@@ -1,10 +1,12 @@
 use crate::capture::{
-    CURRENCIES, Known, KnownAccount, MEASURES, RECIPES, day_from_text, decimal, several_days, trimmed,
+    CURRENCIES, Known, KnownAccount, KnownThing, MEASURES, RECIPES, day_from_text, decimal, several_days,
+    time_and_length_at_start, trimmed,
 };
 use crate::layout::on_us_layout;
 use crate::repeat::{Repeat, weekday_named};
-use crate::schema::slug;
+use crate::schema::{minutes_from_text, slug};
 use crate::series::days_between;
+use crate::timer::Subject;
 use crate::today::Priority;
 use jiff::ToSpan;
 use jiff::civil::Date;
@@ -44,6 +46,13 @@ const REMINDERS: &[(&str, &str)] = &[
     ("1d", "a day before"),
     ("9:00", "at 9:00 that day"),
     ("on time", "when it starts"),
+];
+const LENGTHS: &[(&str, &str)] = &[
+    ("25m", "one round"),
+    ("45m", "45 minutes"),
+    ("1h", "one hour"),
+    ("1h30m", "an hour and a half"),
+    ("9:00-9:45", "with the time it began"),
 ];
 const PHRASES: &[&str] = &["every", "remind"];
 const FREE_TEXT: &[&str] =
@@ -103,6 +112,9 @@ pub fn complete(input: &str, today: Date, known: &Known) -> Completion {
     if let Some(completion) = retyped_phrase(input, today, known) {
         return completion;
     }
+    if let Some(completion) = names_after_focus(input, known) {
+        return completion;
+    }
     let start = input.rfind(' ').map_or(0, |space| space + 1);
     let before: Vec<&str> = input[..start].split_whitespace().collect();
     let typed = &input[start..];
@@ -141,6 +153,35 @@ fn retyped(input: &str, known: &Known) -> Option<Suggestion> {
     })
 }
 
+fn names_after_focus(input: &str, known: &Known) -> Option<Completion> {
+    let words: Vec<&str> = input.split(' ').collect();
+    let (first, rest) = words.split_first().filter(|(first, _)| first.eq_ignore_ascii_case("focus"))?;
+    let (_, _, used) = time_and_length_at_start(rest).filter(|(_, _, used)| *used < rest.len())?;
+    let start = first.len() + rest[..used].iter().map(|word| word.len() + 1).sum::<usize>() + 1;
+    let typed = input[start..].to_lowercase();
+    if typed.contains('@') {
+        return None;
+    }
+    let intended = on_us_layout(&typed);
+    let begins = |title: &str, typed: &str| {
+        let title = title.to_lowercase();
+        title != typed && (title.starts_with(typed) || title.contains(&format!(" {typed}")))
+    };
+    let about = |thing: &KnownThing| match thing.subject {
+        Subject::Entry(_) => "open task",
+        Subject::Habit(_) => "habit",
+    };
+    let mut suggestions: Vec<Suggestion> = Vec::new();
+    for thing in &known.things {
+        let fits = begins(&thing.title, &typed) || begins(&thing.title, &intended);
+        if fits && !suggestions.iter().any(|known| known.text == thing.title) {
+            suggestions.push(suggestion(&thing.title, about(thing)));
+        }
+    }
+    suggestions.truncate(MOST_SHOWN);
+    (!suggestions.is_empty()).then_some(Completion { start, suggestions })
+}
+
 fn retyped_phrase(input: &str, today: Date, known: &Known) -> Option<Completion> {
     let is_mistyped = |word: &str| {
         let intended = on_us_layout(word).to_lowercase();
@@ -163,6 +204,7 @@ fn intended_word(typed: &str, known: &Known) -> String {
     let intended = on_us_layout(typed);
     let name = intended.trim_start_matches(['@', '#']).to_lowercase();
     let is_known = is_amount(&intended)
+        || minutes_from_text(&intended).is_some()
         || is_measure(&name, known)
         || day_from_text(&name, Date::constant(2000, 1, 1)).is_some()
         || CURRENCIES.iter().any(|code| code.eq_ignore_ascii_case(&name))
@@ -203,6 +245,8 @@ fn choices(before: &[&str], typed: &str, today: Date, known: &Known) -> Choices 
         (Some('!'), _) => Choices::from(0, priorities()),
         (Some('@'), _) if typed.contains("..") => Choices::from(0, last_days(typed, today)),
         (_, "transfer") if has_amount => Choices::from(0, marked_accounts(before, known)),
+        (Some('@'), "focus") => Choices::from(0, days_before(today)),
+        (_, "focus") if rest.is_empty() => Choices::from(0, LENGTHS.iter().map(told)),
         (Some('@'), "bill" | "goal") => Choices::from(0, days(today)),
         (Some('@'), _) if has_amount => Choices::from(0, marked_accounts(before, known).chain(days(today))),
         (Some('@'), _) => Choices::from(0, days(today).chain([suggestion("@someday", "without a date")])),
@@ -221,6 +265,7 @@ fn choices(before: &[&str], typed: &str, today: Date, known: &Known) -> Choices 
         (_, command) if is_after_amount && !FREE_TEXT.contains(&command) && !is_measure(command, known) => {
             Choices { least: 1, ..currencies(typed, known) }
         }
+        (_, "focus") => Choices::from(LEAST_FOR_LAST_WORD, []),
         (_, command) => {
             let phrases = phrase_starts().filter(|_| is_about_a_task(command));
             Choices::from(LEAST_FOR_LAST_WORD, days(today).take(2).map(without_mark).chain(phrases))
@@ -426,6 +471,18 @@ fn days(today: Date) -> impl Iterator<Item = Suggestion> {
         let name = match ahead {
             0 => "today".to_owned(),
             1 => "tomorrow".to_owned(),
+            _ => day.strftime("%a").to_string().to_lowercase(),
+        };
+        Some(suggestion(format!("@{name}"), day.strftime("%A, %-d %B").to_string()))
+    })
+}
+
+fn days_before(today: Date) -> impl Iterator<Item = Suggestion> {
+    (0..=7).filter_map(move |back| {
+        let day = today.checked_sub(back.days()).ok()?;
+        let name = match back {
+            0 => "today".to_owned(),
+            1 => "yesterday".to_owned(),
             _ => day.strftime("%a").to_string().to_lowercase(),
         };
         Some(suggestion(format!("@{name}"), day.strftime("%A, %-d %B").to_string()))
@@ -691,6 +748,22 @@ mod tests {
             assert_eq!(capture.kind, CaptureKind::Balance);
             assert_eq!(capture.changes.len(), 1, "{} would be a new account", account.text);
         }
+    }
+
+    #[test]
+    fn a_focus_record_is_offered_lengths_open_tasks_and_days_that_have_passed() {
+        assert_eq!(offered("fo"), ["focus"]);
+        assert_eq!(offered("focus ")[..2], ["25m", "45m"]);
+        assert_eq!(offered("focus 45m pri"), ["Finish the pricing page", "Order the test prints"]);
+        assert_eq!(offered("focus 45m finish the pr"), ["Finish the pricing page"]);
+        assert_eq!(offered("focus 9:00-9:45 тгв"), [""; 0]);
+        assert_eq!(offered("focus 45m зкшс"), ["Finish the pricing page"], "typed on the Russian layout");
+        assert_eq!(offered("focus 45m Read 20 pages @y"), ["@yesterday"]);
+        assert_eq!(offered("focus 45m Read 20 pages @")[..3], ["@today", "@yesterday", "@fri"]);
+        assert_eq!(offered("ащсгы 45ь"), ["focus 45m"]);
+        let input = "focus 1h 30m boo";
+        let line = complete(input, SUNDAY, &known()).apply(input, 0);
+        assert_eq!(line.as_deref(), Some("focus 1h 30m Book the dentist "));
     }
 
     #[test]

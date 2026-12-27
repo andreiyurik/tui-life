@@ -6,11 +6,13 @@ use life_agent::keys::Keys;
 use life_core::event::Value;
 use life_core::filter::Filter;
 use life_core::remind::Told;
+use life_core::timer::Keeper;
 use life_core::views::Views;
 use life_core::{Author, Change, Fields, Snapshot, Store, demo, fields};
 use life_tui::details::Detail;
 use life_tui::keys::Act;
 use life_tui::page::Page;
+use life_tui::pixels::Squares;
 use life_tui::screen::{Hit, RowId};
 use life_tui::tasks::{Column, ListRow, TaskRow};
 use life_tui::theme::Palette;
@@ -57,6 +59,8 @@ impl Stage {
             notify: Box::new(|_, _| {}),
             told: Told::in_folder(state.clone()),
             views: Views::in_folder(state.clone()),
+            keeper: Keeper::in_folder(state.clone()),
+            squares: Squares::default(),
             page,
             is_demo,
             assistant: Assistant {
@@ -341,13 +345,13 @@ fn moving_through_the_lists_shows_their_tasks_at_once() {
     assert_eq!(days[0], "v Today, 27 December 3");
     assert!(days.contains(&"v Tomorrow, 28 December 1".to_owned()), "{days:?}");
     stage.press(&["j"]);
-    let inbox = ["v Left from earlier 2", "v Next 7 days 1", "v Later 2", "v Without a date 1", "> Done 5"];
+    let inbox = ["v Left from earlier 2", "v Next 7 days 1", "v Later 2", "v Without a date 1", "> Done 4"];
     let groups = |rows: Vec<String>| -> Vec<String> {
         rows.into_iter().filter(|row| row.starts_with(['v', '>'])).collect()
     };
     assert_eq!(groups(stage.rows()), inbox);
     stage.press(&["j", "j", "j"]);
-    assert_eq!(groups(stage.rows()), ["v Website 2", "v Clients 2", "> Done 1"]);
+    assert_eq!(groups(stage.rows()), ["v Website 2", "v Clients 2", "> Done 5"]);
     stage.press(&["l"]);
     assert_eq!(stage.selected_title(), "Finish the pricing page");
     stage.press(&["enter"]);

@@ -4,9 +4,11 @@ use life_agent::keys::Keys;
 use life_agent::tools::Tools;
 use life_core::location::{Location, state_folder};
 use life_core::remind::{Told, notify_desktop};
+use life_core::timer::Keeper;
 use life_core::views::Views;
 use life_core::{Store, demo};
 use life_tui::page::Page;
+use life_tui::pixels::Squares;
 use life_tui::theme::Palette;
 use life_tui::ui::{Assistant, Options, Ui};
 use opentui::prelude::{App, AppOptions};
@@ -95,7 +97,9 @@ fn run(arguments: &Arguments) -> Result<(), Box<dyn Error>> {
         notify: if arguments.is_demo { Box::new(|_, _| {}) } else { Box::new(notify_in_background) },
         told: Told::in_folder(state.clone()),
         page: arguments.page,
-        views: Views::in_folder(state),
+        views: Views::in_folder(state.clone()),
+        keeper: Keeper::in_folder(state),
+        squares: Squares::for_terminal(&env::var("TERM").unwrap_or_default()),
         is_demo: arguments.is_demo,
         assistant: assistant(state_folder())?,
     };

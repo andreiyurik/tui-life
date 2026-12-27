@@ -1,15 +1,17 @@
 use crate::canvas::{Area, Canvas, Ink};
 use crate::details::Detail;
+use crate::focus::RhythmPart;
 use crate::keys::Act;
 use crate::theme::{Palette, Rgb};
 use life_core::arrange::{Grouping, Sorting};
 use life_core::layout::on_us_layout;
+use life_core::timer::{Kept, Subject};
 use life_core::today::Priority;
 use life_core::views::Layer;
 use opentui::prelude::{Component, Painter};
 
 const REVEALED: f32 = 1.0;
-const MOST_NUMBERS: usize = 9;
+const MOST_NUMBERS: usize = 10;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Pick {
@@ -26,6 +28,10 @@ pub enum Pick {
     Field(Detail),
     Act(Act),
     Show(Layer),
+    Focus(Option<Subject>),
+    Keep(Kept),
+    Rhythm(RhythmPart),
+    RhythmValue(RhythmPart, String),
     Archive,
     BringBack,
     DropList,
@@ -119,7 +125,9 @@ impl ChoiceList {
 
     pub fn offer_new(&mut self, typed: &str) {
         if let Some(maker) = &self.maker {
-            self.shown.extend(maker(typed.trim()));
+            let mut made = maker(typed.trim());
+            made.retain(|made| !self.shown.iter().any(|choice| choice.pick == made.pick));
+            self.shown.extend(made);
         }
     }
 
@@ -133,8 +141,9 @@ impl ChoiceList {
     }
 
     pub fn numbered(&self, digit: char) -> Option<Pick> {
-        let index = digit.to_digit(10).filter(|_| self.has_numbers)?.checked_sub(1)?;
-        self.shown.get(index as usize).map(|choice| choice.pick.clone())
+        let number = digit.to_digit(10).filter(|_| self.has_numbers)? as usize;
+        let index = if number == 0 { MOST_NUMBERS } else { number } - 1;
+        self.shown.get(index).map(|choice| choice.pick.clone())
     }
 
     pub fn labels(&self) -> Vec<&str> {
@@ -188,7 +197,8 @@ impl Component for ChoiceList {
             }
             let mut x = 1;
             if self.has_numbers {
-                canvas.text(x, y, &(index + 1).to_string(), Ink::new(palette.muted));
+                let number = (index + 1) % MOST_NUMBERS;
+                canvas.text(x, y, &number.to_string(), Ink::new(palette.muted));
                 x += 3;
             }
             if choice.is_inside {

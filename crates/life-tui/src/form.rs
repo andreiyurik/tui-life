@@ -2,6 +2,7 @@ use crate::theme::Palette;
 use jiff::civil::Date;
 use life_core::capture::{Known, day_from_text, trimmed};
 use life_core::event::json;
+use life_core::focus::Session;
 use life_core::goal::GoalNow;
 use life_core::money::capitalized;
 use life_core::occurrence::series_and_day;
@@ -45,6 +46,7 @@ pub struct Context<'a> {
     pub today: Date,
     pub known: &'a Known,
     pub goals: &'a [GoalNow],
+    pub sessions: &'a [Session],
 }
 
 fn is_hidden(kind: &str, field: &str, is_new: bool, is_series: bool, is_one_of_many: bool) -> bool {
@@ -81,6 +83,10 @@ fn label(kind: &str, field: &str) -> String {
         ("entry", "minutes") => "How long",
         ("entry", "repeat") => "Repeats",
         ("entry", "remind") => "Remind me",
+        ("focus", "minutes") => "How long",
+        ("focus", "time") => "Began at",
+        ("focus", "entry") => "Task",
+        ("focus", "round") => "Whole round",
         _ => return capitalized(&field.replace('_', " ")),
     }
     .to_owned()
@@ -94,6 +100,7 @@ pub fn help(kind: &str, field: &Field) -> String {
         ("entry", "details") => "Anything worth keeping. ⏎ starts a new line".to_owned(),
         ("entry", "last_day") => "The last day of something longer: fri or 01-09".to_owned(),
         ("entry", "section") => "A part of the list, like Website".to_owned(),
+        ("focus", "note") => "What it was about, mostly when there is no task".to_owned(),
         ("list", "folder") => "Lists with the same folder stay together".to_owned(),
         (_, _) => match field.field_type {
             FieldType::Day => "A day: 2027-06-01, 06-01, fri or tomorrow".to_owned(),
@@ -104,6 +111,8 @@ pub fn help(kind: &str, field: &Field) -> String {
             FieldType::Reminders => "10m, 1h, 1d or 9:00, several with commas".to_owned(),
             FieldType::Slugs => "Short names with commas: calls, deep-work".to_owned(),
             FieldType::Names => "Names with commas: To do, Waiting".to_owned(),
+            FieldType::RefTo("entry") => "The first letters of an open task".to_owned(),
+            FieldType::RefTo("habit") => "The first letters of a habit".to_owned(),
             FieldType::RefTo(_) => "The first letters of an account".to_owned(),
             FieldType::Flag => "yes or no".to_owned(),
             FieldType::Slug => "One or two words, like eating-out".to_owned(),
@@ -121,6 +130,7 @@ fn defaults(kind: &str, context: &Context<'_>) -> Fields {
         "budget" => fields! { "currency": currency },
         "bill" => fields! { "state": "active", "every": "month", "currency": currency },
         "list" => fields! { "state": "active" },
+        "focus" => fields! { "day": today },
         "item" => fields! { "state": "want", "type": "book", "added": today },
         _ => Fields::new(),
     }
@@ -137,6 +147,13 @@ fn shown(field: &Field, value: Option<&life_core::event::Value>, context: &Conte
         && let Some(list) = context.known.lists.iter().find(|list| list.reference == reference)
     {
         return list.title.clone();
+    }
+    if let (FieldType::RefTo("entry" | "habit"), Some(reference)) = (field.field_type, value.as_str()) {
+        let is_about = |session: &&Session| {
+            [&session.entry, &session.habit].into_iter().flatten().any(|thing| thing == reference)
+        };
+        let named = context.sessions.iter().find(is_about).and_then(|session| session.title.clone());
+        return named.unwrap_or_else(|| reference.to_owned());
     }
     if let (FieldType::Minutes, Some(minutes)) = (field.field_type, value.as_u64()) {
         return short_length(minutes as u32);
@@ -402,6 +419,13 @@ pub fn value_of(field: &Field, text: &str, context: &Context<'_>) -> life_core::
             .map_or_else(|| json!(text), |goal| json!(goal.reference)),
         FieldType::RefTo("account") if !text.is_empty() => {
             context.known.account(text).map_or_else(|| json!(text), |account| json!(account.name))
+        }
+        FieldType::RefTo(kind @ ("entry" | "habit")) if !text.is_empty() => {
+            let mut things = context.known.things.iter().filter(|thing| {
+                thing.subject.kind_and_reference().0 == kind && thing.title.to_lowercase().starts_with(&typed)
+            });
+            let found = things.next().map(|thing| thing.subject.kind_and_reference().1);
+            json!(found.unwrap_or(text))
         }
         FieldType::LongText if !text.is_empty() => {
             json!(text.split(NEW_LINE.trim()).map(str::trim).collect::<Vec<_>>().join("\n"))

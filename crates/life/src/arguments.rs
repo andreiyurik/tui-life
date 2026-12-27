@@ -10,6 +10,8 @@ life show <area>                  goals, health, money, library, review, journal
 life show tasks [which]           every task, or today, tomorrow, next, inbox, all, done, \"~list\", \"#tag\"
 life show calendar [days]         what is planned on some days and the free time between, like mon..fri or
                                   2026-12-28..2027-01-03; without days, the next 60
+life show focus [period]          where focused time went, by list, tag and task: today, week, month, year,
+                                  \"last week\" or \"week 2026-12-20\"; without a period, this week
 life due [--notify]               rare things that wait for you, also as a desktop notification
 life remind [--once]              stay and send each reminder as a desktop notification, or look once
 life remind --service             print a systemd user service that does this while Life is closed
@@ -80,7 +82,7 @@ pub fn parse(mut words: Vec<String>) -> Result<Arguments, String> {
         ("add", 1..) => Command::Add(rest),
         ("today", 0) => Command::Today,
         ("show", 1) => Command::Show { area: rest.remove(0), which: None },
-        ("show", 2..) if ["tasks", "calendar"].contains(&rest[0].as_str()) => {
+        ("show", 2..) if ["tasks", "calendar", "focus"].contains(&rest[0].as_str()) => {
             let which = rest.split_off(1).join(" ");
             Command::Show { area: rest.remove(0), which: Some(which) }
         }
@@ -177,6 +179,10 @@ mod tests {
         assert_eq!(
             parsed(&["show", "calendar", "mon..fri"]).unwrap().command,
             show("calendar", Some("mon..fri"))
+        );
+        assert_eq!(
+            parsed(&["show", "focus", "last", "week"]).unwrap().command,
+            show("focus", Some("last week"))
         );
         assert!(parsed(&["show", "money", "food"]).is_err());
     }

@@ -4,7 +4,7 @@ use crate::fields;
 use crate::occurrence::occurrence_ref;
 use crate::store::Store;
 use jiff::ToSpan;
-use jiff::civil::Date;
+use jiff::civil::{Date, Time, Weekday, time};
 
 pub fn fill(store: &mut Store, today: Date) -> Result<()> {
     let ago = |days: i64| today.saturating_sub(days.days());
@@ -77,6 +77,7 @@ pub fn fill(store: &mut Store, today: Date) -> Result<()> {
         }
     }
     changes.push(Change::create("setting", fields! { "name": "sex", "value": "male" }));
+    changes.extend(focus(today, &habits[1]));
     changes.push(Change::create("target", fields! { "name": "waist", "value": 86, "unit": "cm" }));
     changes.push(Change::create("target", fields! { "name": "body-fat", "value": 16, "unit": "%" }));
     changes.extend(money(today));
@@ -114,14 +115,20 @@ pub fn fill(store: &mut Store, today: Date) -> Result<()> {
         Change::set("entry", PLANTS, plants(ahead(4), fields! { "repeat": "every 4 days" })),
         entry("note", "The onboarding text is too long, cut it in half", today, Fields::new()),
         entry("task", "Send the draft to Olga", ago(5), fields! { "state": "done", "goal": goals[1] }),
-        entry("task", "Write the pricing outline", ago(4), fields! { "state": "done", "goal": goals[1] }),
-        entry(
-            "task",
-            "Fix the signup form",
-            ago(4),
+        Change::set(
+            "entry",
+            OUTLINE,
             fields! {
-                "state": "done", "goal": goals[1], "list": "work", "section": "Website", "time": "10:00",
-                "minutes": 90,
+                "type": "task", "text": "Write the pricing outline", "day": ago(4), "state": "done",
+                "goal": goals[1], "list": "work", "section": "Website", "tags": ["writing"],
+            },
+        ),
+        Change::set(
+            "entry",
+            SIGNUP_FORM,
+            fields! {
+                "type": "task", "text": "Fix the signup form", "day": ago(4), "state": "done",
+                "goal": goals[1], "list": "work", "section": "Website", "time": "10:00", "minutes": 90,
             },
         ),
         entry("task", "Buy running shoes", ago(2), fields! { "state": "done", "goal": goals[0] }),
@@ -169,7 +176,65 @@ pub fn fill(store: &mut Store, today: Date) -> Result<()> {
 }
 
 const PRICING_PAGE: &str = "pricing-page";
+const OUTLINE: &str = "pricing-outline";
+const SIGNUP_FORM: &str = "signup-form";
+const DAYS_OF_FOCUS: i64 = 300;
+const EARLIER_WORK_ENDED: i64 = 10;
+const EARLIER_WORK: [(&str, &str); 3] = [
+    ("signup-page", "Design the signup page"),
+    ("client-letters", "Letters to clients"),
+    ("product-plan", "Product plan"),
+];
 const PLANTS: &str = "water-plants";
+
+fn focus(today: Date, reading: &str) -> Vec<Change> {
+    let round_today = fields! { "day": today, "minutes": 25, "entry": PRICING_PAGE, "round": true };
+    let mut changes = vec![Change::create("focus", round_today); 2];
+    changes.extend(EARLIER_WORK.map(|(reference, text)| {
+        let day = today.saturating_sub(EARLIER_WORK_ENDED.days());
+        let done = fields! { "type": "task", "text": text, "day": day, "state": "done", "list": "work" };
+        Change::set("entry", reference, done)
+    }));
+    let mut focused = |back: i64, time: Time, minutes: i64, more: Fields| {
+        let day = today.saturating_sub(back.days());
+        let mut fields = fields! {
+            "day": day, "time": time.strftime("%H:%M").to_string(), "minutes": minutes,
+        };
+        fields.extend(more);
+        changes.push(Change::create("focus", fields));
+    };
+    for back in 1..DAYS_OF_FOCUS {
+        let day = today.saturating_sub(back.days());
+        let is_weekend = matches!(day.weekday(), Weekday::Saturday | Weekday::Sunday);
+        let wave = (back * 7919 + 13) % 11;
+        let rounds = if is_weekend { (wave - 7).max(0) / 2 } else { (wave - back / 60).clamp(0, 7) };
+        let start = time(9, (wave * 3 % 25) as i8, 0, 0);
+        for round in 0..rounds {
+            let pause = if round >= 3 { 150 } else { 0 };
+            let at = start.saturating_add((round * 32 + pause).minutes());
+            let about = match (back, (back + round) % 9) {
+                (4, _) => fields! { "entry": SIGNUP_FORM },
+                (5..=9, 0..=6) => fields! { "entry": OUTLINE },
+                (EARLIER_WORK_ENDED.., 0..=2) => fields! { "entry": EARLIER_WORK[0].0 },
+                (EARLIER_WORK_ENDED.., 3 | 4) => fields! { "entry": EARLIER_WORK[1].0 },
+                (EARLIER_WORK_ENDED.., 7 | 8) => fields! { "entry": EARLIER_WORK[2].0 },
+                (_, 5) => fields! { "note": "Bookkeeping" },
+                (_, 6) => fields! {},
+                _ => fields! { "note": "Reading for the launch" },
+            };
+            let is_round = wave != 4 || round != 1;
+            let mut fields = about;
+            if is_round {
+                fields.extend(fields! { "round": true });
+            }
+            focused(back, at, if is_round { 25 + round % 3 } else { 14 }, fields);
+        }
+        if back < 40 && back % 6 != 4 && back % 5 != 0 {
+            focused(back, time(21, 40, 0, 0), 20 + wave, fields! { "habit": reading });
+        }
+    }
+    changes
+}
 
 fn plants(day: Date, more: Fields) -> Fields {
     let mut fields = fields! { "type": "task", "text": "Water the plants", "state": "open", "day": day };

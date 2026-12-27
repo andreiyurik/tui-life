@@ -96,7 +96,7 @@ fn many_changes_are_applied_together_or_not_at_all() {
 fn every_area_can_be_read_as_json() {
     let folder = TempDir::new().unwrap();
     life(folder.path(), &["add", "balance bank 1200 usd", "weight 82", "book Dune by Frank Herbert"]);
-    for area in ["goals", "health", "money", "library", "review", "journal", "calendar", "needs"] {
+    for area in ["goals", "health", "money", "library", "review", "journal", "calendar", "focus", "needs"] {
         let output = life(folder.path(), &["show", area]);
         assert!(serde_json::from_slice::<serde_json::Value>(&output.stdout).is_ok(), "{area}");
     }
@@ -300,4 +300,19 @@ fn some_days_are_shown_with_their_things_and_the_free_time_between() {
     let wrong = life(folder.path(), &["show", "calendar", "sometimes"]);
     assert!(!wrong.status.success());
     assert!(String::from_utf8_lossy(&wrong.stderr).contains("mon..fri"), "{wrong:?}");
+}
+
+#[test]
+fn focus_time_is_added_and_shown_by_period() {
+    let folder = TempDir::new().unwrap();
+    life(folder.path(), &["add", "Write the report ~work"]);
+    let added = life(folder.path(), &["add", "focus 45m write the report"]);
+    assert!(String::from_utf8_lossy(&added.stdout).contains("for your task Write the report"), "{added:?}");
+    for period in [&["today"][..], &["week"], &["year"]] {
+        let line = [&["show", "focus"], period].concat();
+        let shown: serde_json::Value = serde_json::from_slice(&life(folder.path(), &line).stdout).unwrap();
+        assert_eq!((&shown["time"], &shown["lists"][0]["title"]), (&"45 min".into(), &"Work".into()));
+    }
+    let wrong = life(folder.path(), &["show", "focus", "sometimes"]);
+    assert!(String::from_utf8_lossy(&wrong.stderr).contains("last week"), "{wrong:?}");
 }

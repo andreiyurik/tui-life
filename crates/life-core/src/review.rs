@@ -1,3 +1,4 @@
+use crate::focus::{Focus, Sum};
 use crate::goal::GoalNow;
 use crate::library::{ItemState, Library};
 use crate::money::{Book, TransactionType};
@@ -47,6 +48,8 @@ pub struct Review {
     pub spent: Decimal,
     pub currency: String,
     pub finished: Vec<String>,
+    pub focus: Sum,
+    pub focus_before: Sum,
     pub note: Option<ReviewNote>,
     pub earlier: Vec<ReviewNote>,
     pub is_due: bool,
@@ -60,11 +63,12 @@ pub struct Sources<'a> {
     pub goals: &'a [GoalNow],
     pub habits: &'a [HabitToday],
     pub library: &'a Library,
+    pub focus: &'a Focus,
 }
 
 impl Review {
     pub fn of(sources: &Sources<'_>, today: Date) -> Self {
-        let Sources { store, entries, measures, book, goals, habits, library } = sources;
+        let Sources { store, entries, measures, book, goals, habits, library, focus } = sources;
         let week = week_to_review(today);
         let last_day = week.saturating_add(6.days());
         let in_week = |day: Date| day >= week && day <= last_day;
@@ -123,6 +127,8 @@ impl Review {
                 .filter(|item| item.finished.is_some_and(in_week))
                 .map(|item| item.title.clone())
                 .collect(),
+            focus: focus.sum(week, last_day),
+            focus_before: focus.sum(week.saturating_sub(7.days()), week.saturating_sub(1.day())),
             is_due: note.is_none() && has_history,
             note,
             earlier: notes.into_iter().filter(|note| note.week < week).collect(),

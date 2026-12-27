@@ -6,11 +6,13 @@ use life_agent::session::Link;
 use life_agent::tools::{DESK_VARIABLE, Tools};
 use life_core::location::Location;
 use life_core::remind::Told;
+use life_core::timer::Keeper;
 use life_core::views::Views;
 use life_core::{Author, Store, demo};
 use life_tui::chat::width_in;
 use life_tui::keys::Act;
 use life_tui::page::Page;
+use life_tui::pixels::Squares;
 use life_tui::screen::RowId;
 use life_tui::theme::Palette;
 use life_tui::ui::{Assistant, Options, Ui};
@@ -152,6 +154,8 @@ impl Stage {
             notify: Box::new(|_, _| {}),
             told: Told::in_folder(folder.path().join("state")),
             views: Views::in_folder(folder.path().join("state")),
+            keeper: Keeper::in_folder(folder.path().join("state")),
+            squares: Squares::default(),
             page: Page::Cockpit,
             is_demo: true,
             assistant: Assistant {

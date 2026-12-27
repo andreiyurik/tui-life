@@ -1,3 +1,4 @@
+use crate::focus::progress_lines;
 use crate::screen::Screen;
 use crate::tasks::Scroll;
 use life_core::arrange::{Span, day_title};
@@ -225,6 +226,10 @@ pub fn rows(screen: &Screen, entry: &Entry, room: Room<'_>, measure: Measure<'_>
     let reminders = Some(&entry.remind).filter(|remind| !remind.is_empty());
     rows.extend(typed(Detail::Time, "Time", time_of(entry), Tone::Planned));
     rows.extend(typed(Detail::Length, "Length", entry.minutes.map(length_text), Tone::Plain));
+    for (index, value) in progress_lines(screen.progress_on(entry), screen.rhythm()).into_iter().enumerate() {
+        let label = if index == 0 { "Focus" } else { "" };
+        rows.push(DetailRow::still(Look::Field { label, value, tone: Tone::Plain }));
+    }
     rows.extend(typed(Detail::Repeat, "Repeats", entry.repeat.as_ref().map(|rule| rule.told()), Tone::Plain));
     rows.extend(typed(
         Detail::Remind,

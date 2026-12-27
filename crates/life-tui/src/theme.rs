@@ -163,6 +163,10 @@ impl Palette {
         }
     }
 
+    pub fn is_dark(&self) -> bool {
+        self.base.luminance() < self.text.luminance()
+    }
+
     pub fn on(&self, paper: Rgb) -> Rgb {
         let ends = [self.base, self.bright, contrast_end(paper)];
         let best = ends.into_iter().find(|ink| ink.contrast(paper) >= 4.5);

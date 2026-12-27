@@ -167,8 +167,10 @@ impl Ui {
                 act("Priority", "p", Act::Priority),
                 act("Tags", "#", Act::Tag),
                 act("Top task", "!", Act::Star),
+                act("Focus on it", "f", Act::Focus),
                 act("Drop", "dd", Act::Drop),
             ],
+            RowId::Session(_) => vec![act("Correct", "i", Act::Edit), act("Drop", "dd", Act::Drop)],
             RowId::List(Filter::List(_)) => vec![
                 act("Rename", "i", Act::Edit),
                 act("Color", "p", Act::Priority),

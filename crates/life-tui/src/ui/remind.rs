@@ -10,7 +10,7 @@ use std::time::Duration;
 const QUIET_AFTER_A_KEY: Duration = Duration::from_secs(2);
 
 impl Ui {
-    fn now(&self) -> Zoned {
+    pub(super) fn now(&self) -> Zoned {
         (self.0.options.clock)()
     }
 
@@ -51,7 +51,7 @@ impl Ui {
         }
     }
 
-    fn is_calm(&self) -> bool {
+    pub(super) fn is_calm(&self) -> bool {
         let is_in_the_middle = self.0.screen.with(|screen| {
             screen.help || screen.picker.is_some() || screen.drag.is_some() || !screen.pending_keys.is_empty()
         });

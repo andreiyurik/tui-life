@@ -246,6 +246,56 @@ pub fn month_columns(canvas: &mut Canvas<'_, '_>, area: Area, months: &[MonthFlo
     }
 }
 
+pub struct Column {
+    pub value: u32,
+    pub label: String,
+    pub color: Rgb,
+}
+
+pub fn group_width(area: Area, count: usize) -> i32 {
+    const WIDEST_GROUP: i32 = 11;
+    (area.width / count.max(1) as i32).clamp(1, WIDEST_GROUP)
+}
+
+pub fn columns(canvas: &mut Canvas<'_, '_>, area: Area, columns: &[Column], told: Option<fn(u32) -> String>) {
+    if area.height < 2 || columns.is_empty() {
+        return;
+    }
+    let palette = canvas.palette;
+    let group = group_width(area, columns.len());
+    let bar = (group / 2).clamp(1, 4);
+    let highest = columns.iter().map(|column| column.value).max().unwrap_or_default().max(1);
+    let fits = |told: &fn(u32) -> String| {
+        columns.iter().all(|column| canvas.width_of(&told(column.value)) < group) && area.height >= 4
+    };
+    let told = told.filter(fits);
+    let base = area.bottom() - 2;
+    let rows = area.height - 1 - i32::from(told.is_some());
+    let mut free_from = area.x;
+    for (index, column) in columns.iter().enumerate() {
+        let x = area.x + index as i32 * group;
+        let share = f64::from(column.value) / f64::from(highest);
+        let eighths = (share * f64::from(rows * 8)).round() as i32;
+        let eighths = if column.value > 0 { eighths.max(1) } else { 0 };
+        for row in 0..rows {
+            let filled = (eighths - row * 8).clamp(0, 8) as usize;
+            if filled > 0 {
+                let shade = palette.raised.mix(column.color, 0.55 + 0.45 * row as f32 / rows as f32);
+                canvas.text(x, base - row, &EIGHTHS[filled].repeat(bar as usize), Ink::new(shade));
+            }
+        }
+        if eighths == 0 {
+            canvas.text(x, base, &EIGHTHS[1].repeat(bar as usize), Ink::new(palette.faint));
+        } else if let Some(told) = told {
+            let top = base - (eighths - 1) / 8 - 1;
+            canvas.text(x, top, &told(column.value), Ink::new(palette.muted));
+        }
+        if !column.label.is_empty() && x >= free_from {
+            free_from = canvas.text(x, area.bottom() - 1, &column.label, Ink::new(palette.muted)) + 1;
+        }
+    }
+}
+
 pub fn level_marks(shares: &[f64]) -> String {
     shares.iter().map(|share| EIGHTHS[1 + (share.clamp(0.0, 1.0) * 7.0).round() as usize]).collect()
 }

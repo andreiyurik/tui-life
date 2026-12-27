@@ -21,3 +21,4 @@
 | `balance bank 1200 usd`, `transfer 500 @bank @savings` | what an account holds now, transfer |
 | `budget food 400 usd`, `bill Rent 800 usd monthly @01-05`, `rate eur 1.08 usd` | budget, repeating payment, exchange rate |
 | `book Dune by Frank Herbert`, `film Arrival`, `article https://...` | library |
+| `focus 45m Write the report`, `focus 9:00-9:45 Write the report @yesterday` | time of focused work that is already done, for the open task or habit of exactly that name, or with the words as a note |

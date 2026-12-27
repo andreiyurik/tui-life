@@ -1,5 +1,6 @@
 use crate::capture::clock_time;
 use crate::error::{Error, Result};
+use crate::location::{locked, replace_file};
 use crate::occurrence::occurrence_ref;
 use crate::schema::{is_clock_time, minutes_from_text};
 use crate::store::Store;
@@ -11,9 +12,9 @@ use jiff::{Timestamp, ToSpan, Zoned};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::collections::BTreeMap;
 use std::fmt;
-use std::fs::{self, File, OpenOptions};
+use std::fs;
 use std::io::ErrorKind;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
@@ -319,10 +320,8 @@ impl Told {
         let mut known = before.clone();
         let result = change(&mut known);
         if known != before {
-            let fresh = self.folder.join(".reminders.new");
-            fs::write(&fresh, serde_json::to_string_pretty(&known).map_err(Error::Encode)?)
-                .and_then(|()| fs::rename(&fresh, &path))
-                .map_err(Error::io(&path))?;
+            let text = serde_json::to_string_pretty(&known).map_err(Error::Encode)?;
+            replace_file(&self.folder, "reminders.json", &text)?;
         }
         Ok(result)
     }
@@ -342,13 +341,6 @@ impl Told {
     pub fn give_back(&self, alert: &Alert) -> Result<()> {
         self.with_known(|known| known.remove(&alert.key())).map(|_| ())
     }
-}
-
-fn locked(path: &Path) -> Result<File> {
-    let file =
-        OpenOptions::new().create(true).truncate(false).write(true).open(path).map_err(Error::io(path))?;
-    file.lock().map_err(Error::io(path))?;
-    Ok(file)
 }
 
 pub fn notify_desktop(title: &str, text: &str) -> std::result::Result<(), String> {

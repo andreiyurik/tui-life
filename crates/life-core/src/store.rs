@@ -1,7 +1,7 @@
 use crate::clock::{Stamp, is_device_name};
 use crate::error::{Error, Result};
 use crate::event::{Action, Author, Change, Event, Fields};
-use crate::occurrence::{Spelled, spelled_out};
+use crate::occurrence::{Spelled, series_and_day, spelled_out};
 use crate::schema;
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
@@ -295,19 +295,34 @@ impl Store {
             .or(changed.first())
             .copied()
             .unwrap_or(("change", ""));
-        let text = self
-            .records
-            .get(kind)
-            .and_then(|records| records.get(reference))
-            .and_then(|record| {
-                ["text", "title", "name"].iter().find_map(|name| record.fields.get(*name)?.as_str())
-            })
-            .unwrap_or(reference);
-        Reverted { kind: kind.to_owned(), text: text.to_owned(), count: changed.len() }
+        let title = |kind: &str, reference: &str| {
+            let fields = &self.once_known(kind, reference)?.fields;
+            let text = ["text", "title", "name"].iter().find_map(|name| fields.get(*name)?.as_str())?;
+            Some(text.to_owned())
+        };
+        let about_focus = || {
+            let text = |name: &str| self.once_known("focus", reference)?.fields.get(name)?.as_str();
+            let entry = || title("entry", text("entry")?);
+            let habit = || title("habit", text("habit")?);
+            entry().or_else(habit).or_else(|| text("note").map(str::to_owned))
+        };
+        let text = match kind {
+            "focus" => about_focus().unwrap_or_else(|| "no task".to_owned()),
+            _ => title(kind, reference).unwrap_or_else(|| reference.to_owned()),
+        };
+        Reverted { kind: kind.to_owned(), text, count: changed.len() }
     }
 
     fn own_events(&self) -> impl DoubleEndedIterator<Item = &Event> {
         self.events.values().filter(|event| event.id.device == self.device)
+    }
+
+    pub fn once_known(&self, kind: &str, reference: &str) -> Option<&Record> {
+        let records = self.records.get(kind)?;
+        records.get(reference).or_else(|| {
+            let (series, _) = series_and_day(reference).filter(|_| kind == "entry")?;
+            records.get(series).filter(|record| record.fields.contains_key("repeat"))
+        })
     }
 
     fn dangling_references(&self, pending: &BTreeMap<(String, String), Option<Fields>>) -> Vec<String> {
@@ -319,6 +334,7 @@ impl Store {
                 let Some(reference) = fields.get(field.name).and_then(Value::as_str) else { continue };
                 let exists = match pending.get(&(target.to_owned(), reference.to_owned())) {
                     Some(fields) => fields.is_some(),
+                    None if kind_name == "focus" => self.once_known(target, reference).is_some(),
                     None => self.record(target, reference).is_some(),
                 };
                 if !exists {

@@ -1,5 +1,6 @@
 use crate::calendar::Calendar;
-use crate::capture::Known;
+use crate::capture::{Known, KnownThing};
+use crate::focus::Focus;
 use crate::health::Health;
 use crate::journal::Journal;
 use crate::library::Library;
@@ -9,6 +10,7 @@ use crate::review::{Review, Sources};
 use crate::series;
 use crate::store::Store;
 use crate::tasks::Tasks;
+use crate::timer::Subject;
 use crate::today::{Entry, Today, every_entry, find_among};
 use jiff::civil::Date;
 
@@ -23,8 +25,23 @@ pub struct Snapshot {
     pub money: Money,
     pub library: Library,
     pub review: Review,
+    pub focus: Focus,
     pub needs: Vec<Need>,
     pub known: Known,
+}
+
+fn things(tasks: &Tasks, today: &Today) -> Vec<KnownThing> {
+    let is_inside = |entry: &&Entry| entry.is_open_task() && !entry.stands_alone();
+    let entries = tasks
+        .open
+        .iter()
+        .flat_map(|entry| std::iter::once(entry).chain(entry.subtasks.iter().filter(is_inside)));
+    let entries = entries.map(|entry| KnownThing { title: entry.text.clone(), subject: Subject::of(entry) });
+    let habits = today.habits.iter().map(|habit| KnownThing {
+        title: habit.title.clone(),
+        subject: Subject::Habit(habit.reference.clone()),
+    });
+    entries.chain(habits).collect()
 }
 
 impl Snapshot {
@@ -36,6 +53,8 @@ impl Snapshot {
         let health = Health::of(store, &measures, &today.goals, day);
         let money = Money::of(store, &book, day);
         let library = Library::of(store, day);
+        let tasks = Tasks::of(store, &entries);
+        let focus = Focus::of(store, &entries, &tasks);
         let review = Review::of(
             &Sources {
                 store,
@@ -45,6 +64,7 @@ impl Snapshot {
                 goals: &today.goals,
                 habits: &today.habits,
                 library: &library,
+                focus: &focus,
             },
             day,
         );
@@ -52,12 +72,13 @@ impl Snapshot {
         for budgeted in &money.categories {
             known.categories.entry(budgeted.category.clone()).or_default();
         }
-        let tasks = Tasks::of(store, &entries);
         known.lists.clone_from(&tasks.lists);
         known.tags.clone_from(&tasks.tags);
+        known.things = things(&tasks, &today);
         Self {
             needs: needs(&today.goals, &health, &money, &review, day),
             known,
+            focus,
             tasks,
             journal: Journal::with(&entries, journal_day, day),
             calendar: Calendar::of(&entries, &money.bills, &today.goals, day),

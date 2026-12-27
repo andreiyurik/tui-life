@@ -300,7 +300,7 @@ impl Ui {
     pub(super) fn choose_layers(&self, stand_on: Option<&Pick>) {
         let choices = self.0.screen.with(|screen| {
             let palette = screen.palette;
-            let is_shown = |layer: &Layer| !screen.choices().hidden.contains(layer);
+            let is_shown = |layer: &Layer| screen.choices().has_on(layer);
             let choice = |label: &str, layer: Layer, mark: &'static str, color| {
                 let is_shown = is_shown(&layer);
                 Choice::new(label, Pick::Show(layer)).marked(mark, color).current(is_shown)
@@ -309,6 +309,7 @@ impl Ui {
                 choice("Finished", Layer::Finished, "■", palette.good),
                 choice("Bills", Layer::Bills, "▲", palette.warn),
                 choice("Goal deadlines", Layer::Goals, "▲", palette.warn),
+                choice("Focus time", Layer::Focus, "▌", palette.accent),
                 choice(INBOX, Layer::Inbox, "▽", palette.muted),
             ];
             let lists = screen.data.tasks.lists.iter().filter(|list| list.is_active());

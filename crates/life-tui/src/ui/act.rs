@@ -29,6 +29,9 @@ impl Ui {
         if self.is_on_calendar() && self.act_on_calendar(act) {
             return;
         }
+        if self.is_focused() && self.act_on_focus(act) {
+            return;
+        }
         let is_calendar = self.selected() == Some(RowId::Calendar);
         match act {
             Act::Down if is_calendar => self.show_day(self.shown_day().saturating_add(1.week())),
@@ -60,7 +63,7 @@ impl Ui {
             Act::Go(page) => self.go(page),
             Act::NextPage => self.go(self.page().beside(1)),
             Act::PreviousPage => self.go(self.page().beside(-1)),
-            Act::Focus => self.toggle_focus(),
+            Act::Focus => self.open_focus(),
             Act::Toggle | Act::Open => self.toggle(),
             Act::Add | Act::AddList => {
                 let words = if self.is_focused() { "" } else { self.page().first_words() };
@@ -89,6 +92,7 @@ impl Ui {
                 self.say("That key works in Tasks and in the Calendar. Press 2 or 3")
             }
             Act::Mark | Act::FoldAll => self.say("That key works on the Tasks page. Press 2 to open it"),
+            Act::StopTimer | Act::TakeBreak => self.say("That key works in Focus. Press f to open it"),
             Act::Longer | Act::Shorter | Act::PickUp | Act::NoDay | Act::ToPlan => {
                 self.say("That key works in the Calendar. Press 3 to open it");
             }
@@ -127,8 +131,10 @@ impl Ui {
             self.0.screen.update(|screen| screen.message = None);
         } else if self.0.chat.is_open() {
             self.close_chat();
+        } else if self.is_on_focus_statistics() {
+            self.show_timer();
         } else if self.is_focused() {
-            self.toggle_focus();
+            self.leave_focus();
         } else if self.page() == Page::Journal && self.0.journal_day.get().is_some() {
             self.show_day(self.today());
         } else {
@@ -176,20 +182,6 @@ impl Ui {
         });
     }
 
-    fn toggle_focus(&self) {
-        self.0.screen.update(|screen| {
-            screen.is_focused = !screen.is_focused;
-            if screen.is_focused {
-                let is_ready = screen.selected_day_row().is_some_and(DayRow::is_open);
-                if !is_ready && let Some(first) = screen.first_open() {
-                    screen.select(first);
-                }
-            }
-            screen.choose_something();
-        });
-        self.reveal();
-    }
-
     pub(super) fn toggle(&self) {
         let Some(id) = self.selected() else {
             if self.is_on_journal() {
@@ -206,7 +198,7 @@ impl Ui {
             RowId::Account(name) => self.open_capture(Typing::New, &format!("balance {name} ")),
             RowId::Bill(reference) => self.pay(&reference),
             RowId::Item(reference) => self.advance_item(&reference),
-            RowId::Budget(_) | RowId::Transaction(_) | RowId::Review(_) => self.edit(),
+            RowId::Budget(_) | RowId::Transaction(_) | RowId::Session(_) | RowId::Review(_) => self.edit(),
             RowId::List(_) | RowId::Folder(_) | RowId::Group(_) | RowId::Detail(_) => {}
         }
     }
@@ -236,11 +228,19 @@ impl Ui {
             let id = match (id, entry) {
                 (_, Some(entry)) => {
                     if entry.is_repeating() {
-                        self.say(&format!("Done: {}. {}", entry.text, self.what_comes_after(&entry)));
+                        let after = self.what_comes_after(&entry);
+                        self.say_done(&format!("Done: {}. {after}", entry.text));
+                    } else if self.0.focus_note.borrow().is_some() {
+                        self.say_done(&format!("Done: {}", entry.text));
                     }
                     self.finished_row(&entry)
                 }
-                (id, None) => id,
+                (id, None) => {
+                    if self.0.focus_note.borrow().is_some() {
+                        self.say_done(&format!("Done: {}", self.title_of(&id)));
+                    }
+                    id
+                }
             };
             if self.shows(&id) {
                 self.select(Some(id.clone()));
@@ -278,7 +278,7 @@ impl Ui {
             } else {
                 "Press u to undo".to_owned()
             };
-            self.say(&format!("Done: {}. {after}", entry.text));
+            self.say_done(&format!("Done: {}. {after}", entry.text));
         }
     }
 
@@ -471,6 +471,7 @@ impl Ui {
             RowId::Account(name) => (Change::set("account", name, fields! { "state": "closed" }), "Closed"),
             RowId::Budget(category) => (Change::drop("budget", category), "No longer budgeted"),
             RowId::Transaction(reference) => (Change::drop("transaction", reference), "Dropped"),
+            RowId::Session(reference) => (Change::drop("focus", reference), "Dropped"),
             RowId::Item(reference) => (Change::drop("item", reference), "Dropped"),
             RowId::Review(week) => (Change::drop("review", week.to_string()), "Dropped"),
             RowId::Measure(name) => {
@@ -575,6 +576,7 @@ impl Ui {
             RowId::Goal(reference) => self.open_form("goal", Some(reference)),
             RowId::Bill(reference) => self.open_form("bill", Some(reference)),
             RowId::Transaction(reference) => self.open_form("transaction", Some(reference)),
+            RowId::Session(reference) => self.open_form("focus", Some(reference)),
             RowId::Item(reference) => self.open_form("item", Some(reference)),
             RowId::Account(name) => self.open_form("account", Some(name)),
             RowId::Budget(category) => {

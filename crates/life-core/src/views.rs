@@ -2,6 +2,7 @@ use crate::arrange::{Arrangement, GroupKey, Grouping};
 use crate::calendar::{Plan, PlanKind};
 use crate::error::{Error, Result};
 use crate::filter::Filter;
+use crate::location::replace_file;
 use crate::tasks::Tasks;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -59,6 +60,7 @@ pub enum Layer {
     Bills,
     Goals,
     Inbox,
+    Focus,
     List(String),
 }
 
@@ -68,6 +70,7 @@ impl Layer {
             Self::Finished => plan.done,
             Self::Bills => plan.kind == PlanKind::Bill,
             Self::Goals => plan.kind == PlanKind::Deadline,
+            Self::Focus => false,
             Self::Inbox => plan.kind == PlanKind::Task && plan.list.is_none(),
             Self::List(list) => plan.list.as_ref() == Some(list),
         }
@@ -81,6 +84,8 @@ pub struct CalendarChoices {
     #[serde(default)]
     pub shows_to_plan: bool,
     #[serde(default)]
+    pub shows_focus: bool,
+    #[serde(default)]
     pub hidden: BTreeSet<Layer>,
 }
 
@@ -89,8 +94,14 @@ impl CalendarChoices {
         !self.hidden.iter().any(|layer| layer.holds(plan))
     }
 
+    pub fn has_on(&self, layer: &Layer) -> bool {
+        if *layer == Layer::Focus { self.shows_focus } else { !self.hidden.contains(layer) }
+    }
+
     pub fn turn(&mut self, layer: Layer) {
-        if !self.hidden.remove(&layer) {
+        if layer == Layer::Focus {
+            self.shows_focus = !self.shows_focus;
+        } else if !self.hidden.remove(&layer) {
             self.hidden.insert(layer);
         }
     }
@@ -133,10 +144,8 @@ impl Views {
 
     pub fn save(&self) -> Result<()> {
         fs::create_dir_all(&self.folder).map_err(Error::io(&self.folder))?;
-        let (path, fresh) = (self.folder.join("views.json"), self.folder.join(".views.new"));
-        fs::write(&fresh, serde_json::to_string_pretty(&self.saved).map_err(Error::Encode)?)
-            .and_then(|()| fs::rename(&fresh, &path))
-            .map_err(Error::io(&path))
+        let text = serde_json::to_string_pretty(&self.saved).map_err(Error::Encode)?;
+        replace_file(&self.folder, "views.json", &text)
     }
 
     pub fn arrangement(&self, filter: &Filter, tasks: &Tasks) -> Arrangement {
@@ -257,6 +266,10 @@ mod tests {
         assert_eq!(views.calendar().view, Some(CalendarView::ThreeDays));
         let hidden: Vec<&Layer> = views.calendar().hidden.iter().collect();
         assert_eq!(hidden, [&Layer::Finished, &Layer::List("work".to_owned())]);
+        let mut choices = CalendarChoices::default();
+        assert!(!choices.has_on(&Layer::Focus) && choices.has_on(&Layer::Bills));
+        choices.turn(Layer::Focus);
+        assert!(choices.has_on(&Layer::Focus) && choices.hidden.is_empty());
     }
 
     #[test]

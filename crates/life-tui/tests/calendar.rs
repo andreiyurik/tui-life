@@ -5,11 +5,13 @@ use life_agent::agent::Standing;
 use life_agent::keys::Keys;
 use life_core::event::Value;
 use life_core::remind::Told;
+use life_core::timer::Keeper;
 use life_core::views::{CalendarView, Views};
 use life_core::{Author, Change, Fields, Store, demo, fields};
 use life_tui::details::Detail;
 use life_tui::keys::Act;
 use life_tui::page::Page;
+use life_tui::pixels::Squares;
 use life_tui::screen::{Hit, RowId, Screen};
 use life_tui::tasks::Column;
 use life_tui::theme::Palette;
@@ -56,6 +58,8 @@ impl Stage {
             notify: Box::new(|_, _| {}),
             told: Told::in_folder(state.clone()),
             views: Views::in_folder(state.clone()),
+            keeper: Keeper::in_folder(state.clone()),
+            squares: Squares::default(),
             page,
             is_demo,
             assistant: Assistant {

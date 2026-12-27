@@ -11,7 +11,8 @@ const MODELS_SHOWN: usize = 10;
 const SERVICES: &[(&str, &str)] =
     &[("OpenAI", USUAL_API), ("OpenRouter", "https://openrouter.ai/api/v1"), ("Another", "")];
 const CAUTION: usize = Agent::ALL.len();
-const LAST: usize = CAUTION + 1;
+const FOCUS_TIMER: usize = CAUTION + 1;
+const LAST: usize = FOCUS_TIMER + 1;
 const FRAMES: &[&str] = &["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -21,6 +22,7 @@ pub enum Wish {
     Leave,
     GoOn,
     SetupAgain,
+    FocusTimer,
     RestartChat,
     LookForKey(String),
     ForgetKey(String),
@@ -484,6 +486,7 @@ impl Connections {
                     self.preferences.asks_always = !self.preferences.asks_always;
                     Wish::RestartChat
                 }
+                FOCUS_TIMER => Wish::FocusTimer,
                 _ if self.is_part_of_setup => Wish::GoOn,
                 _ => Wish::SetupAgain,
             };
@@ -500,6 +503,13 @@ impl Connections {
         wish
     }
 
+    fn step(&mut self, by: usize) {
+        self.at = (self.at + by) % (LAST + 1);
+        if self.is_part_of_setup && self.at == FOCUS_TIMER {
+            self.at = (self.at + by) % (LAST + 1);
+        }
+    }
+
     pub fn steer(&mut self, key: &KeyEvent) -> Wish {
         let leaves = key.matches("escape") || key.matches("ctrl+c") || key.matches("pageup");
         match &mut self.view {
@@ -510,10 +520,10 @@ impl Connections {
                     return self.open(self.at);
                 }
                 () if key.matches("down") || key.matches("j") || key.matches("tab") => {
-                    self.at = (self.at + 1) % (LAST + 1);
+                    self.step(1);
                 }
                 () if key.matches("up") || key.matches("k") || key.matches("shift+tab") => {
-                    self.at = (self.at + LAST) % (LAST + 1);
+                    self.step(LAST);
                 }
                 () => {}
             },
@@ -671,6 +681,15 @@ impl Connections {
             is_active: self.at == CAUTION,
             mark: None,
         }));
+        if !self.is_part_of_setup {
+            rows.push(Row::Item(Item {
+                index: FOCUS_TIMER,
+                name: "Focus timer".to_owned(),
+                note: "lengths of rounds and breaks, also s in Focus".to_owned(),
+                is_active: self.at == FOCUS_TIMER,
+                ..Item::default()
+            }));
+        }
         let (name, note) = if self.is_part_of_setup {
             ("Go on", "you can change this later: press s")
         } else {

@@ -1,18 +1,22 @@
 use crate::arrange::{Arrangement, groups};
-use crate::calendar::{Plan, period_from_text};
+use crate::calendar::{Plan, day_to_go, period_from_text};
 use crate::event::Fields;
 use crate::filter::Filter;
+use crate::focus::{Period, Share};
 use crate::hours::{EVENING, LEAST_FREE, MORNING, UNKNOWN_LENGTH, clock, free_on};
 use crate::snapshot::Snapshot;
 use crate::store::Record;
+use crate::text::length_text;
 use jiff::ToSpan;
+use jiff::civil::Time;
 use serde::Serialize;
 use serde_json::{Value, json};
 
 pub const AREAS: &[&str] =
-    &["tasks", "goals", "health", "money", "library", "review", "journal", "calendar", "needs"];
+    &["tasks", "goals", "health", "money", "library", "review", "journal", "calendar", "focus", "needs"];
 pub const PERIODS: &str =
     "days like 2026-12-28..2027-01-03, mon..fri, tomorrow, next or 2027-01, at most 3 months";
+pub const FOCUS_PERIODS: &str = "today, week, month, year, last week, or week 2026-12-20";
 pub const LINES_GUIDE: &str = include_str!("guide/lines.md");
 pub const HELP_GUIDE: &str = include_str!("guide/help.md");
 
@@ -26,6 +30,7 @@ pub fn area(snapshot: &Snapshot, name: &str) -> Option<Value> {
         "review" => as_json(&snapshot.review),
         "journal" => as_json(&snapshot.journal),
         "calendar" => as_json(&snapshot.calendar.around(snapshot.today.day)),
+        "focus" => focus(snapshot, "week")?,
         "needs" => as_json(&snapshot.needs),
         _ => return None,
     })
@@ -65,6 +70,44 @@ pub fn calendar(snapshot: &Snapshot, which: &str) -> Option<Value> {
         "minutes_of_a_thing_without_a_length": UNKNOWN_LENGTH,
     });
     Some(json!({ "from": first, "to": last, "free_is_counted": counted, "days": days }))
+}
+
+pub fn focus(snapshot: &Snapshot, which: &str) -> Option<Value> {
+    let today = snapshot.today.day;
+    let words: Vec<&str> = which.split_whitespace().collect();
+    let (period, day) = match words.as_slice() {
+        [period] => match Period::read(period) {
+            Some(period) => (period, today),
+            None => (Period::Day, day_to_go(period, today, today)?),
+        },
+        ["last", period] => {
+            let period = Period::read(period)?;
+            (period, period.step(today, -1))
+        }
+        [period, day] => (Period::read(period)?, day_to_go(day, today, today)?),
+        _ => return None,
+    };
+    let seen = snapshot.focus.statistics(period, day, today.to_datetime(Time::MAX));
+    let told = |minutes: u32| length_text(minutes);
+    let shares = |shares: &[Share]| -> Vec<Value> {
+        let one = |share: &Share| {
+            let mut shown = as_json(share);
+            shown["time"] = json!(told(share.minutes));
+            shown
+        };
+        shares.iter().map(one).collect()
+    };
+    let bars = seen.bars.iter().filter(|(_, minutes)| *minutes > 0);
+    let bars: Vec<Value> = bars.map(|(from, minutes)| json!({ "from": from, "minutes": minutes })).collect();
+    Some(json!({
+        "period": period, "from": seen.first, "to": seen.last,
+        "minutes": seen.total.minutes, "time": told(seen.total.minutes), "rounds": seen.total.rounds,
+        "period_before": { "minutes": seen.before.minutes, "rounds": seen.before.rounds },
+        "lists": shares(&seen.lists), "tasks": shares(&seen.tasks), "tags": shares(&seen.tags),
+        "by_day_or_month": bars,
+        "busiest_hours": seen.busiest_hours().map(|(from, to)| format!("{from:02}:00-{to:02}:00")),
+        "records": snapshot.focus.between(seen.first, seen.last).collect::<Vec<_>>(),
+    }))
 }
 
 pub fn today(snapshot: &Snapshot) -> Value {

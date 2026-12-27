@@ -4,16 +4,20 @@ use crate::goal::GoalNow;
 use crate::money::{
     AccountType, Book, NET_WORTH, Transaction, TransactionType, amount_text, capitalized, parse_amount, plain,
 };
+use crate::repeat::weekday_named;
 use crate::schema::{self, MOST_DAYS_LONG, slug};
 use crate::series::{Series, days_between};
 use crate::tasks::List;
-use jiff::civil::{Date, Weekday};
+use jiff::civil::Date;
 use rust_decimal::Decimal;
 use std::collections::BTreeMap;
 use task::{list, task_or_event};
 
+mod focus;
 mod task;
 
+pub use focus::KnownThing;
+pub(crate) use focus::time_and_length_at_start;
 pub(crate) use task::clock_time;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -37,6 +41,7 @@ pub enum CaptureKind {
     Bill,
     Rate,
     Setting,
+    Focus,
 }
 
 impl CaptureKind {
@@ -61,6 +66,7 @@ impl CaptureKind {
             Self::Bill => "bill",
             Self::Rate => "exchange rate",
             Self::Setting => "setting",
+            Self::Focus => "focus record",
         }
     }
 }
@@ -138,6 +144,7 @@ pub const RECIPES: &[Recipe] = &[
     recipe("book", "book Dune", "book", None),
     recipe("film", "film Arrival", "film", None),
     recipe("article", "article https://…", "article", None),
+    recipe("focus", "focus 45m Write the report", "focus record", Some("focus")),
 ];
 
 pub fn recipe_for(input: &str) -> Option<&'static Recipe> {
@@ -145,8 +152,10 @@ pub fn recipe_for(input: &str) -> Option<&'static Recipe> {
     RECIPES.iter().find(|recipe| !recipe.word.is_empty() && recipe.word == word)
 }
 
-const COMMANDS: &[&str] =
-    &["list", "goal", "habit", "target", "balance", "transfer", "budget", "bill", "rate", "currency", "sex"];
+const COMMANDS: &[&str] = &[
+    "list", "goal", "habit", "target", "balance", "transfer", "budget", "bill", "rate", "currency", "sex",
+    "focus",
+];
 
 pub(crate) const MEASURES: &[(&str, &str, &str)] = &[
     ("weight", "weight", "kg"),
@@ -215,6 +224,7 @@ pub struct Known {
     pub categories: BTreeMap<String, usize>,
     pub lists: Vec<List>,
     pub tags: BTreeMap<String, usize>,
+    pub things: Vec<KnownThing>,
     pub(crate) spending: BTreeMap<String, Used>,
     last_account: BTreeMap<String, String>,
 }
@@ -229,6 +239,7 @@ impl Default for Known {
             categories: BTreeMap::new(),
             lists: Vec::new(),
             tags: BTreeMap::new(),
+            things: Vec::new(),
             spending: BTreeMap::new(),
             last_account: BTreeMap::new(),
         }
@@ -296,6 +307,12 @@ impl Known {
             .iter()
             .find(|account| account.name == typed)
             .or_else(|| starting.next().filter(|_| starting.next().is_none()))
+    }
+
+    fn thing(&self, title: &str) -> Option<&KnownThing> {
+        let title = title.to_lowercase();
+        let mut named = self.things.iter().filter(|thing| thing.title.to_lowercase() == title);
+        named.next().filter(|_| named.next().is_none())
     }
 
     fn usual_account(&self, text: &str, currency: &str) -> Option<&KnownAccount> {
@@ -378,6 +395,7 @@ struct Line<'a> {
     words: Vec<&'a str>,
     tag: Option<&'a str>,
     day: Option<Date>,
+    day_word: Option<&'a str>,
     last_day: Option<Date>,
     month: Option<String>,
     is_undated: bool,
@@ -390,6 +408,7 @@ impl<'a> Line<'a> {
             words: Vec::new(),
             tag: None,
             day: None,
+            day_word: None,
             last_day: None,
             month: None,
             is_undated: false,
@@ -401,6 +420,7 @@ impl<'a> Line<'a> {
             let marked = word.strip_prefix('@').unwrap_or_default();
             if let Some(day) = named_day(&marked.to_lowercase(), context.today) {
                 line.day = Some(day);
+                line.day_word = Some(marked);
                 line.last_day = None;
             } else if let Some((first, last)) = several_days(marked, context.today) {
                 line.day = Some(first);
@@ -510,6 +530,7 @@ fn command(line: &Line<'_>, context: Context<'_>) -> Option<Capture> {
         "budget" => budget(rest, context),
         "bill" => bill(line, context),
         "rate" => rate(rest, line, context),
+        "focus" => focus::focus(rest, line, context),
         "currency" => match rest {
             [code] if is_known_currency(code) => Some(setting("currency", &code.to_uppercase())),
             _ => None,
@@ -932,32 +953,38 @@ pub fn several_days(text: &str, today: Date) -> Option<(Date, Date)> {
 }
 
 fn named_day(word: &str, today: Date) -> Option<Date> {
-    let weekday = match word {
-        "today" => return Some(today),
-        "tomorrow" => return today.tomorrow().ok(),
-        "mon" | "monday" => Weekday::Monday,
-        "tue" | "tuesday" => Weekday::Tuesday,
-        "wed" | "wednesday" => Weekday::Wednesday,
-        "thu" | "thursday" => Weekday::Thursday,
-        "fri" | "friday" => Weekday::Friday,
-        "sat" | "saturday" => Weekday::Saturday,
-        "sun" | "sunday" => Weekday::Sunday,
-        _ => return dated(word, today),
-    };
-    today.nth_weekday(1, weekday).ok()
+    match word {
+        "today" => Some(today),
+        "tomorrow" => today.tomorrow().ok(),
+        "yesterday" => today.yesterday().ok(),
+        _ => match weekday_named(word) {
+            Some(weekday) => today.nth_weekday(1, weekday).ok(),
+            None => dated(word, today),
+        },
+    }
 }
 
 fn dated(word: &str, today: Date) -> Option<Date> {
     if word.len() == 10 {
         return word.parse().ok();
     }
+    let (month, day) = month_and_day(word)?;
+    let years = today.year()..=today.year().saturating_add(YEARS_BETWEEN_LEAP_DAYS);
+    years.filter_map(|year| Date::new(year, month, day).ok()).find(|date| *date >= today)
+}
+
+fn dated_before(word: &str, today: Date) -> Option<Date> {
+    let (month, day) = month_and_day(word)?;
+    let years = (today.year().saturating_sub(YEARS_BETWEEN_LEAP_DAYS)..=today.year()).rev();
+    years.filter_map(|year| Date::new(year, month, day).ok()).find(|date| *date <= today)
+}
+
+fn month_and_day(word: &str) -> Option<(i8, i8)> {
     let (month, day) = word.split_once('-')?;
     if month.len() > 2 || day.len() > 2 {
         return None;
     }
-    let (month, day) = (month.parse().ok()?, day.parse().ok()?);
-    let years = today.year()..=today.year().saturating_add(YEARS_BETWEEN_LEAP_DAYS);
-    years.filter_map(|year| Date::new(year, month, day).ok()).find(|date| *date >= today)
+    Some((month.parse().ok()?, day.parse().ok()?))
 }
 
 fn month(word: &str) -> Option<String> {
@@ -1014,6 +1041,7 @@ pub fn trimmed(value: f64) -> String {
 mod tests {
     use super::*;
     use crate::event::Fields;
+    use crate::timer::Subject;
     use jiff::civil::date;
     use serde_json::Value;
 
@@ -1132,6 +1160,48 @@ mod tests {
         assert_eq!(captured("movie Arrival").0, CaptureKind::Film);
         let (kind, fields) = captured("article https://example.com/paper");
         assert_eq!((kind, text(&fields, "link")), (CaptureKind::Article, "https://example.com/paper"));
+    }
+
+    #[test]
+    fn focus_time_is_linked_to_the_one_open_task_of_that_name() {
+        let thing = |title: &str, reference: &str| KnownThing {
+            title: title.to_owned(),
+            subject: Subject::Entry(reference.to_owned()),
+        };
+        let known = Known {
+            things: vec![
+                thing("Write the report", "report"),
+                thing("Call Anna", "one"),
+                thing("Call Anna", "two"),
+                KnownThing { title: "Read".to_owned(), subject: Subject::Habit("read".to_owned()) },
+            ],
+            ..known()
+        };
+        let told = |input: &str| {
+            let (kind, fields) = captured_with(input, &known);
+            assert_eq!(kind, CaptureKind::Focus, "{input}");
+            let mut told: Vec<String> = Vec::new();
+            for name in ["day", "time", "minutes", "entry", "habit", "note"] {
+                told.extend(fields.get(name).map(|value| value.to_string().replace('"', "")));
+            }
+            told.join(" ")
+        };
+        assert_eq!(told("focus 45m write the report"), "2026-12-27 45 report");
+        assert_eq!(told("focus 1h 30m Read @yesterday"), "2026-12-26 90 read");
+        assert_eq!(told("Focus 45 min Call Anna yesterday"), "2026-12-26 45 Call Anna");
+        assert_eq!(told("focus 9:00-9:50 Write the report @fri"), "2026-12-25 09:00 50 report");
+        assert_eq!(told("focus 25m at 14:00 Sketches @12-20"), "2026-12-20 14:00 25 Sketches");
+        assert_eq!(told("focus 25m 9:00 @01-15"), "2026-01-15 09:00 25");
+        for input in ["focus on the report", "focus", "focus 45m Write the report tomorrow", "focus 3 things"]
+        {
+            assert_eq!(captured_with(input, &known).0, CaptureKind::Task, "{input}");
+        }
+        let said = |input: &str| parse(input, SUNDAY, &known).unwrap().told(SUNDAY);
+        assert_eq!(said("focus 45m Read"), "focus record: 45 min for your habit Read, today");
+        assert_eq!(
+            said("focus 45m Call Anna"),
+            "focus record: 45 min, Call Anna (no open task has this name), today"
+        );
     }
 
     #[test]
