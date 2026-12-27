@@ -162,7 +162,7 @@ class FlowTest {
         phone.tapNamed("More")
         phone.tap("Try with sample data")
         phone.see("Sample data, not yours")
-        phone.see("Finish the pricing page")
+        phone.see("Needs you")
         phone.tap("Finish the pricing page")
         phone.see("Finished: Finish the pricing page")
         phone.tap("Leave")

@@ -160,6 +160,17 @@ fn an_entry_is_renamed_and_dropped() {
 }
 
 #[test]
+fn a_bill_is_told_without_loose_words() {
+    let phone = Phone::new();
+    let line = "bill Rent 800 usd monthly @12-29";
+    let preview = phone.life.understand(line.to_owned(), TODAY, TODAY).unwrap().preview.unwrap();
+    assert_eq!(preview.summary, "Rent, 800 USD every month");
+    assert_eq!(preview.day, Some(date(2026, 12, 29)));
+    let said = phone.life.add(line.to_owned(), TODAY, TODAY).unwrap();
+    assert_eq!(said, "Added bill: Rent, 800 USD every month, Tuesday 29 December");
+}
+
+#[test]
 fn paying_a_bill_adds_the_expense_and_moves_the_bill_as_one_change() {
     let phone = Phone::with_samples();
     let before = phone.panel().money;

@@ -294,7 +294,7 @@ cargo run -p life-agent --example talk -- local "How much did I spend on food?"
 
 ## Android
 
-The phone is for adding and checking quickly: Today, Calendar, Money, Health and Library, with the same one-line quick add as the terminal. It needs Android 9 or newer. It has no internet permission, so its data stays on the phone until sync exists. The data uses the same `events/<device>/<year-month>.jsonl` files.
+The phone is for adding and checking quickly: Today, Calendar, Money, Health and Library, with the same one-line quick add as the terminal. It installs on Android 9 or newer and is tested on Android 10 and 17. It has no internet permission, so its data stays on the phone until sync exists. The data uses the same `events/<device>/<year-month>.jsonl` files.
 
 You need Java 21, the Android SDK with `platforms;android-37.2` and `ndk;28.2.13676358`, and two Rust targets:
 

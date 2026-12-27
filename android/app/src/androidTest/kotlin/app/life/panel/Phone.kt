@@ -1,6 +1,7 @@
 package app.life.panel
 
 import android.accessibilityservice.AccessibilityService
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
@@ -25,6 +26,8 @@ import org.junit.rules.RuleChain
 import org.junit.rules.TestRule
 
 private const val PATIENCE = 10_000L
+private const val SHORT_WAIT = 2_000L
+private const val STILL_FOR = 120L
 
 class Phone : ExternalResource() {
     val today: LocalDate = LocalDate.of(2026, 12, 27)
@@ -83,7 +86,19 @@ class Phone : ExternalResource() {
     private fun press(matcher: SemanticsMatcher) {
         val target = reach(matcher.and(hasClickAction()))
         if (shows(matcher.and(hasClickAction()).and(hasAnyAncestor(hasScrollAction())))) target.performScrollTo()
+        waitUntilStill(matcher.and(hasClickAction()))
         target.performClick()
+    }
+
+    private fun waitUntilStill(matcher: SemanticsMatcher) {
+        var last: Offset? = null
+        wait("${matcher.description} to stop moving") {
+            val now = compose.onAllNodes(matcher).fetchSemanticsNodes().firstOrNull()?.positionOnScreen
+            val isStill = now != null && now == last
+            last = now
+            if (!isStill) Thread.sleep(STILL_FOR)
+            isStill
+        }
     }
 
     fun tap(text: String) = press(hasText(text, substring = true))
@@ -96,6 +111,13 @@ class Phone : ExternalResource() {
         InstrumentationRegistry.getInstrumentation().uiAutomation
             .performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
         compose.waitForIdle()
+    }
+
+    fun goBackFrom(text: String) {
+        goBack()
+        val hasLeft = runCatching { compose.waitUntil(timeoutMillis = SHORT_WAIT) { !shows(hasText(text)) } }.isSuccess
+        if (!hasLeft) goBack()
+        seeNo(text)
     }
 
     fun go(page: String) {

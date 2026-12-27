@@ -1,5 +1,5 @@
 use crate::panel::{DayPage, Panel, Shelf};
-use crate::typing::{Understanding, is_unfinished_command, understand};
+use crate::typing::{Understanding, is_unfinished_command, understand, whole};
 use jiff::Zoned;
 use jiff::civil::Date;
 use life_core::action;
@@ -154,9 +154,10 @@ impl Life {
 
     pub fn add(&self, text: String, planned: Date, today: Date) -> Said {
         let mut desk = self.desk();
-        let capture = parse_for(&text, planned, today, &desk.data(today)?.known)
+        let mut capture = parse_for(&text, planned, today, &desk.data(today)?.known)
             .filter(|_| !is_unfinished_command(&text))
             .ok_or_else(|| LifeError::new("Type what to add"))?;
+        capture.summary = whole(&capture.summary).to_owned();
         let said = format!("Added {}", capture.told(today));
         desk.save(capture.changes)?;
         Ok(said)

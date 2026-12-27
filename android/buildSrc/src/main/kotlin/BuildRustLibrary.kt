@@ -15,6 +15,7 @@ import org.gradle.api.tasks.TaskAction
 import org.gradle.process.ExecOperations
 
 const val RUST_LIBRARY = "liblife_mobile.so"
+private const val HIDDEN_HOME = "/home"
 
 enum class Abi(val folder: String, val rustTarget: String) {
     ARM64("arm64-v8a", "aarch64-linux-android"),
@@ -62,12 +63,14 @@ abstract class BuildRustLibrary @Inject constructor(private val processes: ExecO
         val clang = ndk.file(
             "toolchains/llvm/prebuilt/linux-x86_64/bin/${abi.rustTarget}${minSdk.get()}-clang",
         ).get().asFile
-        val linkerVariable = "CARGO_TARGET_${abi.rustTarget.uppercase().replace('-', '_')}_LINKER"
+        val variables = "CARGO_TARGET_${abi.rustTarget.uppercase().replace('-', '_')}"
+        val home = System.getProperty("user.home")
         processes.exec {
             workingDir(workspace)
             environment("CARGO_TARGET_DIR", cargoOutput.get().asFile.path)
             environment("CARGO_PROFILE_RELEASE_STRIP", "none")
-            environment(linkerVariable, clang.path)
+            environment("${variables}_LINKER", clang.path)
+            environment("${variables}_RUSTFLAGS", "--remap-path-prefix=$home=$HIDDEN_HOME")
             commandLine(
                 "cargo", "build", "--locked", "--release", "--package", "life-mobile",
                 "--target", abi.rustTarget,

@@ -41,6 +41,10 @@ pub(crate) fn is_unfinished_command(text: &str) -> bool {
     text.split_whitespace().count() == 1 && recipe_for(text).is_some()
 }
 
+pub(crate) fn whole(summary: &str) -> &str {
+    summary.trim_end_matches(", next")
+}
+
 pub(crate) fn understand(text: &str, planned: Date, today: Date, known: &Known) -> Understanding {
     let completion = complete(text, today, known);
     let suggestions = completion.suggestions.iter().enumerate().filter_map(|(index, suggestion)| {
@@ -61,7 +65,7 @@ pub(crate) fn understand(text: &str, planned: Date, today: Date, known: &Known) 
     Understanding {
         preview: capture.map(|capture| Preview {
             kind: capture.kind.name().to_owned(),
-            summary: capture.summary,
+            summary: whole(&capture.summary).to_owned(),
             day: capture.when,
         }),
         hint: example.filter(|_| is_missed_command),

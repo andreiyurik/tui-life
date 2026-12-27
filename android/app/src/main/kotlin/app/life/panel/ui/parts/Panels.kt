@@ -22,6 +22,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -39,6 +40,7 @@ import app.life.panel.ui.theme.LifeTheme
 val SidePadding = 16.dp
 val TouchHeight = 48.dp
 private val WidestPage = 640.dp
+val LocalPageEnd = compositionLocalOf { 16.dp }
 private const val LEAST_START_SHARE = 0.42f
 
 @Composable
@@ -46,7 +48,7 @@ fun PageList(content: LazyListScope.() -> Unit) {
     Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
         LazyColumn(
             modifier = Modifier.widthIn(max = WidestPage).fillMaxSize(),
-            contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 96.dp),
+            contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 8.dp, bottom = LocalPageEnd.current),
             verticalArrangement = Arrangement.spacedBy(12.dp),
             content = content,
         )

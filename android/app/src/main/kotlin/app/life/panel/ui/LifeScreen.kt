@@ -5,23 +5,28 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import android.os.Build
 import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationRail
@@ -44,9 +49,14 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -73,8 +83,10 @@ import app.life.panel.ui.pages.TodayActions
 import app.life.panel.ui.pages.TodayPage
 import app.life.panel.ui.parts.ActionText
 import app.life.panel.ui.parts.Hint
+import app.life.panel.ui.parts.LocalPageEnd
 import app.life.panel.ui.parts.PageList
 import app.life.panel.ui.parts.Panel
+import app.life.panel.ui.parts.TouchHeight
 import app.life.panel.ui.sheets.AddSheet
 import app.life.panel.ui.sheets.BottomSheet
 import app.life.panel.ui.sheets.EntrySheet
@@ -88,6 +100,8 @@ import java.time.LocalDate
 import kotlinx.coroutines.flow.collectLatest
 
 private val RailFrom = 600.dp
+private val PageEnd = 16.dp
+private val SpaceUnderButton = 96.dp
 private const val LARGEST_LABEL_FONT = 1.15f
 
 @Composable
@@ -103,14 +117,21 @@ fun LifeScreen(model: LifeModel = viewModel()) {
 
     BoxWithConstraints(Modifier.fillMaxSize().background(LifeTheme.palette.base)) {
         val isWide = maxWidth >= RailFrom
+        val canAdd = screen.panel != null
+        val add = { sheet = Sheet.Add(day = dayToAdd(page, screen)) }
         Scaffold(
             containerColor = LifeTheme.palette.base,
             contentWindowInsets = WindowInsets.safeDrawing,
             snackbarHost = { SnackbarHost(messages) },
-            bottomBar = { if (!isWide) PageBar(page) { page = it } },
-            floatingActionButton = {
-                if (screen.panel != null) AddButton { sheet = Sheet.Add(day = dayToAdd(page, screen)) }
+            bottomBar = {
+                if (!isWide) {
+                    Column(Modifier.background(LifeTheme.palette.raised)) {
+                        if (canAdd) AddLine(add)
+                        PageBar(page) { page = it }
+                    }
+                }
             },
+            floatingActionButton = { if (isWide && canAdd) AddButton(add) },
         ) { edges ->
             Row(Modifier.fillMaxSize().padding(edges).consumeWindowInsets(edges)) {
                 if (isWide) PageRail(page) { page = it }
@@ -120,7 +141,9 @@ fun LifeScreen(model: LifeModel = viewModel()) {
                     val day = screen.day
                     screen.failure?.let { FailurePage(it) }
                     if (panel != null && day != null) {
-                        Pages(page, screen, panel, day, model, remind, { page = it }, { sheet = it })
+                        CompositionLocalProvider(LocalPageEnd provides if (isWide) SpaceUnderButton else PageEnd) {
+                            Pages(page, screen, panel, day, model, remind, { page = it }, { sheet = it })
+                        }
                     }
                 }
             }
@@ -332,6 +355,37 @@ private fun PageLabel(page: Page) {
 }
 
 @Composable
+private fun AddLine(onClick: () -> Unit) {
+    val palette = LifeTheme.palette
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
+            .padding(start = 12.dp, end = 12.dp, top = 8.dp)
+            .clip(MaterialTheme.shapes.small)
+            .background(palette.base)
+            .clickable(role = Role.Button, onClick = onClick)
+            .heightIn(min = TouchHeight)
+            .padding(horizontal = 14.dp)
+            .semantics { contentDescription = "Add" },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            "+ ",
+            Modifier.clearAndSetSemantics {},
+            style = LifeTheme.type.titleLarge,
+            color = palette.accent,
+        )
+        Text(
+            "Add anything",
+            Modifier.clearAndSetSemantics {},
+            style = LifeTheme.type.bodyLarge,
+            color = palette.muted,
+        )
+    }
+}
+
+@Composable
 private fun AddButton(onClick: () -> Unit) {
     FloatingActionButton(
         onClick,
@@ -421,8 +475,7 @@ private fun rememberReminderSwitch(model: LifeModel): (Boolean) -> Unit {
             val reminders = Reminders(context)
             when {
                 !isOn -> model.chooseReminder(ReminderChoice.Off)
-                reminders.needPermission && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU ->
-                    ask.launch(Manifest.permission.POST_NOTIFICATIONS)
+                reminders.needPermission -> ask.launch(Manifest.permission.POST_NOTIFICATIONS)
                 reminders.areAllowed -> model.chooseReminder(ReminderChoice.On)
                 else -> context.startActivity(
                     Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
