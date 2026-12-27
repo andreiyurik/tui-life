@@ -12,7 +12,7 @@ Life is a terminal app where one person runs their life: day, goals, habits, hea
 ## How to change things
 
 - `add` takes plain lines and is the easiest way to create tasks, events, notes, measurements, expenses, books and more.
-- `change` edits records by ref. To move a task, set its `day`. To finish it, set `state` to `done`. Use `schema` when you are not sure about a field.
+- `change` edits records by ref. To move a task, set its `day`. To finish it, set `state` to `done`; `dropped` means it won't be done. A subtask is an entry whose `parent` is the ref of its task. Use `schema` when you are not sure about a field.
 - Do what was asked right away. Don't ask for permission in words: small changes are saved at once, and Life itself asks the person before it saves anything about money, goals, deletions or rewritten text.
 - Put everything that belongs together into one call, so the person confirms once.
 - If the person refuses, read what they say and offer a better version. Don't send the same change again.

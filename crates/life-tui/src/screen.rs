@@ -1,5 +1,6 @@
 use crate::canvas::{Area, Canvas, Ink};
 use crate::keys::SHORTCUTS;
+use crate::list::nested;
 use crate::page::Page;
 use crate::pages;
 use crate::panel::card;
@@ -169,8 +170,10 @@ impl Screen {
     pub fn panes(&self) -> Vec<Vec<RowId>> {
         let Snapshot { today, journal, health, money, library, review, needs, .. } = &self.data;
         let entries = |entries: &[Entry]| -> Vec<RowId> {
-            entries.iter().map(|entry| RowId::Entry(entry.reference.clone())).collect()
+            let with_subtasks = entries.iter().flat_map(|entry| std::iter::once(entry).chain(nested(entry)));
+            with_subtasks.map(|entry| RowId::Entry(entry.reference.clone())).collect()
         };
+        let later = || journal.later.iter().map(|entry| RowId::Entry(entry.reference.clone())).collect();
         let leftovers = || today.leftovers.iter().map(|entry| RowId::Leftover(entry.reference.clone()));
         let habits = || today.habits.iter().map(|habit| RowId::Habit(habit.reference.clone())).collect();
         let goals = || today.goals.iter().map(|goal| RowId::Goal(goal.reference.clone())).collect();
@@ -191,11 +194,11 @@ impl Screen {
                 let mut day = entries(&today.entries);
                 day.extend(dues());
                 day.extend(leftovers());
-                vec![day, habits(), calendar(), entries(&journal.later)]
+                vec![day, habits(), calendar(), later()]
             }
             Page::Journal => {
                 let day = entries(&journal.entries).into_iter().chain(dues()).collect();
-                vec![day, calendar(), entries(&journal.later)]
+                vec![day, calendar(), later()]
             }
             Page::Goals => vec![goals(), habits()],
             Page::Health => {
@@ -287,17 +290,21 @@ impl Screen {
             RowId::Calendar => self.is_month_view,
             RowId::Entry(reference) => {
                 !self.data.journal.later.iter().any(|later| later.reference == *reference)
-                    || self.data.journal.entries.iter().any(|entry| entry.reference == *reference)
+                    || self.data.journal.entries.iter().any(|entry| {
+                        entry.reference == *reference
+                            || nested(entry).any(|subtask| subtask.reference == *reference)
+                    })
             }
             _ => true,
         }
     }
 
     pub fn entry(&self, reference: &str) -> Option<&Entry> {
-        let Snapshot { today, journal, .. } = &self.data;
-        [&today.entries, &journal.entries, &journal.later, &today.leftovers]
+        let Snapshot { today, journal, tasks, .. } = &self.data;
+        [&today.entries, &journal.entries, &journal.later, &today.leftovers, &tasks.open]
             .into_iter()
             .flatten()
+            .flat_map(|entry| std::iter::once(entry).chain(&entry.subtasks))
             .find(|entry| entry.reference == reference)
     }
 
@@ -457,6 +464,7 @@ impl Screen {
                 hints.extend([
                     (">", "tomorrow"),
                     ("m", "move"),
+                    ("A", "subtask"),
                     ("dd", "drop"),
                     ("u", "undo"),
                     ("f", "focus"),

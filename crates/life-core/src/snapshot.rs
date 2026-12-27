@@ -8,12 +8,14 @@ use crate::need::{Need, needs};
 use crate::review::{Review, Sources};
 use crate::series;
 use crate::store::Store;
+use crate::tasks::Tasks;
 use crate::today::Today;
 use jiff::civil::Date;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Snapshot {
     pub today: Today,
+    pub tasks: Tasks,
     pub journal: Journal,
     pub calendar: Calendar,
     pub health: Health,
@@ -47,9 +49,13 @@ impl Snapshot {
         for budgeted in &money.categories {
             known.categories.entry(budgeted.category.clone()).or_default();
         }
+        let tasks = Tasks::of(store);
+        known.lists.clone_from(&tasks.lists);
+        known.tags.clone_from(&tasks.tags);
         Self {
             needs: needs(&today.goals, &health, &money, &review, day),
             known,
+            tasks,
             journal: Journal::of(store, journal_day, day),
             calendar: Calendar::of(store, &money.bills, &today.goals, day),
             today,

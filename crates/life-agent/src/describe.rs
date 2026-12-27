@@ -2,10 +2,12 @@ use jiff::civil::Date;
 use life_core::event::{Fields, Value};
 use life_core::money::capitalized;
 use life_core::schema::{self, Field, FieldType};
+use life_core::text::length_text;
 use life_core::{Change, Store};
 
 const TITLES: &[&str] = &["text", "title", "name", "category"];
-const SPEAK_FOR_THEMSELVES: &[&str] = &["day", "category", "type", "time", "month", "value", "unit"];
+const SPEAK_FOR_THEMSELVES: &[&str] =
+    &["day", "category", "type", "time", "month", "value", "unit", "minutes", "tags"];
 const EXPECTED_AT_FIRST: &[(&str, &str)] =
     &[("state", "open"), ("state", "active"), ("state", "want"), ("top", "false")];
 
@@ -103,6 +105,17 @@ fn shown(field: Option<&Field>, value: &Value, store: &Store) -> String {
         Value::Null => return String::new(),
         Value::String(text) => text.clone(),
         Value::Bool(flag) => return flag.to_string(),
+        Value::Array(names) => {
+            let names = names.iter().filter_map(Value::as_str);
+            return match field.map(|field| field.field_type) {
+                Some(FieldType::Slugs) => names.map(|name| format!("#{name}")).collect::<Vec<_>>().join(" "),
+                _ => names.collect::<Vec<_>>().join(", "),
+            };
+        }
+        Value::Number(number) if field.is_some_and(|field| field.field_type == FieldType::Minutes) => {
+            let minutes = number.as_u64().and_then(|minutes| u32::try_from(minutes).ok());
+            return minutes.map_or_else(|| number.to_string(), length_text);
+        }
         Value::Number(number) => {
             return number.as_f64().map_or_else(|| number.to_string(), life_core::capture::trimmed);
         }
@@ -112,6 +125,7 @@ fn shown(field: Option<&Field>, value: &Value, store: &Store) -> String {
         Some(FieldType::Day) => {
             text.parse().map_or(text, |day: Date| day.strftime("%a %-d %b %Y").to_string())
         }
+        Some(FieldType::LongText) => text.split_whitespace().collect::<Vec<_>>().join(" "),
         Some(FieldType::RefTo(kind)) => store
             .record(kind, &text)
             .and_then(|record| TITLES.iter().find_map(|name| record.fields.get(*name)?.as_str()))
@@ -159,6 +173,17 @@ mod tests {
             fields! { "type": "task", "text": "Call Anna", "state": "open", "day": "2026-12-28" },
         );
         assert_eq!(describe(&task, &store), "New task: Call Anna, Mon 28 Dec 2026");
+        let long = Change::create(
+            "entry",
+            fields! {
+                "type": "task", "text": "Write", "state": "open", "list": "work", "section": "Website",
+                "tags": ["calls", "deep-work"], "priority": "high", "minutes": 90, "details": "One\nTwo",
+            },
+        );
+        assert_eq!(
+            describe(&long, &store),
+            "New task: Write, 1 h 30 min, priority high, list Work, section Website, #calls #deep-work, details One Two"
+        );
     }
 
     #[test]

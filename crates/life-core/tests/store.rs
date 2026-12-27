@@ -146,13 +146,35 @@ fn undo_reverts_a_whole_batch_and_leaves_other_devices_alone() {
 fn an_invalid_change_writes_nothing() {
     let folder = TempDir::new().unwrap();
     let mut store = open(folder.path(), "desktop");
-    let broken = Change::create("entry", fields! { "type": "task", "text": "No day", "state": "open" });
+    let broken = Change::create("entry", fields! { "type": "event", "text": "No day", "state": "open" });
     let error = store.commit(Author::Llm, vec![task("Fine"), broken]).unwrap_err().to_string();
-    assert!(error.contains("needs a \"day\""), "{error}");
+    assert!(error.contains("an event needs a \"day\""), "{error}");
     let orphan = fields! { "type": "task", "text": "x", "state": "open", "day": TODAY, "goal": "nope" };
     let error = store.commit(Author::Llm, vec![Change::create("entry", orphan)]).unwrap_err().to_string();
     assert!(error.contains("there is no goal \"nope\""), "{error}");
     assert_eq!(open(folder.path(), "desktop").event_count(), 0);
+}
+
+#[test]
+fn subtasks_go_one_level_deep() {
+    let folder = TempDir::new().unwrap();
+    let mut store = open(folder.path(), "desktop");
+    let named = |reference: &str, parent: Option<&str>| {
+        let mut fields = fields! { "type": "task", "text": reference, "state": "open" };
+        if let Some(parent) = parent {
+            fields.extend(fields! { "parent": parent });
+        }
+        Change::set("entry", reference, fields)
+    };
+    let first = vec![named("trip", None), named("hotel", Some("trip")), named("work", None)];
+    store.commit(Author::Me, first).unwrap();
+    for (reference, parent) in [("rooms", "hotel"), ("trip", "work"), ("work", "work")] {
+        let error = store.commit(Author::Me, vec![named(reference, Some(parent))]).unwrap_err().to_string();
+        assert!(error.contains("cannot go inside another subtask"), "{reference} in {parent}: {error}");
+    }
+    let error = store.commit(Author::Me, vec![named("lost", Some("nothing"))]).unwrap_err().to_string();
+    assert!(error.contains("there is no entry \"nothing\""), "{error}");
+    store.commit(Author::Me, vec![named("tickets", Some("trip"))]).unwrap();
 }
 
 #[test]

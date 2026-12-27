@@ -5,7 +5,7 @@ You help one person run their life through the `life` command. Everything you ch
 ## Read first
 
 - `life today` shows the day, goals, habits and what needs attention. Add `--json` for refs and exact values.
-- `life show goals|health|money|library|review|journal|calendar|needs` prints one area as JSON.
+- `life show tasks|goals|health|money|library|review|journal|calendar|needs` prints one area as JSON.
 - `life list <kind>` prints raw records and `life schema` lists every kind and field.
 
 ## Change
@@ -14,6 +14,7 @@ Add `--llm` to every change, so the person can see it was yours.
 
 - `life add --llm "Call Anna tomorrow" "weight 82.4" "coffee 4 usd #food"` takes plain lines. Several lines are one change to undo.
 - `life set --llm entry <ref> state=done` changes a record, `life set --llm goal new title=...` creates one, and `field=null` clears a field.
+- A subtask is an entry whose `parent` is the ref of its task. `life set --llm entry <ref> tags=calls,home minutes=45m` sets a list of tags and a length.
 - `life apply --llm` reads many changes from standard input, one JSON object per line, and saves all of them or none:
 
 ```json

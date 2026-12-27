@@ -139,8 +139,9 @@ fn later_items(screen: &Screen) -> Vec<Item<'_>> {
         }
         items.push(Item::row(RowId::Entry(entry.reference.clone()), move |canvas, line| {
             let palette = canvas.palette;
-            let (mark, color) = match entry.entry_type {
-                EntryType::Event => ("○", palette.cool),
+            let (mark, color) = match (entry.entry_type, entry.priority) {
+                (EntryType::Event, _) => ("○", palette.cool),
+                (_, Some(priority)) => ("!", palette.of_priority(priority)),
                 _ => ("•", palette.bright),
             };
             canvas.text(line.x, line.y, mark, Ink::new(color));
@@ -148,7 +149,13 @@ fn later_items(screen: &Screen) -> Vec<Item<'_>> {
             if let Some(time) = &entry.time {
                 x = canvas.text(x, line.y, time, Ink::new(palette.cool)) + 2;
             }
-            canvas.text(x, line.y, &canvas.fit(&entry.text, line.right() - x), Ink::new(palette.text));
+            let mut end = line.right();
+            if let Some((place, ink)) = list::place(palette, screen, entry)
+                && x + canvas.width_of(&entry.text) + canvas.width_of(&place) + 2 <= end
+            {
+                end = canvas.right(end, line.y, &place, ink) - 2;
+            }
+            canvas.text(x, line.y, &canvas.fit(&entry.text, end - x), Ink::new(palette.text));
         }));
     }
     items
@@ -162,8 +169,8 @@ fn later_heading(entry: &Entry, today: Date) -> String {
             _ if day.year() == today.year() => day.strftime("%-d %B").to_string(),
             _ => day.strftime("%-d %B %Y").to_string(),
         },
-        (None, month) => month
-            .as_ref()
+        (None, None) => "Without a date".to_owned(),
+        (None, Some(month)) => Some(month)
             .and_then(|month| format!("{month}-01").parse::<Date>().ok())
             .map(|day| day.strftime("Some day in %B %Y").to_string())
             .unwrap_or_default(),

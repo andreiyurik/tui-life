@@ -11,6 +11,22 @@ pub fn value_text(value: f64, unit: &str) -> String {
     format!("{text} {unit}").trim_end().to_owned()
 }
 
+pub fn length_text(minutes: u32) -> String {
+    match (minutes / 60, minutes % 60) {
+        (0, minutes) => format!("{minutes} min"),
+        (hours, 0) => format!("{hours} h"),
+        (hours, minutes) => format!("{hours} h {minutes} min"),
+    }
+}
+
+pub fn short_length(minutes: u32) -> String {
+    match (minutes / 60, minutes % 60) {
+        (0, minutes) => format!("{minutes}m"),
+        (hours, 0) => format!("{hours}h"),
+        (hours, minutes) => format!("{hours}h{minutes:02}m"),
+    }
+}
+
 pub fn signed(value: f64) -> String {
     let text = trimmed((value * 10.0).round() / 10.0);
     if value > 0.0 && text != "0" { format!("+{text}") } else { text }
@@ -29,6 +45,12 @@ mod tests {
     fn a_change_shows_its_direction_unless_it_rounds_to_nothing() {
         assert_eq!([signed(0.52), signed(-1.0), signed(0.01)], ["+0.5", "-1", "0"]);
         assert_eq!([signed_amount(Decimal::from(1200)), signed_amount(Decimal::from(-3))], ["+1 200", "-3"]);
+    }
+
+    #[test]
+    fn a_length_is_told_in_hours_and_minutes() {
+        assert_eq!([45, 60, 95].map(length_text), ["45 min", "1 h", "1 h 35 min"]);
+        assert_eq!([45, 60, 65].map(short_length), ["45m", "1h", "1h05m"]);
     }
 
     #[test]

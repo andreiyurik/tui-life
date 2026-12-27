@@ -7,7 +7,7 @@ use jiff::civil::Date;
 use life_core::action::{self, on_day};
 use life_core::library::ItemState;
 use life_core::need::NeedType;
-use life_core::today::EntryState;
+use life_core::today::{EntryState, EntryType};
 use life_core::{Author, Change, Fields, fields};
 
 impl Ui {
@@ -53,6 +53,7 @@ impl Ui {
             }
             Act::Chat => self.open_chat(),
             Act::Settings => self.open_settings(),
+            Act::AddSubtask => self.start_subtask(),
             Act::Edit => self.edit(),
             Act::EditAll => self.edit_every_field(),
             Act::Star => self.star(),
@@ -189,16 +190,16 @@ impl Ui {
         let day = self.today();
         let change = self.0.screen.with(|screen| match screen.day_row(&id)? {
             DayRow::Entry(entry) => {
-                Some((action::finish_or_reopen(entry, day)?, entry.state != EntryState::Done))
+                Some((action::finish_or_reopen(entry, day), entry.state != EntryState::Done))
             }
             DayRow::Leftover(entry) => Some((action::finish_leftover(entry, day), true)),
-            DayRow::Habit(habit) => Some((action::check_or_uncheck(habit, day), !habit.done_today)),
+            DayRow::Habit(habit) => Some((vec![action::check_or_uncheck(habit, day)], !habit.done_today)),
         });
-        let Some((change, done)) = change else {
+        let Some((changes, done)) = change.filter(|(changes, _)| !changes.is_empty()) else {
             self.say("A note has nothing to finish");
             return;
         };
-        if self.commit(vec![change]).is_some() && done {
+        if self.commit(changes).is_some() && done {
             let id = match id {
                 RowId::Leftover(reference) => RowId::Entry(reference),
                 id => id,
@@ -308,6 +309,19 @@ impl Ui {
                 Ok(()) => self.say(&format!("Opened {link}")),
                 Err(error) => self.complain(&format!("Could not open the link: {error}")),
             },
+        }
+    }
+
+    fn start_subtask(&self) {
+        let parent = self.0.screen.with(|screen| match screen.selected_day_row() {
+            Some(DayRow::Entry(entry) | DayRow::Leftover(entry)) if entry.entry_type == EntryType::Task => {
+                Some(entry.parent.clone().unwrap_or_else(|| entry.reference.clone()))
+            }
+            _ => None,
+        });
+        match parent {
+            Some(parent) => self.open_capture(Typing::Subtask(parent), ""),
+            None => self.say("Choose a task first, then A adds a subtask to it"),
         }
     }
 

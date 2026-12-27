@@ -9,22 +9,32 @@ pub fn on_day(day: Date) -> Fields {
     fields! { "day": day, "month": Value::Null }
 }
 
-pub fn finish_or_reopen(entry: &Entry, today: Date) -> Option<Change> {
+pub fn finish_or_reopen(entry: &Entry, today: Date) -> Vec<Change> {
     if entry.entry_type == EntryType::Note {
-        return None;
+        return Vec::new();
     }
     let done = entry.state != EntryState::Done;
     let mut fields = fields! { "state": if done { "done" } else { "open" } };
-    if done && entry.day.is_none_or(|planned| planned > today) {
+    let is_only_a_step = !entry.stands_alone();
+    if done && !is_only_a_step && entry.day.is_none_or(|planned| planned > today) {
         fields.extend(on_day(today));
     }
-    Some(Change::set("entry", &entry.reference, fields))
+    let mut changes = if done { finish_subtasks(entry) } else { Vec::new() };
+    changes.push(Change::set("entry", &entry.reference, fields));
+    changes
 }
 
-pub fn finish_leftover(entry: &Entry, today: Date) -> Change {
+pub fn finish_leftover(entry: &Entry, today: Date) -> Vec<Change> {
     let mut fields = on_day(today);
     fields.extend(fields! { "state": "done" });
-    Change::set("entry", &entry.reference, fields)
+    let mut changes = finish_subtasks(entry);
+    changes.push(Change::set("entry", &entry.reference, fields));
+    changes
+}
+
+fn finish_subtasks(entry: &Entry) -> Vec<Change> {
+    let open = entry.subtasks.iter().filter(|subtask| subtask.is_open_task());
+    open.map(|subtask| Change::set("entry", &subtask.reference, fields! { "state": "done" })).collect()
 }
 
 pub fn check_or_uncheck(habit: &HabitToday, day: Date) -> Change {
@@ -87,11 +97,10 @@ mod tests {
     fn a_task_finished_early_moves_to_today_and_can_be_reopened() {
         let ahead = date(2026, 12, 30);
         let (_folder, mut store) = store_with(vec![entry("task", ahead, "open")]);
-        let change = finish_or_reopen(&shown(&store, ahead)[0], TODAY).unwrap();
-        store.commit(Author::Me, vec![change]).unwrap();
+        store.commit(Author::Me, finish_or_reopen(&shown(&store, ahead)[0], TODAY)).unwrap();
         let finished = shown(&store, TODAY)[0].clone();
         assert_eq!((finished.state, finished.day), (EntryState::Done, Some(TODAY)));
-        store.commit(Author::Me, vec![finish_or_reopen(&finished, TODAY).unwrap()]).unwrap();
+        store.commit(Author::Me, finish_or_reopen(&finished, TODAY)).unwrap();
         assert_eq!(shown(&store, TODAY)[0].state, EntryState::Open);
     }
 
@@ -100,18 +109,40 @@ mod tests {
         let before = date(2026, 12, 20);
         let (_folder, store) = store_with(vec![entry("task", before, "open")]);
         let task = &shown(&store, before)[0];
-        let fields = |change: Change| match change {
-            Change::Set { fields, .. } => fields,
-            Change::Drop { .. } => Fields::new(),
+        let fields = |changes: Vec<Change>| match changes.into_iter().next_back() {
+            Some(Change::Set { fields, .. }) => fields,
+            _ => Fields::new(),
         };
-        assert!(!fields(finish_or_reopen(task, TODAY).unwrap()).contains_key("day"));
+        assert!(!fields(finish_or_reopen(task, TODAY)).contains_key("day"));
         assert_eq!(fields(finish_leftover(task, TODAY))["day"], "2026-12-27");
     }
 
     #[test]
     fn a_note_cannot_be_finished() {
         let (_folder, store) = store_with(vec![entry("note", TODAY, "open")]);
-        assert_eq!(finish_or_reopen(&shown(&store, TODAY)[0], TODAY), None);
+        assert_eq!(finish_or_reopen(&shown(&store, TODAY)[0], TODAY), Vec::new());
+    }
+
+    #[test]
+    fn a_finished_task_finishes_its_subtasks_and_a_finished_subtask_stays_inside() {
+        let task = |reference: &str, more: Fields| {
+            let mut fields = fields! { "type": "task", "text": reference, "state": "open" };
+            fields.extend(more);
+            Change::set("entry", reference, fields)
+        };
+        let (_folder, mut store) = store_with(vec![
+            task("trip", fields! { "day": TODAY }),
+            task("tickets", fields! { "parent": "trip" }),
+            task("hotel", fields! { "parent": "trip" }),
+        ]);
+        let trip = shown(&store, TODAY)[0].clone();
+        store.commit(Author::Me, finish_or_reopen(&trip.subtasks[0], TODAY)).unwrap();
+        assert_eq!(shown(&store, TODAY).len(), 1, "a finished subtask gets no day of its own");
+        assert_eq!(shown(&store, TODAY)[0].subtasks_done_and_total(), (1, 2));
+        store.commit(Author::Me, finish_or_reopen(&shown(&store, TODAY)[0], TODAY)).unwrap();
+        assert_eq!(shown(&store, TODAY)[0].subtasks_done_and_total(), (2, 2));
+        store.undo(Author::Me).unwrap();
+        assert_eq!(shown(&store, TODAY)[0].subtasks_done_and_total(), (1, 2));
     }
 
     #[test]

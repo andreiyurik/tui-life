@@ -4,6 +4,8 @@ use life_core::capture::{Known, day_from_text, trimmed};
 use life_core::event::json;
 use life_core::goal::GoalNow;
 use life_core::schema::{self, Field, FieldType, slug, value_from_text};
+use life_core::tasks::{INBOX, new_list};
+use life_core::text::short_length;
 use life_core::{Change, Fields, fields};
 use opentui::prelude::*;
 use std::cell::Cell;
@@ -11,6 +13,7 @@ use std::cell::Cell;
 const WIDTH: i32 = 84;
 const LABEL_WIDTH: u32 = 24;
 const KEYS: &str = "Tab next, Enter save, Esc cancel";
+const NEW_LINE: &str = " ⏎ ";
 
 struct Line {
     field: &'static Field,
@@ -41,7 +44,7 @@ fn is_hidden(kind: &str, field: &str, is_new: bool) -> bool {
         (_, "state" | "begin" | "since" | "added" | "finished" | "week") | ("measure", "name" | "day") => {
             true
         }
-        ("goal", "measure") | ("account", "name") => true,
+        ("goal", "measure") | ("account", "name") | ("entry", "parent") => true,
         ("budget", "category") => !is_new,
         _ => false,
     }
@@ -64,6 +67,7 @@ fn label(kind: &str, field: &str) -> String {
         ("transaction", "to") => "To account",
         ("transaction", "received") => "Amount received",
         ("entry", "top") => "Most important",
+        ("entry", "minutes") => "How long",
         _ => return life_core::money::capitalized(&field.replace('_', " ")),
     }
     .to_owned()
@@ -74,9 +78,16 @@ fn help(kind: &str, field: &Field) -> String {
         ("goal", "plan") => "If it is 8:00, I open the editor before the mail".to_owned(),
         ("habit", "cue") => "Something that already happens, like: after coffee".to_owned(),
         ("review", _) => "One line is enough".to_owned(),
+        ("entry", "details") => "Anything worth keeping. ⏎ starts a new line".to_owned(),
+        ("entry", "section") => "A part of the list, like Website".to_owned(),
+        ("list", "folder") => "Lists with the same folder stay together".to_owned(),
         (_, _) => match field.field_type {
             FieldType::Day => "A day: 2027-06-01, 06-01, fri or tomorrow".to_owned(),
             FieldType::RefTo("goal") => "The first letters of a goal".to_owned(),
+            FieldType::RefTo("list") => "A list, or a new name for a new list".to_owned(),
+            FieldType::Minutes => "45m, 2h or 1h30m".to_owned(),
+            FieldType::Slugs => "Short names with commas: calls, deep-work".to_owned(),
+            FieldType::Names => "Names with commas: To do, Waiting".to_owned(),
             FieldType::RefTo(_) => "The first letters of an account".to_owned(),
             FieldType::Flag => "yes or no".to_owned(),
             FieldType::Slug => "One or two words, like eating-out".to_owned(),
@@ -93,6 +104,7 @@ fn defaults(kind: &str, context: &Context<'_>) -> Fields {
         "account" => fields! { "state": "open", "type": "bank", "currency": currency },
         "budget" => fields! { "currency": currency },
         "bill" => fields! { "state": "active", "every": "month", "currency": currency },
+        "list" => fields! { "state": "active" },
         "item" => fields! { "state": "want", "type": "book", "added": today },
         _ => Fields::new(),
     }
@@ -105,8 +117,19 @@ fn shown(field: &Field, value: Option<&life_core::event::Value>, context: &Conte
     {
         return goal.title.clone();
     }
+    if let (FieldType::RefTo("list"), Some(reference)) = (field.field_type, value.as_str())
+        && let Some(list) = context.known.lists.iter().find(|list| list.reference == reference)
+    {
+        return list.title.clone();
+    }
+    if let (FieldType::Minutes, Some(minutes)) = (field.field_type, value.as_u64()) {
+        return short_length(minutes as u32);
+    }
+    if let Some(names) = value.as_array() {
+        return names.iter().filter_map(|name| name.as_str()).collect::<Vec<_>>().join(", ");
+    }
     match (value.as_str(), value.as_f64(), value.as_bool()) {
-        (Some(text), _, _) => text.to_owned(),
+        (Some(text), _, _) => text.lines().collect::<Vec<_>>().join(NEW_LINE),
         (_, Some(number), _) => trimmed(number),
         (_, _, Some(flag)) => if flag { "yes" } else { "no" }.to_owned(),
         _ => String::new(),
@@ -126,7 +149,8 @@ impl Form {
         let defaults = if is_new { defaults(kind, context) } else { Fields::new() };
         let values = values.unwrap_or_else(|| defaults.clone());
         let panel = View::new(app).absolute().padding_x(3).padding_y(1);
-        let name = life_core::money::capitalized(kind);
+        let own_type = values.get("type").and_then(|own_type| own_type.as_str()).filter(|_| kind == "entry");
+        let name = life_core::money::capitalized(own_type.unwrap_or(kind));
         let title = Text::new(app, if is_new { format!("New {kind}") } else { name }).bold();
         panel.add(&title).add(&Text::new(app, " "));
         let lines: Vec<Line> = schema::kind(kind)?
@@ -216,14 +240,25 @@ impl Form {
         }
     }
 
-    pub fn change(&self, context: &Context<'_>) -> Option<Change> {
+    pub fn changes(&self, context: &Context<'_>) -> Option<Vec<Change>> {
+        let mut changes = Vec::new();
         let mut fields = self.defaults.clone();
         for line in &self.lines {
             let text = line.input.value().trim().to_owned();
             if text == line.before {
                 continue;
             }
-            let value = value_of(line.field, &text, context);
+            let value = match line.field.field_type {
+                FieldType::RefTo("list") => {
+                    let (list, new) = list_of(&text, context);
+                    changes.extend(new);
+                    if list.is_null() {
+                        fields.insert("section".to_owned(), list.clone());
+                    }
+                    list
+                }
+                _ => value_of(line.field, &text, context),
+            };
             if value.is_null() && self.reference.is_none() {
                 fields.remove(line.field.name);
             } else {
@@ -236,18 +271,23 @@ impl Form {
         if let ("review", Some(week)) = (self.kind, &self.reference) {
             fields.insert("week".to_owned(), json!(week));
         }
-        if self.reference.is_none() {
+        let mut reference = self.reference.clone();
+        if reference.is_none() {
             let title = fields.get("title").and_then(|title| title.as_str()).map(slug);
             let named = match self.kind {
                 "goal" => Some("measure"),
                 "account" => Some("name"),
                 _ => None,
             };
+            if self.kind == "list" {
+                reference.clone_from(&title);
+            }
             if let (Some(name), Some(title)) = (named, title) {
                 fields.insert(name.to_owned(), json!(title));
             }
         }
-        Some(Change::Set { kind: self.kind.to_owned(), reference: self.reference.clone(), fields })
+        changes.push(Change::Set { kind: self.kind.to_owned(), reference, fields });
+        Some(changes)
     }
 
     pub fn kind(&self) -> &'static str {
@@ -256,6 +296,19 @@ impl Form {
 
     pub fn close(&self) {
         self.panel.detach();
+    }
+}
+
+fn list_of(text: &str, context: &Context<'_>) -> (life_core::event::Value, Option<Change>) {
+    if text.is_empty() || text.eq_ignore_ascii_case(INBOX) {
+        return (life_core::event::Value::Null, None);
+    }
+    match context.known.lists.iter().find(|list| list.is_named(text)) {
+        Some(list) => (json!(list.reference), None),
+        None => {
+            let new = new_list(text, &[]);
+            (json!(new.reference()), Some(new))
+        }
     }
 }
 
@@ -272,6 +325,9 @@ fn value_of(field: &Field, text: &str, context: &Context<'_>) -> life_core::even
             .map_or_else(|| json!(text), |goal| json!(goal.reference)),
         FieldType::RefTo("account") if !text.is_empty() => {
             context.known.account(text).map_or_else(|| json!(text), |account| json!(account.name))
+        }
+        FieldType::LongText if !text.is_empty() => {
+            json!(text.split(NEW_LINE.trim()).map(str::trim).collect::<Vec<_>>().join("\n"))
         }
         FieldType::ClockTime if text.len() == 4 => json!(format!("0{text}")),
         other => value_from_text(other, text),

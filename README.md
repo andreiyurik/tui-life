@@ -30,6 +30,21 @@ An empty Life starts with a few questions: your main goal, a habit, your body, y
 
 `f` shows only the most important task. `a` adds anything: `Call Anna tomorrow`, `weight 82.4`, `coffee 4 usd #food`, `book Dune`. While you type, Life suggests commands, days, accounts, categories, goals and past expenses: `Tab` takes the first one, `Down` and `Up` pick another, and `Tab` on an empty line lists every command. A command typed on the Russian layout by mistake, such as `цушпре 82`, is offered as `weight 82`. `Space` does the main action for the selected line, `i` edits it, `u` undoes the last change. Hotkeys follow the position of the key, so they work the same on a Russian layout.
 
+## Tasks
+
+One line sets everything about a task: `Write the report ~work/website #writing !high for 45m tomorrow`.
+
+| Part | Meaning |
+| --- | --- |
+| `~work`, `~work/website` | List, and a section in it. A new name makes a new list |
+| `#writing` | Tag. The word of a goal, such as `#launch`, links the task to that goal |
+| `!high` `!medium` `!low`, or `!1` `!2` `!3` | Priority. A lone `!` at the start makes it the top task of the day |
+| `for 45m`, `for 1h30m` | How long it takes |
+| `at 15:00`, `at 15:00-16:30` | When you plan to do it. A time at the very start makes an event |
+| `@fri`, `@01-15`, `@2027-03`, `@someday` | Day, month or no date |
+
+`A` adds subtasks to the selected task, one after another, until `Esc`. Finishing a task finishes its subtasks. `e` shows every field, with details of several lines. `list Work: To do, Waiting` makes a list with sections. Tasks without a date wait under "Later" in the Journal; `t` brings one to today.
+
 ## Calendar
 
 Each day shows what waits there: `○` event, `•` task, `▲` payment or goal deadline, `×` done.

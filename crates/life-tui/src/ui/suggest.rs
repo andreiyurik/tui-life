@@ -1,6 +1,7 @@
 use super::{CAPTURE_PADDING, CAPTURE_PROMPT, CAPTURE_WIDTH, CapturePanel, Typing, Ui};
 use crate::suggestions::SuggestionList;
 use life_core::complete::{Completion, complete, complete_day, every_command};
+use life_core::layout::on_us_layout;
 use opentui::prelude::*;
 
 impl Ui {
@@ -11,7 +12,7 @@ impl Ui {
             () if key.matches("escape") || key.matches("ctrl+c") => self.close_capture(),
             () if key.matches("tab") && has_choice => self.accept(),
             () if key.matches("tab") => {
-                if self.is_completing() && self.capture_text().trim().is_empty() {
+                if self.is_completing("") && self.capture_text().trim().is_empty() {
                     self.offer(every_command());
                 }
             }
@@ -26,8 +27,15 @@ impl Ui {
         true
     }
 
-    fn is_completing(&self) -> bool {
-        matches!(*self.0.typing.borrow(), Typing::New | Typing::TapeRound)
+    fn is_completing(&self, text: &str) -> bool {
+        match &*self.0.typing.borrow() {
+            Typing::New | Typing::TapeRound => true,
+            Typing::Subtask(_) => {
+                let last = text.rsplit(' ').next().filter(|last| last.len() < text.len()).unwrap_or_default();
+                on_us_layout(last).starts_with(['@', '#', '!'])
+            }
+            _ => false,
+        }
     }
 
     fn is_cursor_at_end(&self, text: &str) -> bool {
@@ -39,7 +47,7 @@ impl Ui {
         let is_day = *self.0.typing.borrow() == Typing::GoToDay;
         let completion = if is_day && !text.is_empty() {
             complete_day(text, self.today())
-        } else if self.is_completing() && self.is_cursor_at_end(text) {
+        } else if self.is_completing(text) && self.is_cursor_at_end(text) {
             self.0.screen.with(|screen| complete(text, screen.data.today.day, &screen.data.known))
         } else {
             Completion::default()

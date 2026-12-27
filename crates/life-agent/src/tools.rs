@@ -206,8 +206,12 @@ impl Tools {
         let limit = given.get("limit").and_then(Value::as_u64).map_or(MOST_LISTED, |limit| limit as usize);
         let is_wanted = |record: &&Record| {
             let holds = |wanted: &String| {
-                let mut texts = record.fields.values().filter_map(Value::as_str);
-                texts.any(|text| text.to_lowercase().contains(wanted))
+                let has =
+                    |value: &Value| value.as_str().is_some_and(|text| text.to_lowercase().contains(wanted));
+                record
+                    .fields
+                    .values()
+                    .any(|value| has(value) || value.as_array().is_some_and(|all| all.iter().any(has)))
             };
             let day = day_of(record);
             wanted.as_ref().is_none_or(holds)

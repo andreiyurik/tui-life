@@ -1,4 +1,4 @@
-use crate::event::{Change, Fields};
+use crate::event::Change;
 use crate::fields;
 use crate::goal::GoalNow;
 use crate::money::{
@@ -6,16 +6,21 @@ use crate::money::{
 };
 use crate::schema::{self, slug};
 use crate::series::Series;
+use crate::tasks::List;
 use jiff::ToSpan;
 use jiff::civil::{Date, Weekday};
 use rust_decimal::Decimal;
 use std::collections::BTreeMap;
+use task::{list, task_or_event};
+
+mod task;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CaptureKind {
     Task,
     Event,
     Note,
+    List,
     Measure,
     Target,
     Book,
@@ -39,6 +44,7 @@ impl CaptureKind {
             Self::Task => "task",
             Self::Event => "event",
             Self::Note => "note",
+            Self::List => "list",
             Self::Measure => "measurement",
             Self::Target => "target",
             Self::Book => "book",
@@ -103,10 +109,12 @@ pub const RECIPES: &[Recipe] = &[
     recipe("", "Call Anna tomorrow", "task", None),
     recipe("", "9:30 Dentist @fri", "event", None),
     recipe("", "- An idea", "note", None),
+    recipe("", "Write the report ~work #writing !high for 45m", "task", None),
     recipe("weight", "weight 82.4", "measurement", None),
     recipe("target", "target weight 78", "target", None),
     recipe("goal", "goal Spanish 0..500 words @06-01", "goal", Some("goal")),
     recipe("habit", "habit Train 3x, after work", "habit", Some("habit")),
+    recipe("list", "list Work: To do, Waiting", "list", Some("list")),
     recipe("", "coffee 4 usd #food", "expense", None),
     recipe("", "+2500 usd salary", "income", None),
     recipe("balance", "balance mono 12000 uah", "account", Some("account")),
@@ -125,7 +133,7 @@ pub fn recipe_for(input: &str) -> Option<&'static Recipe> {
 }
 
 const COMMANDS: &[&str] =
-    &["goal", "habit", "target", "balance", "transfer", "budget", "bill", "rate", "currency", "sex"];
+    &["list", "goal", "habit", "target", "balance", "transfer", "budget", "bill", "rate", "currency", "sex"];
 
 pub(crate) const MEASURES: &[(&str, &str, &str)] = &[
     ("weight", "weight", "kg"),
@@ -190,6 +198,8 @@ pub struct Known {
     pub measures: BTreeMap<String, KnownMeasure>,
     pub goals: Vec<KnownGoal>,
     pub categories: BTreeMap<String, usize>,
+    pub lists: Vec<List>,
+    pub tags: BTreeMap<String, usize>,
     pub(crate) spending: BTreeMap<String, Used>,
     last_account: BTreeMap<String, String>,
 }
@@ -202,6 +212,8 @@ impl Default for Known {
             measures: BTreeMap::new(),
             goals: Vec::new(),
             categories: BTreeMap::new(),
+            lists: Vec::new(),
+            tags: BTreeMap::new(),
             spending: BTreeMap::new(),
             last_account: BTreeMap::new(),
         }
@@ -287,13 +299,10 @@ impl Known {
         self.spending.get(&text.to_lowercase())?.category.clone()
     }
 
-    pub(crate) fn goal(&self, tag: &str) -> Option<&str> {
-        let tag = slug(tag);
-        let starts = |name: &str| name.split('-').any(|part| part.starts_with(&tag));
-        (!tag.is_empty())
-            .then(|| self.goals.iter().find(|goal| goal.name.starts_with(&tag) || starts(&goal.name)))
-            .flatten()
-            .map(|goal| goal.reference.as_str())
+    pub(crate) fn goal(&self, tag: &str) -> Option<&KnownGoal> {
+        let words = format!("-{}-", slug(tag));
+        let holds = |goal: &&KnownGoal| format!("-{}-", goal.name).contains(&words);
+        self.goals.iter().find(holds).filter(|_| words.len() > 2)
     }
 
     fn measure(&self, name: &str) -> Option<(f64, String)> {
@@ -317,6 +326,7 @@ struct Context<'a> {
     today: Date,
     planned: Date,
     known: &'a Known,
+    parent: Option<&'a str>,
 }
 
 impl Context<'_> {
@@ -330,12 +340,20 @@ struct Line<'a> {
     tag: Option<&'a str>,
     day: Option<Date>,
     month: Option<String>,
+    is_undated: bool,
     accounts: Vec<&'a KnownAccount>,
 }
 
 impl<'a> Line<'a> {
     fn read(input: &'a str, context: Context<'a>) -> Self {
-        let mut line = Self { words: Vec::new(), tag: None, day: None, month: None, accounts: Vec::new() };
+        let mut line = Self {
+            words: Vec::new(),
+            tag: None,
+            day: None,
+            month: None,
+            is_undated: false,
+            accounts: Vec::new(),
+        };
         let words: Vec<&str> = input.split(' ').collect();
         for (index, word) in words.iter().enumerate() {
             let is_last = index > 0 && index == words.len() - 1;
@@ -344,6 +362,8 @@ impl<'a> Line<'a> {
                 line.day = Some(day);
             } else if let Some(month) = month(marked) {
                 line.month = Some(month);
+            } else if marked.eq_ignore_ascii_case("someday") {
+                line.is_undated = true;
             } else if let Some(account) = context.known.account(marked) {
                 line.accounts.push(account);
             } else if is_last
@@ -379,7 +399,7 @@ pub fn parse_for(input: &str, planned: Date, today: Date, known: &Known) -> Opti
     if input.is_empty() {
         return None;
     }
-    let context = Context { today, planned, known };
+    let context = Context { today, planned, known, parent: None };
     if let Some(note) = note(&input, planned) {
         return Some(note);
     }
@@ -394,9 +414,16 @@ pub fn parse_for(input: &str, planned: Date, today: Date, known: &Known) -> Opti
         .or_else(|| task_or_event(&line, context))
 }
 
+pub fn parse_subtask(input: &str, parent: &str, today: Date, known: &Known) -> Option<Capture> {
+    let input = input.split_whitespace().collect::<Vec<_>>().join(" ");
+    let context = Context { today, planned: today, known, parent: Some(parent) };
+    task_or_event(&Line::read(&input, context), context)
+}
+
 fn command(line: &Line<'_>, context: Context<'_>) -> Option<Capture> {
     let (word, rest) = line.words.split_first()?;
     match word.to_lowercase().as_str() {
+        "list" => list(rest, context),
         "goal" => goal(rest, line, context),
         "habit" => habit(rest, context),
         "target" => target(rest, context),
@@ -594,7 +621,8 @@ fn income(line: &Line<'_>, context: Context<'_>) -> Option<Capture> {
 
 fn expense(line: &Line<'_>, context: Context<'_>) -> Option<Capture> {
     let words = line.without_tag();
-    let is_marked = line.tag.is_some() || !line.accounts.is_empty();
+    let is_spending = |tag: String| context.known.categories.contains_key(&tag);
+    let is_marked = !line.accounts.is_empty() || line.category().is_some_and(is_spending);
     let (text, amount, currency) = match words.as_slice() {
         [text @ .., amount, code] if !text.is_empty() && is_known_currency(code) => {
             (text, decimal(amount)?, Some(code.to_uppercase()))
@@ -800,56 +828,6 @@ fn rate(rest: &[&str], line: &Line<'_>, context: Context<'_>) -> Option<Capture>
     Some(Capture::one(CaptureKind::Rate, summary, Some(day), change))
 }
 
-fn task_or_event(line: &Line<'_>, context: Context<'_>) -> Option<Capture> {
-    let goal = line.tag.and_then(|tag| context.known.goal(tag));
-    let words = if goal.is_some() { line.without_tag() } else { line.words.clone() };
-    let rest = words.join(" ");
-    let (rest, top) = match rest.strip_prefix('!') {
-        Some(rest) => (rest.trim_start(), true),
-        None => (rest.as_str(), false),
-    };
-    let (time, text) = match rest.split_once(' ') {
-        Some((first, text)) if clock_time(first).is_some() => (clock_time(first), text),
-        _ => (None, rest),
-    };
-    if text.is_empty() {
-        return None;
-    }
-    let mut fields: Fields = fields! { "text": text, "state": "open" };
-    let when = match &line.month {
-        Some(month) if line.day.is_none() => {
-            fields.extend(fields! { "month": month });
-            None
-        }
-        _ => {
-            let day = line.day.unwrap_or(context.planned);
-            fields.extend(fields! { "day": day });
-            Some(day)
-        }
-    };
-    let (kind, mut summary) = match &time {
-        Some(time) => {
-            fields.extend(fields! { "type": "event", "time": time });
-            (CaptureKind::Event, format!("{time} {text}"))
-        }
-        None => {
-            fields.extend(fields! { "type": "task" });
-            (CaptureKind::Task, text.to_owned())
-        }
-    };
-    if let (None, Some(month)) = (when, &line.month) {
-        summary = format!("{summary}, in {month}");
-    }
-    if let Some(goal) = goal {
-        summary = format!("{summary}, for a goal");
-        fields.extend(fields! { "goal": goal });
-    }
-    if top {
-        fields.extend(fields! { "top": true });
-    }
-    Some(Capture::one(kind, summary, when, Change::create("entry", fields)))
-}
-
 pub fn day_from_text(text: &str, today: Date) -> Option<Date> {
     let text = text.trim().to_lowercase();
     named_day(text.strip_prefix('@').unwrap_or(&text), today)
@@ -887,15 +865,6 @@ fn dated(word: &str, today: Date) -> Option<Date> {
 fn month(word: &str) -> Option<String> {
     let is_month = word.len() == 7 && format!("{word}-01").parse::<Date>().is_ok();
     is_month.then(|| word.to_owned())
-}
-
-fn clock_time(word: &str) -> Option<String> {
-    let (hour, minute) = word.split_once(':')?;
-    if hour.is_empty() || hour.len() > 2 || minute.len() != 2 {
-        return None;
-    }
-    let time = format!("{hour:0>2}:{minute}");
-    schema::is_clock_time(&time).then_some(time)
 }
 
 fn is_known_currency(code: &str) -> bool {
@@ -946,6 +915,7 @@ pub fn trimmed(value: f64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::event::Fields;
     use jiff::civil::date;
     use serde_json::Value;
 

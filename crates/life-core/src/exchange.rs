@@ -4,12 +4,14 @@ use crate::store::Record;
 use serde::Serialize;
 use serde_json::{Value, json};
 
-pub const AREAS: &[&str] = &["goals", "health", "money", "library", "review", "journal", "calendar", "needs"];
+pub const AREAS: &[&str] =
+    &["tasks", "goals", "health", "money", "library", "review", "journal", "calendar", "needs"];
 pub const LINES_GUIDE: &str = include_str!("guide/lines.md");
 pub const HELP_GUIDE: &str = include_str!("guide/help.md");
 
 pub fn area(snapshot: &Snapshot, name: &str) -> Option<Value> {
     Some(match name {
+        "tasks" => as_json(&snapshot.tasks),
         "goals" => as_json(&snapshot.today.goals),
         "health" => as_json(&snapshot.health),
         "money" => as_json(&snapshot.money),

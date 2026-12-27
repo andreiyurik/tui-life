@@ -217,6 +217,7 @@ impl Store {
             events.push(Event { id, by: author, batch: batch.clone(), action });
         }
         problems.extend(self.dangling_references(&pending));
+        problems.extend(self.nesting_problems(&pending));
         if !problems.is_empty() {
             return Err(Error::Invalid(problems));
         }
@@ -306,6 +307,30 @@ impl Store {
                     problems
                         .push(format!("{kind_name}.{}: there is no {target} \"{reference}\"", field.name));
                 }
+            }
+        }
+        problems
+    }
+
+    fn nesting_problems(&self, pending: &BTreeMap<(String, String), Option<Fields>>) -> Vec<String> {
+        let parent_in = |fields: &Fields| fields.get("parent").and_then(Value::as_str).map(str::to_owned);
+        let parent_of = |reference: &str| match pending.get(&("entry".to_owned(), reference.to_owned())) {
+            Some(fields) => fields.as_ref().and_then(parent_in),
+            None => self.record("entry", reference).and_then(|record| parent_in(&record.fields)),
+        };
+        let mut problems = Vec::new();
+        for ((kind, reference), fields) in pending {
+            let Some(parent) = fields.as_ref().filter(|_| kind == "entry").and_then(parent_in) else {
+                continue;
+            };
+            let has_subtasks = || {
+                let known = self.records("entry").map(|record| record.reference.as_str());
+                let added =
+                    pending.keys().filter(|(kind, _)| kind == "entry").map(|(_, added)| added.as_str());
+                known.chain(added).any(|other| parent_of(other).as_deref() == Some(reference))
+            };
+            if parent == *reference || parent_of(&parent).is_some() || has_subtasks() {
+                problems.push(format!("entry.parent: \"{reference}\" cannot go inside another subtask"));
             }
         }
         problems

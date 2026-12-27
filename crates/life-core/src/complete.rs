@@ -1,6 +1,7 @@
 use crate::capture::{CURRENCIES, Known, KnownAccount, MEASURES, RECIPES, day_from_text, decimal, trimmed};
 use crate::layout::on_us_layout;
 use crate::schema::slug;
+use crate::today::Priority;
 use jiff::ToSpan;
 use jiff::civil::Date;
 
@@ -127,7 +128,8 @@ fn matching(before: &[&str], typed: &str, today: Date, known: &Known) -> Vec<Sug
 fn choices(before: &[&str], typed: &str, today: Date, known: &Known) -> Choices {
     let Some((command, rest)) = before.split_first() else {
         return match typed.chars().next() {
-            Some('#' | '@') => Choices::from(0, []),
+            Some('#' | '@' | '!') => Choices::from(0, []),
+            Some('~') => Choices::from(0, places(known)),
             _ => Choices::from(LEAST_FOR_FIRST_WORD, first_words(known)),
         };
     };
@@ -136,11 +138,13 @@ fn choices(before: &[&str], typed: &str, today: Date, known: &Known) -> Choices 
     let is_after_amount = before.last().is_some_and(|word| is_amount(word));
     match (typed.chars().next(), command.as_str()) {
         (Some('#'), _) if has_amount => Choices::from(0, categories(known, "#")),
-        (Some('#'), _) => Choices::from(0, goal_tags(known)),
+        (Some('#'), _) => Choices::from(0, goal_tags(known).chain(task_tags(known))),
+        (Some('~'), _) => Choices::from(0, places(known)),
+        (Some('!'), _) => Choices::from(0, priorities()),
         (_, "transfer") if has_amount => Choices::from(0, marked_accounts(before, known)),
         (Some('@'), "bill" | "goal") => Choices::from(0, days(today)),
         (Some('@'), _) if has_amount => Choices::from(0, marked_accounts(before, known).chain(days(today))),
-        (Some('@'), _) => Choices::from(0, days(today)),
+        (Some('@'), _) => Choices::from(0, days(today).chain([suggestion("@someday", "without a date")])),
         (_, "target") if rest.is_empty() => Choices::from(0, measures(known)),
         (_, "goal") if rest.is_empty() => {
             Choices::from(LEAST_FOR_FIRST_WORD, measures(known).chain(accounts(known)))
@@ -240,9 +244,41 @@ fn goal_tags(known: &Known) -> impl Iterator<Item = Suggestion> {
     known.goals.iter().filter_map(|goal| {
         let title = slug(&goal.title);
         let mut parts = title.split('-').filter(|part| part.chars().count() > 2);
-        let tag = parts.find(|part| known.goal(part) == Some(goal.reference.as_str()))?;
+        let tag = parts.find(|part| known.goal(part) == Some(goal) && !known.tags.contains_key(*part))?;
         Some(suggestion(format!("#{tag}"), format!("for {}", goal.title)))
     })
+}
+
+fn task_tags(known: &Known) -> impl Iterator<Item = Suggestion> {
+    let mut used: Vec<(&String, usize)> = known.tags.iter().map(|(name, times)| (name, *times)).collect();
+    used.sort_by_key(|(_, times)| std::cmp::Reverse(*times));
+    used.into_iter().map(|(name, times)| {
+        let about = if times == 1 { "on one task".to_owned() } else { format!("on {times} tasks") };
+        suggestion(format!("#{name}"), about)
+    })
+}
+
+fn places(known: &Known) -> impl Iterator<Item = Suggestion> {
+    let active = || known.lists.iter().filter(|list| list.is_active());
+    let lists = active().map(|list| {
+        let about = match list.open {
+            0 => format!("{}, nothing open", list.title),
+            open => format!("{}, {open} open", list.title),
+        };
+        suggestion(format!("~{}", slug(&list.title)), about)
+    });
+    let sections = active().flat_map(|list| {
+        list.sections.iter().map(move |section| {
+            let text = format!("~{}/{}", slug(&list.title), slug(section));
+            suggestion(text, format!("{} / {section}", list.title))
+        })
+    });
+    lists.chain(sections)
+}
+
+fn priorities() -> impl Iterator<Item = Suggestion> {
+    let name = |priority: Priority| priority.name();
+    Priority::ALL.into_iter().map(name).map(|name| suggestion(format!("!{name}"), format!("{name} priority")))
 }
 
 pub fn complete_day(typed: &str, today: Date) -> Completion {
@@ -393,6 +429,17 @@ mod tests {
     }
 
     #[test]
+    fn lists_sections_tags_and_priorities_are_offered_on_both_layouts() {
+        assert_eq!(offered("Write it ~wo"), ["~work", "~work/website", "~work/clients"]);
+        assert_eq!(offered("Write it ~work/w"), ["~work/website"]);
+        assert_eq!(offered("Write it Ёцщкл/сд"), ["~work/clients"]);
+        assert_eq!(offered("Write it !h"), ["!high"]);
+        assert_eq!(offered("Write it #ca"), ["#calls"]);
+        assert_eq!(offered("Write it @som"), ["@someday"]);
+        assert_eq!(offered("~ho"), ["~home"]);
+    }
+
+    #[test]
     fn money_typed_before_comes_back_whole() {
         assert_eq!(offered("din"), ["Dinner out"]);
         assert_eq!(offered("dinner o"), ["Dinner out"]);
@@ -435,7 +482,7 @@ mod tests {
         let known = known();
         for tag in goal_tags(&known) {
             let capture = parse(&format!("Do it {}", tag.text), SUNDAY, &known).unwrap();
-            assert!(capture.summary.ends_with("for a goal"), "{}", tag.text);
+            assert!(capture.summary.contains(&tag.about), "{}", tag.text);
         }
         for account in accounts(&known) {
             let capture = parse(&format!("balance {} 100", account.text), SUNDAY, &known).unwrap();

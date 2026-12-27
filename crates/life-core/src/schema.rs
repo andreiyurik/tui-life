@@ -7,10 +7,14 @@ use serde_json::{Value, json};
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum FieldType {
     Text,
+    LongText,
     Slug,
+    Slugs,
+    Names,
     Day,
     Month,
     ClockTime,
+    Minutes,
     Number,
     Money,
     Balance,
@@ -45,10 +49,14 @@ const fn may(name: &'static str, field_type: FieldType) -> Field {
 
 pub const ACCOUNT_TYPES: &[&str] = &["bank", "cash", "card", "savings", "investment", "debt"];
 
+pub const LIST_COLORS: &[&str] = &["red", "orange", "yellow", "green", "teal", "blue", "purple", "pink"];
+pub const PRIORITIES: &[&str] = &["high", "medium", "low"];
+pub const MOST_MINUTES: u32 = 24 * 60;
+
 pub const KINDS: &[Kind] = &[
     Kind {
         name: "entry",
-        about: "A Bullet Journal line on a day, or in the future log when it only has a month",
+        about: "A task, event or note. A task without day and month waits without a date; a task with a parent is its subtask; minutes is how long it takes; dropped means it won't be done",
         fields: &[
             must("type", FieldType::OneOf(&["task", "event", "note"])),
             must("text", FieldType::Text),
@@ -56,8 +64,26 @@ pub const KINDS: &[Kind] = &[
             may("day", FieldType::Day),
             may("month", FieldType::Month),
             may("time", FieldType::ClockTime),
+            may("minutes", FieldType::Minutes),
             may("top", FieldType::Flag),
+            may("priority", FieldType::OneOf(PRIORITIES)),
+            may("list", FieldType::RefTo("list")),
+            may("section", FieldType::Text),
+            may("tags", FieldType::Slugs),
             may("goal", FieldType::RefTo("goal")),
+            may("parent", FieldType::RefTo("entry")),
+            may("details", FieldType::LongText),
+        ],
+    },
+    Kind {
+        name: "list",
+        about: "A list of tasks such as Work, with its sections in order; tasks without a list are in the Inbox",
+        fields: &[
+            must("title", FieldType::Text),
+            must("state", FieldType::OneOf(&["active", "archived"])),
+            may("sections", FieldType::Names),
+            may("folder", FieldType::Text),
+            may("color", FieldType::OneOf(LIST_COLORS)),
         ],
     },
     Kind {
@@ -276,10 +302,16 @@ fn rule_problems(kind: &str, fields: &Fields) -> Vec<String> {
         }
     };
     match kind {
-        "entry" => require(
-            fields.contains_key("day") || fields.contains_key("month"),
-            "entry needs a \"day\" or a \"month\"",
-        ),
+        "entry" => {
+            let is = |name: &str| text("type") == Some(name);
+            let has_date = fields.contains_key("day") || fields.contains_key("month");
+            require(has_date || !is("event"), "an event needs a \"day\" or a \"month\"");
+            require(
+                !fields.contains_key("section") || text("list").is_some(),
+                "entry.section needs a \"list\"",
+            );
+            require(text("parent").is_none() || is("task"), "only a task can have a \"parent\"");
+        }
         "goal" => {
             let in_order = day("begin").zip(day("due")).is_none_or(|(begin, due)| due > begin);
             require(in_order, "goal.due must be after goal.begin");
@@ -315,12 +347,53 @@ fn rule_problems(kind: &str, fields: &Fields) -> Vec<String> {
 pub fn coerce(kind_name: &str, fields: &mut Fields) {
     let Some(kind) = kind(kind_name) else { return };
     for field in kind.fields {
-        if !matches!(field.field_type, FieldType::Number | FieldType::Range(..) | FieldType::Flag)
-            && let Some(value @ Value::Number(_)) = fields.get_mut(field.name)
-        {
+        let Some(value) = fields.get_mut(field.name) else { continue };
+        let is_number = matches!(
+            field.field_type,
+            FieldType::Number | FieldType::Range(..) | FieldType::Flag | FieldType::Minutes
+        );
+        if !is_number && value.is_number() {
             *value = Value::String(value.to_string());
         }
+        let is_read_from_text =
+            matches!(field.field_type, FieldType::Names | FieldType::Slugs | FieldType::Minutes);
+        if is_read_from_text && let Some(text) = value.as_str() {
+            *value = value_from_text(field.field_type, text);
+        }
     }
+}
+
+pub fn minutes_from_text(text: &str) -> Option<u32> {
+    let text: String = text.to_lowercase().split_whitespace().collect();
+    let split = text.find(|character: char| !(character.is_ascii_digit() || character == '.'))?;
+    let (count, rest) = text.split_at(split);
+    let count = count.parse::<f64>().ok().filter(|count| count.is_finite())?;
+    let unit_ends = rest.find(|character: char| character.is_ascii_digit()).unwrap_or(rest.len());
+    let (unit, rest) = rest.split_at(unit_ends);
+    let more = || match rest {
+        "" => Some(0.0),
+        _ => rest.trim_end_matches(char::is_alphabetic).parse::<u32>().ok().map(f64::from),
+    };
+    let minutes = match unit {
+        "m" | "min" | "mins" | "minute" | "minutes" if rest.is_empty() => count,
+        "h" | "hr" | "hour" | "hours" => count * 60.0 + more()?,
+        _ => return None,
+    };
+    let whole = minutes.round();
+    (whole >= 1.0 && whole <= f64::from(MOST_MINUTES)).then_some(whole as u32)
+}
+
+fn names_from_text(text: &str) -> Vec<String> {
+    let listed = serde_json::from_str::<Vec<String>>(text)
+        .unwrap_or_else(|_| text.split(',').map(str::to_owned).collect());
+    let mut names: Vec<String> = Vec::new();
+    for name in listed {
+        let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
+        if !name.is_empty() && !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    names
 }
 
 pub fn value_from_text(field_type: FieldType, text: &str) -> Value {
@@ -342,14 +415,38 @@ pub fn value_from_text(field_type: FieldType, text: &str) -> Value {
             _ => json!(text),
         },
         FieldType::OneOf(_) => json!(text.to_lowercase()),
+        FieldType::Minutes => {
+            let minutes = text.parse::<u32>().ok().or_else(|| minutes_from_text(text));
+            minutes.map_or_else(|| json!(text), |minutes| json!(minutes))
+        }
+        FieldType::Names => json!(names_from_text(text)),
+        FieldType::Slugs => {
+            let mut slugs: Vec<String> = Vec::new();
+            for slug in names_from_text(text).iter().map(|name| slug(name)) {
+                if !slug.is_empty() && !slugs.contains(&slug) {
+                    slugs.push(slug);
+                }
+            }
+            json!(slugs)
+        }
         _ => json!(text),
     }
 }
 
 fn accepts(field_type: FieldType, value: &Value) -> bool {
     let text = value.as_str();
+    let is_line = |text: &str| !text.trim().is_empty() && !text.contains(['\n', '\r']);
+    let all = |accepts: &dyn Fn(&str) -> bool| {
+        value.as_array().is_some_and(|names| names.iter().all(|name| name.as_str().is_some_and(accepts)))
+    };
     match field_type {
-        FieldType::Text => text.is_some_and(|text| !text.trim().is_empty() && !text.contains(['\n', '\r'])),
+        FieldType::Text => text.is_some_and(is_line),
+        FieldType::LongText => text.is_some_and(|text| !text.trim().is_empty()),
+        FieldType::Names => all(&is_line),
+        FieldType::Slugs => all(&is_slug),
+        FieldType::Minutes => {
+            value.as_u64().is_some_and(|minutes| (1..=u64::from(MOST_MINUTES)).contains(&minutes))
+        }
         FieldType::Slug => text.is_some_and(is_slug),
         FieldType::Day => text.is_some_and(|text| text.len() == 10 && text.parse::<Date>().is_ok()),
         FieldType::Month => {
@@ -372,6 +469,10 @@ fn accepts(field_type: FieldType, value: &Value) -> bool {
 pub fn describe(field_type: FieldType) -> String {
     match field_type {
         FieldType::Text => "one line of text".into(),
+        FieldType::LongText => "text with one or more lines".into(),
+        FieldType::Names => "a list of names like [\"To do\", \"Waiting\"]".into(),
+        FieldType::Slugs => "a list of short names like [\"home\", \"deep-work\"]".into(),
+        FieldType::Minutes => format!("whole minutes from 1 to {MOST_MINUTES}"),
         FieldType::Slug => "a short name like weight or body-fat".into(),
         FieldType::Day => "a day like 2026-12-27".into(),
         FieldType::Month => "a month like 2027-01".into(),
@@ -512,5 +613,59 @@ mod tests {
         assert!(
             accepts(FieldType::Month, &json!("2027-01")) && !accepts(FieldType::Month, &json!("2027-13"))
         );
+    }
+
+    #[test]
+    fn a_task_may_wait_without_a_date_but_an_event_may_not() {
+        let task = fields! { "type": "task", "text": "Read the contract", "state": "open" };
+        assert_eq!(problems("entry", &task), Vec::<String>::new());
+        let event = fields! { "type": "event", "text": "Dinner", "state": "open" };
+        assert_eq!(problems("entry", &event), ["an event needs a \"day\" or a \"month\""]);
+    }
+
+    #[test]
+    fn a_task_carries_its_list_tags_priority_length_and_details() {
+        let mut task = fields! {
+            "type": "task", "text": "Write", "state": "open", "list": "work", "section": "Design",
+            "tags": ["deep-work"], "priority": "high", "minutes": 90, "details": "First\nSecond",
+        };
+        assert_eq!(problems("entry", &task), Vec::<String>::new());
+        task.extend(fields! { "tags": ["Deep work"], "priority": "urgent", "minutes": 0, "details": " " });
+        assert_eq!(problems("entry", &task).len(), 4);
+        let loose =
+            fields! { "type": "note", "text": "Idea", "state": "open", "section": "A", "parent": "t1" };
+        assert_eq!(problems("entry", &loose).len(), 2);
+    }
+
+    #[test]
+    fn lengths_are_typed_the_way_people_write_them() {
+        for (typed, minutes) in [
+            ("45m", 45),
+            ("45 min", 45),
+            ("2h", 120),
+            ("1.5h", 90),
+            ("1h30m", 90),
+            ("1h 30", 90),
+            ("2 hours", 120),
+        ] {
+            assert_eq!(minutes_from_text(typed), Some(minutes), "{typed}");
+            assert_eq!(value_from_text(FieldType::Minutes, typed), json!(minutes), "{typed}");
+        }
+        for typed in ["", "45", "5km", "0m", "25h", "30m20", "h"] {
+            assert_eq!(minutes_from_text(typed), None, "{typed}");
+        }
+        assert_eq!(value_from_text(FieldType::Minutes, "45"), json!(45));
+    }
+
+    #[test]
+    fn names_are_read_from_one_line_or_from_json() {
+        let mut fields = fields! { "tags": "Home, deep work, home,", "minutes": "1h" };
+        coerce("entry", &mut fields);
+        assert_eq!((&fields["tags"], &fields["minutes"]), (&json!(["home", "deep-work"]), &json!(60)));
+        assert_eq!(
+            value_from_text(FieldType::Names, "To do,  In  progress"),
+            json!(["To do", "In progress"])
+        );
+        assert_eq!(value_from_text(FieldType::Names, "[\"To do\"]"), json!(["To do"]));
     }
 }

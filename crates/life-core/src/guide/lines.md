@@ -3,8 +3,12 @@
 | Line | Meaning |
 | --- | --- |
 | `Call Anna tomorrow`, `9:30 Dentist @fri`, `- An idea` | task, event, note |
-| `Write the page #launch` | task for the goal that matches the tag |
+| `Write the report ~work/website #writing !high for 45m` | task in the list Work, section Website, with a tag, a priority and a length. A list or section that does not exist yet is created |
+| `Write the page #launch` | task for the goal whose title has the word "launch", when no task uses the tag yet |
+| `Call Anna at 15:00 for 30m`, `15:00-16:30 Planning` | task planned at a time, event with an end |
+| `Learn to sail @someday` | task without a date |
 | `Renew the passport @2027-03` | task for a month, it comes back when the month starts |
+| `list Work: To do, Waiting` | list with sections |
 | `weight 82.4`, `target weight 78` | measurement, target |
 | `goal Spanish 0..500 words @2027-06-01`, `spanish 120` | goal, new value for it |
 | `habit Train 3x, after work` | habit with a cue |

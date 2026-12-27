@@ -1,5 +1,5 @@
 use crate::store::{Record, Store};
-use crate::today::{Entry, EntryState, entries};
+use crate::today::{Entry, EntryState, EntryType, entries, every_entry};
 use jiff::civil::Date;
 use serde::Serialize;
 
@@ -14,16 +14,13 @@ impl Journal {
     pub fn of(store: &Store, day: Date, today: Date) -> Self {
         let this_month = today.strftime("%Y-%m").to_string();
         let mut later = Vec::new();
-        for record in store.records("entry") {
-            let Some(mut entry) = record.read::<Entry>() else { continue };
+        for entry in every_entry(store) {
             let is_ahead = match (entry.day, &entry.month) {
                 (Some(planned), _) => planned > today,
                 (None, Some(month)) => *month > this_month,
-                (None, None) => false,
+                (None, None) => entry.entry_type == EntryType::Task && entry.parent.is_none(),
             };
             if is_ahead && entry.state == EntryState::Open {
-                entry.reference = record.reference.clone();
-                entry.moves = record.moves;
                 later.push(entry);
             }
         }

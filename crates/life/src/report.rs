@@ -1,5 +1,6 @@
 use life_core::Snapshot;
 use life_core::capture::trimmed;
+use life_core::text::length_text;
 use life_core::today::{Entry, EntryState, EntryType};
 use std::fmt::Write;
 
@@ -7,7 +8,7 @@ pub fn markdown(snapshot: &Snapshot) -> String {
     let today = &snapshot.today;
     let mut text = format!("# {}\n", today.day.strftime("%A, %-d %B %Y"));
     section(&mut text, "Needs you", snapshot.needs.iter().map(|need| format!("- {}", need.text)));
-    section(&mut text, "Today", today.entries.iter().map(entry_line));
+    section(&mut text, "Today", today.entries.iter().map(|entry| entry_lines(entry, snapshot)));
     section(
         &mut text,
         "Left from earlier",
@@ -65,15 +66,27 @@ pub fn markdown(snapshot: &Snapshot) -> String {
     text
 }
 
-fn entry_line(entry: &Entry) -> String {
+fn entry_lines(entry: &Entry, snapshot: &Snapshot) -> String {
+    let subtasks = entry.subtasks.iter().map(|subtask| format!("  {}", entry_line(subtask, snapshot)));
+    std::iter::once(entry_line(entry, snapshot)).chain(subtasks).collect::<Vec<_>>().join("\n")
+}
+
+fn entry_line(entry: &Entry, snapshot: &Snapshot) -> String {
     let mark = match (entry.entry_type, entry.state) {
         (EntryType::Note, _) => "",
         (_, EntryState::Done) => "[x] ",
         _ => "[ ] ",
     };
     let time = entry.time.as_ref().map(|time| format!("{time} ")).unwrap_or_default();
-    let top = if entry.top { ", most important" } else { "" };
-    format!("- {mark}{time}{} (ref {}{top})", entry.text, entry.reference)
+    let mut facts = vec![format!("ref {}", entry.reference)];
+    if entry.top {
+        facts.push("most important".to_owned());
+    }
+    facts.extend(entry.priority.map(|priority| format!("{} priority", priority.name())));
+    facts.extend(entry.minutes.map(length_text));
+    facts.extend(snapshot.tasks.place_of(entry).map(|place| format!("in {place}")));
+    facts.extend(entry.tags.iter().map(|tag| format!("#{tag}")));
+    format!("- {mark}{time}{} ({})", entry.text, facts.join(", "))
 }
 
 fn section(text: &mut String, title: &str, lines: impl Iterator<Item = String>) {

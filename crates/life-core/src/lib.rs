@@ -23,6 +23,7 @@ pub mod series;
 pub mod setup;
 pub mod snapshot;
 pub mod store;
+pub mod tasks;
 pub mod text;
 pub mod today;
 

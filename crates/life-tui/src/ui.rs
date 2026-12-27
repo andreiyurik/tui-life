@@ -29,6 +29,7 @@ const MESSAGE_TIME: Duration = Duration::from_secs(4);
 const REFRESH: Duration = Duration::from_secs(1);
 const CAPTURE_WIDTH: i32 = 76;
 const CAPTURE_HEIGHT: i32 = 4;
+const MOST_PREVIEW_ROWS: i32 = 2;
 const CAPTURE_PADDING: i32 = 3;
 const CAPTURE_PROMPT: &str = "› ";
 const CAPTURE_HINT: &str = "Try: Call Anna tomorrow, weight 82.4, coffee 4 usd. Tab shows more";
@@ -60,6 +61,7 @@ enum Typing {
     Nothing,
     New,
     TapeRound,
+    Subtask(String),
     Editing(String),
     Takeaway(String),
     GoToDay,
@@ -97,7 +99,7 @@ impl Ui {
             prompt: Text::new(app, CAPTURE_PROMPT).bold(),
             input: Input::new(app).scroll_margin(0.0).grow(1.0),
             ghost: Text::new(app, "").absolute().position(Edge::Bottom, 2),
-            preview: Text::new(app, CAPTURE_HINT).wrap(WrapMode::None).truncate(true),
+            preview: Text::new(app, CAPTURE_HINT).wrap(WrapMode::Word).truncate(true),
             list: Custom::new(app, SuggestionList::new(palette)).shrink(0.0).visible(false),
         };
         let line = View::new(app).row().height(1).child(&capture.prompt).child(&capture.input);
@@ -316,14 +318,18 @@ impl Ui {
         let across = self.0.chat.place((i32::from(width), i32::from(height)));
         self.0.screen.width(across.max(1) as u32);
         let panel = CAPTURE_WIDTH.min(across - 2).max(1);
-        let most = i32::from(height) - CAPTURE_HEIGHT - ROWS_KEPT_FREE;
+        let told =
+            rows_of(&self.0.capture.preview.text(), panel - 2 * CAPTURE_PADDING).min(MOST_PREVIEW_ROWS);
+        self.0.capture.preview.height(told as u32);
+        let capture_height = CAPTURE_HEIGHT + told - 1;
+        let most = i32::from(height) - capture_height - ROWS_KEPT_FREE;
         let rows = self.0.capture.list.with(|list| list.height_within(most));
         self.0.capture.list.visible(rows > 0).height(rows as u32);
         self.0
             .capture
             .panel
             .width(panel as u32)
-            .height((CAPTURE_HEIGHT + rows) as u32)
+            .height((capture_height + rows) as u32)
             .position(Edge::Left, ((across - panel) / 2).max(0) as u32)
             .position(Edge::Bottom, 1);
         if let Some(form) = &*self.0.form.borrow() {
@@ -352,7 +358,10 @@ impl Ui {
             let today = screen.data.today.day;
             let is_journal = screen.page == Page::Journal && !screen.is_focused;
             let planned = if is_journal { screen.data.journal.day } else { today };
-            capture::parse_for(text, planned, today, &screen.data.known)
+            match &*self.0.typing.borrow() {
+                Typing::Subtask(parent) => capture::parse_subtask(text, parent, today, &screen.data.known),
+                _ => capture::parse_for(text, planned, today, &screen.data.known),
+            }
         })
     }
 
@@ -361,9 +370,20 @@ impl Ui {
             Typing::Editing(_) => "Enter saves the new text, Esc leaves it as it was".to_owned(),
             Typing::GoToDay => self.told_day(text),
             Typing::Takeaway(_) => "One thing worth remembering. Enter saves it, Esc skips it".to_owned(),
+            Typing::Subtask(parent) => self.told_subtask(text, parent),
             _ => self.preview_of(text),
         };
         self.0.capture.preview.set_text(preview);
+    }
+
+    fn told_subtask(&self, text: &str, parent: &str) -> String {
+        match self.understand(text) {
+            Some(capture) => format!("sub{}", capture.told(self.today())),
+            None => format!(
+                "Subtask of {}. Enter adds it, Esc ends",
+                self.title_of(&RowId::Entry(parent.to_owned()))
+            ),
+        }
     }
 
     fn told_day(&self, text: &str) -> String {
@@ -397,6 +417,7 @@ impl Ui {
     }
 
     fn submit(&self, text: &str) {
+        let subtask = self.understand(text);
         let typing = self.0.typing.replace(Typing::Nothing);
         self.close_capture();
         let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -418,6 +439,13 @@ impl Ui {
                 Some(day) => self.open_day(day),
                 None => self.complain(&format!("{text} is not a day. Try fri, 15 or 15 jan")),
             },
+            Typing::Subtask(parent) => {
+                if let Some(capture) = subtask
+                    && self.commit(capture.changes).is_some()
+                {
+                    self.open_capture(Typing::Subtask(parent), "");
+                }
+            }
             Typing::New | Typing::TapeRound => self.add(&text, typing == Typing::TapeRound),
             Typing::Nothing => {}
         }
@@ -499,13 +527,15 @@ impl Ui {
 
     fn save_form(&self) {
         let Some(form) = self.0.form.borrow().clone() else { return };
-        let change = self.0.screen.with(|screen| form.change(&form_context(screen)));
-        let Some(change) = change else {
+        let changes = self.0.screen.with(|screen| form.changes(&form_context(screen)));
+        let Some((changes, change)) =
+            changes.and_then(|changes| Some((changes.clone(), changes.last()?.clone())))
+        else {
             self.close_form();
             self.say("Nothing changed");
             return;
         };
-        match self.try_commit(vec![change.clone()]) {
+        match self.try_commit(changes) {
             Ok(references) => {
                 self.close_form();
                 let rows = self.0.screen.with(Screen::rows);
@@ -576,6 +606,21 @@ impl Ui {
 
 fn form_context(screen: &Screen) -> Context<'_> {
     Context { today: screen.data.today.day, known: &screen.data.known, goals: &screen.data.today.goals }
+}
+
+fn rows_of(text: &str, width: i32) -> i32 {
+    let mut rows = 1;
+    let mut used = 0;
+    for word in text.split_whitespace() {
+        let length = word.chars().count() as i32;
+        if used > 0 && used + 1 + length > width {
+            rows += 1;
+            used = length;
+        } else {
+            used += length + i32::from(used > 0);
+        }
+    }
+    rows
 }
 
 fn row_for(change: &Change, reference: &str) -> Option<RowId> {

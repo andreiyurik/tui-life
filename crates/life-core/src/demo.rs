@@ -46,7 +46,7 @@ pub fn fill(store: &mut Store, today: Date) -> Result<()> {
             habit("Asleep by 23:00", 7, "When the lamp dims", ago(70), &goals[0]),
         ],
     )?;
-    let mut changes = Vec::new();
+    let mut changes = lists();
     for back in 0..70_i64 {
         let day = ago(back);
         let train = matches!(back % 7, 1 | 3 | 6) && back % 23 != 3;
@@ -85,9 +85,30 @@ pub fn fill(store: &mut Store, today: Date) -> Result<()> {
         entry("task", "Back up the photos", ago(3), Fields::new()),
         entry("event", "Call with Marta", today, fields! { "time": "10:30" }),
         entry("event", "Dinner with parents", today, fields! { "time": "18:00" }),
-        entry("task", "Finish the pricing page", today, fields! { "top": true, "goal": goals[1] }),
-        entry("task", "Send the invoice to Acme", today, fields! { "goal": goals[2] }),
-        entry("task", "Book the dentist", today, Fields::new()),
+        Change::set(
+            "entry",
+            PRICING_PAGE,
+            fields! {
+                "type": "task", "text": "Finish the pricing page", "day": today, "state": "open",
+                "top": true, "goal": goals[1], "list": "work", "section": "Website", "minutes": 90,
+                "details": "Three plans, one price each.\nAsk Olga for the photo.",
+            },
+        ),
+        subtask("Write the headline", "done"),
+        subtask("Compare the three plans", "open"),
+        subtask("Look at it on a phone", "open"),
+        entry(
+            "task",
+            "Send the invoice to Acme",
+            today,
+            fields! { "goal": goals[2], "list": "work", "section": "Clients", "priority": "high" },
+        ),
+        entry(
+            "task",
+            "Book the dentist",
+            today,
+            fields! { "list": "home", "tags": ["calls"], "minutes": 10 },
+        ),
         entry("task", "Water the plants", today, fields! { "state": "done" }),
         entry("note", "The onboarding text is too long, cut it in half", today, Fields::new()),
         entry("task", "Send the draft to Olga", ago(5), fields! { "state": "done", "goal": goals[1] }),
@@ -99,6 +120,13 @@ pub fn fill(store: &mut Store, today: Date) -> Result<()> {
         entry("task", "Order the test prints", ahead(1), fields! { "goal": goals[1] }),
         entry("event", "Dentist", ahead(4), fields! { "time": "09:30" }),
         entry("task", "Renew the domain", ahead(9), Fields::new()),
+        waiting("Ask two clients for a quote", fields! {
+            "list": "work", "section": "Clients", "priority": "medium", "tags": ["calls"],
+        }),
+        waiting("Fix the kitchen tap", fields! { "list": "home", "priority": "low" }),
+        waiting("Oat milk", fields! { "list": "groceries" }),
+        waiting("Coffee beans", fields! { "list": "groceries" }),
+        waiting("Find a present for Marta", fields! {}),
         Change::create(
             "entry",
             fields! { "type": "task", "text": "Renew the passport", "state": "open", "month": month(ahead(70)) },
@@ -113,6 +141,30 @@ pub fn fill(store: &mut Store, today: Date) -> Result<()> {
     ]);
     store.commit(Author::Me, changes)?;
     Ok(())
+}
+
+const PRICING_PAGE: &str = "pricing-page";
+
+fn lists() -> Vec<Change> {
+    let list = |reference: &str, title: &str, color: &str, sections: &[&str]| {
+        let fields = fields! { "title": title, "state": "active", "color": color, "sections": sections };
+        Change::set("list", reference, fields)
+    };
+    vec![
+        list("work", "Work", "blue", &["Website", "Clients"]),
+        list("home", "Home", "green", &[]),
+        list("groceries", "Groceries", "orange", &[]),
+    ]
+}
+
+fn waiting(text: &str, more: Fields) -> Change {
+    let mut fields = fields! { "type": "task", "text": text, "state": "open" };
+    fields.extend(more);
+    Change::create("entry", fields)
+}
+
+fn subtask(text: &str, state: &str) -> Change {
+    waiting(text, fields! { "parent": PRICING_PAGE, "state": state })
 }
 
 fn month(day: Date) -> String {

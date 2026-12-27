@@ -307,10 +307,10 @@ fn vim_sequences_move_and_drop() {
     assert_eq!(stage.selected_title(), "Call with Marta");
     stage.app.type_text("G");
     assert_eq!(stage.selected_title(), "Asleep by 23:00");
-    stage.app.type_text("ggjjj");
+    stage.app.type_text("ggjjjjjj");
     assert_eq!(stage.selected_title(), "Send the invoice to Acme");
     stage.app.type_text("d");
-    assert!(stage.line_with("Send the invoice to Acme").contains("•"));
+    assert!(stage.line_with("Send the invoice to Acme").contains("!"));
     stage.app.type_text("d");
     stage.settle();
     assert!(!stage.saved().today.entries.iter().any(|entry| entry.text == "Send the invoice to Acme"));
@@ -586,6 +586,167 @@ fn a_form_changes_only_what_was_typed_and_can_clear_a_field() {
     assert!(!stage.ui.is_typing());
     stage.press(&["i", "enter"]);
     assert!(stage.shows("Nothing changed"));
+}
+
+#[test]
+fn a_row_shows_its_list_length_details_and_subtasks() {
+    for page in [Page::Cockpit, Page::Journal] {
+        let stage = Stage::demo(page);
+        let row = stage.line_with("★  Finish the pricing page");
+        for part in ["1/3", "1h30m", "≡", "Work"] {
+            assert!(row.contains(part), "no {part:?} on {page:?} in {row:?}");
+        }
+        assert!(stage.line_with("Write the headline").contains("×  Write the headline"));
+        assert!(stage.line_with("Compare the three plans").contains("◦  Compare the three plans"));
+        assert!(stage.line_with("Send the invoice to Acme").contains("!  Send the invoice"));
+    }
+}
+
+#[test]
+fn a_new_list_is_made_while_typing_and_offered_the_next_time() {
+    let stage = Stage::demo(Page::Journal);
+    stage.press(&["a"]);
+    stage.app.type_text("Learn five chords ~music/guitar #evening !low for 20m");
+    stage.settle();
+    for part in ["in the new list Music", "#evening, low priority", "today"] {
+        assert!(stage.shows(part), "no {part:?} in\n{}", stage.app.text());
+    }
+    stage.press(&["enter"]);
+    assert_eq!(stage.selected_title(), "Learn five chords");
+    let row = stage.line_with("!  Learn five chords");
+    assert!(row.contains("20m") && row.contains("Music") && row.contains("#evening"), "{row}");
+    let tasks = stage.saved().tasks;
+    assert_eq!(tasks.list("music").unwrap().sections, ["Guitar"]);
+    stage.press(&["a"]);
+    stage.app.type_text("Buy strings Ёьг");
+    stage.press(&["tab"]);
+    assert_eq!(stage.ui.capture_text(), "Buy strings ~music ");
+    stage.press(&["escape", "u"]);
+    assert_eq!(stage.saved().tasks.list("music"), None, "the list goes away together with its task");
+}
+
+#[test]
+fn subtasks_are_added_one_after_another_and_finished_with_their_task() {
+    let stage = Stage::empty(Page::Journal);
+    stage.add("Plan the trip");
+    stage.press(&["A"]);
+    assert!(stage.shows("Subtask of Plan the trip"));
+    for subtask in ["Buy tickets", "Book a room !high"] {
+        stage.enter(subtask);
+        assert!(stage.ui.is_typing(), "the next subtask can be typed at once");
+    }
+    stage.press(&["escape"]);
+    assert!(stage.line_with("Plan the trip").contains("0/2"));
+    stage.press(&["j", "space"]);
+    assert_eq!(stage.selected_title(), "Buy tickets");
+    assert!(stage.line_with("Plan the trip").contains("1/2"));
+    assert_eq!(stage.tasks(), (0, 1), "subtasks are not counted as tasks of the day");
+    stage.press(&["Ф"]);
+    assert!(stage.shows("Subtask of Plan the trip"), "a subtask gets a neighbour, not a child");
+    stage.press(&["escape", "k", "space"]);
+    let trip = stage.saved().today.entries.remove(0);
+    assert_eq!((trip.subtasks_done_and_total(), stage.tasks()), ((2, 2), (1, 1)));
+    stage.press(&["u"]);
+    assert_eq!(stage.saved().today.entries[0].subtasks_done_and_total(), (1, 2));
+}
+
+#[test]
+fn a_subtask_with_its_own_day_names_its_task() {
+    let stage = Stage::empty(Page::Journal);
+    stage.add("Plan the trip");
+    stage.press(&["A"]);
+    stage.enter("Buy tickets tomorrow");
+    stage.press(&["escape"]);
+    assert!(stage.line_with("Buy tickets").contains("‹ Plan the trip"));
+    stage.press(&["l"]);
+    assert!(stage.line_with("•  Buy tickets").contains("‹ Plan the trip"));
+}
+
+#[test]
+fn only_a_task_gets_subtasks() {
+    let stage = Stage::empty(Page::Journal);
+    stage.press(&["A"]);
+    assert!(!stage.ui.is_typing() && stage.shows("Choose a task first"));
+    stage.add("9:30 Dentist");
+    stage.press(&["A"]);
+    assert!(!stage.ui.is_typing());
+}
+
+#[test]
+fn a_task_without_a_date_waits_in_the_journal_until_it_is_brought_to_today() {
+    let stage = Stage::demo(Page::Journal);
+    assert!(stage.shows("Without a date"));
+    let tap = stage.saved().tasks.open.into_iter().find(|entry| entry.text == "Fix the kitchen tap").unwrap();
+    stage.select(RowId::Entry(tap.reference.clone()));
+    stage.press(&["t"]);
+    assert!(stage.saved().today.entries.iter().any(|entry| entry.reference == tap.reference));
+}
+
+#[test]
+fn the_form_edits_every_part_of_a_task() {
+    let stage = Stage::demo(Page::Cockpit);
+    stage.select(RowId::Entry("pricing-page".to_owned()));
+    stage.press(&["e"]);
+    assert!(stage.shows("Task") && !stage.shows("Entry"));
+    for label in ["How long", "Priority", "List", "Section", "Tags", "Details"] {
+        assert!(stage.shows(label), "no {label:?} in\n{}", stage.app.text());
+    }
+    assert!(stage.shows("one price each. ⏎ Ask Olga for the photo."));
+    let fill = |downs: usize, text: &str| {
+        for _ in 0..downs {
+            stage.press(&["tab"]);
+        }
+        stage.press(&["ctrl+u"]);
+        stage.app.type_text(text);
+    };
+    fill(5, "2h");
+    fill(2, "medium");
+    fill(1, "Product launch");
+    fill(1, "Texts");
+    fill(1, "Deep work, calls");
+    stage.press(&["enter"]);
+    let task = stage.saved().today.entries.into_iter().find(|entry| entry.top).unwrap();
+    assert_eq!((task.minutes, task.priority.unwrap().name()), (Some(120), "medium"));
+    assert_eq!((task.list.as_deref(), task.section.as_deref()), (Some("product-launch"), Some("Texts")));
+    assert_eq!(task.tags, ["deep-work", "calls"]);
+    assert_eq!(task.details.unwrap(), "Three plans, one price each.\nAsk Olga for the photo.");
+    assert_eq!(stage.saved().tasks.list("product-launch").unwrap().title, "Product launch");
+}
+
+#[test]
+fn leaving_a_list_leaves_its_section_too() {
+    let stage = Stage::demo(Page::Cockpit);
+    stage.select(RowId::Entry("pricing-page".to_owned()));
+    stage.press(&["e"]);
+    for _ in 0..8 {
+        stage.press(&["tab"]);
+    }
+    stage.press(&["ctrl+u", "enter"]);
+    let task = stage.saved().today.entries.into_iter().find(|entry| entry.top).unwrap();
+    assert_eq!((task.list, task.section), (None, None));
+}
+
+#[test]
+fn a_list_is_made_from_a_line_or_a_form() {
+    let stage = Stage::empty(Page::Cockpit);
+    stage.add("list Work: To do, Waiting");
+    stage.add("list");
+    assert!(stage.shows("New list"));
+    stage.app.type_text("Home repairs");
+    stage.press(&["enter"]);
+    let titles: Vec<String> = stage.saved().tasks.lists.into_iter().map(|list| list.title).collect();
+    assert_eq!(titles, ["Work", "Home repairs"]);
+    assert!(stage.saved().tasks.list("home-repairs").is_some());
+}
+
+#[test]
+fn the_task_form_fits_a_small_window() {
+    let stage = Stage::new(80, 24, Page::Cockpit, true);
+    stage.select(RowId::Entry("pricing-page".to_owned()));
+    stage.press(&["e"]);
+    for label in ["Type", "Details", "Tab next, Enter save"] {
+        assert!(stage.shows(label), "no {label:?} in\n{}", stage.app.text());
+    }
 }
 
 #[test]

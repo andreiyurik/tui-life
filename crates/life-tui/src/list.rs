@@ -1,9 +1,13 @@
 use crate::canvas::{Area, Canvas, Ink};
 use crate::screen::{RowId, Screen};
+use crate::theme::Palette;
 use life_core::series::days_between;
+use life_core::text::short_length;
 use life_core::today::{Entry, EntryState, EntryType, HabitToday};
 
 const SCROLL_MARGIN: i32 = 2;
+const ROOM_FOR_FACTS: i32 = 48;
+const INDENT: i32 = 3;
 
 pub type Paint<'a> = Box<dyn Fn(&mut Canvas<'_, '_>, Area) + 'a>;
 
@@ -93,11 +97,21 @@ pub fn entry_items<'a>(screen: &'a Screen, entries: &'a [Entry], empty: &str) ->
         items.push(Item::row(RowId::Entry(entry.reference.clone()), move |canvas, line| {
             paint_entry(canvas, line, screen, entry);
         }));
+        items.extend(nested(entry).map(|subtask| {
+            Item::row(RowId::Entry(subtask.reference.clone()), move |canvas, line| {
+                paint_subtask(canvas, line, screen, subtask);
+            })
+        }));
     }
     if items.is_empty() {
         items.push(Item::Heading(empty.to_owned()));
     }
     items
+}
+
+pub fn nested(entry: &Entry) -> impl Iterator<Item = &Entry> {
+    let is_open = entry.state == EntryState::Open;
+    entry.subtasks.iter().filter(move |subtask| is_open && !subtask.stands_alone())
 }
 
 pub fn leftover_items(screen: &Screen) -> Vec<Item<'_>> {
@@ -130,42 +144,103 @@ fn paint_entry(canvas: &mut Canvas<'_, '_>, line: Area, screen: &Screen, entry: 
         EntryType::Event => ("○", Ink::new(palette.cool)),
         EntryType::Note => ("–", Ink::new(palette.muted)),
         EntryType::Task if entry.top => ("★", Ink::new(palette.accent)),
-        EntryType::Task => ("•", Ink::new(palette.bright).bold()),
+        EntryType::Task => match entry.priority {
+            Some(priority) => ("!", Ink::new(palette.of_priority(priority)).bold()),
+            None => ("•", Ink::new(palette.bright).bold()),
+        },
     };
     canvas.text(line.x, line.y, mark, mark_ink);
-    let mut x = line.x + 3;
+    let mut x = line.x + INDENT;
     if let Some(time) = &entry.time {
         let ink = Ink::new(if done { palette.muted } else { palette.cool });
-        x = canvas.text(x, line.y, time, ink) + 2;
+        x = canvas.text(x, line.y, &time_text(time, entry.ends_at()), ink) + 2;
     }
-    let aside = match (&entry.goal, entry.moves) {
-        (_, moves) if moves >= 2 && !done => Some((format!("moved {moves} times"), Ink::new(palette.warn))),
-        (Some(goal), _) => screen
-            .data
-            .today
-            .goal_title(goal)
-            .map(|title| (title.to_owned(), Ink::new(palette.muted).italic())),
-        _ => None,
-    };
     let mut end = line.right();
-    if let Some((text, ink)) = aside
-        && line.width >= 48
-    {
-        end = canvas.right(end, line.y, &canvas.fit(&text, line.width / 3), ink) - 2;
+    let notes = notes(entry);
+    if line.width >= ROOM_FOR_FACTS {
+        let wanted = x + canvas.width_of(&entry.text) + canvas.width_of(&notes) + 4;
+        let least = wanted.min(line.right() - line.width / 3);
+        for (text, ink) in facts(canvas.palette, screen, entry, done) {
+            let text = canvas.fit(&text, line.width / 3);
+            if end - canvas.width_of(&text) < least {
+                break;
+            }
+            end = canvas.right(end, line.y, &text, ink) - 2;
+        }
     }
+    let room_for_text = end - x - if notes.is_empty() { 0 } else { canvas.width_of(&notes) + 2 };
     let open_ink = match entry.entry_type {
         EntryType::Note => Ink::new(palette.text).italic(),
         _ if entry.top => Ink::new(palette.bright).bold(),
         _ => Ink::new(palette.text),
     };
     let done_ink = Ink::new(palette.muted).struck();
-    let text = canvas.fit(&entry.text, end - x);
+    let text = canvas.fit(&entry.text, room_for_text);
     let crossed = if done { sweep.unwrap_or(1.0) } else { 0.0 };
     let split = (text.chars().count() as f32 * crossed).round() as usize;
     let (before, after): (String, String) =
         (text.chars().take(split).collect(), text.chars().skip(split).collect());
     let x = canvas.text(x, line.y, &before, done_ink);
-    canvas.text(x, line.y, &after, open_ink);
+    let x = canvas.text(x, line.y, &after, open_ink);
+    canvas.text(x + 2, line.y, &notes, Ink::new(palette.muted));
+}
+
+pub fn time_text(start: &str, end: Option<String>) -> String {
+    end.map_or_else(|| start.to_owned(), |end| format!("{start}–{end}"))
+}
+
+fn notes(entry: &Entry) -> String {
+    let mut notes = Vec::new();
+    if let (done, total @ 1..) = entry.subtasks_done_and_total() {
+        notes.push(format!("{done}/{total}"));
+    }
+    if entry.time.is_none() {
+        notes.extend(entry.minutes.map(short_length));
+    }
+    if entry.details.is_some() {
+        notes.push("≡".to_owned());
+    }
+    notes.join("  ")
+}
+
+pub fn place(palette: Palette, screen: &Screen, entry: &Entry) -> Option<(String, Ink)> {
+    if let Some(parent) = entry.parent.as_deref().filter(|_| entry.has_date()) {
+        return Some((format!("‹ {}", screen.entry(parent)?.text), Ink::new(palette.muted)));
+    }
+    let list = screen.data.tasks.list(entry.list.as_deref()?)?;
+    Some((list.title.clone(), Ink::new(palette.of_list(list))))
+}
+
+fn facts(palette: Palette, screen: &Screen, entry: &Entry, done: bool) -> Vec<(String, Ink)> {
+    let muted = Ink::new(palette.muted);
+    let mut facts = Vec::new();
+    if entry.moves >= 2 && !done {
+        facts.push((format!("moved {} times", entry.moves), Ink::new(palette.warn)));
+    }
+    facts.extend(place(palette, screen, entry).map(|(place, ink)| (place, if done { muted } else { ink })));
+    if !entry.tags.is_empty() {
+        let tags = entry.tags.iter().map(|tag| format!("#{tag}")).collect::<Vec<_>>().join(" ");
+        facts.push((tags, muted));
+    }
+    if let Some(title) = entry.goal.as_deref().and_then(|goal| screen.data.today.goal_title(goal)) {
+        facts.push((title.to_owned(), muted.italic()));
+    }
+    facts
+}
+
+fn paint_subtask(canvas: &mut Canvas<'_, '_>, line: Area, screen: &Screen, subtask: &Entry) {
+    let inner = Area::new(line.x + INDENT, line.y, line.width - INDENT, 1);
+    if subtask.state == EntryState::Open && subtask.priority.is_none() && !subtask.top {
+        let palette = canvas.palette;
+        canvas.text(inner.x, inner.y, "◦", Ink::new(palette.muted));
+        let notes = notes(subtask);
+        let x = inner.x + INDENT;
+        let room = inner.right() - x - canvas.width_of(&notes) - 2;
+        let x = canvas.text(x, inner.y, &canvas.fit(&subtask.text, room), Ink::new(palette.text));
+        canvas.text(x + 2, inner.y, &notes, Ink::new(palette.muted));
+    } else {
+        paint_entry(canvas, inner, screen, subtask);
+    }
 }
 
 fn paint_leftover(canvas: &mut Canvas<'_, '_>, line: Area, screen: &Screen, entry: &Entry) {

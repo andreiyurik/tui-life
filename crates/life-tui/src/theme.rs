@@ -1,3 +1,6 @@
+use life_core::schema::LIST_COLORS;
+use life_core::tasks::List;
+use life_core::today::Priority;
 use opentui::prelude::Color;
 use std::collections::HashMap;
 use std::env;
@@ -59,7 +62,12 @@ pub struct Palette {
     pub good: Rgb,
     pub warn: Rgb,
     pub cool: Rgb,
+    pub alarm: Rgb,
+    pub lists: [Rgb; LIST_COLORS.len()],
 }
+
+const THEME_NAMES: [&str; LIST_COLORS.len()] =
+    ["red", "orange", "yellow", "green", "cyan", "blue", "magenta", "bright_magenta"];
 
 const FALLBACK: &str = r##"
 accent = "#7aa2f7"
@@ -72,6 +80,11 @@ bright_foreground = "#e6eaff"
 green = "#9ece6a"
 yellow = "#e0af68"
 blue = "#7dcfff"
+red = "#f7768e"
+orange = "#ff9e64"
+cyan = "#73daca"
+magenta = "#bb9af7"
+bright_magenta = "#f5a9d0"
 "##;
 
 impl Default for Palette {
@@ -108,7 +121,23 @@ impl Palette {
             good: vivid("green"),
             warn: vivid("yellow"),
             cool: vivid("blue"),
+            alarm: vivid("red"),
+            lists: THEME_NAMES.map(vivid),
         })
+    }
+
+    pub fn of_list(&self, list: &List) -> Rgb {
+        let chosen = LIST_COLORS.iter().position(|name| list.color.as_deref() == Some(name));
+        let letters = || list.reference.bytes().map(usize::from).sum::<usize>();
+        self.lists[chosen.unwrap_or_else(|| letters() % LIST_COLORS.len())]
+    }
+
+    pub fn of_priority(&self, priority: Priority) -> Rgb {
+        match priority {
+            Priority::High => self.alarm,
+            Priority::Medium => self.warn,
+            Priority::Low => self.cool,
+        }
     }
 
     pub fn current() -> Self {

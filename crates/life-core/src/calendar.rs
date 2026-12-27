@@ -2,7 +2,7 @@ use crate::goal::GoalNow;
 use crate::layout::on_us_layout;
 use crate::money::{Bill, amount_text};
 use crate::store::Store;
-use crate::today::{Entry, EntryState, EntryType};
+use crate::today::{EntryState, EntryType, every_entry};
 use jiff::civil::Date;
 use jiff::{Span, ToSpan};
 use serde::Serialize;
@@ -30,6 +30,8 @@ pub struct Plan {
     pub text: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub time: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub until: Option<String>,
     pub done: bool,
     pub expected: bool,
 }
@@ -42,8 +44,7 @@ pub struct Calendar {
 impl Calendar {
     pub fn of(store: &Store, bills: &[Bill], goals: &[GoalNow], today: Date) -> Self {
         let mut calendar = Self::default();
-        for record in store.records("entry") {
-            let Some(entry) = record.read::<Entry>() else { continue };
+        for entry in every_entry(store) {
             let kind = match entry.entry_type {
                 EntryType::Event => PlanKind::Event,
                 EntryType::Task => PlanKind::Task,
@@ -51,9 +52,15 @@ impl Calendar {
             };
             if let Some(day) = entry.day.filter(|_| entry.state != EntryState::Dropped) {
                 let done = entry.state == EntryState::Done;
-                let reference = record.reference.clone();
-                let plan =
-                    Plan { kind, reference, text: entry.text, time: entry.time, done, expected: false };
+                let plan = Plan {
+                    kind,
+                    until: entry.ends_at(),
+                    reference: entry.reference,
+                    text: entry.text,
+                    time: entry.time,
+                    done,
+                    expected: false,
+                };
                 calendar.add(day, plan);
             }
         }
@@ -98,7 +105,15 @@ impl Calendar {
 }
 
 fn due(kind: PlanKind, reference: &str, text: String) -> Plan {
-    Plan { kind, reference: reference.to_owned(), text, time: None, done: false, expected: false }
+    Plan {
+        kind,
+        reference: reference.to_owned(),
+        text,
+        time: None,
+        until: None,
+        done: false,
+        expected: false,
+    }
 }
 
 fn rank(plan: &Plan) -> (bool, PlanKind, &str) {

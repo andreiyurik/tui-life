@@ -5,7 +5,7 @@ use crate::money::{Book, TransactionType};
 use crate::series::{self, Series};
 use crate::store::{Record, Store};
 use jiff::ToSpan;
-use jiff::civil::Date;
+use jiff::civil::{Date, Time};
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -28,6 +28,26 @@ pub enum EntryState {
     Dropped,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Priority {
+    High,
+    Medium,
+    Low,
+}
+
+impl Priority {
+    pub const ALL: [Self; 3] = [Self::High, Self::Medium, Self::Low];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::High => "high",
+            Self::Medium => "medium",
+            Self::Low => "low",
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Entry {
     #[serde(rename = "ref", default)]
@@ -42,18 +62,90 @@ pub struct Entry {
     pub month: Option<String>,
     #[serde(default)]
     pub time: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub minutes: Option<u32>,
     #[serde(default)]
     pub top: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub priority: Option<Priority>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub list: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub section: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
     #[serde(default)]
     pub goal: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub details: Option<String>,
     #[serde(default)]
     pub moves: u32,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub subtasks: Vec<Entry>,
 }
 
 impl Entry {
     pub fn is_open_task(&self) -> bool {
         self.entry_type == EntryType::Task && self.state == EntryState::Open
     }
+
+    pub fn has_date(&self) -> bool {
+        self.day.is_some() || self.month.is_some()
+    }
+
+    pub fn stands_alone(&self) -> bool {
+        self.parent.is_none() || self.has_date()
+    }
+
+    pub fn subtasks_done_and_total(&self) -> (usize, usize) {
+        let done = self.subtasks.iter().filter(|subtask| subtask.state == EntryState::Done);
+        (done.count(), self.subtasks.len())
+    }
+
+    pub fn ends_at(&self) -> Option<String> {
+        let start: Time = self.time.as_deref()?.parse().ok()?;
+        let end = start.wrapping_add(i64::from(self.minutes?).minutes());
+        Some(end.strftime("%H:%M").to_string())
+    }
+}
+
+pub fn every_entry(store: &Store) -> Vec<Entry> {
+    let mut records: Vec<&Record> = store.records("entry").collect();
+    records.sort_by(|left, right| left.created.cmp(&right.created));
+    let read = |record: &Record| {
+        Some(Entry { reference: record.reference.clone(), moves: record.moves, ..record.read()? })
+    };
+    let mut entries: Vec<Entry> = records.into_iter().filter_map(read).collect();
+    let parents: BTreeMap<String, Option<String>> =
+        entries.iter().map(|entry| (entry.reference.clone(), entry.parent.clone())).collect();
+    let mut subtasks: BTreeMap<String, Vec<Entry>> = BTreeMap::new();
+    for entry in entries.iter_mut().filter(|entry| entry.parent.is_some()) {
+        entry.parent = topmost_parent(&entry.reference, &parents);
+        if let Some(parent) = entry.parent.clone().filter(|_| entry.state != EntryState::Dropped) {
+            subtasks.entry(parent).or_default().push(entry.clone());
+        }
+    }
+    for entry in &mut entries {
+        entry.subtasks = subtasks.remove(&entry.reference).unwrap_or_default();
+    }
+    entries
+}
+
+fn topmost_parent(reference: &str, parents: &BTreeMap<String, Option<String>>) -> Option<String> {
+    let mut seen = BTreeSet::from([reference]);
+    let mut at = reference;
+    while let Some(Some(parent)) = parents.get(at) {
+        if !parents.contains_key(parent) {
+            break;
+        }
+        if !seen.insert(parent) {
+            return None;
+        }
+        at = parent;
+    }
+    (at != reference).then(|| at.to_owned())
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -140,14 +232,9 @@ impl Today {
 }
 
 pub(crate) fn entries(store: &Store, day: Date) -> (Vec<Entry>, Vec<Entry>) {
-    let mut records: Vec<&Record> = store.records("entry").collect();
-    records.sort_by(|left, right| left.created.cmp(&right.created));
     let mut entries = Vec::new();
     let mut leftovers = Vec::new();
-    for record in records {
-        let Some(mut entry) = record.read::<Entry>() else { continue };
-        entry.reference = record.reference.clone();
-        entry.moves = record.moves;
+    for entry in every_entry(store) {
         let month_has_come =
             entry.month.as_deref().is_some_and(|month| *month <= *day.strftime("%Y-%m").to_string());
         match entry.day {
@@ -163,12 +250,15 @@ pub(crate) fn entries(store: &Store, day: Date) -> (Vec<Entry>, Vec<Entry>) {
     (entries, leftovers)
 }
 
-pub(crate) fn rank(entry: &Entry) -> (EntryType, bool, &str) {
-    let time = match entry.entry_type {
-        EntryType::Event => entry.time.as_deref().unwrap_or("99:99"),
-        EntryType::Task | EntryType::Note => "",
+pub(crate) fn rank(entry: &Entry) -> (EntryType, bool, &str, u8, &str) {
+    let time = entry.time.as_deref().unwrap_or("99:99");
+    let (event_time, task_time) = match entry.entry_type {
+        EntryType::Event => (time, ""),
+        EntryType::Task => ("", time),
+        EntryType::Note => ("", ""),
     };
-    (entry.entry_type, !entry.top, time)
+    let priority = entry.priority.map_or(u8::MAX, |priority| priority as u8);
+    (entry.entry_type, !entry.top, event_time, priority, task_time)
 }
 
 fn habits(store: &Store, day: Date) -> Vec<HabitToday> {

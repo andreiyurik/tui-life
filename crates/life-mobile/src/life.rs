@@ -6,8 +6,8 @@ use life_core::capture::{CaptureKind, parse_for};
 use life_core::event::Value;
 use life_core::journal::Journal;
 use life_core::money::capitalized;
-use life_core::store::{Record, Reverted};
-use life_core::today::Entry;
+use life_core::store::Reverted;
+use life_core::today::{Entry, every_entry};
 use life_core::{Author, Change, Snapshot, Store, demo, fields};
 use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -73,11 +73,9 @@ impl Desk {
     }
 
     fn entry(&self, reference: &str) -> Result<Entry, LifeError> {
-        self.store
-            .record("entry", reference)
-            .and_then(|record: &Record| {
-                Some(Entry { reference: reference.to_owned(), moves: record.moves, ..record.read()? })
-            })
+        every_entry(&self.store)
+            .into_iter()
+            .find(|entry| entry.reference == reference)
             .ok_or_else(|| LifeError::new("This line is no longer here"))
     }
 
@@ -172,16 +170,20 @@ impl Life {
     pub fn finish_or_reopen(&self, reference: String, today: Date) -> Said {
         let mut desk = self.desk();
         let entry = desk.entry(&reference)?;
-        let change = action::finish_or_reopen(&entry, today)
-            .ok_or_else(|| LifeError::new("A note has nothing to finish"))?;
+        let changes = action::finish_or_reopen(&entry, today);
+        if changes.is_empty() {
+            return Err(LifeError::new("A note has nothing to finish"));
+        }
         let is_done = entry.state == life_core::today::EntryState::Done;
-        desk.change_entry(&reference, if is_done { "Open again" } else { "Finished" }, change)
+        desk.save(changes)?;
+        Ok(format!("{}: {}", if is_done { "Open again" } else { "Finished" }, entry.text))
     }
 
     pub fn finish_leftover(&self, reference: String, today: Date) -> Said {
         let mut desk = self.desk();
-        let change = action::finish_leftover(&desk.entry(&reference)?, today);
-        desk.change_entry(&reference, "Finished", change)
+        let entry = desk.entry(&reference)?;
+        desk.save(action::finish_leftover(&entry, today))?;
+        Ok(format!("Finished: {}", entry.text))
     }
 
     pub fn move_entry(&self, reference: String, day: Date, today: Date) -> Said {

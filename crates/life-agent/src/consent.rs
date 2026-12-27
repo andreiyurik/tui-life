@@ -2,12 +2,21 @@ use life_core::event::{Fields, Value};
 use life_core::{Change, Store};
 
 const MOST_SAVED_AT_ONCE: usize = 12;
-const FREE_TO_CREATE: &[&str] = &["entry", "item", "measure", "check", "review", "habit"];
+const FREE_TO_CREATE: &[&str] = &["entry", "list", "item", "measure", "check", "review", "habit"];
 const FREE_TO_CHANGE: &[(&str, &[&str])] = &[
-    ("entry", &["state", "day", "month", "time", "top", "goal"]),
+    (
+        "entry",
+        &[
+            "state", "day", "month", "time", "minutes", "top", "priority", "list", "section", "tags", "goal",
+            "parent",
+        ],
+    ),
+    ("list", &["sections", "folder", "color"]),
     ("item", &["state", "rating", "finished"]),
     ("check", &["habit", "day", "done"]),
 ];
+
+const FREE_WHILE_EMPTY: &[(&str, &str)] = &[("entry", "details")];
 
 pub fn needs_consent(changes: &[Change], store: &Store) -> bool {
     changes.len() > MOST_SAVED_AT_ONCE || changes.iter().any(|change| !is_small(change, store))
@@ -24,10 +33,10 @@ fn is_small(change: &Change, store: &Store) -> bool {
     match known {
         _ if removes => false,
         None => FREE_TO_CREATE.contains(&kind.as_str()),
-        Some(known) => FREE_TO_CHANGE
-            .iter()
-            .find(|(name, _)| name == kind)
-            .is_some_and(|(_, free)| changed(fields, &known.fields).all(|name| free.contains(&name))),
+        Some(known) => FREE_TO_CHANGE.iter().find(|(name, _)| name == kind).is_some_and(|(_, free)| {
+            let fills = |name| !known.fields.contains_key(name) && FREE_WHILE_EMPTY.contains(&(kind, name));
+            changed(fields, &known.fields).all(|name| free.contains(&name) || fills(name))
+        }),
     }
 }
 
@@ -72,6 +81,13 @@ mod tests {
             Change::create("entry", note),
             Change::set("entry", &home.task, fields! { "day": "2027-01-01" }),
             Change::set("entry", &home.task, fields! { "state": "done", "text": "Call" }),
+            Change::set(
+                "entry",
+                &home.task,
+                fields! { "tags": ["calls"], "priority": "high", "minutes": 10 },
+            ),
+            Change::set("entry", &home.task, fields! { "details": "Ask about the price" }),
+            Change::set("list", "work", fields! { "title": "Work", "state": "active" }),
             Change::set("item", &home.book, fields! { "state": "now" }),
             Change::create("measure", fields! { "name": "waist", "day": "2026-12-27", "value": 90 }),
         ] {
@@ -97,6 +113,15 @@ mod tests {
         ] {
             assert!(needs_consent(std::slice::from_ref(&change), &home.store), "{change:?}");
         }
+    }
+
+    #[test]
+    fn details_the_person_wrote_are_rewritten_only_with_their_yes() {
+        let mut home = home();
+        let details = |text: &str| Change::set("entry", &home.task, fields! { "details": text });
+        let (first, second) = (details("Ask about the price"), details("Something else"));
+        home.store.commit(Author::Me, vec![first]).unwrap();
+        assert!(needs_consent(&[second], &home.store));
     }
 
     #[test]
