@@ -231,7 +231,7 @@ fn every_page_paints_at_every_size_with_and_without_data() {
 #[test]
 fn numbers_letters_and_clicks_change_the_page() {
     let stage = Stage::demo(Page::Cockpit);
-    for (number, page) in ["1", "2", "3", "4", "5", "6", "7", "8"].into_iter().zip(Page::ALL) {
+    for (number, page) in ["1", "2", "3", "4", "5", "6", "7", "8", "9"].into_iter().zip(Page::ALL) {
         stage.press(&[number]);
         assert_eq!(stage.page(), page);
     }
@@ -404,6 +404,27 @@ fn every_hotkey_does_the_same_on_a_russian_layout() {
         (Page::Tasks, "hG", "o", "щ"),
         (Page::Tasks, "hjjjjjj", "J", "О"),
         (Page::Tasks, "hjjjjjjj", "K", "Л"),
+        (Page::Calendar, "", "v", "м"),
+        (Page::Calendar, "", "l", "д"),
+        (Page::Calendar, "", "j", "о"),
+        (Page::Calendar, "", "[", "х"),
+        (Page::Calendar, "", "]", "ъ"),
+        (Page::Calendar, "", "}", "Ъ"),
+        (Page::Calendar, "}}", "{", "Х"),
+        (Page::Calendar, "", "P", "З"),
+        (Page::Calendar, "", "S", "Ы"),
+        (Page::Calendar, "", "z", "я"),
+        (Page::Calendar, "", "J", "О"),
+        (Page::Calendar, "", "K", "Л"),
+        (Page::Calendar, "", "+", "+"),
+        (Page::Calendar, "", "=", "="),
+        (Page::Calendar, "+", "-", "-"),
+        (Page::Calendar, "}", "w", "ц"),
+        (Page::Calendar, "}", "<", "Б"),
+        (Page::Calendar, "llll", "t", "е"),
+        (Page::Calendar, "", "gg", "пп"),
+        (Page::Calendar, "", "G", "П"),
+        (Page::Calendar, "", "gd", "пв"),
     ] {
         let (untouched, expected) = after(page, before, english);
         let (_, shown) = after(page, before, russian);
@@ -711,7 +732,7 @@ fn only_a_task_gets_subtasks() {
 
 #[test]
 fn a_task_without_a_date_waits_in_the_journal_until_it_is_brought_to_today() {
-    let stage = Stage::demo(Page::Journal);
+    let stage = Stage::new(130, 56, Page::Journal, true);
     assert!(stage.shows("Without a date"));
     let tap = stage.saved().tasks.open.into_iter().find(|entry| entry.text == "Fix the kitchen tap").unwrap();
     stage.select(RowId::Entry(tap.reference.clone()));
@@ -736,7 +757,7 @@ fn the_form_edits_every_part_of_a_task() {
         stage.press(&["ctrl+u"]);
         stage.app.type_text(text);
     };
-    fill(5, "2h");
+    fill(6, "2h");
     fill(2, "medium");
     fill(1, "Product launch");
     fill(1, "Texts");
@@ -755,7 +776,7 @@ fn leaving_a_list_leaves_its_section_too() {
     let stage = Stage::demo(Page::Cockpit);
     stage.select(RowId::Entry("pricing-page".to_owned()));
     stage.press(&["e"]);
-    for _ in 0..8 {
+    for _ in 0..9 {
         stage.press(&["tab"]);
     }
     stage.press(&["ctrl+u", "enter"]);
@@ -825,7 +846,7 @@ fn the_clock_never_covers_the_page_names() {
         let frame = stage.app.text();
         let header = frame.lines().find(|line| line.contains("1 Cockpit")).unwrap();
         assert!(header.contains(" 12:40"), "{width}: {header}");
-        assert!(header.contains("8 Review ") || header.contains("7  8 "), "{width}: {header}");
+        assert!(header.contains("9 Review ") || header.contains("8  9 "), "{width}: {header}");
     }
 }
 
@@ -852,7 +873,7 @@ fn a_click_selects_and_a_second_click_finishes() {
 
 #[test]
 fn the_journal_turns_its_pages_and_comes_back() {
-    let stage = Stage::demo(Page::Journal);
+    let stage = Stage::new(130, 56, Page::Journal, true);
     assert!(stage.shows("Sunday") && stage.shows("Later") && stage.shows("Renew the passport"));
     stage.press(&["l"]);
     assert!(stage.shows("Monday") && stage.selected_title() == "Order the test prints");
@@ -1022,7 +1043,7 @@ fn a_new_day_turns_open_tasks_into_leftovers() {
     let stage = Stage::demo(Page::Cockpit);
     stage.clock.set(date(2026, 12, 28).at(0, 1, 0, 0));
     stage.app.advance(Duration::from_secs(2));
-    assert!(stage.shows("Monday, 28 December"));
+    assert!(stage.shows("Mon 28 Dec"));
     assert_eq!(stage.ui.screen().with(|screen| screen.data.today.leftovers.len()), 5);
 }
 
@@ -1035,7 +1056,7 @@ fn an_idle_screen_does_not_repaint() {
 
 #[test]
 fn help_lists_every_shortcut_and_every_thing_to_type() {
-    for page in [Page::Tasks, Page::Cockpit] {
+    for page in [Page::Tasks, Page::Calendar, Page::Cockpit] {
         let stage = Stage::demo(page);
         stage.press(&["?"]);
         for shortcut in SHORTCUTS.iter().filter(|shortcut| shortcut.told.holds(page)) {
@@ -1111,10 +1132,11 @@ fn the_calendar_is_steered_with_the_same_keys_on_both_layouts() {
         let expected = expected.map(|(month, day)| date(if month == 1 { 2027 } else { 2026 }, month, day));
         assert_eq!(days, expected);
         assert_eq!(stage.selected(), RowId::Calendar);
-        stage.press(&[keys[1], keys[6]]);
-        assert!(stage.ui.screen().with(|screen| screen.is_month_view));
         stage.press(&[keys[7]]);
         assert_eq!(stage.shown_day(), TODAY);
+        stage.press(&[keys[1], keys[6]]);
+        assert_eq!(stage.page(), Page::Calendar);
+        assert_eq!(stage.ui.screen().with(|screen| screen.calendar.day), date(2027, 1, 3));
     }
 }
 
@@ -1237,32 +1259,6 @@ fn dragging_where_no_calendar_is_shown_opens_one() {
 }
 
 #[test]
-fn the_whole_month_shows_plans_and_opens_a_day() {
-    let stage = Stage::demo(Page::Cockpit);
-    stage.press(&["v"]);
-    assert_eq!((stage.page(), stage.selected()), (Page::Journal, RowId::Calendar));
-    assert!(stage.shows("December 2026") && stage.shows("11:00 Plan") && stage.shows("Wednesday"));
-    stage.press(&["l"]);
-    assert!(stage.line_with("11:00 Planning with Olga").contains("Order the test prints"));
-    let RowId::Entry(prints) = stage.entry("Order the test prints") else { unreachable!() };
-    let monday = date(2026, 12, 28);
-    stage.drag(&Hit::Plan(prints.clone(), monday), &Hit::Day(date(2027, 1, 3)));
-    assert_eq!(stage.planned("Order the test prints"), Some(date(2027, 1, 3)));
-    stage.click(&Hit::Plan(prints.clone(), date(2027, 1, 3)));
-    assert_eq!(stage.shown_day(), date(2027, 1, 3));
-    stage.click(&Hit::Plan(prints.clone(), date(2027, 1, 3)));
-    assert_eq!(stage.selected(), RowId::Entry(prints));
-    assert!(stage.shows("Later"));
-    stage.app.idle(Duration::from_secs(5));
-    stage.press(&["v", "escape"]);
-    assert!(stage.shows("Later") && stage.shown_day() == date(2027, 1, 3));
-    stage.press(&["escape"]);
-    assert_eq!((stage.shown_day(), stage.page()), (TODAY, Page::Journal));
-    stage.press(&["escape"]);
-    assert_eq!(stage.page(), Page::Cockpit);
-}
-
-#[test]
 fn payments_and_deadlines_are_on_their_days() {
     let stage = Stage::demo(Page::Journal);
     let saved = stage.saved();
@@ -1278,7 +1274,7 @@ fn payments_and_deadlines_are_on_their_days() {
 
 #[test]
 fn help_shows_every_key_in_a_usual_small_window() {
-    for page in [Page::Journal, Page::Tasks] {
+    for page in [Page::Journal, Page::Tasks, Page::Calendar] {
         let stage = Stage::new(80, 24, page, true);
         stage.press(&["?"]);
         for shortcut in SHORTCUTS.iter().filter(|shortcut| shortcut.told.holds(page)) {
@@ -1304,10 +1300,6 @@ fn a_narrow_window_keeps_a_clickable_week() {
     let stage = Stage::new(80, 30, Page::Journal, true);
     stage.click(&Hit::Day(date(2026, 12, 25)));
     assert_eq!(stage.shown_day(), date(2026, 12, 25));
-    stage.press(&["v"]);
-    assert!(stage.shows("December 2026"));
-    stage.click(&Hit::Day(date(2026, 12, 31)));
-    assert_eq!(stage.shown_day(), date(2026, 12, 31));
 }
 
 #[test]
@@ -1423,19 +1415,6 @@ fn one_time_or_every_time_moves_with_keys_and_with_the_mouse() {
     stage.click(&Hit::Act(Act::EditAll));
     assert!(stage.shows("every Thursday"));
     assert_eq!(on(&stage, date(2027, 1, 7)), ["Yoga Open"]);
-}
-
-#[test]
-fn an_expected_time_can_be_dragged_in_the_month() {
-    let stage = alone(&["Yoga at 19:00 every wed @2026-12-30"]);
-    stage.press(&["v"]);
-    let RowId::Entry(yoga) = stage.entry("Yoga") else { unreachable!() };
-    let january = date(2027, 1, 6);
-    let one = Hit::Plan(format!("{yoga}/{january}"), january);
-    stage.drag(&one, &Hit::Day(date(2027, 1, 5)));
-    assert!(stage.shows("Moved to Tuesday, 5 January, only this one: Yoga"), "{}", stage.app.text());
-    assert_eq!((on(&stage, date(2027, 1, 5)).len(), on(&stage, january).len()), (1, 0));
-    assert_eq!(on(&stage, date(2026, 12, 30)), ["Yoga Open"]);
 }
 
 #[test]

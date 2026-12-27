@@ -287,6 +287,19 @@ mod tests {
     }
 
     #[test]
+    fn a_last_day_is_told_with_its_name() {
+        let (_folder, mut store) = store();
+        let fields = fields! {
+            "type": "task", "text": "Trip", "state": "open", "day": "2027-01-05", "last_day": "2027-01-09",
+        };
+        let trip = Change::set("entry", "trip", fields);
+        assert_eq!(describe(&trip, &store), "New task: Trip, Tue 5 Jan 2027, last day Sat 9 Jan 2027");
+        store.commit(Author::Me, vec![trip]).unwrap();
+        let longer = Change::set("entry", "trip", fields! { "last_day": "2027-01-10" });
+        assert_eq!(describe(&longer, &store), "Task Trip: last day Sat 9 Jan 2027 → Sun 10 Jan 2027");
+    }
+
+    #[test]
     fn a_removal_names_the_record_and_not_its_reference() {
         let (_folder, store) = store();
         let rent = reference(&store, "transaction", "Rent");

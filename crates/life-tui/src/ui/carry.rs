@@ -133,7 +133,18 @@ impl Ui {
     pub(super) fn open_menu(&self, hit: Option<Hit>) {
         let id = match hit {
             Some(Hit::Row(id)) => id,
-            Some(Hit::Box(task) | Hit::Fold(task)) if self.is_on_tasks() => RowId::Entry(task),
+            Some(Hit::Thing(id, day)) => {
+                self.0.screen.update(|screen| screen.choose_thing(id.clone(), day));
+                id
+            }
+            Some(Hit::Edge(task, day)) => {
+                let id = RowId::Entry(task);
+                self.0.screen.update(|screen| screen.choose_thing(id.clone(), day));
+                id
+            }
+            Some(Hit::Box(task) | Hit::Fold(task)) if self.is_on_tasks() || self.is_on_calendar() => {
+                RowId::Entry(task)
+            }
             _ => return,
         };
         if self.is_picking() {
@@ -142,7 +153,7 @@ impl Ui {
         let is_marked = self.0.screen.with(|screen| {
             matches!(&id, RowId::Entry(task) if screen.is_on_tasks() && screen.tasks.marked.contains(task))
         });
-        if !is_marked {
+        if !is_marked && self.selected().as_ref() != Some(&id) {
             self.select(Some(id.clone()));
         }
         let act = |label: &str, key: &str, act: Act| Choice::new(label, Pick::Act(act)).aside(key);

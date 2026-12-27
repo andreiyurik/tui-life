@@ -66,6 +66,21 @@ pub struct Palette {
     pub lists: [Rgb; LIST_COLORS.len()],
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Weight {
+    Quiet,
+    Calm,
+    Strong,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Fill {
+    pub paper: Rgb,
+    pub edge: Rgb,
+    pub ink: Rgb,
+    pub aside: Rgb,
+}
+
 const THEME_NAMES: [&str; LIST_COLORS.len()] =
     ["red", "orange", "yellow", "green", "cyan", "blue", "magenta", "bright_magenta"];
 
@@ -132,6 +147,28 @@ impl Palette {
         self.lists[chosen.unwrap_or_else(|| letters() % LIST_COLORS.len())]
     }
 
+    pub fn fill(&self, color: Rgb, weight: Weight) -> Fill {
+        let (depth, ink, contrast) = match weight {
+            Weight::Quiet => (0.08, self.muted, 4.5),
+            Weight::Calm => (0.24, self.text, 6.0),
+            Weight::Strong => (0.5, self.bright, 6.0),
+        };
+        let paper = self.raised.mix(color, depth);
+        let end = contrast_end(paper);
+        Fill {
+            paper,
+            edge: if weight == Weight::Quiet { paper.mix(color, 0.4) } else { color },
+            ink: ink.readable_on(paper, end, contrast),
+            aside: self.muted.readable_on(paper, end, 4.5),
+        }
+    }
+
+    pub fn on(&self, paper: Rgb) -> Rgb {
+        let ends = [self.base, self.bright, contrast_end(paper)];
+        let best = ends.into_iter().find(|ink| ink.contrast(paper) >= 4.5);
+        best.unwrap_or(contrast_end(paper))
+    }
+
     pub fn of_priority(&self, priority: Priority) -> Rgb {
         match priority {
             Priority::High => self.alarm,
@@ -149,7 +186,7 @@ impl Palette {
 }
 
 fn contrast_end(background: Rgb) -> Rgb {
-    if background.luminance() < 0.2 { Rgb(255, 255, 255) } else { Rgb(0, 0, 0) }
+    if background.luminance() < 0.18 { Rgb(255, 255, 255) } else { Rgb(0, 0, 0) }
 }
 
 fn theme_files() -> Vec<PathBuf> {
@@ -176,6 +213,23 @@ mod tests {
         assert!(palette.text.contrast(palette.base) >= 7.0);
         assert!(palette.muted.contrast(palette.raised) >= 4.5);
         assert!(palette.accent.contrast(palette.raised) >= 3.6);
+    }
+
+    #[test]
+    fn text_is_readable_on_every_block_in_dark_and_light_themes() {
+        let light = "accent = \"#1e66f5\"\nbackground = \"#eff1f5\"\nforeground = \"#4c4f69\"\nred = \"#d20f39\"\n\
+            yellow = \"#df8e1d\"\ngreen = \"#40a02b\"\nblue = \"#04a5e5\"\nmuted = \"#8c8fa1\"";
+        for palette in [Palette::default(), Palette::from_colors(light).unwrap()] {
+            let colors = palette.lists.into_iter().chain([palette.cool, palette.warn, palette.muted]);
+            for color in colors.chain([palette.accent]) {
+                for weight in [Weight::Quiet, Weight::Calm, Weight::Strong] {
+                    let fill = palette.fill(color, weight);
+                    let contrast = fill.ink.contrast(fill.paper).min(fill.aside.contrast(fill.paper));
+                    assert!(contrast >= 4.5, "{contrast} for {weight:?} {color:?}");
+                }
+                assert!(palette.on(color).contrast(color) >= 4.5, "{color:?}");
+            }
+        }
     }
 
     #[test]

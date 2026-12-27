@@ -48,7 +48,7 @@ pub const TOOLS: &[Tool] = &[
                 json!({
                     "area": { "type": "string", "enum": exchange::AREAS },
                     "day": { "type": "string", "description": "Only for journal: the day, like 2026-12-27" },
-                    "which": { "type": "string", "description": "Only for tasks, to read less: today, tomorrow, next (7 days), inbox, all, done, a list like ~work or a tag like #calls. Tasks come in their groups and in their order" },
+                    "which": { "type": "string", "description": "For tasks, to read less: today, tomorrow, next (7 days), inbox, all, done, a list like ~work or a tag like #calls. Tasks come in their groups and in their order. For calendar, some days with their things, how long they take and the free time between them: 2026-12-28..2027-01-03, mon..fri, tomorrow or next (7 days)" },
                 }),
                 &["area"],
             )
@@ -159,10 +159,12 @@ impl Tools {
                 let shown_day = date(given, "day")?.unwrap_or(day);
                 let snapshot = Snapshot::of(&store, day, shown_day);
                 let which = text(given, "which").map(str::trim).filter(|which| !which.is_empty());
-                let shown = match which.filter(|_| area == "tasks") {
-                    Some(which) => exchange::tasks(&snapshot, which)
+                let shown = match which {
+                    Some(which) if area == "tasks" => exchange::tasks(&snapshot, which)
                         .ok_or_else(|| format!("unknown list \"{which}\", use one of {}", Filter::NAMES))?,
-                    None => exchange::area(&snapshot, area)
+                    Some(which) if area == "calendar" => exchange::calendar(&snapshot, which)
+                        .ok_or_else(|| format!("unclear days \"{which}\", use {}", exchange::PERIODS))?,
+                    _ => exchange::area(&snapshot, area)
                         .ok_or_else(|| format!("unknown area, use one of {}", exchange::AREAS.join(", ")))?,
                 };
                 self.tell(Note::Looked(area.to_owned()));

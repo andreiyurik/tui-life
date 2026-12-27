@@ -99,11 +99,16 @@ fn run(command: Command, author: Author, wants_json: bool) -> Result<ExitCode, B
                 print!("{}", report::markdown(&snapshot));
             }
         }
-        Command::Show { which: Some(which), .. } => {
-            let shown = exchange::tasks(&Snapshot::of(&store, day, day), &which);
-            print_json(
-                &shown.ok_or_else(|| format!("unknown list \"{which}\": use one of {}", Filter::NAMES))?,
-            )?;
+        Command::Show { area, which: Some(which) } => {
+            let snapshot = Snapshot::of(&store, day, day);
+            let shown = if area == "calendar" {
+                exchange::calendar(&snapshot, &which)
+                    .ok_or_else(|| format!("unclear days \"{which}\": use {}", exchange::PERIODS))?
+            } else {
+                exchange::tasks(&snapshot, &which)
+                    .ok_or_else(|| format!("unknown list \"{which}\": use one of {}", Filter::NAMES))?
+            };
+            print_json(&shown)?;
         }
         Command::Show { area, which: None } => {
             let shown = exchange::area(&Snapshot::of(&store, day, day), &area);

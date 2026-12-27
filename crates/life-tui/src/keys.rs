@@ -28,9 +28,9 @@ pub enum Act {
     Go(Page),
     NextPage,
     PreviousPage,
-    Month,
-    PreviousMonth,
-    NextMonth,
+    NextView,
+    PreviousPeriod,
+    NextPeriod,
     GoToDay,
     Focus,
     Toggle,
@@ -50,6 +50,11 @@ pub enum Act {
     Tag,
     MoveDown,
     MoveUp,
+    Longer,
+    Shorter,
+    PickUp,
+    NoDay,
+    ToPlan,
     Mark,
     Fold,
     FoldAll,
@@ -74,6 +79,9 @@ pub enum Act {
 pub enum Where {
     Everywhere,
     OnTasks,
+    OnCalendar,
+    NotOnCalendar,
+    NotOnTasks,
     Elsewhere,
 }
 
@@ -82,7 +90,10 @@ impl Where {
         match self {
             Self::Everywhere => true,
             Self::OnTasks => page == Page::Tasks,
-            Self::Elsewhere => page != Page::Tasks,
+            Self::OnCalendar => page == Page::Calendar,
+            Self::NotOnCalendar => page != Page::Calendar,
+            Self::NotOnTasks => page != Page::Tasks,
+            Self::Elsewhere => !matches!(page, Page::Tasks | Page::Calendar),
         }
     }
 }
@@ -108,28 +119,31 @@ const fn hidden(act: Act, keys: &'static [&'static str]) -> Shortcut {
     shortcut(act, keys, "", "")
 }
 
-const fn on_tasks(shortcut: Shortcut) -> Shortcut {
-    Shortcut { told: Where::OnTasks, ..shortcut }
+const fn told(told: Where, shortcut: Shortcut) -> Shortcut {
+    Shortcut { told, ..shortcut }
 }
 
-const fn elsewhere(shortcut: Shortcut) -> Shortcut {
-    Shortcut { told: Where::Elsewhere, ..shortcut }
+const fn on_calendar(act: Act, shown: &'static str, does: &'static str) -> Shortcut {
+    told(Where::OnCalendar, shortcut(act, &[], shown, does))
 }
 
 pub const SHORTCUTS: &[Shortcut] = &[
-    shortcut(Act::Go(Page::Cockpit), &["1"], "1 to 8", "go to a page"),
+    shortcut(Act::Go(Page::Cockpit), &["1"], "1 to 9", "go to a page"),
     hidden(Act::Go(Page::Tasks), &["2"]),
-    hidden(Act::Go(Page::Journal), &["3"]),
-    hidden(Act::Go(Page::Goals), &["4"]),
-    hidden(Act::Go(Page::Health), &["5"]),
-    hidden(Act::Go(Page::Money), &["6"]),
-    hidden(Act::Go(Page::Library), &["7"]),
-    hidden(Act::Go(Page::Review), &["8"]),
+    hidden(Act::Go(Page::Calendar), &["3"]),
+    hidden(Act::Go(Page::Journal), &["4"]),
+    hidden(Act::Go(Page::Goals), &["5"]),
+    hidden(Act::Go(Page::Health), &["6"]),
+    hidden(Act::Go(Page::Money), &["7"]),
+    hidden(Act::Go(Page::Library), &["8"]),
+    hidden(Act::Go(Page::Review), &["9"]),
     shortcut(Act::NextPage, &["shift+l"], "H L", "previous and next page"),
     hidden(Act::PreviousPage, &["shift+h"]),
-    shortcut(Act::Down, &["j", "down"], "j k", "down and up"),
+    told(Where::NotOnCalendar, shortcut(Act::Down, &["j", "down"], "j k", "down and up")),
+    on_calendar(Act::Down, "j k", "things and empty times"),
     hidden(Act::Up, &["k", "up"]),
-    on_tasks(shortcut(Act::NextGroup, &["}"], "{ }", "previous and next group")),
+    told(Where::OnTasks, shortcut(Act::NextGroup, &["}"], "{ }", "previous and next group")),
+    on_calendar(Act::NextGroup, "{ }", "previous and next thing"),
     hidden(Act::PreviousGroup, &["{"]),
     shortcut(Act::Right, &["l", "right"], "h l", "column, panel or day"),
     hidden(Act::Left, &["h", "left"]),
@@ -137,40 +151,51 @@ pub const SHORTCUTS: &[Shortcut] = &[
     hidden(Act::PreviousPane, &["shift+tab"]),
     shortcut(Act::First, &["gg", "home"], "gg G", "first and last line"),
     hidden(Act::Last, &["shift+g", "end"]),
-    elsewhere(shortcut(Act::Month, &["v"], "v", "the whole month")),
-    elsewhere(shortcut(Act::PreviousMonth, &["["], "[ ]", "previous and next month")),
-    hidden(Act::NextMonth, &["]"]),
-    elsewhere(shortcut(Act::GoToDay, &["gd"], "gd", "go to a day")),
-    elsewhere(shortcut(Act::ShowInList, &["gl"], "gl", "show the task in its list")),
+    told(Where::Elsewhere, shortcut(Act::NextView, &["v"], "v", "this day in the Calendar")),
+    on_calendar(Act::NextView, "v", "next view: week, month"),
+    told(Where::Elsewhere, shortcut(Act::PreviousPeriod, &["["], "[ ]", "previous and next month")),
+    on_calendar(Act::PreviousPeriod, "[ ]", "previous and next period"),
+    hidden(Act::NextPeriod, &["]"]),
+    told(Where::NotOnTasks, shortcut(Act::GoToDay, &["gd"], "gd", "go to a day")),
+    told(Where::Elsewhere, shortcut(Act::ShowInList, &["gl"], "gl", "show the task in its list")),
+    on_calendar(Act::Open, "Enter", "details, or into a day"),
+    on_calendar(Act::MoveDown, "J K", "later, earlier by 15 min"),
+    told(Where::OnCalendar, shortcut(Act::Longer, &["+", "="], "+ -", "longer, shorter")),
+    hidden(Act::Shorter, &["-"]),
+    told(Where::OnCalendar, shortcut(Act::PickUp, &["w"], "w", "carry it to another time")),
+    told(Where::OnCalendar, shortcut(Act::NoDay, &["<"], "<", "take its day away")),
+    told(Where::OnCalendar, shortcut(Act::ToPlan, &["shift+p"], "P", "tasks to plan")),
+    on_calendar(Act::Arrange, "S", "what is shown"),
+    on_calendar(Act::Fold, "z", "show the night hours"),
     shortcut(Act::Focus, &["f"], "f", "focus on one thing"),
     shortcut(Act::Add, &["a"], "a", "add anything"),
-    on_tasks(shortcut(Act::AddList, &["o"], "o", "new list, among the lists")),
+    told(Where::OnTasks, shortcut(Act::AddList, &["o"], "o", "new list, among the lists")),
     shortcut(Act::AddSubtask, &["shift+a"], "A", "add a subtask"),
     shortcut(Act::Chat, &["c"], "c", "talk with your assistant"),
     shortcut(Act::Toggle, &["space", "x"], "Space", "done, open or update"),
-    on_tasks(shortcut(Act::Open, &["return"], "Enter", "open, or edit in place")),
-    shortcut(Act::Edit, &["i"], "i", "edit"),
-    shortcut(Act::EditAll, &["e"], "e", "edit every field"),
+    told(Where::OnTasks, shortcut(Act::Open, &["return"], "Enter", "open, or edit in place")),
+    shortcut(Act::Edit, &["i"], "i e", "edit, edit every field"),
+    hidden(Act::EditAll, &["e"]),
     shortcut(Act::Drop, &["dd"], "dd", "drop"),
     shortcut(Act::Undo, &["u"], "u", "undo"),
     shortcut(Act::Redo, &["ctrl+r"], "Ctrl+r", "redo"),
-    shortcut(Act::Star, &["!"], "!", "make it the top task"),
-    shortcut(Act::Tomorrow, &[">"], ">", "move to tomorrow"),
+    shortcut(Act::Tomorrow, &[">"], "> t", "to tomorrow, to today"),
+    hidden(Act::Today, &["t"]),
     shortcut(Act::Move, &["m"], "m", "move to another day"),
-    shortcut(Act::Today, &["t"], "t", "bring to today"),
-    shortcut(Act::PutInList, &["shift+m", "~"], "M", "move to another list"),
-    shortcut(Act::Priority, &["p"], "p", "priority"),
-    shortcut(Act::Tag, &["#"], "#", "tags"),
-    on_tasks(shortcut(Act::MoveDown, &["shift+j"], "J K", "order by hand")),
+    shortcut(Act::Star, &["!"], "! p", "top task, priority"),
+    hidden(Act::Priority, &["p"]),
+    shortcut(Act::PutInList, &["shift+m", "~"], "M #", "another list, tags"),
+    hidden(Act::Tag, &["#"]),
+    told(Where::OnTasks, shortcut(Act::MoveDown, &["shift+j"], "J K", "order by hand")),
     hidden(Act::MoveUp, &["shift+k"]),
-    on_tasks(shortcut(Act::Mark, &["shift+v"], "V", "mark several tasks")),
-    on_tasks(shortcut(Act::Fold, &["z"], "z Z", "fold one, fold all")),
+    told(Where::OnTasks, shortcut(Act::Mark, &["shift+v"], "V", "mark several tasks")),
+    told(Where::OnTasks, shortcut(Act::Fold, &["z"], "z Z", "fold one, fold all")),
     hidden(Act::FoldAll, &["shift+z"]),
-    on_tasks(shortcut(Act::Arrange, &["shift+s"], "S", "group and sort")),
+    told(Where::OnTasks, shortcut(Act::Arrange, &["shift+s"], "S", "group and sort")),
     shortcut(Act::Skip, &["n"], "n", "skip a repeating one once"),
-    elsewhere(shortcut(Act::ClearLeftovers, &["shift+c"], "C", "drop everything left over")),
-    elsewhere(shortcut(Act::Rate, &["r"], "r", "rate a book or film")),
-    elsewhere(shortcut(Act::OpenLink, &["gx"], "gx", "open the link")),
+    told(Where::Elsewhere, shortcut(Act::ClearLeftovers, &["shift+c"], "C", "drop everything left over")),
+    told(Where::Elsewhere, shortcut(Act::Rate, &["r"], "r", "rate a book or film")),
+    told(Where::Elsewhere, shortcut(Act::OpenLink, &["gx"], "gx", "open the link")),
     shortcut(Act::Settings, &["s"], "s", "assistant and first setup"),
     shortcut(Act::Help, &["?"], "?", "this help"),
     shortcut(Act::Close, &["escape"], "Esc", "back"),
@@ -184,7 +209,10 @@ mod tests {
 
     #[test]
     fn us_shortcut_letters_stay_as_typed() {
-        for typed in ('a'..='z').chain('A'..='Z').chain('0'..='9').chain(['!', '>', '?', ' ', '#', '{', '}'])
+        for typed in ('a'..='z')
+            .chain('A'..='Z')
+            .chain('0'..='9')
+            .chain(['!', '>', '<', '+', '-', '?', ' ', '#', '{', '}'])
         {
             let key = KeyEvent::new(KeyCode::Char(typed), Modifiers::NONE);
             assert_eq!(on_us_layout(&key).code, key.code);

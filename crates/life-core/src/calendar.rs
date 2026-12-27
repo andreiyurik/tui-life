@@ -1,8 +1,12 @@
+use crate::capture::{day_from_text, several_days};
+use crate::filter::DAYS_AHEAD;
 use crate::goal::GoalNow;
 use crate::layout::on_us_layout;
 use crate::money::{Bill, amount_text};
 use crate::occurrence::occurrence_ref;
-use crate::today::{Entry, EntryState, EntryType};
+use crate::schema::MOST_DAYS_LONG;
+use crate::series::days_between;
+use crate::today::{Entry, EntryState, EntryType, Priority};
 use jiff::civil::Date;
 use jiff::{Span, ToSpan};
 use serde::Serialize;
@@ -11,6 +15,7 @@ use std::collections::BTreeMap;
 const YEAR_AHEAD: i64 = 366;
 const TOLD_BACK: i64 = 7;
 const TOLD_AHEAD: i64 = 60;
+const MOST_DAYS_SHOWN: i64 = 92;
 const MONTHS: &[&str] = &["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
@@ -32,8 +37,22 @@ pub struct Plan {
     pub time: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub until: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub minutes: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_day: Option<Date>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub list: Option<String>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub top: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub priority: Option<Priority>,
     pub done: bool,
     pub expected: bool,
+    #[serde(skip)]
+    pub first_day: Date,
+    #[serde(skip)]
+    pub repeats: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -58,24 +77,37 @@ impl Calendar {
                     reference: entry.reference.clone(),
                     text: entry.text.clone(),
                     time: entry.time.clone(),
+                    minutes: entry.minutes,
+                    last_day: entry.last_day,
+                    list: entry.list.clone(),
+                    top: entry.top,
+                    priority: entry.priority,
                     done: entry.state == EntryState::Done,
                     expected: false,
+                    first_day: day,
+                    repeats: entry.comes_from_a_series(),
                 };
                 for other in entry.other_days(Date::MIN, last, today) {
                     let reference = occurrence_ref(&entry.reference, other);
-                    calendar.add(other, Plan { reference, expected: other > today, ..plan.clone() });
+                    let expected = other > today;
+                    calendar.add(other, Plan { reference, expected, first_day: other, ..plan.clone() });
+                }
+                let further = entry.last_day.into_iter().flat_map(|last| following_days(day, last));
+                for other in further {
+                    calendar.add(other, plan.clone());
                 }
                 calendar.add(day, plan);
             }
         }
         for goal in goals {
-            calendar.add(goal.due, due(PlanKind::Deadline, &goal.reference, goal.title.clone()));
+            let deadline = due(PlanKind::Deadline, &goal.reference, goal.title.clone(), goal.due);
+            calendar.add(goal.due, deadline);
         }
         for bill in bills {
             let text = format!("{}, {} {}", bill.title, amount_text(bill.amount), bill.currency);
-            let first = due(PlanKind::Bill, &bill.reference, text);
+            let first = due(PlanKind::Bill, &bill.reference, text, bill.next);
             for (index, day) in bill.dates().take_while(|day| *day <= last.max(bill.next)).enumerate() {
-                calendar.add(day, Plan { expected: index > 0, ..first.clone() });
+                calendar.add(day, Plan { expected: index > 0, first_day: day, ..first.clone() });
             }
         }
         for plans in calendar.days.values_mut() {
@@ -111,15 +143,26 @@ impl Calendar {
     }
 }
 
-fn due(kind: PlanKind, reference: &str, text: String) -> Plan {
+fn following_days(first: Date, last: Date) -> impl Iterator<Item = Date> {
+    first.series(1.day()).skip(1).take(MOST_DAYS_LONG as usize).take_while(move |day| *day <= last)
+}
+
+fn due(kind: PlanKind, reference: &str, text: String, day: Date) -> Plan {
     Plan {
         kind,
         reference: reference.to_owned(),
         text,
         time: None,
         until: None,
+        minutes: None,
+        last_day: None,
+        list: None,
+        top: false,
+        priority: None,
         done: false,
         expected: false,
+        first_day: day,
+        repeats: kind == PlanKind::Bill,
     }
 }
 
@@ -133,8 +176,27 @@ pub fn day_to_go(typed: &str, shown: Date, today: Date) -> Option<Date> {
     read_day(&typed, shown, today).or_else(|| read_day(&on_us_layout(&typed), shown, today))
 }
 
+pub fn period_from_text(typed: &str, today: Date) -> Option<(Date, Date)> {
+    let typed = typed.trim().to_lowercase();
+    let period = match typed.as_str() {
+        "next" => Some((today, today.saturating_add(DAYS_AHEAD.days()))),
+        typed if typed.len() == 7 => {
+            let first = format!("{typed}-01").parse::<Date>().ok();
+            first.map(|first| (first, first.last_of_month()))
+        }
+        typed => match typed.split_once("..") {
+            Some((first, last)) => several_days(typed, today).or_else(|| {
+                let (first, last) = (day_to_go(first, today, today)?, day_to_go(last, today, today)?);
+                Some((first, last))
+            }),
+            None => day_to_go(typed, today, today).map(|day| (day, day)),
+        },
+    };
+    period.filter(|(first, last)| first <= last && days_between(*first, *last) < MOST_DAYS_SHOWN)
+}
+
 fn read_day(typed: &str, shown: Date, today: Date) -> Option<Date> {
-    if let Some(day) = crate::capture::day_from_text(typed, today) {
+    if let Some(day) = day_from_text(typed, today) {
         return Some(day);
     }
     if typed == "yesterday" {

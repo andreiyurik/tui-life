@@ -1,0 +1,378 @@
+use super::tasks::told;
+use super::{Typing, Ui};
+use crate::keys::Act;
+use crate::page::Page;
+use crate::screen::{Drag, Hit, Picker, RowId};
+use crate::tasks::Column;
+use crate::timegrid::Place;
+use jiff::ToSpan;
+use jiff::civil::Date;
+use life_core::Change;
+use life_core::action::move_every_one;
+use life_core::event::Value;
+use life_core::repeat::Repeat;
+use opentui::prelude::*;
+use std::time::Duration;
+
+const WHEEL_PAUSE: Duration = Duration::from_millis(90);
+
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Press {
+    pub x: i32,
+    pub y: i32,
+    pub hit: Hit,
+    pub place: Option<Place>,
+    pub was_chosen: bool,
+}
+
+fn entry_of(hit: &Hit) -> Option<&str> {
+    match hit {
+        Hit::Row(RowId::Entry(reference) | RowId::Leftover(reference)) => Some(reference),
+        _ => None,
+    }
+}
+
+fn day_of(hit: &Hit) -> Option<Date> {
+    match hit {
+        Hit::Day(day) | Hit::Place(Place::Day(day)) => Some(*day),
+        _ => None,
+    }
+}
+
+impl Ui {
+    pub(super) fn point(&self, event: &MouseEvent) {
+        let (x, y) = (i32::from(event.x), i32::from(event.y));
+        let hit = self.0.screen.with(|screen| screen.hit(x, y));
+        match event.kind {
+            MouseEventKind::Down(MouseButton::Left) if self.marks_with(event.modifiers, hit.as_ref()) => {}
+            MouseEventKind::Down(MouseButton::Left) => self.press_on(x, y, hit),
+            MouseEventKind::Down(MouseButton::Right) => self.open_menu(hit),
+            MouseEventKind::Drag(MouseButton::Left) => self.drag_over(x, y, hit.as_ref()),
+            MouseEventKind::Up(MouseButton::Left) => self.release_on(hit.as_ref()),
+            MouseEventKind::Moved => self.hover(hit.as_ref().and_then(day_of)),
+            MouseEventKind::ScrollUp if self.is_over_columns() => self.wheel_column(x, y, -1),
+            MouseEventKind::ScrollDown if self.is_over_columns() => self.wheel_column(x, y, 1),
+            MouseEventKind::ScrollUp if self.is_over_calendar() => self.wheel_over_calendar(x, y, -1),
+            MouseEventKind::ScrollDown if self.is_over_calendar() => self.wheel_over_calendar(x, y, 1),
+            MouseEventKind::ScrollUp => self.wheel(hit.as_ref(), -1),
+            MouseEventKind::ScrollDown => self.wheel(hit.as_ref(), 1),
+            _ => {}
+        }
+    }
+
+    fn hover(&self, day: Option<Date>) {
+        if self.0.screen.with(|screen| screen.hovered_day != day) {
+            self.0.screen.update(|screen| screen.hovered_day = day);
+        }
+    }
+
+    pub(super) fn forget_pointer(&self) {
+        if self.0.screen.with(|screen| screen.drag.is_none()) {
+            self.hover(None);
+        }
+    }
+
+    fn is_soon_after_a_wheel(&self) -> bool {
+        let now = self.0.app.now();
+        let is_soon = self.0.wheeled_at.get().is_some_and(|last| now.duration_since(last) < WHEEL_PAUSE);
+        if !is_soon {
+            self.0.wheeled_at.set(Some(now));
+        }
+        is_soon
+    }
+
+    fn wheel_over_calendar(&self, x: i32, y: i32, by: i32) {
+        if !(self.wheel_turns_pages(x, y) && self.is_soon_after_a_wheel()) {
+            self.wheel_on_calendar(x, y, by);
+        }
+    }
+
+    fn wheel(&self, hit: Option<&Hit>, by: i32) {
+        let is_calendar = matches!(hit, Some(Hit::Day(_) | Hit::Month(_) | Hit::Today | Hit::Calendar));
+        if is_calendar && !self.is_soon_after_a_wheel() {
+            self.browse(by);
+        }
+    }
+
+    fn is_over_calendar(&self) -> bool {
+        self.is_on_calendar() && !self.is_picking()
+    }
+
+    fn press_on(&self, x: i32, y: i32, hit: Option<Hit>) {
+        let place = self.0.screen.with(|screen| screen.place_at(x, y));
+        if self.is_over_calendar() && self.put_with_a_click(place) {
+            return;
+        }
+        if hit.is_none() && self.is_asking_which() {
+            self.perform(Act::Close);
+            return;
+        }
+        let Some(hit) = hit else {
+            self.close_picker();
+            return;
+        };
+        let was_chosen = match &hit {
+            Hit::Row(id) => self.selected().as_ref() == Some(id),
+            Hit::Day(day) => self.selected() == Some(RowId::Calendar) && self.shown_day() == *day,
+            _ => false,
+        };
+        let is_over_calendar = self.is_over_calendar();
+        let was_chosen = if is_over_calendar { self.press_on_calendar(&hit) } else { was_chosen };
+        match &hit {
+            Hit::Column(column) => self.focus_column(*column),
+            Hit::Page(page) => self.go(*page),
+            _ if is_over_calendar => {}
+            Hit::Act(_) | Hit::Answer(_) | Hit::Box(_) | Hit::Fold(_) | Hit::Chip(_) | Hit::Drop(_) => {}
+            Hit::Row(id) if self.would_slide(id) => {}
+            Hit::Row(id) => self.select(Some(id.clone())),
+            Hit::Month(by) => self.browse(*by),
+            Hit::Today if self.is_picking() => self.pick(self.today()),
+            Hit::Today => self.open_day(self.today()),
+            Hit::Day(day) if self.is_picking() => self.pick(*day),
+            Hit::Day(day) => {
+                self.select(Some(RowId::Calendar));
+                self.show_day(*day);
+            }
+            Hit::Calendar => {
+                if !self.is_picking() {
+                    self.select(Some(RowId::Calendar));
+                }
+            }
+            Hit::Thing(..) | Hit::Edge(..) | Hit::Place(_) | Hit::More(_) | Hit::View(_) | Hit::Period(_) => {
+            }
+        }
+        *self.0.press.borrow_mut() = Some(Press { x, y, hit, place, was_chosen });
+    }
+
+    fn drag_over(&self, x: i32, y: i32, hit: Option<&Hit>) {
+        let started = self.0.press.borrow().clone();
+        let Some(press) = started else { return };
+        if self.is_over_calendar() {
+            self.drag_on_calendar(&press, x, y);
+            return;
+        }
+        if self.is_on_tasks() {
+            let has_moved = hit != Some(&press.hit) && (press.x, press.y) != (x, y);
+            if has_moved && !self.is_picking() {
+                self.carry(&press.hit, hit);
+            }
+            return;
+        }
+        if self.0.screen.with(|screen| screen.drag.is_none()) {
+            let Some(reference) = entry_of(&press.hit) else { return };
+            if hit == Some(&press.hit) || (press.x, press.y) == (x, y) || self.is_picking() {
+                return;
+            }
+            let Some(title) = self.entry_now(reference).map(|entry| entry.text) else { return };
+            let reference = reference.to_owned();
+            if !self.0.screen.with(|screen| screen.shows_calendar()) {
+                self.open_picker_for(&reference);
+            }
+            self.0.screen.update(|screen| screen.drag = Some(Drag { reference, title }));
+        }
+        self.hover(hit.and_then(day_of));
+    }
+
+    fn release_on(&self, hit: Option<&Hit>) {
+        let Some(press) = self.0.press.borrow_mut().take() else { return };
+        if self.is_over_calendar() && self.release_on_calendar() {
+            return;
+        }
+        let drag = self.0.screen.with(|screen| screen.drag.clone());
+        if let Some(drag) = drag {
+            self.0.screen.update(|screen| {
+                screen.drag = None;
+                screen.hovered_day = None;
+            });
+            if let Some(day) = hit.and_then(day_of) {
+                self.close_picker();
+                self.move_entry(&drag.reference, day);
+            }
+            return;
+        }
+        if self.put_down() || hit != Some(&press.hit) {
+            return;
+        }
+        match press.hit {
+            Hit::Row(id) if self.is_on_tasks() => self.click_on_tasks(id, press.was_chosen),
+            Hit::Box(task) => self.finish_clicked(task),
+            Hit::Fold(task) => {
+                self.select(Some(RowId::Entry(task)));
+                self.perform(Act::Fold);
+            }
+            Hit::Chip(detail) => {
+                self.focus_column(Column::Details);
+                self.change_detail(&detail);
+            }
+            Hit::Act(act) if self.is_on_calendar() => self.perform(act),
+            Hit::Answer(answer) => self.answer(answer),
+            _ if self.is_over_calendar() => self.click_on_calendar(press),
+            Hit::Act(Act::AddList) => self.name_a_list(),
+            Hit::Act(act) => self.perform(act),
+            Hit::Day(day) if self.is_picking() => {
+                self.pick(day);
+                if !self.picks_for_a_series() {
+                    self.confirm_picker();
+                }
+            }
+            Hit::Row(_) if press.was_chosen => self.toggle(),
+            Hit::Day(_) if press.was_chosen => self.open_capture(Typing::New, ""),
+            _ => {}
+        }
+    }
+
+    pub(super) fn is_picking(&self) -> bool {
+        self.0.screen.with(|screen| screen.picker.is_some())
+    }
+
+    pub(super) fn shown_day(&self) -> Date {
+        self.0.screen.with(|screen| screen.data.journal.day)
+    }
+
+    pub(super) fn browse(&self, months: i32) {
+        self.0.screen.update(|screen| {
+            let month = screen.shown_month().saturating_add(months.months());
+            screen.browsed_month = Some(month);
+        });
+    }
+
+    pub(super) fn open_day(&self, day: Date) {
+        self.go(Page::Journal);
+        self.show_day(day);
+    }
+
+    pub(super) fn enter_day(&self) {
+        match self.0.screen.with(|screen| screen.first_open()) {
+            Some(first) => self.select(Some(first)),
+            None => self.open_capture(Typing::New, ""),
+        }
+    }
+
+    pub(super) fn step_month(&self, by: i32) {
+        if self.is_on_journal() {
+            self.show_day(self.shown_day().saturating_add(by.months()));
+        }
+    }
+
+    pub(super) fn is_on_journal(&self) -> bool {
+        self.0.screen.with(|screen| screen.page == Page::Journal && !screen.is_focused)
+    }
+
+    pub(super) fn open_picker(&self) {
+        let targets = self.targets();
+        if targets.len() > 1 {
+            let entries = self.entries(&targets);
+            let day = entries.iter().filter_map(|entry| entry.day).min();
+            self.show_picker(targets, told(&entries), day, false);
+        } else if let Some(reference) = self.entry_reference() {
+            self.open_picker_for(&reference);
+        }
+    }
+
+    fn open_picker_for(&self, reference: &str) {
+        let Some(entry) = self.entry_now(reference) else { return };
+        let repeats = entry.is_repeating() || entry.expected;
+        self.show_picker(vec![reference.to_owned()], entry.text, entry.day, repeats);
+    }
+
+    fn show_picker(&self, references: Vec<String>, title: String, day: Option<Date>, repeats: bool) {
+        let today = self.today();
+        let picker = Picker { references, repeats, title, day: day.unwrap_or(today).max(today) };
+        self.0.screen.update(|screen| {
+            screen.browsed_month = None;
+            screen.hovered_day = None;
+            screen.picker = Some(picker);
+        });
+    }
+
+    fn picks_for_a_series(&self) -> bool {
+        self.0.screen.with(|screen| screen.picker.as_ref().is_some_and(|picker| picker.repeats))
+    }
+
+    pub(super) fn close_picker(&self) {
+        if self.is_picking() {
+            self.0.screen.update(|screen| {
+                screen.picker = None;
+                screen.browsed_month = None;
+            });
+        }
+    }
+
+    fn pick(&self, day: Date) {
+        self.0.screen.update(|screen| {
+            screen.browsed_month = None;
+            if let Some(picker) = &mut screen.picker {
+                picker.day = day;
+            }
+        });
+    }
+
+    fn confirm_picker(&self) {
+        let picker = self.0.screen.with(|screen| screen.picker.clone());
+        self.close_picker();
+        match picker {
+            Some(Picker { references, day, .. }) if references.len() > 1 => {
+                self.plan_tasks(&references, day, &format!("Moved to {}", self.day_told(day)));
+            }
+            Some(Picker { references, day, .. }) => {
+                references.first().inspect(|reference| self.move_entry(reference, day));
+            }
+            None => {}
+        }
+    }
+
+    fn move_the_series(&self) {
+        let picker = self.0.screen.with(|screen| screen.picker.clone().filter(|picker| picker.repeats));
+        let Some(Picker { references, day, title, .. }) = picker else { return };
+        self.close_picker();
+        let Some(entry) = references.first().and_then(|reference| self.entry_now(reference)) else { return };
+        let series = entry.series.as_ref().map_or(Some(entry.clone()), |series| self.entry_now(series));
+        let (Some(series), Some(from)) = (series, entry.day) else { return };
+        let changes = move_every_one(&self.0.store.borrow(), &series, from, day);
+        let rule = changes.last().and_then(|change| match change {
+            Change::Set { fields, .. } => Repeat::parse(fields.get("repeat").and_then(Value::as_str)?),
+            Change::Drop { .. } => None,
+        });
+        if changes.is_empty() {
+            self.say(&format!("{title} is already planned for this day"));
+        } else if self.commit(changes).is_some() {
+            let rule = rule.map(|rule| rule.told()).unwrap_or_default();
+            self.say(&format!("Every one moved: {title}, {rule}. Press u to undo"));
+        }
+    }
+
+    pub(super) fn steer_picker(&self, act: Act) -> bool {
+        let Some(day) = self.0.screen.with(|screen| screen.picker.as_ref().map(|picker| picker.day)) else {
+            return false;
+        };
+        match act {
+            Act::Left => self.pick(day.saturating_sub(1.day())),
+            Act::Right => self.pick(day.saturating_add(1.day())),
+            Act::Up => self.pick(day.saturating_sub(1.week())),
+            Act::Down => self.pick(day.saturating_add(1.week())),
+            Act::First => self.pick(day.first_of_month()),
+            Act::Last => self.pick(day.last_of_month()),
+            Act::PreviousPeriod => self.pick(day.saturating_sub(1.month())),
+            Act::NextPeriod => self.pick(day.saturating_add(1.month())),
+            Act::Today => self.pick(self.today()),
+            Act::Tomorrow => self.pick(self.today().saturating_add(1.day())),
+            Act::Toggle | Act::Open => self.confirm_picker(),
+            Act::EditAll => self.move_the_series(),
+            Act::Close | Act::Quit | Act::Move => self.close_picker(),
+            _ => {}
+        }
+        true
+    }
+
+    fn day_told(&self, day: Date) -> String {
+        if day == self.today() { "today".to_owned() } else { day.strftime("%A, %-d %B").to_string() }
+    }
+
+    fn move_entry(&self, reference: &str, day: Date) {
+        let when = self.day_told(day);
+        match self.entry_now(reference).filter(|entry| entry.day == Some(day)) {
+            Some(entry) => self.say(&format!("{} is already planned for {when}", entry.text)),
+            None => self.move_one(reference, day, &format!("Moved to {when}")),
+        }
+    }
+}

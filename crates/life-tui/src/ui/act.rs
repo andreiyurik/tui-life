@@ -26,6 +26,9 @@ impl Ui {
         if self.is_on_tasks() && self.act_on_tasks(act) {
             return;
         }
+        if self.is_on_calendar() && self.act_on_calendar(act) {
+            return;
+        }
         let is_calendar = self.selected() == Some(RowId::Calendar);
         match act {
             Act::Down if is_calendar => self.show_day(self.shown_day().saturating_add(1.week())),
@@ -33,9 +36,12 @@ impl Ui {
             Act::First if is_calendar => self.show_day(self.shown_day().first_of_month()),
             Act::Last if is_calendar => self.show_day(self.shown_day().last_of_month()),
             Act::Today if is_calendar => self.show_day(self.today()),
-            Act::Month => self.toggle_month(),
-            Act::PreviousMonth => self.step_month(-1),
-            Act::NextMonth => self.step_month(1),
+            Act::NextView => {
+                let day = if self.is_on_journal() { self.shown_day() } else { self.today() };
+                self.open_calendar(day);
+            }
+            Act::PreviousPeriod => self.step_month(-1),
+            Act::NextPeriod => self.step_month(1),
             Act::GoToDay => self.open_capture(Typing::GoToDay, ""),
             Act::Move => self.open_picker(),
             Act::Skip => self.skip(),
@@ -79,14 +85,13 @@ impl Ui {
             Act::Help => self.0.screen.update(|screen| screen.help = true),
             Act::Close => self.back(),
             Act::Quit => self.0.app.quit(),
-            Act::MoveDown
-            | Act::MoveUp
-            | Act::Mark
-            | Act::Fold
-            | Act::FoldAll
-            | Act::NextGroup
-            | Act::PreviousGroup
-            | Act::Arrange => self.say("That key works on the Tasks page. Press 2 to open it"),
+            Act::MoveDown | Act::MoveUp | Act::Fold | Act::NextGroup | Act::PreviousGroup | Act::Arrange => {
+                self.say("That key works in Tasks and in the Calendar. Press 2 or 3")
+            }
+            Act::Mark | Act::FoldAll => self.say("That key works on the Tasks page. Press 2 to open it"),
+            Act::Longer | Act::Shorter | Act::PickUp | Act::NoDay | Act::ToPlan => {
+                self.say("That key works in the Calendar. Press 3 to open it");
+            }
         }
     }
 
@@ -124,8 +129,6 @@ impl Ui {
             self.close_chat();
         } else if self.is_focused() {
             self.toggle_focus();
-        } else if self.is_on_journal() && self.0.screen.with(|screen| screen.is_month_view) {
-            self.toggle_month();
         } else if self.page() == Page::Journal && self.0.journal_day.get().is_some() {
             self.show_day(self.today());
         } else {
@@ -239,7 +242,7 @@ impl Ui {
                 }
                 (id, None) => id,
             };
-            if self.rows().contains(&id) {
+            if self.shows(&id) {
                 self.select(Some(id.clone()));
                 self.sweep(id);
             }
@@ -248,7 +251,7 @@ impl Ui {
 
     fn finished_row(&self, entry: &Entry) -> RowId {
         let own = entry.day.map(|day| RowId::Entry(occurrence_ref(&entry.reference, day)));
-        own.filter(|own| self.rows().contains(own)).unwrap_or(RowId::Entry(entry.reference.clone()))
+        own.filter(|own| self.shows(own)).unwrap_or(RowId::Entry(entry.reference.clone()))
     }
 
     pub(super) fn what_comes_after(&self, entry: &Entry) -> String {
@@ -263,7 +266,7 @@ impl Ui {
     pub(super) fn finish_reminded(&self, reminded: &Entry) {
         let day = self.today();
         let Some(entry) = self.entry_now(&reminded.reference) else { return };
-        let is_left_over = entry.day.is_some_and(|planned| planned < day);
+        let is_left_over = entry.final_day().is_some_and(|planned| planned < day);
         let changes = if is_left_over {
             action::finish_leftover(&entry, day)
         } else {
@@ -476,7 +479,9 @@ impl Ui {
                 (Change::drop("measure", reference), "Dropped the last value of")
             }
             RowId::Calendar => {
-                self.say("Choose a line first. Tab goes to the list");
+                let how =
+                    if self.is_on_calendar() { "{ and } go between things" } else { "Tab goes to the list" };
+                self.say(&format!("Choose a line first. {how}"));
                 return;
             }
             RowId::List(_) | RowId::Folder(_) | RowId::Group(_) | RowId::Detail(_) => return,

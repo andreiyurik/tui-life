@@ -10,6 +10,7 @@
 | `Clean the filter every 2 months after finishing` | the next date counts from the day it was really done |
 | `Take the pills every day for 10 times`, `Course every tue until 2027-06-01` | repeats that end |
 | `Call Olga at 15:00 remind 10m`, `Pay the tax @fri remind 1d, 9:00` | reminders: minutes, hours or days before, or a clock time on the day |
+| `Trip to Lviv @01-05..01-09`, `Conference @mon..wed` | something that takes several days, from the first to the last |
 | `Learn to sail @someday` | task without a date |
 | `Renew the passport @2027-03` | task for a month, it comes back when the month starts |
 | `list Work: To do, Waiting` | list with sections |

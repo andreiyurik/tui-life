@@ -195,7 +195,8 @@ pub fn time_text(start: &str, end: Option<String>) -> String {
 pub const REPEATS: &str = "↻";
 
 fn notes(screen: &Screen, entry: &Entry) -> String {
-    every_note(screen, entry).join("  ")
+    let last = entry.last_day.map(|last| last.strftime("to %a %-d %b").to_string());
+    last.into_iter().chain(every_note(screen, entry)).collect::<Vec<_>>().join("  ")
 }
 
 pub fn every_note(screen: &Screen, entry: &Entry) -> Vec<String> {
@@ -268,7 +269,7 @@ fn paint_subtask(canvas: &mut Canvas<'_, '_>, line: Area, screen: &Screen, subta
 fn paint_leftover(canvas: &mut Canvas<'_, '_>, line: Area, screen: &Screen, entry: &Entry) {
     let muted = Ink::new(canvas.palette.muted);
     canvas.text(line.x, line.y, "•", muted);
-    let age = match entry.day.map(|day| days_between(day, screen.data.today.day)) {
+    let age = match entry.final_day().map(|day| days_between(day, screen.data.today.day)) {
         None => "planned for this month".to_owned(),
         Some(1) => "yesterday".to_owned(),
         Some(days) => format!("{days} days ago"),

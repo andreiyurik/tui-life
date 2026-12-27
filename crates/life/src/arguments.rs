@@ -8,6 +8,8 @@ life add \"text\" [\"text\" ...]      add tasks, events, notes, weight, books, e
 life today [--json]               show today and what needs you
 life show <area>                  goals, health, money, library, review, journal or needs, as JSON
 life show tasks [which]           every task, or today, tomorrow, next, inbox, all, done, \"~list\", \"#tag\"
+life show calendar [days]         what is planned on some days and the free time between, like mon..fri or
+                                  2026-12-28..2027-01-03; without days, the next 60
 life due [--notify]               rare things that wait for you, also as a desktop notification
 life remind [--once]              stay and send each reminder as a desktop notification, or look once
 life remind --service             print a systemd user service that does this while Life is closed
@@ -78,7 +80,7 @@ pub fn parse(mut words: Vec<String>) -> Result<Arguments, String> {
         ("add", 1..) => Command::Add(rest),
         ("today", 0) => Command::Today,
         ("show", 1) => Command::Show { area: rest.remove(0), which: None },
-        ("show", 2..) if rest[0] == "tasks" => {
+        ("show", 2..) if ["tasks", "calendar"].contains(&rest[0].as_str()) => {
             let which = rest.split_off(1).join(" ");
             Command::Show { area: rest.remove(0), which: Some(which) }
         }
@@ -172,6 +174,10 @@ mod tests {
         assert_eq!(parsed(&["show", "tasks"]).unwrap().command, show("tasks", None));
         assert_eq!(parsed(&["show", "tasks", "~work"]).unwrap().command, show("tasks", Some("~work")));
         assert_eq!(parsed(&["show", "tasks", "day", "job"]).unwrap().command, show("tasks", Some("day job")));
+        assert_eq!(
+            parsed(&["show", "calendar", "mon..fri"]).unwrap().command,
+            show("calendar", Some("mon..fri"))
+        );
         assert!(parsed(&["show", "money", "food"]).is_err());
     }
 

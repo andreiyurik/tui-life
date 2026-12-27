@@ -1,4 +1,4 @@
-use crate::details::Detail;
+use crate::details::{self, Detail};
 use crate::screen::RowId;
 use life_core::Snapshot;
 use life_core::arrange::{Arrangement, Group, GroupKey, groups};
@@ -379,13 +379,7 @@ impl TasksPage {
 
     pub fn step_detail(&mut self, stops: &[Detail], by: isize) {
         let RowId::Detail(now) = &self.detail_at else { return };
-        let near = || match now {
-            Detail::Subtask(_) => stops.iter().rposition(|stop| matches!(stop, Detail::Subtask(_))),
-            _ => None,
-        };
-        let at = stops.iter().position(|stop| stop == now).or_else(near).unwrap_or(0);
-        let next = at.saturating_add_signed(by).min(stops.len().saturating_sub(1));
-        if let Some(stop) = stops.get(next) {
+        if let Some(stop) = details::stepped(stops, now, by) {
             self.detail_at = RowId::Detail(stop.clone());
             self.follow(Column::Details);
         }

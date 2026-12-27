@@ -5,6 +5,7 @@ use crate::theme::{Palette, Rgb};
 use life_core::arrange::{Grouping, Sorting};
 use life_core::layout::on_us_layout;
 use life_core::today::Priority;
+use life_core::views::Layer;
 use opentui::prelude::{Component, Painter};
 
 const REVEALED: f32 = 1.0;
@@ -24,6 +25,7 @@ pub enum Pick {
     Sort(Sorting),
     Field(Detail),
     Act(Act),
+    Show(Layer),
     Archive,
     BringBack,
     DropList,
@@ -90,6 +92,14 @@ impl ChoiceList {
         self.maker = maker;
         self.narrow("");
         self.at = self.shown.iter().position(|choice| choice.is_current).unwrap_or(0);
+    }
+
+    pub fn stand_on(&mut self, pick: &Pick) {
+        self.at = self.shown.iter().position(|choice| choice.pick == *pick).unwrap_or(self.at);
+    }
+
+    pub fn stand_first(&mut self) {
+        self.at = 0;
     }
 
     pub fn narrow(&mut self, typed: &str) {

@@ -85,9 +85,10 @@ impl Filter {
         match self {
             Self::Done => entry.state == EntryState::Done,
             Self::Today => is_for(entry, today),
-            Self::Tomorrow => entry.day == Some(today.saturating_add(1.day())),
+            Self::Tomorrow => entry.is_on(today.saturating_add(1.day())),
             Self::NextDays => {
-                entry.day.is_some_and(|day| day >= today && day <= today.saturating_add(DAYS_AHEAD.days()))
+                let last = today.saturating_add(DAYS_AHEAD.days());
+                entry.day_nearest(today).is_some_and(|day| (today..=last).contains(&day))
             }
             Self::Inbox => entry.list.is_none(),
             Self::All => true,
@@ -103,7 +104,7 @@ impl Filter {
 
     pub fn finished<'a>(&self, tasks: &'a Tasks, today: Date) -> Vec<&'a Entry> {
         match self {
-            Self::Today => tasks.done.iter().filter(|entry| entry.day == Some(today)).collect(),
+            Self::Today => tasks.done.iter().filter(|entry| entry.is_on(today)).collect(),
             Self::Inbox | Self::List(_) | Self::Tag(_) => {
                 let mut finished = self.among(&tasks.done, EntryState::Done, today);
                 finished.sort_by_key(|entry| std::cmp::Reverse(entry.day));

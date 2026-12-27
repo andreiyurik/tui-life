@@ -1,4 +1,5 @@
 use crate::arrange::{Arrangement, GroupKey, Grouping};
+use crate::calendar::{Plan, PlanKind};
 use crate::error::{Error, Result};
 use crate::filter::Filter;
 use crate::tasks::Tasks;
@@ -8,6 +9,92 @@ use std::fs;
 use std::path::PathBuf;
 
 const NOTHING_IN_GROUPS: &str = "everything";
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CalendarView {
+    Day,
+    #[default]
+    #[serde(rename = "3 days")]
+    ThreeDays,
+    Week,
+    Month,
+    Year,
+    Agenda,
+}
+
+impl CalendarView {
+    pub const ALL: [Self; 6] =
+        [Self::Day, Self::ThreeDays, Self::Week, Self::Month, Self::Year, Self::Agenda];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Day => "Day",
+            Self::ThreeDays => "3 days",
+            Self::Week => "Week",
+            Self::Month => "Month",
+            Self::Year => "Year",
+            Self::Agenda => "Agenda",
+        }
+    }
+
+    pub fn next(self) -> Self {
+        Self::ALL[(self as usize + 1) % Self::ALL.len()]
+    }
+
+    pub fn days_with_hours(self) -> Option<i32> {
+        match self {
+            Self::Day => Some(1),
+            Self::ThreeDays => Some(3),
+            Self::Week => Some(7),
+            Self::Month | Self::Year | Self::Agenda => None,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Layer {
+    Finished,
+    Bills,
+    Goals,
+    Inbox,
+    List(String),
+}
+
+impl Layer {
+    fn holds(&self, plan: &Plan) -> bool {
+        match self {
+            Self::Finished => plan.done,
+            Self::Bills => plan.kind == PlanKind::Bill,
+            Self::Goals => plan.kind == PlanKind::Deadline,
+            Self::Inbox => plan.kind == PlanKind::Task && plan.list.is_none(),
+            Self::List(list) => plan.list.as_ref() == Some(list),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct CalendarChoices {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub view: Option<CalendarView>,
+    #[serde(default)]
+    pub shows_to_plan: bool,
+    #[serde(default)]
+    pub hidden: BTreeSet<Layer>,
+}
+
+impl CalendarChoices {
+    pub fn shows(&self, plan: &Plan) -> bool {
+        !self.hidden.iter().any(|layer| layer.holds(plan))
+    }
+
+    pub fn turn(&mut self, layer: Layer) {
+        if !self.hidden.remove(&layer) {
+            self.hidden.insert(layer);
+        }
+    }
+}
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 struct Saved {
@@ -19,6 +106,8 @@ struct Saved {
     folded_folders: BTreeSet<String>,
     #[serde(default)]
     folded_tasks: BTreeSet<String>,
+    #[serde(default)]
+    calendar: CalendarChoices,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -63,6 +152,14 @@ impl Views {
         } else {
             self.saved.arranged.insert(filter.name(), arrangement);
         }
+    }
+
+    pub fn calendar(&self) -> &CalendarChoices {
+        &self.saved.calendar
+    }
+
+    pub fn calendar_mut(&mut self) -> &mut CalendarChoices {
+        &mut self.saved.calendar
     }
 
     pub fn is_group_folded(&self, filter: &Filter, group: &GroupKey) -> bool {
@@ -139,6 +236,27 @@ mod tests {
             views.arrangement(&work, &Tasks::default()),
             Arrangement { group: Grouping::None, sort: Sorting::Title }
         );
+    }
+
+    #[test]
+    fn the_calendar_remembers_its_view_and_what_is_hidden() {
+        let folder = tempfile::tempdir().unwrap();
+        fs::write(folder.path().join("views.json"), "{ \"folded_folders\": [\"House\"] }").unwrap();
+        let mut views = Views::in_folder(folder.path());
+        assert_eq!((views.calendar(), views.is_folder_folded("House")), (&CalendarChoices::default(), true));
+        let choices = views.calendar_mut();
+        choices.view = Some(CalendarView::ThreeDays);
+        choices.shows_to_plan = true;
+        for layer in [Layer::List("work".to_owned()), Layer::Finished, Layer::Bills, Layer::Bills] {
+            choices.turn(layer);
+        }
+        views.save().unwrap();
+        let text = fs::read_to_string(folder.path().join("views.json")).unwrap();
+        assert!(text.contains("\"3 days\"") && text.contains("\"list\": \"work\""), "{text}");
+        let views = Views::in_folder(folder.path());
+        assert_eq!(views.calendar().view, Some(CalendarView::ThreeDays));
+        let hidden: Vec<&Layer> = views.calendar().hidden.iter().collect();
+        assert_eq!(hidden, [&Layer::Finished, &Layer::List("work".to_owned())]);
     }
 
     #[test]

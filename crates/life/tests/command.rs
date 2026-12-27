@@ -282,3 +282,22 @@ fn one_list_of_tasks_is_shown_by_its_name() {
     let wrong = life(folder.path(), &["show", "tasks", "~nothing"]);
     assert!(String::from_utf8_lossy(&wrong.stderr).contains("unknown list"), "{wrong:?}");
 }
+
+#[test]
+fn some_days_are_shown_with_their_things_and_the_free_time_between() {
+    let folder = TempDir::new().unwrap();
+    life(folder.path(), &["add", "Trip @2027-01-05..2027-01-07", "Write at 9:00 for 2h @2027-01-04"]);
+    let shown: serde_json::Value =
+        serde_json::from_slice(&life(folder.path(), &["show", "calendar", "2027-01-04..2027-01-05"]).stdout)
+            .unwrap();
+    let days = shown["days"].as_array().unwrap();
+    assert_eq!(days.len(), 2, "{shown:#}");
+    let write = &days[0]["things"][0];
+    assert_eq!([&write["text"], &write["time"], &write["until"]], ["Write", "09:00", "11:00"], "{shown:#}");
+    assert_eq!(days[0]["free"][0]["from"], "07:00", "{shown:#}");
+    assert_eq!(days[0]["free"][1]["from"], "11:00", "{shown:#}");
+    assert_eq!(days[1]["things"][0]["last_day"], "2027-01-07", "{shown:#}");
+    let wrong = life(folder.path(), &["show", "calendar", "sometimes"]);
+    assert!(!wrong.status.success());
+    assert!(String::from_utf8_lossy(&wrong.stderr).contains("mon..fri"), "{wrong:?}");
+}

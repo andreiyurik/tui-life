@@ -1,13 +1,18 @@
 use crate::arrange::{Arrangement, groups};
+use crate::calendar::{Plan, period_from_text};
 use crate::event::Fields;
 use crate::filter::Filter;
+use crate::hours::{EVENING, LEAST_FREE, MORNING, UNKNOWN_LENGTH, clock, free_on};
 use crate::snapshot::Snapshot;
 use crate::store::Record;
+use jiff::ToSpan;
 use serde::Serialize;
 use serde_json::{Value, json};
 
 pub const AREAS: &[&str] =
     &["tasks", "goals", "health", "money", "library", "review", "journal", "calendar", "needs"];
+pub const PERIODS: &str =
+    "days like 2026-12-28..2027-01-03, mon..fri, tomorrow, next or 2027-01, at most 3 months";
 pub const LINES_GUIDE: &str = include_str!("guide/lines.md");
 pub const HELP_GUIDE: &str = include_str!("guide/help.md");
 
@@ -39,6 +44,29 @@ pub fn tasks(snapshot: &Snapshot, which: &str) -> Option<Value> {
     Some(json!({ "which": filter.name(), "title": filter.title(tasks), "groups": groups }))
 }
 
+pub fn calendar(snapshot: &Snapshot, which: &str) -> Option<Value> {
+    let (first, last) = period_from_text(which, snapshot.today.day)?;
+    let days: Vec<Value> = first
+        .series(1.day())
+        .take_while(|day| *day <= last)
+        .map(|day| {
+            let mut things: Vec<&Plan> = snapshot.calendar.on(day).iter().collect();
+            things.sort_by_key(|plan| (plan.starts().is_none(), plan.starts()));
+            json!({
+                "day": day,
+                "weekday": day.strftime("%A").to_string(),
+                "things": things,
+                "free": free_on(&snapshot.calendar, day),
+            })
+        })
+        .collect();
+    let counted = json!({
+        "from": clock(MORNING), "until": clock(EVENING), "least_minutes": LEAST_FREE,
+        "minutes_of_a_thing_without_a_length": UNKNOWN_LENGTH,
+    });
+    Some(json!({ "from": first, "to": last, "free_is_counted": counted, "days": days }))
+}
+
 pub fn today(snapshot: &Snapshot) -> Value {
     let mut today = as_json(&snapshot.today);
     today["needs"] = as_json(&snapshot.needs);
@@ -59,7 +87,7 @@ fn as_json(view: &impl Serialize) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Store, demo};
+    use crate::{Author, Change, Store, demo, fields};
     use jiff::civil::date;
 
     #[test]
@@ -75,5 +103,46 @@ mod tests {
         assert_eq!(tasks(&snapshot, "#calls").unwrap()["which"], "#calls");
         assert_eq!(tasks(&snapshot, "today").unwrap()["groups"][0]["group"], "Left from earlier");
         assert_eq!(tasks(&snapshot, "~nothing"), None);
+    }
+
+    #[test]
+    fn some_days_are_shown_with_their_things_and_the_free_time_between_them() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut store = Store::open(folder.path(), "desktop").unwrap();
+        let day = date(2026, 12, 27);
+        let entry = |text: &str, more: Fields| {
+            let mut fields = fields! { "type": "task", "text": text, "state": "open" };
+            fields.extend(more);
+            Change::create("entry", fields)
+        };
+        let changes = vec![
+            entry("Write", fields! { "day": "2026-12-28", "time": "09:00", "minutes": 120 }),
+            entry("Trip", fields! { "day": "2026-12-28", "last_day": "2026-12-30" }),
+        ];
+        store.commit(Author::Me, changes).unwrap();
+        let snapshot = Snapshot::of(&store, day, day);
+        let shown = calendar(&snapshot, "2026-12-28..2026-12-30").unwrap();
+        let days = shown["days"].as_array().unwrap();
+        assert_eq!((days.len(), &days[0]["weekday"]), (3, &json!("Monday")));
+        let texts = |day: usize| -> Vec<&str> {
+            let things = days[day]["things"].as_array().unwrap().iter();
+            things.map(|thing| thing["text"].as_str().unwrap()).collect()
+        };
+        assert_eq!((texts(0), texts(1), texts(2)), (vec!["Write", "Trip"], vec!["Trip"], vec!["Trip"]));
+        assert_eq!(days[0]["things"][0]["until"], "11:00");
+        assert_eq!(days[2]["things"][0]["last_day"], "2026-12-30");
+        assert_eq!(
+            days[0]["free"],
+            json!([
+                { "from": "07:00", "until": "09:00", "minutes": 120 },
+                { "from": "11:00", "until": "21:00", "minutes": 600 },
+            ])
+        );
+        for which in ["today", "tomorrow", "next", "mon..fri", "2027-01", "01-05", "2026-12-20..2026-12-22"] {
+            assert!(calendar(&snapshot, which).is_some(), "{which}");
+        }
+        for which in ["", "soon", "2026-12-30..2026-12-28", "2026-01-01..2027-01-01"] {
+            assert_eq!(calendar(&snapshot, which), None, "{which}");
+        }
     }
 }

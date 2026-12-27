@@ -470,7 +470,7 @@ fn escape_goes_back_to_the_page_and_then_closes_the_chat() {
     let alone = stage.app.text();
     stage.press(&["c", "escape"]);
     stage.must_show(&["c type"]);
-    stage.press(&["3"]);
+    stage.press(&["4"]);
     assert_eq!(stage.ui.screen().with(|screen| screen.page), Page::Journal);
     stage.press(&["1", "escape"]);
     assert_eq!(stage.app.text(), alone);

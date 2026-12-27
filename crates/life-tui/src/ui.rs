@@ -3,6 +3,7 @@ mod calendar;
 mod carry;
 mod choose;
 mod lists;
+mod pointer;
 mod remind;
 mod sheet;
 mod suggest;
@@ -104,7 +105,8 @@ struct Inner {
     form: RefCell<Option<Rc<Form>>>,
     overlay: Overlay,
     journal_day: Cell<Option<Date>>,
-    press: RefCell<Option<calendar::Press>>,
+    press: RefCell<Option<pointer::Press>>,
+    nudge_number: Cell<u64>,
     wheeled_at: Cell<Option<Instant>>,
     message_number: Cell<u64>,
     reminders: RefCell<VecDeque<Alert>>,
@@ -156,6 +158,7 @@ impl Ui {
             overlay,
             journal_day: Cell::new(None),
             press: RefCell::new(None),
+            nudge_number: Cell::new(0),
             wheeled_at: Cell::new(None),
             message_number: Cell::new(0),
             reminders: RefCell::default(),
@@ -292,6 +295,7 @@ impl Ui {
     }
 
     pub fn keep_what_is_typed(&self) {
+        self.settle_nudges();
         self.finish_writing();
     }
 
@@ -455,6 +459,8 @@ impl Ui {
             let planned = if is_journal { screen.data.journal.day } else { today };
             let target = if screen.is_on_tasks() {
                 Self::target_of_new(screen)
+            } else if screen.is_on_calendar() {
+                screen.target_on_calendar()
             } else {
                 Target { day: Some(planned), ..Target::default() }
             };
@@ -465,6 +471,7 @@ impl Ui {
                 }
                 Typing::Subtask(parent) => capture::parse_subtask(text, parent, today, known),
                 Typing::New if text.contains(LINE_MARK) => {
+                    let target = Target { time: None, minutes: None, ..target };
                     capture::parse_several(lines(), &target, today, known)
                 }
                 _ => capture::parse_into(text, &target, today, known),
@@ -499,7 +506,21 @@ impl Ui {
     }
 
     fn typed_day(&self, text: &str) -> Option<Date> {
-        day_to_go(text, self.shown_day(), self.today())
+        let calendar_day =
+            self.0.screen.with(|screen| screen.is_on_calendar().then_some(screen.calendar.day));
+        day_to_go(text, calendar_day.unwrap_or(self.shown_day()), self.today())
+    }
+
+    fn hint(&self) -> String {
+        let is_new = matches!(*self.0.typing.borrow(), Typing::New);
+        let place = self.0.screen.with(|screen| {
+            let is_a_time = screen.is_on_calendar() && screen.selected() == Some(&RowId::Calendar);
+            is_a_time.then(|| screen.place_in_words(screen.chosen_when()))
+        });
+        match place.filter(|_| is_new) {
+            Some(place) => format!("Goes to {place}. Try: Call Anna, or Write for 45m"),
+            None => CAPTURE_HINT.to_owned(),
+        }
     }
 
     fn preview_of(&self, text: &str) -> String {
@@ -511,7 +532,7 @@ impl Ui {
                 None => recipe.example.to_owned(),
             };
         }
-        let Some(capture) = self.understand(text) else { return CAPTURE_HINT.to_owned() };
+        let Some(capture) = self.understand(text) else { return self.hint() };
         let described = capture.told(self.today());
         match recipe {
             Some(recipe) if capture.kind == capture::CaptureKind::Task => {
@@ -541,6 +562,7 @@ impl Ui {
                 }
             }
             Typing::GoToDay => match self.typed_day(&text) {
+                Some(day) if self.is_on_calendar() => self.go_on_calendar(day),
                 Some(day) => self.open_day(day),
                 None => self.complain(&format!("{text} is not a day. Try fri, 15 or 15 jan")),
             },

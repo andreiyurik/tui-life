@@ -22,12 +22,13 @@ An empty Life starts with a few questions: your main goal, a habit, your body, y
 | --- | --- | --- |
 | `1` | Cockpit | One gauge per area, today, and what needs you |
 | `2` | Tasks | Your lists, their tasks, and everything about the selected task |
-| `3` | Journal | One day, the calendar and what comes later. `v` shows the whole month |
-| `4` | Goals | Progress against the pace you need, with a forecast |
-| `5` | Health | Weight, body fat and tape measurements with targets |
-| `6` | Money | Net worth, accounts, budgets, bills and transactions |
-| `7` | Library | Books, films and articles |
-| `8` | Review | The week in numbers and three questions |
+| `3` | Calendar | Your time in blocks: a day, 3 days, a week, a month, a year, or a list of what comes |
+| `4` | Journal | One day, a small month and what comes later. `v` opens the day in the Calendar |
+| `5` | Goals | Progress against the pace you need, with a forecast |
+| `6` | Health | Weight, body fat and tape measurements with targets |
+| `7` | Money | Net worth, accounts, budgets, bills and transactions |
+| `8` | Library | Books, films and articles |
+| `9` | Review | The week in numbers and three questions |
 
 `f` shows only the most important task. `a` adds anything: `Call Anna tomorrow`, `weight 82.4`, `coffee 4 usd #food`, `book Dune`. While you type, Life suggests commands, days, accounts, categories, goals and past expenses: `Tab` takes the first one, `Down` and `Up` pick another, and `Tab` on an empty line lists every command. A command typed on the Russian layout by mistake, such as `цушпре 82`, is offered as `weight 82`. `Space` does the main action for the selected line, `i` edits it, `u` undoes the last change. Hotkeys follow the position of the key, so they work the same on a Russian layout.
 
@@ -43,6 +44,7 @@ One line sets everything about a task: `Write the report ~work/website #writing 
 | `for 45m`, `for 1h30m` | How long it takes |
 | `at 15:00`, `at 15:00-16:30` | When you plan to do it. A time at the very start makes an event |
 | `@fri`, `@01-15`, `@2027-03`, `@someday` | Day, month or no date |
+| `@mon..fri`, `@01-05..01-09` | The first and the last day of something longer |
 
 `A` adds subtasks to the selected task, one after another, until `Esc`. Finishing a task finishes its subtasks. `e` shows every field, with details of several lines. `list Work: To do, Waiting` makes a list with sections. Tasks without a date wait under "Later" in the Journal; `t` brings one to today.
 
@@ -107,7 +109,7 @@ A quiet `↻` marks the row. `Space` finishes the task for its day, which stays 
 | `e`, then `Ctrl+O` or `Enter` | Changes only this one, or every one |
 | `dd` | Stops it. What is done stays |
 
-The calendar shows the dates ahead, muted. They can be moved, changed or skipped, and finished only when their day comes.
+The Calendar shows the dates ahead. They can be moved, changed or skipped, and finished only when their day comes.
 
 ## Reminders
 
@@ -132,27 +134,60 @@ systemctl --user enable --now life-remind.service
 
 `systemctl --user disable --now life-remind.service` takes it back. Notifications need `notify-send`.
 
-## Calendar
+## The Calendar page
 
-Each day shows what waits there: `○` event, `•` task, `▲` payment or goal deadline, `×` done.
+Day, 3 days, Week, Month, Year and Agenda stand at the top right. `v` goes to the next one, a click opens any of them, and Life remembers the last one. When the window is too small for a view, the nearest one that fits is shown until there is room again.
+
+In Day, 3 days and Week a block is as long as the thing takes and has the color of its list. A thing with a time and no length is drawn as half an hour. Things without a time stand in the "all day" row at the top, together with payments, goal deadlines and things of several days. The hours before 7 and after 21 are folded into one line each until something is in them.
 
 | Mouse | What it does |
 | --- | --- |
-| Click a day | Opens it |
-| Click the open day again | Adds something on it |
-| Drag a task onto a day | Moves it there |
-| Point at a day | Tells what is planned |
-| Wheel, `‹` and `›` | Shows another month and keeps the open day |
+| Drag a block | To another time or day. The new time is shown while you drag |
+| Drag its lower edge | Makes it longer or shorter |
+| Drag over an empty time | Adds something with exactly that time and length |
+| Drag into the "all day" row, or out of it | Takes the time away, or gives one |
+| Click an empty time, then click it again | Chooses it, then adds something there |
+| Click a block, then click it again | Chooses it, then opens its details |
+| Double click a day in Month or Year | Opens it |
+| Right click | Shows what you can do |
+| Wheel | Scrolls the hours, or turns the month and the year |
+
+A drag moves by the rows you see: 30 minutes in a usual window, 15 in a tall one. `J` and `K` always move by 15.
 
 | Key | What it does |
 | --- | --- |
-| `Tab` | Goes to the calendar and back to the lists |
-| `h` `j` `k` `l` | Day and week, when the calendar is chosen |
-| `[` `]` | Previous and next month |
+| `h` `l` | Day before and after |
+| `j` `k` | The next thing or free time of the day |
+| `{` `}` | The previous and next thing, also on other days |
+| `J` `K` | 15 minutes later and earlier, for a block or for the chosen time |
+| `+` `-` | 15 minutes longer and shorter. For something without a time, a day |
+| `w` | Carries it: `h` `j` `k` `l` `J` `K` choose the place, `Enter` puts it there |
+| `<` | Takes its day away |
+| `[` `]` | Previous and next period |
 | `gd` | Goes to a day you type: `fri`, `15`, `15 jan`, `2027-03`, `+10` |
+| `t` | Now, when nothing is chosen |
+| `Enter` | Opens a thing, or a day in Month and Year. `Esc` goes back |
+| `z` | Opens and folds the night hours |
+| `P` | Shows and hides "To plan" |
+| `S` | Chooses what is shown: lists, finished things, payments, deadlines |
+
+`a` adds at the chosen day and time, and the line below says so. What you type wins: `15:00 Call Anna @fri` goes to Friday. `Space`, `m`, `M`, `p`, `#`, `!`, `>`, `n`, `i`, `e` and `dd` work as on the Tasks page. `J J J` is one change, so one `u` takes it back. When something repeats, Life asks whether to move only this one or every one.
+
+"To plan" lists the tasks without a day and those left from earlier. Drag one onto a time or a day, or choose it and press `Enter`: it goes to the chosen time, and the next one goes right after it. Drag a block back there to take its day away. In a small window the list takes the place of the hours until you choose a task.
+
+## The small month in the Journal
+
+Each day shows what waits there: `○` event, `•` task, `▲` payment or goal deadline, `×` done. Click a day to open it, click it again to add something, drag a task onto a day to move it. Point at a day to read what is planned.
+
+| Key | What it does |
+| --- | --- |
+| `Tab` | Goes to the month and back to the lists |
+| `h` `j` `k` `l` | Day and week, when the month is chosen |
+| `[` `]` | Previous and next month |
+| `gd` | Goes to a day you type |
 | `m` | Moves the selected task: choose a day, `Enter`. `e` moves every one of a repeating task |
-| `v` | The whole month with titles, and back |
-| `t` | Today, when the calendar is chosen |
+| `v` | Opens the day in the Calendar |
+| `t` | Today, when the month is chosen |
 
 What you add in the Journal goes to the open day unless you name another one. Expenses and measurements are never saved in the future.
 
@@ -203,6 +238,7 @@ With the Claude API, Life uses Claude Opus 5.6 unless you choose another model. 
 life today
 life show money
 life show tasks ~work
+life show calendar mon..fri
 life add "coffee 4 usd #food"
 life due --notify
 life remind
@@ -210,7 +246,7 @@ life ledger > life.journal
 life guide
 ```
 
-`life show tasks` prints the tasks of one list: `today`, `tomorrow`, `next`, `inbox`, `all`, `done`, `~work` or `#calls`. `life due --notify` sends a desktop notification only when something is due: a bill, a deadline, the weekly review, a tape measurement or old account balances. `life remind` waits for reminders and sends each one on time; `life remind --once` sends what is due now and ends. `life ledger` exports the money as an hledger journal. `life guide` prints the instructions for an LLM assistant, and `life apply` lets it write many changes at once, all or nothing.
+`life show tasks` prints the tasks of one list: `today`, `tomorrow`, `next`, `inbox`, `all`, `done`, `~work` or `#calls`. `life show calendar` prints some days with their things, how long they take and the free time between 7:00 and 21:00: `2026-12-28..2027-01-03`, `mon..fri`, `tomorrow`, `next` or `2027-01`. `life due --notify` sends a desktop notification only when something is due: a bill, a deadline, the weekly review, a tape measurement or old account balances. `life remind` waits for reminders and sends each one on time; `life remind --once` sends what is due now and ends. `life ledger` exports the money as an hledger journal. `life guide` prints the instructions for an LLM assistant, and `life apply` lets it write many changes at once, all or nothing.
 
 ## Parts
 
@@ -233,9 +269,11 @@ A device writes only to its own folder, so copying folders between devices never
 
 `life schema` prints every kind and its fields. `life check` finds damaged lines. `LIFE_DIR` changes the data folder and `LIFE_DEVICE` the device name.
 
+Something of several days is one record with `day` and `last_day`. `minutes` says how long something takes on its day; without it nothing is invented in the data.
+
 A repeating task or event is one record with a rule in plain words, such as `"repeat": "every 3 days"`, and `day` is its next date. One of its dates gets a record of its own, `k3f9a2xq/2026-12-27`, only when it was finished, skipped or changed, so two devices that finish the same date write the same record. `order` keeps the place of a task or a list that was moved by hand. It is a short text that sorts between the two neighbours, so moving one task changes one record. Without it a task stands where it was added.
 
-How each list is grouped, sorted and folded is kept on this computer in `~/.local/state/life/views.json`. Which reminders were already shown is kept on this computer in `~/.local/state/life/reminders.json`. Both are outside the data.
+How each list is grouped, sorted and folded, and what the Calendar shows, is kept on this computer in `~/.local/state/life/views.json`. Which reminders were already shown is kept on this computer in `~/.local/state/life/reminders.json`. Both are outside the data.
 
 ## Test
 

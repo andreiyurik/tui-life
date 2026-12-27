@@ -73,7 +73,8 @@ impl Review {
         for entry in *entries {
             if entry.entry_type == EntryType::Task
                 && entry.state != EntryState::Dropped
-                && let Some(slot) = tasks_by_day.iter_mut().find(|(day, _, _)| Some(*day) == entry.day)
+                && let Some(slot) =
+                    tasks_by_day.iter_mut().find(|(day, _, _)| Some(*day) == entry.final_day())
             {
                 slot.1 += usize::from(entry.state == EntryState::Done);
                 slot.2 += 1;

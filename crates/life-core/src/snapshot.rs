@@ -9,11 +9,12 @@ use crate::review::{Review, Sources};
 use crate::series;
 use crate::store::Store;
 use crate::tasks::Tasks;
-use crate::today::{Today, every_entry};
+use crate::today::{Entry, Today, every_entry, find_among};
 use jiff::civil::Date;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Snapshot {
+    pub entries: Vec<Entry>,
     pub today: Today,
     pub tasks: Tasks,
     pub journal: Journal,
@@ -65,7 +66,12 @@ impl Snapshot {
             money,
             library,
             review,
+            entries,
         }
+    }
+
+    pub fn entry(&self, reference: &str) -> Option<Entry> {
+        find_among(&self.entries, reference, self.today.day)
     }
 
     pub fn first_steps(&self) -> Vec<&'static str> {

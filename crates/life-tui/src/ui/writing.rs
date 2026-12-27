@@ -2,7 +2,8 @@ use super::{Typing, Ui, form_context};
 use crate::canvas::Area;
 use crate::details::{Detail, wrap};
 use crate::form;
-use crate::pages::tasks::{Placed, columns, details_area, placed_details};
+use crate::pages::calendar::parts_of;
+use crate::pages::tasks::{Placed, columns, details_area, placed_details, shows_two_columns};
 use crate::screen::{Message, RowId, Screen};
 use crate::theme::Palette;
 use life_core::capture::{parse_subtask, time_and_length};
@@ -121,7 +122,7 @@ impl Ui {
     }
 
     pub(super) fn write(&self, detail: Detail) {
-        let Some(task) = self.0.screen.with(|screen| screen.tasks.shown_task().map(str::to_owned)) else {
+        let Some(task) = self.0.screen.with(|screen| screen.shown_task().map(str::to_owned)) else {
             return;
         };
         let about = if let Detail::Subtask(subtask) = &detail { subtask.clone() } else { task.clone() };
@@ -175,6 +176,9 @@ impl Ui {
             screen.writing_hint = None;
             screen.tasks.is_held = false;
             screen.tasks.arrange(&screen.data);
+            if screen.is_on_calendar() {
+                screen.learn_calendar();
+            }
             screen.choose_a_detail();
         });
     }
@@ -285,7 +289,13 @@ impl Ui {
         let (_, _, body) = Screen::inside(Area::new(0, 0, across, i32::from(height)));
         let measure = |text: &str| self.width_of(text);
         let area = self.0.screen.update(|screen| {
-            let area = details_area(columns(body, screen.tasks.column).details?, body);
+            let (details, is_beside) = if screen.is_on_calendar() {
+                let parts = parts_of(screen, body);
+                (parts.details, parts.days.is_some())
+            } else {
+                (columns(body, screen.tasks.column).details, shows_two_columns(body))
+            };
+            let area = details_area(details?, is_beside);
             let rows = if detail == Detail::Notes {
                 let text = self.0.writer.text.text();
                 wrap(&text, area.width - 1, &measure).len() as i32
@@ -294,7 +304,7 @@ impl Ui {
                 1
             };
             screen.writing = Some((detail.clone(), rows));
-            let entry = screen.tasks.shown_task().and_then(|task| screen.entry(task))?;
+            let entry = screen.shown_task().and_then(|task| screen.entry(task))?;
             let placed: Placed = placed_details(screen, area, entry, &measure);
             placed.place_of(&detail).map(|own| {
                 let bottom = own.bottom().min(area.bottom());

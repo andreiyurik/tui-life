@@ -4,6 +4,7 @@ use crate::rank;
 use crate::schema::slug;
 use crate::store::{Record, Store};
 use crate::today::{Entry, EntryState, EntryType};
+use jiff::civil::Date;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -117,6 +118,24 @@ impl Tasks {
         })
     }
 
+    pub fn to_plan(&self, today: Date) -> Vec<(Option<&List>, Vec<&Entry>)> {
+        let mut waiting: Vec<&Entry> =
+            self.open.iter().filter(|entry| entry.waits_for_a_day(today)).collect();
+        waiting.sort_by(|one, other| {
+            let days = one.day.is_none().cmp(&other.day.is_none()).then(one.day.cmp(&other.day));
+            days.then_with(|| one.order.cmp(&other.order))
+        });
+        let places = std::iter::once(None).chain(self.lists.iter().map(Some));
+        places
+            .map(|list| {
+                let own = list.map(|list| &list.reference);
+                let inside = waiting.iter().copied().filter(|entry| entry.list.as_ref() == own);
+                (list, inside.collect::<Vec<_>>())
+            })
+            .filter(|(_, tasks)| !tasks.is_empty())
+            .collect()
+    }
+
     pub fn list(&self, reference: &str) -> Option<&List> {
         self.lists.iter().find(|list| list.reference == reference)
     }
@@ -223,6 +242,31 @@ mod tests {
         let order = rank::between(None, Some(&first), "garden");
         store.commit(Author::Me, vec![Change::set("list", "garden", fields! { "order": order })]).unwrap();
         assert_eq!(titles(&store), "Garden Work Home");
+    }
+
+    #[test]
+    fn what_waits_for_a_day_is_left_over_or_has_no_date_and_stands_by_list() {
+        let (_folder, store) = store_with(vec![
+            work(),
+            task("idea", fields! {}),
+            task("quote", fields! { "list": "work" }),
+            task("late", fields! { "list": "work", "day": "2026-12-20" }),
+            task("trip", fields! { "day": "2026-12-20", "last_day": "2026-12-28" }),
+            task("planned", fields! { "day": "2026-12-27" }),
+            task("this month", fields! { "month": "2026-12" }),
+            task("in spring", fields! { "month": "2027-03" }),
+            task("finished", fields! { "state": "done" }),
+        ]);
+        let tasks = tasks_in(&store);
+        let shown: Vec<(Option<&str>, Vec<&str>)> = tasks
+            .to_plan(date(2026, 12, 27))
+            .into_iter()
+            .map(|(list, tasks)| {
+                let texts = tasks.iter().map(|entry| entry.text.as_str()).collect();
+                (list.map(|list| list.title.as_str()), texts)
+            })
+            .collect();
+        assert_eq!(shown, [(None, vec!["idea", "this month"]), (Some("Work"), vec!["late", "quote"])]);
     }
 
     #[test]

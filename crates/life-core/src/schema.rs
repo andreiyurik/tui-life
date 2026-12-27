@@ -4,6 +4,7 @@ use crate::money::parse_amount;
 use crate::rank::is_rank;
 use crate::remind::{Reminder, moment_from_text, moment_text};
 use crate::repeat::Repeat;
+use crate::series::days_between;
 use jiff::civil::{Date, Time, Weekday};
 use rust_decimal::Decimal;
 use serde_json::{Value, json};
@@ -60,17 +61,19 @@ pub const ACCOUNT_TYPES: &[&str] = &["bank", "cash", "card", "savings", "investm
 pub const LIST_COLORS: &[&str] = &["red", "orange", "yellow", "green", "teal", "blue", "purple", "pink"];
 pub const PRIORITIES: &[&str] = &["high", "medium", "low"];
 pub const MOST_MINUTES: u32 = 24 * 60;
+pub const MOST_DAYS_LONG: i64 = 366;
 const REPEAT_EXAMPLES: &str = "a rule like \"every day\", \"every 3 days\", \"every weekday\", \"every mon, thu\", \"every 2 weeks on fri\", \"every month on 5\", \"every month on last day\", \"every month on last fri\", \"every month on 2nd tue\" or \"every year on 03-08\", with \"after finishing\" at the end of a plain interval to count from the day it was done, and \"until 2027-06-01\" or \"for 10 times\" to end";
 
 pub const KINDS: &[Kind] = &[
     Kind {
         name: "entry",
-        about: "A task, event or note. A task without day and month waits without a date; a task with a parent is its subtask; minutes is how long it takes; dropped means it won't be done. A repeating entry is one record whose day is its next date; one of its dates alone is the ref with the day, like water/2026-12-27: set state done or dropped there to finish or skip it, or set another day, time or text there to change only that one",
+        about: "A task, event or note. A task without day and month waits without a date; a task with a parent is its subtask; minutes is how long it takes; last_day is the last day of something that takes several days, like a trip: it is then planned for every day from day to last_day, and when only day changes last_day moves with it; dropped means it won't be done. A repeating entry is one record whose day is its next date; one of its dates alone is the ref with the day, like water/2026-12-27: set state done or dropped there to finish or skip it, or set another day, time or text there to change only that one",
         fields: &[
             must("type", FieldType::OneOf(&["task", "event", "note"])),
             must("text", FieldType::Text),
             must("state", FieldType::OneOf(&["open", "done", "dropped"])),
             may("day", FieldType::Day),
+            may("last_day", FieldType::Day),
             may("month", FieldType::Month),
             may("time", FieldType::ClockTime),
             may("minutes", FieldType::Minutes),
@@ -360,18 +363,38 @@ fn rule_problems(kind: &str, fields: &Fields) -> Vec<String> {
 
 pub fn unclear_parts(kind: &str, fields: &Fields) -> Vec<String> {
     let has = |name: &str| fields.contains_key(name);
-    if kind != "entry" || !has("repeat") {
+    if kind != "entry" {
         return Vec::new();
     }
-    let rules = [
+    let unclear = |rules: &[(bool, &str)]| -> Vec<String> {
+        rules.iter().filter(|(met, _)| !met).map(|(_, problem)| (*problem).to_owned()).collect()
+    };
+    let mut found = Vec::new();
+    if has("last_day") {
+        let day = |name: &str| fields.get(name).and_then(Value::as_str)?.parse::<Date>().ok();
+        let days = day("day").zip(day("last_day")).map(|(first, last)| days_between(first, last));
+        found.extend(unclear(&[
+            (has("day"), "entry.last_day needs a \"day\": the first day"),
+            (days.is_none_or(|days| days >= 0), "entry.last_day must not be before \"day\""),
+            (
+                days.is_none_or(|days| days <= MOST_DAYS_LONG),
+                "entry.last_day is more than a year after \"day\"",
+            ),
+            (!has("repeat"), "entry.repeat and \"last_day\" do not go together: what repeats takes one day"),
+        ]));
+    }
+    if !has("repeat") {
+        return found;
+    }
+    found.extend(unclear(&[
         (has("day"), "entry.repeat needs a \"day\": the next date of the task or event"),
         (
             fields.get("type").and_then(Value::as_str) != Some("note"),
             "a note cannot repeat: only a task or an event has a \"repeat\"",
         ),
         (!has("parent"), "a subtask cannot have its own \"repeat\": it comes back with its task"),
-    ];
-    rules.into_iter().filter(|(met, _)| !met).map(|(_, problem)| problem.to_owned()).collect()
+    ]));
+    found
 }
 
 pub fn coerce(kind_name: &str, fields: &mut Fields) {

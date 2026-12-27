@@ -36,15 +36,19 @@ impl Ui {
     }
 
     pub(super) fn column(&self) -> Column {
-        self.0.screen.with(|screen| screen.tasks.column)
+        self.0.screen.with(Screen::column)
     }
 
     pub(super) fn focus_column(&self, column: Column) {
         self.0.screen.update(|screen| {
-            if column == Column::Details && screen.tasks.shown_task().is_none() {
+            if column == Column::Details && screen.shown_task().is_none() {
                 return;
             }
-            screen.tasks.enter(column);
+            if screen.is_on_calendar() {
+                screen.calendar.enter(column);
+            } else {
+                screen.tasks.enter(column);
+            }
             screen.choose_a_detail();
         });
     }
@@ -72,9 +76,46 @@ impl Ui {
         entries
     }
 
+    pub(super) fn act_in_details(&self, act: Act) -> bool {
+        let Some(RowId::Detail(detail)) = self.selected() else { return false };
+        let is_a_task = matches!(detail, Detail::Title | Detail::Subtask(_));
+        let step = |by: isize| self.0.screen.update(|screen| screen.step_detail(by));
+        match act {
+            Act::Down => step(1),
+            Act::Up => step(-1),
+            Act::First => step(-isize::MAX),
+            Act::Last => step(isize::MAX),
+            Act::Toggle if detail == Detail::Title && self.is_on_calendar() => self.toggle(),
+            Act::Toggle if is_a_task => self.finish_tasks(&self.targets()),
+            Act::Open | Act::Toggle | Act::Edit => self.change_detail(&detail),
+            Act::AddSubtask
+                if self.chosen_entries().iter().all(|entry| entry.entry_type != EntryType::Task) =>
+            {
+                self.say("Only a task has subtasks");
+            }
+            Act::AddSubtask => self.change_detail(&Detail::NewSubtask),
+            Act::MoveDown | Act::MoveUp if self.is_on_calendar() && !matches!(detail, Detail::Subtask(_)) => {
+                return false;
+            }
+            Act::EditAll => match self.targets().into_iter().next() {
+                Some(task) => self.open_form("entry", Some(task)),
+                None => return false,
+            },
+            Act::MoveDown => self.move_by_hand(1),
+            Act::MoveUp => self.move_by_hand(-1),
+            Act::Drop if is_a_task => self.drop_tasks(&self.targets()),
+            Act::Drop => self.take_away(&detail),
+            _ => return false,
+        }
+        true
+    }
+
     pub(super) fn act_on_tasks(&self, act: Act) -> bool {
         let selected = self.selected();
         let column = self.column();
+        if self.act_in_details(act) {
+            return true;
+        }
         match act {
             Act::Down => self.step_on_tasks(1),
             Act::Up => self.step_on_tasks(-1),
@@ -103,15 +144,10 @@ impl Ui {
                 Some(RowId::List(_)) => self.focus_column(Column::Tasks),
                 Some(RowId::Folder(_) | RowId::Group(_)) => self.fold(),
                 Some(RowId::Entry(_)) if act == Act::Open => self.focus_column(Column::Details),
-                Some(RowId::Detail(Detail::Title | Detail::Subtask(_))) if act == Act::Toggle => {
-                    self.finish_tasks(&self.targets());
-                }
-                Some(RowId::Detail(detail)) => self.change_detail(&detail),
                 Some(_) => self.finish_tasks(&self.targets()),
                 None => self.open_capture(Typing::New, ""),
             },
             Act::Edit => match selected {
-                Some(RowId::Detail(detail)) => self.change_detail(&detail),
                 Some(RowId::Entry(_)) => return false,
                 Some(id) => self.rename(id),
                 None => return false,
@@ -129,7 +165,6 @@ impl Ui {
             Act::AddSubtask => match selected {
                 Some(RowId::List(_) | RowId::Group(_)) => self.name_a_section(),
                 Some(RowId::Folder(_)) => self.say("Choose a list first, then A adds a section to it"),
-                Some(RowId::Detail(_)) => self.change_detail(&Detail::NewSubtask),
                 _ => return false,
             },
             Act::AddList if column == Column::Lists => self.name_a_list(),
@@ -146,9 +181,6 @@ impl Ui {
             Act::PutInList if column == Column::Lists => self.choose_folder(),
             Act::Drop => match selected {
                 Some(RowId::List(_) | RowId::Folder(_) | RowId::Group(_)) => self.let_go_of_a_list(),
-                Some(RowId::Detail(detail)) if !matches!(detail, Detail::Title | Detail::Subtask(_)) => {
-                    self.take_away(&detail);
-                }
                 Some(_) => self.drop_tasks(&self.targets()),
                 None => return false,
             },
@@ -194,13 +226,7 @@ impl Ui {
     }
 
     fn step_on_tasks(&self, by: isize) {
-        self.0.screen.update(|screen| {
-            if screen.tasks.column == Column::Details {
-                screen.step_detail(by);
-            } else {
-                screen.tasks.step(by, &screen.data);
-            }
-        });
+        self.0.screen.update(|screen| screen.tasks.step(by, &screen.data));
     }
 
     pub(super) fn target_of_new(screen: &Screen) -> Target {
@@ -238,7 +264,7 @@ impl Ui {
         let Some(first) = entries.first() else { return };
         let today = self.today();
         let reopens = entries.iter().all(|entry| entry.state == EntryState::Done);
-        let finish = |entry: &Entry| match entry.day {
+        let finish = |entry: &Entry| match entry.final_day() {
             _ if reopens => action::finish_or_reopen(entry, today),
             _ if entry.state == EntryState::Done => Vec::new(),
             Some(day) if day < today => action::finish_leftover(entry, today),
@@ -581,6 +607,7 @@ impl Ui {
             Pick::Sort(sort) => self.arrange(|now| Arrangement { sort, ..now }),
             Pick::Field(detail) => self.change_detail(&detail),
             Pick::Act(act) => self.perform(act),
+            Pick::Show(layer) => self.turn_layer(layer),
             Pick::Folder(_) | Pick::Color(_) | Pick::Archive | Pick::BringBack | Pick::DropList => {
                 self.change_list(pick, targets);
             }

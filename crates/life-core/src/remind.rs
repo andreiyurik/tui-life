@@ -282,8 +282,9 @@ fn still_matters(entry: &Entry, day: Date, now: &Zoned) -> bool {
     if entry.entry_type != EntryType::Event {
         return true;
     }
-    match entry.starts_at() {
-        None => day >= now.date(),
+    let last = entry.last_day.unwrap_or(day);
+    match entry.starts_at().filter(|_| last <= day) {
+        None => last >= now.date(),
         Some(start) => {
             let minutes = i64::from(entry.minutes.unwrap_or(MINUTES_OF_AN_EVENT));
             let start = day.to_datetime(start).to_zoned(now.time_zone().clone());

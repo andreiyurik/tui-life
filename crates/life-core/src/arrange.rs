@@ -143,7 +143,7 @@ impl Span {
 
     pub fn of(entry: &Entry, today: Date) -> Self {
         let month = today.strftime("%Y-%m").to_string();
-        match (entry.day, &entry.month) {
+        match (entry.day_nearest(today), &entry.month) {
             (Some(day), _) if day < today => Self::Earlier,
             (Some(day), _) if day == today => Self::Today,
             (Some(day), _) if day == today.saturating_add(1.day()) => Self::Tomorrow,
@@ -282,13 +282,15 @@ pub fn groups<'a>(
                 (at.map_or(0, |at| at + 1), GroupKey::Section(entry.section.clone()))
             }
             Grouping::Date if is_by_day => {
-                let days = entry.day.map(|day| day.duration_since(today).as_hours() / 24);
+                let day = if *filter == Filter::Done { entry.day } else { entry.day_nearest(today) };
+                let days = day.map(|day| day.duration_since(today).as_hours() / 24);
                 let nearest = |days: i64| if *filter == Filter::Done { -days } else { days };
                 let at = days.map_or(last, |days| (nearest(days) + i64::from(i32::MAX)) as usize);
-                (at, GroupKey::Day(entry.day))
+                (at, GroupKey::Day(day))
             }
             Grouping::Date => {
-                let span = Span::of(entry, today);
+                let is_tomorrow = *filter == Filter::Tomorrow;
+                let span = if is_tomorrow { Span::Tomorrow } else { Span::of(entry, today) };
                 (Span::ALL.iter().position(|one| *one == span).unwrap_or(last), GroupKey::Span(span))
             }
             Grouping::Priority => (

@@ -1,3 +1,4 @@
+use crate::calendar::CalendarPage;
 use crate::canvas::{Area, Canvas, Ink};
 use crate::details::{self, Detail, Room};
 use crate::keys::{Act, SHORTCUTS};
@@ -6,8 +7,9 @@ use crate::page::Page;
 use crate::pages;
 use crate::panel::card;
 use crate::reminder::{self, Answer, Reminding};
-use crate::tasks::{Carried, Column, Spot, TasksPage};
+use crate::tasks::{Carried, Column, Scroll, Spot, TasksPage};
 use crate::theme::Palette;
+use crate::timegrid::Place;
 use jiff::civil::{Date, DateTime};
 use life_core::Snapshot;
 use life_core::arrange::GroupKey;
@@ -19,9 +21,9 @@ use life_core::library::{Item, ItemState};
 use life_core::money::{Bill, Transaction};
 use life_core::need::NeedType;
 use life_core::today::{Entry, EntryState, EntryType, HabitToday};
-use life_core::views::Views;
+use life_core::views::{CalendarView, Views};
 use opentui::prelude::{Component, Painter};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 
 const ROOM_FOR_STOPS: i32 = 40;
@@ -82,7 +84,12 @@ pub enum Hit {
     Row(RowId),
     Page(Page),
     Day(Date),
-    Plan(String, Date),
+    Thing(RowId, Date),
+    Edge(String, Date),
+    Place(Place),
+    More(Date),
+    View(CalendarView),
+    Period(i32),
     Month(i32),
     Today,
     Calendar,
@@ -122,13 +129,13 @@ pub struct Screen {
     pub pending_keys: String,
     pub is_demo: bool,
     pub issue_count: usize,
-    pub is_month_view: bool,
     pub browsed_month: Option<Date>,
     pub hovered_day: Option<Date>,
     pub picker: Option<Picker>,
     pub drag: Option<Drag>,
     pub reminding: Option<Reminding>,
     pub tasks: TasksPage,
+    pub calendar: CalendarPage,
     pub writing: Option<(Detail, i32)>,
     pub writing_hint: Option<Message>,
     chosen: BTreeMap<Page, RowId>,
@@ -145,6 +152,7 @@ impl Screen {
         is_demo: bool,
     ) -> Self {
         let mut screen = Self {
+            calendar: CalendarPage::new(data.today.day),
             data,
             page,
             is_focused: false,
@@ -157,7 +165,6 @@ impl Screen {
             pending_keys: String::new(),
             is_demo,
             issue_count: 0,
-            is_month_view: false,
             browsed_month: None,
             hovered_day: None,
             picker: None,
@@ -169,6 +176,7 @@ impl Screen {
             chosen: BTreeMap::new(),
             hits: RefCell::default(),
         };
+        screen.go_to_now();
         screen.open(page);
         screen
     }
@@ -207,11 +215,48 @@ impl Screen {
         }
     }
 
+    pub fn shown_task(&self) -> Option<&str> {
+        if self.is_on_calendar() { self.calendar.shown_task() } else { self.tasks.shown_task() }
+    }
+
+    pub fn detail_at(&self) -> Option<&RowId> {
+        if self.is_on_calendar() {
+            Some(self.calendar.detail_at())
+        } else {
+            self.tasks.chosen_in(Column::Details)
+        }
+    }
+
+    pub fn place_beside_details(&self) -> String {
+        match self.is_on_calendar() {
+            true if self.calendar.beside() == Column::Lists => "To plan".to_owned(),
+            true => "Calendar".to_owned(),
+            false => self.tasks.which.title(&self.data.tasks),
+        }
+    }
+
+    pub fn column_beside_details(&self) -> Column {
+        if self.is_on_calendar() { self.calendar.beside() } else { Column::Tasks }
+    }
+
+    pub fn is_in_details(&self) -> bool {
+        self.column() == Column::Details
+    }
+
+    pub fn column(&self) -> Column {
+        if self.is_on_calendar() { self.calendar.column } else { self.tasks.column }
+    }
+
+    pub fn details_scroll(&self) -> &Cell<Scroll> {
+        let scrolls = if self.is_on_calendar() { &self.calendar.scrolls } else { &self.tasks.scrolls };
+        &scrolls[Column::Details as usize]
+    }
+
     pub fn entry_named_by<'a>(&'a self, id: &'a RowId) -> Option<&'a str> {
         match id {
             RowId::Entry(reference) | RowId::Leftover(reference) => Some(reference),
             RowId::Detail(Detail::Subtask(reference)) => Some(reference),
-            RowId::Detail(_) => self.tasks.shown_task(),
+            RowId::Detail(_) => self.shown_task(),
             _ => None,
         }
     }
@@ -243,7 +288,6 @@ impl Screen {
                 let needs = needs.iter().map(|need| RowId::Need(need.need_type, need.about.clone()));
                 vec![day(), needs.collect(), goals(), habits()]
             }
-            Page::Journal if self.is_month_view => vec![vec![RowId::Calendar]],
             Page::Journal if self.is_on_today() => {
                 let mut day = entries(&today.entries);
                 day.extend(dues());
@@ -268,7 +312,7 @@ impl Screen {
             Page::Library => {
                 vec![library.items.iter().map(|item| RowId::Item(item.reference.clone())).collect()]
             }
-            Page::Tasks => Vec::new(),
+            Page::Tasks | Page::Calendar => Vec::new(),
             Page::Review => {
                 let earlier = review.earlier.iter().map(|note| RowId::Review(note.week));
                 vec![vec![RowId::Review(review.week)], earlier.collect()]
@@ -283,12 +327,18 @@ impl Screen {
     }
 
     pub fn selected(&self) -> Option<&RowId> {
-        if self.is_on_tasks() { self.tasks.selected() } else { self.chosen.get(&self.place()) }
+        match () {
+            () if self.is_on_tasks() => self.tasks.selected(),
+            () if self.is_on_calendar() => self.calendar.selected(),
+            () => self.chosen.get(&self.place()),
+        }
     }
 
     pub fn select(&mut self, id: RowId) {
         if self.is_on_tasks() {
             self.tasks.select(id, &self.data);
+        } else if self.is_on_calendar() {
+            self.select_on_calendar(id);
         } else {
             self.chosen.insert(self.place(), id);
         }
@@ -303,11 +353,15 @@ impl Screen {
     }
 
     pub fn shows(&self, id: &RowId) -> bool {
-        if self.is_on_tasks() { self.tasks.shows(id) } else { self.rows().contains(id) }
+        match () {
+            () if self.is_on_tasks() => self.tasks.shows(id),
+            () if self.is_on_calendar() => self.visible_day_of(id).is_some() || self.is_waiting(id),
+            () => self.rows().contains(id),
+        }
     }
 
     fn stops_in_details(&self) -> Vec<Detail> {
-        let task = self.tasks.shown_task().and_then(|task| self.entry(task));
+        let task = self.shown_task().and_then(|task| self.entry(task));
         let count = |text: &str| text.chars().count() as i32;
         let room = Room { width: ROOM_FOR_STOPS, ..Room::default() };
         task.map(|task| details::stops(&details::rows(self, task, room, &count))).unwrap_or_default()
@@ -315,7 +369,11 @@ impl Screen {
 
     pub fn step_detail(&mut self, by: isize) {
         let stops = self.stops_in_details();
-        self.tasks.step_detail(&stops, by);
+        if self.is_on_calendar() {
+            self.calendar.step_detail(&stops, by);
+        } else {
+            self.tasks.step_detail(&stops, by);
+        }
     }
 
     pub fn choose_a_detail(&mut self) {
@@ -323,6 +381,10 @@ impl Screen {
     }
 
     pub fn choose_something(&mut self) {
+        if self.is_on_calendar() {
+            self.learn_calendar();
+            return;
+        }
         if self.is_on_tasks() {
             if self.tasks.is_stale() {
                 self.tasks.learn(&self.data);
@@ -345,6 +407,12 @@ impl Screen {
         if self.is_on_tasks() {
             self.data = data;
             self.tasks.learn(&self.data);
+            self.choose_a_detail();
+            return;
+        }
+        if self.is_on_calendar() {
+            self.data = data;
+            self.learn_calendar();
             self.choose_a_detail();
             return;
         }
@@ -379,7 +447,7 @@ impl Screen {
 
     fn is_on_shown_day(&self, id: &RowId) -> bool {
         match id {
-            RowId::Calendar => self.is_month_view,
+            RowId::Calendar => false,
             RowId::Entry(reference) => {
                 !self.data.journal.later.iter().any(|later| later.reference == *reference)
                     || self.data.journal.entries.iter().any(|entry| {
@@ -394,6 +462,9 @@ impl Screen {
     pub fn entry(&self, reference: &str) -> Option<&Entry> {
         if self.is_on_tasks() {
             return self.tasks.entry(&self.data, reference);
+        }
+        if self.is_on_calendar() {
+            return self.calendar.entry(&self.data, reference);
         }
         let Snapshot { today, journal, tasks, .. } = &self.data;
         [&today.entries, &journal.entries, &journal.later, &today.leftovers, &tasks.open]
@@ -451,6 +522,7 @@ impl Screen {
     pub fn title_of(&self, id: &RowId) -> String {
         let named = life_core::money::capitalized;
         let found = match id {
+            RowId::Calendar if self.is_on_calendar() => Some(self.place_in_words(self.chosen_when())),
             RowId::Calendar => Some(self.data.journal.day.strftime("%A %-d %B %Y").to_string()),
             RowId::Entry(_) | RowId::Leftover(_) | RowId::Habit(_) | RowId::Detail(_) => {
                 self.day_row(id).map(|row| row.title().to_owned())
@@ -481,7 +553,7 @@ impl Screen {
     fn space_does(&self) -> &'static str {
         let Some(id) = self.selected() else { return "done" };
         match id {
-            RowId::Calendar if self.is_month_view => "open the day",
+            RowId::Calendar if self.is_on_calendar() => "add here",
             RowId::Calendar => "to the list",
             RowId::Entry(reference) if self.entry(reference).is_some_and(|entry| entry.expected) => {
                 "done on its day"
@@ -534,13 +606,35 @@ impl Screen {
         })
     }
 
+    pub fn place_at(&self, x: i32, y: i32) -> Option<Place> {
+        let hits = self.hits.borrow();
+        hits.iter().filter(|(area, _)| area.contains(x, y)).find_map(|(_, hit)| match hit {
+            Hit::Place(place) => Some(*place),
+            _ => None,
+        })
+    }
+
+    pub fn shows_column(&self, column: Column) -> bool {
+        self.hits.borrow().iter().any(|(_, hit)| *hit == Hit::Column(column))
+    }
+
+    pub fn hours_shown(&self) -> Option<Area> {
+        let hits = self.hits.borrow();
+        let hours = hits.iter().filter(|(_, hit)| matches!(hit, Hit::Place(Place::Time(..))));
+        hours.map(|(area, _)| *area).reduce(|one, other| {
+            let (x, y) = (one.x.min(other.x), one.y.min(other.y));
+            let (right, bottom) = (one.right().max(other.right()), one.bottom().max(other.bottom()));
+            Area::new(x, y, right - x, bottom - y)
+        })
+    }
+
     pub fn hit(&self, x: i32, y: i32) -> Option<Hit> {
         self.hits.borrow().iter().find(|(area, _)| area.contains(x, y)).map(|(_, hit)| hit.clone())
     }
 
     fn paint_header(&self, canvas: &mut Canvas<'_, '_>, area: Area) {
-        const ROOM_FOR_NAMES: i32 = 85;
-        const ROOM_FOR_TITLE: i32 = 95;
+        const ROOM_FOR_NAMES: i32 = 97;
+        const ROOM_FOR_TITLE: i32 = 107;
         let palette = canvas.palette;
         let shows_names = area.width >= ROOM_FOR_NAMES;
         let mut x = area.x;
@@ -632,6 +726,9 @@ impl Screen {
         if self.is_on_tasks() {
             return self.hints_on_tasks();
         }
+        if self.is_on_calendar() {
+            return self.hints_on_calendar();
+        }
         let mut hints = vec![("?", "all keys"), ("a", "add"), ("c", "ask"), ("Space", self.space_does())];
         match self.selected() {
             Some(RowId::Entry(_) | RowId::Leftover(_)) => {
@@ -649,7 +746,7 @@ impl Screen {
             }
             Some(RowId::Calendar) => {
                 hints.extend([("hjkl", "choose"), ("[ ]", "month"), ("t", "today"), ("gd", "go to a day")]);
-                hints.push(("v", if self.is_month_view { "one day" } else { "whole month" }));
+                hints.push(("v", "calendar"));
                 return hints;
             }
             Some(RowId::Need(..)) => hints.extend([("Tab", "next panel"), ("u", "undo")]),
@@ -661,7 +758,7 @@ impl Screen {
         }
         if self.page == Page::Journal && !self.is_focused {
             hints.insert(3, ("h l", "day"));
-            hints.push(("v", "whole month"));
+            hints.push(("v", "calendar"));
         }
         hints
     }
@@ -696,6 +793,10 @@ impl Screen {
             return;
         }
         if let Some(text) = self.carrying_told() {
+            canvas.text(area.x, area.y, &canvas.fit(&text, room), Ink::new(palette.accent));
+            return;
+        }
+        if let Some(text) = self.draft_told() {
             canvas.text(area.x, area.y, &canvas.fit(&text, room), Ink::new(palette.accent));
             return;
         }
@@ -800,6 +901,7 @@ impl Component for Screen {
             match self.page {
                 Page::Cockpit => pages::cockpit::paint(&mut canvas, body, self),
                 Page::Tasks => pages::tasks::paint(&mut canvas, body, self),
+                Page::Calendar => pages::calendar::paint(&mut canvas, body, self),
                 Page::Journal => pages::journal::paint(&mut canvas, body, self),
                 Page::Goals => pages::goals::paint(&mut canvas, body, self),
                 Page::Health => pages::health::paint(&mut canvas, body, self),
@@ -809,7 +911,8 @@ impl Component for Screen {
             }
         }
         self.paint_footer(&mut canvas, Area::new(side + 1, area.height - 1, content.width - 2, 1));
-        pages::calendar::paint_picker(&mut canvas, area, self);
+        pages::small_month::paint_picker(&mut canvas, area, self);
+        pages::calendar::paint_question(&mut canvas, area, self);
         if self.help {
             self.paint_help(&mut canvas, area);
         }

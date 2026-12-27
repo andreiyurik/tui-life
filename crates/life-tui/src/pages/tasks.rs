@@ -9,7 +9,7 @@ use crate::theme::{Palette, Rgb};
 use life_core::arrange::{GroupKey, Grouping, Sorting, Span};
 use life_core::filter::Filter;
 use life_core::series::days_between;
-use life_core::today::{Entry, EntryState};
+use life_core::today::{Entry, EntryState, EntryType};
 
 const THREE_COLUMNS_FROM: i32 = 112;
 const TWO_COLUMNS_FROM: i32 = 80;
@@ -55,7 +55,7 @@ pub fn shows_every_column(body: Area) -> bool {
     body.width >= THREE_COLUMNS_FROM
 }
 
-fn shows_two_columns(body: Area) -> bool {
+pub fn shows_two_columns(body: Area) -> bool {
     body.width >= TWO_COLUMNS_FROM
 }
 
@@ -75,17 +75,17 @@ pub fn paint(canvas: &mut Canvas<'_, '_>, body: Area, screen: &Screen) {
         paint_tasks(canvas, area, screen, columns.lists.is_some());
     }
     if let Some(area) = columns.details {
-        paint_details(canvas, area, body, screen);
+        paint_details(canvas, area, screen, shows_two_columns(body));
     }
 }
 
-fn paint_row(canvas: &mut Canvas<'_, '_>, line: Area, screen: &Screen, column: Column, is_chosen: bool) {
+pub fn paint_row(canvas: &mut Canvas<'_, '_>, line: Area, screen: &Screen, column: Column, is_chosen: bool) {
     if !is_chosen {
         return;
     }
     let palette = canvas.palette;
     let around = Area::new(line.x - 2, line.y, line.width + 4, line.height);
-    if screen.tasks.column == column {
+    if screen.column() == column {
         canvas.fill(around, palette.selection);
         for y in around.y..around.bottom() {
             canvas.text(around.x, y, "▎", Ink::new(palette.accent));
@@ -95,7 +95,7 @@ fn paint_row(canvas: &mut Canvas<'_, '_>, line: Area, screen: &Screen, column: C
     }
 }
 
-fn paint_ends(canvas: &mut Canvas<'_, '_>, area: Area, offset: i32, total: i32) {
+pub fn paint_ends(canvas: &mut Canvas<'_, '_>, area: Area, offset: i32, total: i32) {
     let muted = Ink::new(canvas.palette.muted);
     if offset > 0 {
         canvas.right(area.right() + 2, area.y, "↑", muted);
@@ -105,7 +105,7 @@ fn paint_ends(canvas: &mut Canvas<'_, '_>, area: Area, offset: i32, total: i32) 
     }
 }
 
-fn mark_of(filter: &Filter, palette: Palette, screen: &Screen) -> (&'static str, Rgb) {
+pub fn mark_of(filter: &Filter, palette: Palette, screen: &Screen) -> (&'static str, Rgb) {
     match filter {
         Filter::Today => ("◆", palette.accent),
         Filter::Tomorrow => ("◇", palette.accent),
@@ -362,22 +362,23 @@ struct Shown<'a> {
     is_subtask: bool,
 }
 
-fn box_of(palette: Palette, entry: &Entry, is_marked: bool) -> (&'static str, Ink) {
+pub fn box_of(palette: Palette, entry: &Entry, is_marked: bool) -> (&'static str, Ink) {
     let color = entry.priority.map_or(palette.muted, |priority| palette.of_priority(priority));
     match entry.state {
         _ if is_marked => ("▣", Ink::new(palette.accent)),
         EntryState::Done => ("■", Ink::new(palette.good.mix(palette.raised, 0.35))),
         _ if entry.top => ("★", Ink::new(palette.accent)),
+        _ if entry.entry_type == EntryType::Event => ("○", Ink::new(palette.cool)),
         _ => ("□", Ink::new(color).bold()),
     }
 }
 
-fn when_shown(entry: &Entry, screen: &Screen, key: Option<&GroupKey>) -> Option<(String, bool)> {
+pub fn when_shown(entry: &Entry, screen: &Screen, key: Option<&GroupKey>) -> Option<(String, bool)> {
     let today = screen.data.today.day;
     let time = entry.time.as_ref().map(|time| list::time_text(time, entry.ends_at()));
     let is_open = entry.state == EntryState::Open;
     let is_said = matches!(key, Some(GroupKey::Day(_) | GroupKey::Span(Span::Today | Span::Tomorrow)));
-    if is_said || (screen.tasks.which == Filter::Tomorrow) {
+    if is_said || screen.is_on_tasks() && screen.tasks.which == Filter::Tomorrow {
         return time.map(|time| (time, false));
     }
     let Some(day) = entry.day else {
@@ -388,6 +389,11 @@ fn when_shown(entry: &Entry, screen: &Screen, key: Option<&GroupKey>) -> Option<
             is_open && Span::of(entry, today) == Span::Earlier,
         ));
     };
+    if let Some(last) = entry.last_day {
+        let is_one_month = (day.year(), day.month()) == (last.year(), last.month());
+        let first = day.strftime(if is_one_month { "%-d" } else { "%-d %b" });
+        return Some((format!("{first}–{}", last.strftime("%-d %b")), is_open && last < today));
+    }
     let days = days_between(today, day);
     let named = match days {
         0 => "Today".to_owned(),
@@ -472,22 +478,21 @@ pub struct Placed {
     pub rows: Vec<DetailRow>,
 }
 
-pub fn details_area(area: Area, body: Area) -> Area {
-    let top = if shows_two_columns(body) { 1 } else { 3 };
+pub fn details_area(area: Area, is_beside: bool) -> Area {
+    let top = if is_beside { 1 } else { 3 };
     Area::new(area.x + SIDE, area.y + top, area.width - 2 * SIDE, area.height - top - 1)
 }
 
 pub fn placed_details(screen: &Screen, area: Area, entry: &Entry, measure: Measure<'_>) -> Placed {
     let room = details::Room { width: area.width, height: area.height, written: screen.writing.as_ref() };
     let rows = details::rows(screen, entry, room, measure);
-    let page = &screen.tasks;
-    let selected = match page.chosen_in(Column::Details) {
+    let selected = match screen.detail_at() {
         Some(RowId::Detail(detail)) => details::place_of(&rows, detail),
         _ => None,
     };
-    let selected = selected.filter(|_| page.column == Column::Details);
+    let selected = selected.filter(|_| screen.is_in_details());
     let total = rows.iter().map(|row| row.height).sum();
-    let offset = details::settled(&page.scrolls[Column::Details as usize], area.height, total, selected);
+    let offset = details::settled(screen.details_scroll(), area.height, total, selected);
     Placed { area, offset, rows }
 }
 
@@ -504,17 +509,20 @@ impl Placed {
     }
 }
 
-fn paint_details(canvas: &mut Canvas<'_, '_>, area: Area, body: Area, screen: &Screen) {
+pub fn paint_details(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen, is_beside: bool) {
     let palette = canvas.palette;
     card(canvas, area);
-    let inner = details_area(area, body);
-    if !shows_two_columns(body) {
-        let back = format!("‹ {}", screen.tasks.which.title(&screen.data.tasks));
+    let inner = details_area(area, is_beside);
+    if !is_beside {
+        let back = format!("‹ {}", screen.place_beside_details());
         let back = canvas.fit(&back, inner.width);
         let end = canvas.text(inner.x, area.y + 1, &back, Ink::new(palette.muted));
-        screen.mark(Area::new(inner.x, area.y + 1, end - inner.x, 1), Hit::Column(Column::Tasks));
+        screen.mark(
+            Area::new(inner.x, area.y + 1, end - inner.x, 1),
+            Hit::Column(screen.column_beside_details()),
+        );
     }
-    let Some(entry) = screen.tasks.shown_task().and_then(|task| screen.entry(task)) else {
+    let Some(entry) = screen.shown_task().and_then(|task| screen.entry(task)) else {
         let text = "Choose a task to see it here";
         let y = inner.y + 4 + ((inner.height - 4) / 3).max(0);
         canvas.centered(inner, y, text, Ink::new(palette.muted));
@@ -532,11 +540,11 @@ fn paint_details(canvas: &mut Canvas<'_, '_>, area: Area, body: Area, screen: &S
             continue;
         }
         let id = row.id.clone().map(RowId::Detail);
-        let is_chosen = id.is_some() && id.as_ref() == screen.tasks.selected();
+        let is_chosen = id.is_some() && id.as_ref() == screen.selected();
         let is_written = row.id.is_some() && row.id.as_ref() == writing;
         let visible = Area::new(line.x, line.y.max(inner.y), line.width, 0);
         let visible = Area { height: line.bottom().min(inner.bottom()) - visible.y, ..visible };
-        if screen.tasks.column == Column::Details && !is_written {
+        if screen.is_in_details() && !is_written {
             paint_row(canvas, visible, screen, Column::Details, is_chosen);
         }
         paint_detail(canvas, line, inner, (screen, entry), row, is_written);

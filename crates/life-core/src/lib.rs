@@ -12,6 +12,7 @@ pub mod filter;
 pub mod goal;
 pub mod habit;
 pub mod health;
+pub mod hours;
 pub mod journal;
 pub mod layout;
 pub mod ledger;

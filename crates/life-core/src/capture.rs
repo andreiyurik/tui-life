@@ -4,8 +4,8 @@ use crate::goal::GoalNow;
 use crate::money::{
     AccountType, Book, NET_WORTH, Transaction, TransactionType, amount_text, capitalized, parse_amount, plain,
 };
-use crate::schema::{self, slug};
-use crate::series::Series;
+use crate::schema::{self, MOST_DAYS_LONG, slug};
+use crate::series::{Series, days_between};
 use crate::tasks::List;
 use jiff::civil::{Date, Weekday};
 use rust_decimal::Decimal;
@@ -70,6 +70,7 @@ pub struct Capture {
     pub kind: CaptureKind,
     pub summary: String,
     pub when: Option<Date>,
+    pub last_day: Option<Date>,
     pub repeats: bool,
     pub count: usize,
     pub changes: Vec<Change>,
@@ -77,18 +78,19 @@ pub struct Capture {
 
 impl Capture {
     fn one(kind: CaptureKind, summary: String, when: Option<Date>, change: Change) -> Self {
-        Self { kind, summary, when, repeats: false, count: 1, changes: vec![change] }
+        Self { kind, summary, when, last_day: None, repeats: false, count: 1, changes: vec![change] }
     }
 
     pub fn told(&self, today: Date) -> String {
-        let when = self.when.map(|day| match day {
+        let named = |day: Date| match day {
             day if day == today => "today".to_owned(),
             day if today.tomorrow().is_ok_and(|tomorrow| day == tomorrow) => "tomorrow".to_owned(),
             day if day.year() != today.year() => day.strftime("%A %-d %B %Y").to_string(),
             day => day.strftime("%A %-d %B").to_string(),
-        });
-        let from = if self.repeats { "from " } else { "" };
-        let when = when.map(|day| format!(", {from}{day}")).unwrap_or_default();
+        };
+        let from = if self.repeats || self.last_day.is_some() { "from " } else { "" };
+        let to = self.last_day.map(|day| format!(" to {}", named(day))).unwrap_or_default();
+        let when = self.when.map(|day| format!(", {from}{}{to}", named(day))).unwrap_or_default();
         let kind = self.kind.name();
         match self.count {
             0 | 1 => format!("{kind}: {}{when}", self.summary),
@@ -120,6 +122,7 @@ pub const RECIPES: &[Recipe] = &[
     recipe("", "Write the report ~work #writing !high for 45m", "task", None),
     recipe("", "Water the plants every 3 days", "task", None),
     recipe("", "Call Olga at 15:00 remind 10m", "task", None),
+    recipe("", "Trip to Lviv @01-05..01-09", "task", None),
     recipe("weight", "weight 82.4", "measurement", None),
     recipe("target", "target weight 78", "target", None),
     recipe("goal", "goal Spanish 0..500 words @06-01", "goal", Some("goal")),
@@ -171,6 +174,7 @@ const SYMBOLS: &[(char, &str)] =
 
 const MOST_WHOLE_DIGITS: usize = 9;
 const YEARS_BETWEEN_LEAP_DAYS: i16 = 8;
+const MOST_DAYS_GUESSED: i64 = 183;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct KnownAccount {
@@ -335,6 +339,9 @@ fn usual_unit(name: &str) -> Option<String> {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Target {
     pub day: Option<Date>,
+    pub last_day: Option<Date>,
+    pub time: Option<String>,
+    pub minutes: Option<u32>,
     pub list: Option<String>,
     pub section: Option<String>,
     pub tag: Option<String>,
@@ -371,6 +378,7 @@ struct Line<'a> {
     words: Vec<&'a str>,
     tag: Option<&'a str>,
     day: Option<Date>,
+    last_day: Option<Date>,
     month: Option<String>,
     is_undated: bool,
     accounts: Vec<&'a KnownAccount>,
@@ -382,6 +390,7 @@ impl<'a> Line<'a> {
             words: Vec::new(),
             tag: None,
             day: None,
+            last_day: None,
             month: None,
             is_undated: false,
             accounts: Vec::new(),
@@ -392,6 +401,10 @@ impl<'a> Line<'a> {
             let marked = word.strip_prefix('@').unwrap_or_default();
             if let Some(day) = named_day(&marked.to_lowercase(), context.today) {
                 line.day = Some(day);
+                line.last_day = None;
+            } else if let Some((first, last)) = several_days(marked, context.today) {
+                line.day = Some(first);
+                line.last_day = Some(last).filter(|last| *last > first);
             } else if let Some(month) = month(marked) {
                 line.month = Some(month);
             } else if marked.eq_ignore_ascii_case("someday") {
@@ -805,7 +818,15 @@ fn balance(rest: &[&str], line: &Line<'_>, context: Context<'_>) -> Option<Captu
         fields! { "account": name, "day": day, "amount": amount.to_string() },
     ));
     let summary = format!("{title}, {} {currency}", amount_text(amount));
-    Some(Capture { kind: CaptureKind::Balance, summary, when: Some(day), repeats: false, count: 1, changes })
+    Some(Capture {
+        kind: CaptureKind::Balance,
+        summary,
+        when: Some(day),
+        last_day: None,
+        repeats: false,
+        count: 1,
+        changes,
+    })
 }
 
 fn guessed_type(name: &str) -> AccountType {
@@ -896,6 +917,18 @@ fn rate(rest: &[&str], line: &Line<'_>, context: Context<'_>) -> Option<Capture>
 pub fn day_from_text(text: &str, today: Date) -> Option<Date> {
     let text = text.trim().to_lowercase();
     named_day(text.strip_prefix('@').unwrap_or(&text), today)
+}
+
+pub fn several_days(text: &str, today: Date) -> Option<(Date, Date)> {
+    let typed = text.trim().to_lowercase();
+    let (first, last) = typed.split_once("..")?;
+    let first = named_day(first.trim(), today)?;
+    let named = named_day(last.trim(), today).filter(|last| *last >= first);
+    let last = named.or_else(|| {
+        let guessed = named_day(last.trim(), first)?;
+        (days_between(first, guessed) <= MOST_DAYS_GUESSED).then_some(guessed)
+    })?;
+    (days_between(first, last) <= MOST_DAYS_LONG).then_some((first, last))
 }
 
 fn named_day(word: &str, today: Date) -> Option<Date> {

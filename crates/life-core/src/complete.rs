@@ -1,7 +1,10 @@
-use crate::capture::{CURRENCIES, Known, KnownAccount, MEASURES, RECIPES, day_from_text, decimal, trimmed};
+use crate::capture::{
+    CURRENCIES, Known, KnownAccount, MEASURES, RECIPES, day_from_text, decimal, several_days, trimmed,
+};
 use crate::layout::on_us_layout;
 use crate::repeat::{Repeat, weekday_named};
 use crate::schema::slug;
+use crate::series::days_between;
 use crate::today::Priority;
 use jiff::ToSpan;
 use jiff::civil::Date;
@@ -198,6 +201,7 @@ fn choices(before: &[&str], typed: &str, today: Date, known: &Known) -> Choices 
         (Some('#'), _) => Choices::from(0, goal_tags(known).chain(task_tags(known))),
         (Some('~'), _) => Choices::from(0, places(known)),
         (Some('!'), _) => Choices::from(0, priorities()),
+        (Some('@'), _) if typed.contains("..") => Choices::from(0, last_days(typed, today)),
         (_, "transfer") if has_amount => Choices::from(0, marked_accounts(before, known)),
         (Some('@'), "bill" | "goal") => Choices::from(0, days(today)),
         (Some('@'), _) if has_amount => Choices::from(0, marked_accounts(before, known).chain(days(today))),
@@ -426,6 +430,28 @@ fn days(today: Date) -> impl Iterator<Item = Suggestion> {
         };
         Some(suggestion(format!("@{name}"), day.strftime("%A, %-d %B").to_string()))
     })
+}
+
+fn last_days(typed: &str, today: Date) -> Vec<Suggestion> {
+    let Some((first, _)) = typed.trim_start_matches('@').split_once("..") else { return Vec::new() };
+    let Some(start) = day_from_text(first, today) else { return Vec::new() };
+    let told = |last: Date| {
+        let name = |day: Date| day.strftime("%a %-d %b").to_string();
+        format!("{} to {}, {} days", name(start), name(last), days_between(start, last) + 1)
+    };
+    let mut offered: Vec<Suggestion> = (1..=6)
+        .filter_map(|further| {
+            let last = start.checked_add(further.days()).ok()?;
+            let name = last.strftime("%a").to_string().to_lowercase();
+            Some(suggestion(format!("@{first}..{name}"), told(last)))
+        })
+        .collect();
+    if let Some((_, last)) = several_days(typed.trim_start_matches('@'), today)
+        && !offered.iter().any(|known| known.text.eq_ignore_ascii_case(typed))
+    {
+        offered.push(suggestion(typed, told(last)));
+    }
+    offered
 }
 
 fn periods(before: &[&str]) -> Vec<Suggestion> {

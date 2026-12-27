@@ -18,7 +18,8 @@ use std::process::{Command, ExitCode, Stdio};
 use std::sync::Arc;
 use std::thread;
 
-const USAGE: &str = "life-tui [--demo] [--page cockpit|tasks|journal|goals|health|money|library|review]";
+const USAGE: &str =
+    "life-tui [--demo] [--page cockpit|tasks|calendar|journal|goals|health|money|library|review]";
 
 struct Arguments {
     is_demo: bool,

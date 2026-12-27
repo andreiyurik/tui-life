@@ -1,5 +1,6 @@
 use crate::event::{Change, Fields, Value};
 use crate::fields;
+use crate::hours::{clock_time, minute_in};
 use crate::library::{Item, ItemState};
 use crate::money::Bill;
 use crate::occurrence::{following_ref, occurrence_ref, same_distance, series_and_day};
@@ -10,6 +11,14 @@ use jiff::civil::Date;
 
 pub fn on_day(day: Date) -> Fields {
     fields! { "day": day, "month": Value::Null }
+}
+
+fn finished_on(entry: &Entry, day: Date) -> Fields {
+    let mut fields = on_day(day);
+    if entry.last_day.is_some() {
+        fields.extend(fields! { "last_day": Value::Null });
+    }
+    fields
 }
 
 pub fn finish_or_reopen(entry: &Entry, today: Date) -> Vec<Change> {
@@ -23,7 +32,7 @@ pub fn finish_or_reopen(entry: &Entry, today: Date) -> Vec<Change> {
     let mut fields = fields! { "state": if done { "done" } else { "open" } };
     let is_only_a_step = !entry.stands_alone();
     if done && !is_only_a_step && entry.day.is_none_or(|planned| planned > today) {
-        fields.extend(on_day(today));
+        fields.extend(finished_on(entry, today));
     }
     let mut changes = if done { finish_subtasks(entry) } else { Vec::new() };
     changes.push(Change::set("entry", &entry.reference, fields));
@@ -39,7 +48,7 @@ pub fn finish_leftover(entry: &Entry, today: Date) -> Vec<Change> {
     if let Some(changes) = finish_occurrence(entry, today, today) {
         return changes;
     }
-    let mut fields = on_day(today);
+    let mut fields = finished_on(entry, today);
     fields.extend(fields! { "state": "done" });
     let mut changes = finish_subtasks(entry);
     changes.push(Change::set("entry", &entry.reference, fields));
@@ -138,6 +147,67 @@ pub fn change_this_one(entry: &Entry, mut fields: Fields, today: Date) -> Vec<Ch
             vec![Change::set("entry", &entry.reference, fields)]
         }
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct When {
+    pub day: Date,
+    pub last_day: Option<Date>,
+    pub minute: Option<u32>,
+    pub minutes: Option<u32>,
+}
+
+impl When {
+    pub fn of(entry: &Entry) -> Option<Self> {
+        let minute = entry.time.as_deref().and_then(minute_in);
+        Some(Self { day: entry.day?, last_day: entry.last_day, minute, minutes: entry.minutes })
+    }
+
+    fn differing_from(self, entry: &Entry) -> Fields {
+        let mut fields = Fields::new();
+        if entry.day != Some(self.day) {
+            fields.extend(on_day(self.day));
+        }
+        if entry.last_day != self.last_day {
+            fields.extend(fields! { "last_day": self.last_day });
+        }
+        if entry.time.as_deref().and_then(minute_in) != self.minute {
+            fields.extend(fields! { "time": self.minute.map(clock_time) });
+        }
+        if entry.minutes != self.minutes {
+            fields.extend(fields! { "minutes": self.minutes });
+        }
+        fields
+    }
+}
+
+pub fn put_this_one(entry: &Entry, when: When, today: Date) -> Vec<Change> {
+    let fields = when.differing_from(entry);
+    match () {
+        () if fields.is_empty() => Vec::new(),
+        () if fields == on_day(when.day) => move_this_one(entry, when.day, today),
+        () => change_this_one(entry, fields, today),
+    }
+}
+
+pub fn put_every_one(store: &Store, series: &Entry, one: &Entry, when: When) -> Vec<Change> {
+    let mut fields = when.differing_from(one);
+    if let Some((from, day)) = one.day.zip(series.day).filter(|_| fields.contains_key("day")) {
+        fields.extend(on_day(same_distance(day, from, when.day)));
+    }
+    if fields.is_empty() { Vec::new() } else { change_every_one(store, series, fields) }
+}
+
+pub fn without_a_day(entry: &Entry) -> Vec<Change> {
+    if entry.comes_from_a_series() {
+        return Vec::new();
+    }
+    let nothing = Value::Null;
+    let mut fields = fields! { "day": nothing, "month": nothing };
+    if entry.time.is_some() {
+        fields.extend(fields! { "time": nothing });
+    }
+    vec![Change::set("entry", &entry.reference, fields)]
 }
 
 pub fn move_every_one(store: &Store, series: &Entry, from: Date, to: Date) -> Vec<Change> {
@@ -344,6 +414,51 @@ mod tests {
         };
         assert!(!fields(finish_or_reopen(task, TODAY)).contains_key("day"));
         assert_eq!(fields(finish_leftover(task, TODAY))["day"], "2026-12-27");
+    }
+
+    #[test]
+    fn a_new_time_and_length_change_only_what_differs_and_only_one_date() {
+        let monday = date(2026, 12, 28);
+        let meeting = fields! {
+            "type": "event", "text": "Plan", "day": monday, "time": "11:00", "state": "open",
+            "repeat": "every week", "minutes": 60,
+        };
+        let (_folder, mut store) = store_with(vec![Change::set("entry", "plan", meeting)]);
+        let one = shown(&store, monday)[0].clone();
+        let now = When::of(&one).unwrap();
+        assert_eq!(now, When { day: monday, last_day: None, minute: Some(660), minutes: Some(60) });
+        assert_eq!(put_this_one(&one, now, TODAY), []);
+        let later = When { minute: Some(675), ..now };
+        store.commit(Author::Me, put_this_one(&one, later, TODAY)).unwrap();
+        let times = |store: &Store| -> Vec<(Option<String>, Option<u32>)> {
+            let on = |day| shown(store, day).first().map(|one| (one.time.clone(), one.minutes));
+            [monday, date(2027, 1, 4)].into_iter().filter_map(on).collect()
+        };
+        assert_eq!(times(&store), [(Some("11:15".into()), Some(60)), (Some("11:00".into()), Some(60))]);
+        store.undo(Author::Me).unwrap();
+        let next = shown(&store, date(2027, 1, 4))[0].clone();
+        assert!(next.expected);
+        let series = crate::today::find_entry(&store, "plan", TODAY).unwrap();
+        let tuesday = When { day: date(2027, 1, 5), minute: Some(720), minutes: Some(90), ..now };
+        store.commit(Author::Me, put_every_one(&store, &series, &next, tuesday)).unwrap();
+        let first = shown(&store, date(2026, 12, 29))[0].clone();
+        assert_eq!((first.time.as_deref(), first.minutes), (Some("12:00"), Some(90)));
+        assert!(shown(&store, monday).is_empty());
+        assert_eq!(shown(&store, date(2027, 1, 5)).len(), 1);
+    }
+
+    #[test]
+    fn a_task_put_back_loses_its_day_and_time_but_one_that_repeats_stays() {
+        let task = fields! { "type": "task", "text": "Call", "day": TODAY, "time": "09:00", "state": "open" };
+        let mut daily = task.clone();
+        daily.extend(fields! { "repeat": "every day" });
+        let (_folder, mut store) =
+            store_with(vec![Change::set("entry", "call", task), Change::set("entry", "daily", daily)]);
+        let find = |store: &Store, name: &str| crate::today::find_entry(store, name, TODAY).unwrap();
+        store.commit(Author::Me, without_a_day(&find(&store, "call"))).unwrap();
+        let call = find(&store, "call");
+        assert_eq!((call.day, call.time), (None, None));
+        assert_eq!(without_a_day(&find(&store, "daily")), []);
     }
 
     #[test]

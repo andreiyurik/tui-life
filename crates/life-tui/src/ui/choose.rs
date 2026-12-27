@@ -113,6 +113,17 @@ impl Ui {
         self.place_chooser();
     }
 
+    pub(super) fn choose_what_to_turn(&self, title: &str, choices: Vec<Choice>, stand_on: Option<&Pick>) {
+        self.choose(title, Vec::new(), choices, None);
+        let chooser = &self.0.chooser;
+        chooser.hint.set_text("Enter turns it on or off, Esc closes");
+        chooser.list.update(|list| match stand_on {
+            Some(pick) => list.stand_on(pick),
+            None => list.stand_first(),
+        });
+        self.place_chooser();
+    }
+
     pub fn offered(&self) -> Vec<String> {
         let labels = |list: &ChoiceList| list.labels().into_iter().map(str::to_owned).collect();
         if self.is_choosing() { self.0.chooser.list.with(labels) } else { Vec::new() }

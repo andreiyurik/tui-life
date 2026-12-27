@@ -5,6 +5,7 @@ use crate::repeat::Repeat;
 use crate::store::{Record, Store};
 use crate::today::{Entry, EntryState, EntryType};
 use jiff::civil::Date;
+use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
 
 const FOLLOWING: &str = "-from-";
@@ -135,6 +136,7 @@ pub(crate) fn spelled_out(store: &Store, changes: Vec<Change>) -> Result<Vec<Spe
     let as_asked = |change: Change| Spelled { change, is_asked: true };
     let mut created = BTreeSet::new();
     for change in changes {
+        let change = with_its_length(store, change);
         let Change::Set { kind, reference: Some(reference), fields } = &change else {
             spelled.push(as_asked(change));
             continue;
@@ -173,6 +175,23 @@ pub(crate) fn spelled_out(store: &Store, changes: Vec<Change>) -> Result<Vec<Spe
     Ok(spelled)
 }
 
+fn with_its_length(store: &Store, mut change: Change) -> Change {
+    let Change::Set { kind, reference: Some(reference), fields } = &mut change else { return change };
+    let Some(known) = store.record(kind, reference).map(|record| &record.fields) else { return change };
+    if kind != "entry" || fields.contains_key("last_day") {
+        return change;
+    }
+    let Some(last) = named_day(known, "last_day") else { return change };
+    let first = named_day(known, "day").filter(|first| *first <= last && !known.contains_key("repeat"));
+    let moved = match (first, fields.get("day")) {
+        (Some(_), None) => return change,
+        (Some(first), Some(_)) => named_day(fields, "day").map(|day| same_distance(last, first, day)),
+        (None, _) => None,
+    };
+    fields.extend(fields! { "last_day": moved });
+    change
+}
+
 fn forgets_where_to_start(record: Option<&Record>, wanted: &Fields) -> bool {
     let Some(known) = record.map(|record| &record.fields) else { return false };
     let is_event = known.get("type").and_then(Value::as_str) == Some("event");
@@ -182,7 +201,11 @@ fn forgets_where_to_start(record: Option<&Record>, wanted: &Fields) -> bool {
 }
 
 fn day_of(fields: &Fields) -> Option<Date> {
-    fields.get("day")?.as_str()?.parse().ok()
+    named_day(fields, "day")
+}
+
+fn named_day(fields: &Fields, name: &str) -> Option<Date> {
+    fields.get(name)?.as_str()?.parse().ok()
 }
 
 fn own_records(store: &Store, series: &Record, day: Date, wanted: &Fields) -> Vec<Change> {
@@ -208,8 +231,10 @@ fn own_records(store: &Store, series: &Record, day: Date, wanted: &Fields) -> Ve
             if state == "done" || !is_current {
                 fields.extend(fields! { "state": state });
             }
-            if let (Some(planned), Some(first)) = (day_of(&fields), day_of(&series.fields)) {
-                fields.extend(fields! { "day": same_distance(planned, first, day) });
+            for name in ["day", "last_day"] {
+                if let (Some(planned), Some(first)) = (named_day(&fields, name), day_of(&series.fields)) {
+                    fields.insert(name.to_owned(), json!(same_distance(planned, first, day)));
+                }
             }
             changes.push(Change::set("entry", occurrence_ref(&subtask.reference, day), fields));
         }

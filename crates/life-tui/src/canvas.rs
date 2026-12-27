@@ -55,6 +55,49 @@ impl Area {
     }
 }
 
+pub struct Mosaic {
+    width: i32,
+    colors: Vec<Rgb>,
+}
+
+impl Mosaic {
+    pub fn new(width: i32, rows: i32, color: Rgb) -> Self {
+        let width = width.max(0);
+        Self { width, colors: vec![color; (width * 2 * rows.max(0)) as usize] }
+    }
+
+    fn halves(&self) -> i32 {
+        if self.width == 0 { 0 } else { self.colors.len() as i32 / self.width }
+    }
+
+    pub fn fill(&mut self, (x, width): (i32, i32), (top, bottom): (i32, i32), color: Rgb) {
+        let (from, to) = (x.max(0), (x + width).min(self.width));
+        for half in top.max(0)..bottom.min(self.halves()) {
+            let line = half * self.width;
+            if from < to {
+                self.colors[(line + from) as usize..(line + to) as usize].fill(color);
+            }
+        }
+    }
+
+    pub fn paint(&self, canvas: &mut Canvas<'_, '_>, area: Area, first_row: i32) {
+        for row in 0..area.height.min(self.halves() / 2 - first_row) {
+            let at =
+                |x: i32, low: i32| self.colors[(((row + first_row) * 2 + low) * self.width + x) as usize];
+            let mut x = 0;
+            while x < self.width.min(area.width) {
+                let colors = (at(x, 0), at(x, 1));
+                let mut end = x + 1;
+                while end < self.width.min(area.width) && (at(end, 0), at(end, 1)) == colors {
+                    end += 1;
+                }
+                canvas.halves(Area::new(area.x + x, area.y + row, end - x, 1), colors);
+                x = end;
+            }
+        }
+    }
+}
+
 fn is_line_or_block(character: char) -> bool {
     matches!(character, '\u{2500}'..='\u{259f}' | '\u{2800}'..='\u{28ff}')
 }
@@ -82,6 +125,17 @@ impl<'c, 'p> Canvas<'c, 'p> {
     pub fn fill(&mut self, area: Area, color: Rgb) {
         if area.width > 0 && area.height > 0 {
             self.painter.fill(area.x, area.y, area.width as u32, area.height as u32, color.color());
+        }
+    }
+
+    fn halves(&mut self, area: Area, (upper, lower): (Rgb, Rgb)) {
+        if upper == lower {
+            self.fill(area, upper);
+            return;
+        }
+        let style = Style::new().fg(upper.color()).bg(lower.color());
+        for x in area.x..area.right() {
+            self.painter.cell(x, area.y, '▀', style);
         }
     }
 

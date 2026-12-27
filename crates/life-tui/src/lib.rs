@@ -1,4 +1,5 @@
 pub mod bigtext;
+pub mod calendar;
 pub mod canvas;
 pub mod chart;
 pub mod chat;
@@ -19,4 +20,5 @@ pub mod sheet;
 pub mod suggestions;
 pub mod tasks;
 pub mod theme;
+pub mod timegrid;
 pub mod ui;

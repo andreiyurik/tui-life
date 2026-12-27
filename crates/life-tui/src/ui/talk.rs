@@ -373,6 +373,13 @@ impl Ui {
             let page = match screen.page {
                 crate::page::Page::Journal => format!("Journal, showing {shown_day}"),
                 crate::page::Page::Tasks => format!("Tasks, showing {}", screen.tasks.which.name()),
+                crate::page::Page::Calendar => {
+                    let page = &screen.calendar;
+                    let days = page.visible_days();
+                    let (first, last) = (days[0], days[days.len() - 1]);
+                    let (view, chosen) = (page.view().name(), page.day);
+                    format!("Calendar, view {view}, showing {first} to {last}, chosen day {chosen}")
+                }
                 page => page.name().to_owned(),
             };
             let time = screen.now.strftime("%A %Y-%m-%d, %H:%M");

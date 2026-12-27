@@ -63,6 +63,8 @@ pub struct Entry {
     #[serde(default)]
     pub day: Option<Date>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_day: Option<Date>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub month: Option<String>,
     #[serde(default)]
     pub time: Option<String>,
@@ -125,6 +127,28 @@ impl Entry {
         self.day.is_some() || self.month.is_some()
     }
 
+    pub fn final_day(&self) -> Option<Date> {
+        self.last_day.or(self.day)
+    }
+
+    pub fn is_on(&self, day: Date) -> bool {
+        let days = self.day.zip(self.final_day());
+        days.is_some_and(|(first, last)| (first..=last).contains(&day))
+    }
+
+    pub fn day_nearest(&self, today: Date) -> Option<Date> {
+        self.day.zip(self.final_day()).map(|(first, last)| today.clamp(first, last))
+    }
+
+    pub fn waits_for_a_day(&self, today: Date) -> bool {
+        self.is_open_task()
+            && match (self.final_day(), &self.month) {
+                (Some(planned), _) => planned < today,
+                (None, Some(month)) => *month <= today.strftime("%Y-%m").to_string(),
+                (None, None) => true,
+            }
+    }
+
     pub fn stands_alone(&self) -> bool {
         self.parent.is_none() || self.has_date()
     }
@@ -151,6 +175,8 @@ pub fn every_entry(store: &Store, today: Date) -> Vec<Entry> {
         let mut entry: Entry = record.read()?;
         entry.reference.clone_from(&record.reference);
         entry.moves = record.moves;
+        let is_one_day = entry.repeat.is_some() || entry.last_day <= entry.day || entry.day.is_none();
+        entry.last_day = entry.last_day.filter(|_| !is_one_day);
         if entry.order.is_empty() && entry.entry_type == EntryType::Task {
             entry.order = rank::of_creation(&record.created);
         }
@@ -194,7 +220,10 @@ pub fn every_entry(store: &Store, today: Date) -> Vec<Entry> {
 }
 
 pub fn find_entry(store: &Store, reference: &str, today: Date) -> Option<Entry> {
-    let entries = every_entry(store, today);
+    find_among(&every_entry(store, today), reference, today)
+}
+
+pub fn find_among(entries: &[Entry], reference: &str, today: Date) -> Option<Entry> {
     if let Some(entry) = entries.iter().find(|entry| entry.reference == reference) {
         return Some(entry.clone());
     }
@@ -313,7 +342,7 @@ impl Today {
 pub(crate) fn entries_on(entries: &[Entry], day: Date, today: Date) -> Vec<Entry> {
     let mut found = Vec::new();
     for entry in entries.iter().filter(|entry| entry.state != EntryState::Dropped) {
-        if entry.day == Some(day) {
+        if entry.is_on(day) {
             found.push(entry.clone());
         }
         let others = entry.other_days(day, day, today);
@@ -327,7 +356,7 @@ pub(crate) fn entries_on(entries: &[Entry], day: Date, today: Date) -> Vec<Entry
 
 fn leftovers(entries: &[Entry], day: Date) -> Vec<Entry> {
     let this_month = day.strftime("%Y-%m").to_string();
-    let is_left = |entry: &&Entry| match (entry.day, &entry.month) {
+    let is_left = |entry: &&Entry| match (entry.final_day(), &entry.month) {
         (Some(planned), _) => planned < day && entry.is_open_task(),
         (None, Some(month)) => *month <= this_month && entry.state == EntryState::Open,
         (None, None) => false,

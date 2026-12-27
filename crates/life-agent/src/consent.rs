@@ -8,8 +8,8 @@ const FREE_TO_CHANGE: &[(&str, &[&str])] = &[
     (
         "entry",
         &[
-            "state", "day", "month", "time", "minutes", "top", "priority", "list", "section", "tags", "goal",
-            "parent", "repeat", "remind", "snooze", "order",
+            "state", "day", "last_day", "month", "time", "minutes", "top", "priority", "list", "section",
+            "tags", "goal", "parent", "repeat", "remind", "snooze", "order",
         ],
     ),
     ("list", &["sections", "folder", "color", "order"]),
@@ -85,6 +85,7 @@ mod tests {
         for change in [
             Change::create("entry", note),
             Change::set("entry", &home.task, fields! { "day": "2027-01-01" }),
+            Change::set("entry", &home.task, fields! { "last_day": "2027-01-03" }),
             Change::set("entry", &home.task, fields! { "state": "done", "text": "Call" }),
             Change::set(
                 "entry",

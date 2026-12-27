@@ -47,8 +47,9 @@ pub struct Context<'a> {
     pub goals: &'a [GoalNow],
 }
 
-fn is_hidden(kind: &str, field: &str, is_new: bool, is_one_of_many: bool) -> bool {
+fn is_hidden(kind: &str, field: &str, is_new: bool, is_series: bool, is_one_of_many: bool) -> bool {
     match (kind, field) {
+        ("entry", "last_day") => is_series || is_one_of_many,
         ("entry", "repeat") => is_one_of_many,
         ("entry", "snooze") | (_, "order") => true,
         (_, "state" | "begin" | "since" | "added" | "finished" | "week") | ("measure", "name" | "day") => {
@@ -91,6 +92,7 @@ pub fn help(kind: &str, field: &Field) -> String {
         ("habit", "cue") => "Something that already happens, like: after coffee".to_owned(),
         ("review", _) => "One line is enough".to_owned(),
         ("entry", "details") => "Anything worth keeping. ⏎ starts a new line".to_owned(),
+        ("entry", "last_day") => "The last day of something longer: fri or 01-09".to_owned(),
         ("entry", "section") => "A part of the list, like Website".to_owned(),
         ("list", "folder") => "Lists with the same folder stay together".to_owned(),
         (_, _) => match field.field_type {
@@ -180,7 +182,7 @@ impl Form {
         let lines: Vec<Line> = schema::kind(kind)?
             .fields
             .iter()
-            .filter(|field| !is_hidden(kind, field.name, is_new, is_one_of_many))
+            .filter(|field| !is_hidden(kind, field.name, is_new, is_series, is_one_of_many))
             .map(|field| {
                 let before = shown(field, values.get(field.name), context);
                 let label = Text::new(app, label(kind, field.name)).width(LABEL_WIDTH);
@@ -312,6 +314,10 @@ impl Form {
                     }
                     list
                 }
+                FieldType::Day if line.field.name == "last_day" => {
+                    let today = self.day_typed(context);
+                    value_of(line.field, &text, &Context { today, ..*context })
+                }
                 _ => value_of(line.field, &text, context),
             };
             if value.is_null() && self.reference.is_none() {
@@ -348,6 +354,12 @@ impl Form {
         }
         changes.push(Change::Set { kind: self.kind.to_owned(), reference, fields });
         Some(changes)
+    }
+
+    fn day_typed(&self, context: &Context<'_>) -> Date {
+        let line = self.lines.iter().find(|line| line.field.name == "day");
+        let day = line.and_then(|line| day_from_text(line.input.value().trim(), context.today));
+        day.unwrap_or(context.today)
     }
 
     fn is_empty(&self, name: &str) -> bool {

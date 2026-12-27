@@ -1,4 +1,4 @@
-use super::calendar::{PANEL_HEIGHT, STRIP_HEIGHT, TALL_PANEL_HEIGHT, paint_month, paint_panel, paint_strip};
+use super::small_month::{PANEL_HEIGHT, STRIP_HEIGHT, TALL_PANEL_HEIGHT, paint_panel, paint_strip};
 use super::{TWO_COLUMNS_FROM, side_by_side, stacked};
 use crate::canvas::{Area, Canvas, Ink};
 use crate::list::{self, Item};
@@ -15,10 +15,6 @@ const LEAST_HEIGHT_FOR_STRIP: i32 = 14;
 const ROWS_KEPT_FOR_LATER: i32 = 14;
 
 pub fn paint(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
-    if screen.is_month_view {
-        paint_month(canvas, area, screen);
-        return;
-    }
     if area.width < TWO_COLUMNS_FROM {
         paint_day(canvas, area, screen, false);
         return;

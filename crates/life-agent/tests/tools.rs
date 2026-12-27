@@ -193,3 +193,19 @@ fn one_list_is_shown_in_its_groups_and_an_unknown_one_is_explained() {
     let all: Value = serde_json::from_str(&show("").unwrap()).unwrap();
     assert!(all["lists"].is_array() && all["open"].is_array());
 }
+
+#[test]
+fn some_days_are_shown_with_their_free_time() {
+    let home = home();
+    let show = |which: &str| home.tools.call("show", &json!({ "area": "calendar", "which": which }));
+    let days: Value = serde_json::from_str(&show("2026-12-28..2026-12-29").unwrap()).unwrap();
+    assert_eq!(days["days"].as_array().unwrap().len(), 2);
+    let monday = &days["days"][0];
+    let names: Vec<&Value> =
+        monday["things"].as_array().unwrap().iter().map(|thing| &thing["text"]).collect();
+    assert_eq!(names, ["Planning with Olga", "Order the test prints", "Call with the bank"]);
+    let free: Vec<[&Value; 2]> =
+        monday["free"].as_array().unwrap().iter().map(|free| [&free["from"], &free["until"]]).collect();
+    assert_eq!(free, [["07:00", "11:00"], ["11:30", "14:00"], ["15:30", "21:00"]]);
+    assert!(show("whenever").unwrap_err().contains("mon..fri"));
+}

@@ -14,7 +14,7 @@ use life_core::goal::GoalNow;
 use life_core::need::NeedType;
 use life_core::series::Point;
 use life_core::text::{signed, signed_amount, value_text};
-use life_core::today::{EntryState, EntryType};
+use life_core::today::{Entry, EntryState, EntryType};
 
 const DAY_STARTS: f64 = 6.0;
 const DAY_ENDS: f64 = 24.0;
@@ -91,12 +91,20 @@ fn paint_ribbon(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
     canvas.gradient(area.x, area.y + 1, &passed, palette.faint, palette.accent);
     canvas.text(area.x + now, area.y + 1, &"─".repeat((area.width - now) as usize), Ink::new(palette.faint));
     let mut free_from = area.x;
-    let events = screen.data.today.entries.iter().filter(|entry| entry.entry_type == EntryType::Event);
-    for entry in events {
+    let is_shown = |entry: &&Entry| match entry.entry_type {
+        EntryType::Event => true,
+        EntryType::Task => entry.minutes.is_some() && entry.state == EntryState::Open,
+        EntryType::Note => false,
+    };
+    for entry in screen.data.today.entries.iter().filter(is_shown) {
         let Some(time) = entry.time.as_deref().and_then(|time| time.parse::<Time>().ok()) else { continue };
         let x = area.x + column(hours(time));
-        let passed = time < screen.now.time();
-        canvas.text(x, area.y + 1, "◆", Ink::new(if passed { palette.muted } else { palette.cool }));
+        let length = f64::from(entry.minutes.unwrap_or(0)) / 60.0;
+        let passed = hours(time) + length < hours(screen.now.time());
+        let ink = Ink::new(if passed { palette.muted } else { palette.cool });
+        let end = area.x + column(hours(time) + length);
+        canvas.text(x, area.y + 1, &"━".repeat((end - x).max(0) as usize), ink);
+        canvas.text(x, area.y + 1, "◆", ink);
         let label = canvas.fit(&entry.text, area.width / 3);
         let start = x.min(area.right() - canvas.width_of(&label));
         if start >= free_from {

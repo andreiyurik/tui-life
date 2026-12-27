@@ -12,6 +12,7 @@ use jiff::ToSpan;
 use jiff::civil::{Date, Time};
 
 const MOST_TEXTS_TOLD: usize = 3;
+const ONE_DAY_EACH_TIME: &str = "one day each time";
 const NEVER_AFTER_A_LEADING_REPEAT: &[&str] = &["of", "is"];
 
 struct Place {
@@ -282,7 +283,13 @@ pub(super) fn task_or_event(line: &Line<'_>, context: Context<'_>) -> Option<Cap
     }
     let mut fields: Fields = fields! { "text": text, "state": "open" };
     let mut when = None;
+    let mut last_day = None;
     let mut told_repeat = None;
+    let is_day_typed = day.is_some() || line.month.is_some() || line.is_undated;
+    if let Some(target) = context.target.filter(|_| !is_day_typed && parts.time.is_none()) {
+        parts.time.clone_from(&target.time);
+        parts.minutes = parts.minutes.or(target.minutes);
+    }
     if let Some(phrase) = parts.repeat.take() {
         let month = line.month.as_ref().and_then(|month| format!("{month}-01").parse().ok());
         let (first, repeat) = phrase.starting(day.or(month).unwrap_or(context.planned));
@@ -295,6 +302,11 @@ pub(super) fn task_or_event(line: &Line<'_>, context: Context<'_>) -> Option<Cap
         let planned = day.unwrap_or(context.planned);
         fields.extend(fields! { "day": planned });
         when = Some(planned);
+        let chosen = context.target.and_then(|target| target.last_day).filter(|_| !is_day_typed);
+        last_day = line.last_day.or(chosen);
+        if let Some(last) = last_day {
+            fields.extend(fields! { "last_day": last });
+        }
     }
     let mut told = vec![match (&parts.time, parts.minutes) {
         (Some(time), Some(minutes)) => format!("{time} {text}, {}", length_text(minutes)),
@@ -312,6 +324,9 @@ pub(super) fn task_or_event(line: &Line<'_>, context: Context<'_>) -> Option<Cap
     }
     let repeats = told_repeat.is_some();
     told.extend(told_repeat);
+    if repeats && line.last_day.is_some() {
+        told.push(ONE_DAY_EACH_TIME.to_owned());
+    }
     if !parts.remind.is_empty() {
         let remind: Vec<Reminder> =
             parts.remind.iter().map(|reminder| at_a_clear_time(*reminder, parts.time.is_some())).collect();
@@ -352,7 +367,7 @@ pub(super) fn task_or_event(line: &Line<'_>, context: Context<'_>) -> Option<Cap
     }
     let mut changes: Vec<Change> = parts.place.and_then(|place| place.change).into_iter().collect();
     changes.push(Change::create("entry", fields));
-    Some(Capture { kind, summary: told.join(", "), when, repeats, count: 1, changes })
+    Some(Capture { kind, summary: told.join(", "), when, last_day, repeats, count: 1, changes })
 }
 
 pub(super) fn several<'a>(lines: impl IntoIterator<Item = &'a str>, context: Context<'_>) -> Option<Capture> {
@@ -382,8 +397,9 @@ pub(super) fn several<'a>(lines: impl IntoIterator<Item = &'a str>, context: Con
     }
     let first = found[0].1.when;
     let when = first.filter(|_| found.iter().all(|(_, capture)| capture.when == first));
+    let last_day = found[0].1.last_day.filter(|_| when.is_some());
     let changes = found.into_iter().flat_map(|(_, capture)| capture.changes).collect();
-    Some(Capture { kind: CaptureKind::Task, summary, when, repeats: false, count, changes })
+    Some(Capture { kind: CaptureKind::Task, summary, when, last_day, repeats: false, count, changes })
 }
 
 fn without_marks(line: &str) -> (&str, bool) {
@@ -895,6 +911,7 @@ mod tests {
             list: list.map(str::to_owned),
             section: section.map(str::to_owned),
             tag: tag.map(str::to_owned),
+            ..Target::default()
         };
         let work = target(Some("work"), Some("Waiting"), None, None);
         let capture = parse_into("Send the plan", &work, SUNDAY, &known).unwrap();

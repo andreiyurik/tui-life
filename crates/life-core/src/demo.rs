@@ -84,8 +84,8 @@ pub fn fill(store: &mut Store, today: Date) -> Result<()> {
     changes.extend([
         entry("task", "Cancel the old phone plan", ago(1), Fields::new()),
         entry("task", "Back up the photos", ago(3), Fields::new()),
-        entry("event", "Call with Marta", today, fields! { "time": "10:30" }),
-        entry("event", "Dinner with parents", today, fields! { "time": "18:00" }),
+        entry("event", "Call with Marta", today, fields! { "time": "10:30", "minutes": 45 }),
+        entry("event", "Dinner with parents", today, fields! { "time": "18:00", "minutes": 120 }),
         Change::set(
             "entry",
             PRICING_PAGE,
@@ -119,7 +119,10 @@ pub fn fill(store: &mut Store, today: Date) -> Result<()> {
             "task",
             "Fix the signup form",
             ago(4),
-            fields! { "state": "done", "goal": goals[1], "list": "work", "section": "Website" },
+            fields! {
+                "state": "done", "goal": goals[1], "list": "work", "section": "Website", "time": "10:00",
+                "minutes": 90,
+            },
         ),
         entry("task", "Buy running shoes", ago(2), fields! { "state": "done", "goal": goals[0] }),
         entry("task", "Reply to the landlord", ago(1), fields! { "state": "done" }),
@@ -133,8 +136,13 @@ pub fn fill(store: &mut Store, today: Date) -> Result<()> {
             "task",
             "Order the test prints",
             ahead(1),
-            fields! { "goal": goals[1], "list": "work", "section": "Website" },
+            fields! {
+                "goal": goals[1], "list": "work", "section": "Website", "time": "14:00", "minutes": 90,
+            },
         ),
+        entry("event", "Call with the bank", ahead(1), fields! { "time": "14:30", "minutes": 30 }),
+        entry("event", "Lunch with Marta", ahead(2), fields! { "time": "13:00", "minutes": 75 }),
+        entry("event", "Trip to the sea", ahead(5), fields! { "last_day": ahead(6) }),
         entry("event", "Dentist", ahead(4), fields! { "time": "09:30" }),
         entry("task", "Renew the domain", ahead(9), Fields::new()),
         waiting("Ask two clients for a quote", fields! {

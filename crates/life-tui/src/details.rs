@@ -6,7 +6,7 @@ use life_core::remind::reminders_told;
 use life_core::series::days_between;
 use life_core::tasks::INBOX;
 use life_core::text::length_text;
-use life_core::today::{Entry, EntryState, Priority};
+use life_core::today::{Entry, EntryState, EntryType, Priority};
 use std::cell::Cell;
 
 const LEAST_ROWS_TO_WRITE: i32 = 6;
@@ -146,6 +146,11 @@ pub fn when_of(entry: &Entry, screen: &Screen) -> (String, Tone) {
     let today = screen.data.today.day;
     let is_open = entry.state == EntryState::Open;
     match (entry.day, &entry.month) {
+        (Some(first), _) if entry.last_day.is_some() => {
+            let last = entry.final_day().unwrap_or(first);
+            let told = format!("{} to {}", first.strftime("%a %-d %b"), last.strftime("%a %-d %b"));
+            (told, if is_open && last < today { Tone::Late } else { Tone::Planned })
+        }
         (Some(day), _) => match days_between(day, today) {
             late @ 2.. if is_open => {
                 (day.strftime(&format!("%a %-d %b, {late} days late")).to_string(), Tone::Late)
@@ -184,9 +189,10 @@ fn chips(missing: Vec<Detail>, width: i32, measure: Measure<'_>) -> Option<Detai
 
 pub fn missing(screen: &Screen, entry: &Entry) -> Vec<Detail> {
     let is_subtask = entry.parent.is_some();
+    let is_task = entry.entry_type == EntryType::Task;
     let has_goals = !screen.data.today.goals.is_empty();
     [
-        (entry.subtasks.is_empty() && !is_subtask, Detail::NewSubtask),
+        (entry.subtasks.is_empty() && is_task && !is_subtask, Detail::NewSubtask),
         (entry.time.is_none(), Detail::Time),
         (entry.minutes.is_none(), Detail::Length),
         (entry.repeat.is_none() && !is_subtask && entry.series.is_none(), Detail::Repeat),
@@ -267,6 +273,15 @@ pub fn rows(screen: &Screen, entry: &Entry, room: Room<'_>, measure: Measure<'_>
 
 pub fn stops(rows: &[DetailRow]) -> Vec<Detail> {
     rows.iter().filter_map(|row| row.id.clone()).collect()
+}
+
+pub fn stepped<'a>(stops: &'a [Detail], now: &Detail, by: isize) -> Option<&'a Detail> {
+    let near = || match now {
+        Detail::Subtask(_) => stops.iter().rposition(|stop| matches!(stop, Detail::Subtask(_))),
+        _ => None,
+    };
+    let at = stops.iter().position(|stop| stop == now).or_else(near).unwrap_or(0);
+    stops.get(at.saturating_add_signed(by).min(stops.len().saturating_sub(1)))
 }
 
 pub fn place_of(rows: &[DetailRow], wanted: &Detail) -> Option<(i32, i32)> {
