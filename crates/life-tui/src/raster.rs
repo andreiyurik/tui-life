@@ -39,6 +39,11 @@ impl Drawing {
         is_inside && self.pieces[(row * self.size.columns + column) as usize].is_some()
     }
 
+    pub fn paper_at(&self, column: i32, row: i32) -> Option<Rgb> {
+        let is_drawn = self.covers(column, row);
+        is_drawn.then(|| self.pieces[(row * self.size.columns + column) as usize].map(|piece| piece.paper))?
+    }
+
     pub fn paint(&self, canvas: &mut Canvas<'_, '_>, area: Area) {
         for (index, piece) in self.pieces.iter().enumerate() {
             let (column, row) = (index as i32 % self.size.columns, index as i32 / self.size.columns);

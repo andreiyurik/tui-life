@@ -2,12 +2,11 @@ use super::{Typing, Ui};
 use crate::body::{Asks, Place, Typed, Way};
 use crate::canvas::Area;
 use crate::keys::Act;
-use crate::pages::health::input_area;
 use crate::screen::{Hit, Message, RowId, Screen};
 use crate::theme::Palette;
 use jiff::civil::Date;
 use life_core::capture::{Capture, CaptureKind, Target, parse_into, trimmed};
-use life_core::health::{NEEDS_HEIGHT, NEEDS_SEX, believable_range};
+use life_core::health::{MeasureNow, NEEDS_HEIGHT, NEEDS_SEX, unbelievable};
 use life_core::layout;
 use life_core::setup::sex_named;
 use life_core::text::value_text;
@@ -17,7 +16,8 @@ use std::cell::RefCell;
 
 #[derive(Debug, Default)]
 struct Round {
-    left: Vec<Place>,
+    places: Vec<Place>,
+    at: usize,
     measured: Vec<Place>,
 }
 
@@ -55,6 +55,10 @@ fn as_a_number(typed: &str) -> String {
     };
     let starts_with_a_digit = typed.starts_with(|letter: char| letter.is_ascii_digit());
     if starts_with_a_digit { typed.chars().map(point).collect() } else { typed.to_owned() }
+}
+
+fn value_on(measure: &MeasureNow, day: Date) -> Option<f64> {
+    measure.points.iter().find(|(known, _)| *known == day).map(|(_, value)| *value)
 }
 
 fn in_words(places: &[Place]) -> String {
@@ -111,10 +115,10 @@ impl Ui {
             return false;
         }
         let place = self.0.screen.with(Screen::chosen_place);
-        let day = match self.selected() {
-            Some(RowId::MeasureDay(_, day)) => self.shows_history().then_some(day),
-            _ => None,
-        };
+        let day = self.0.screen.with(Screen::day_in_history);
+        if day.is_none() && matches!(self.selected(), Some(RowId::MeasureDay(..))) {
+            self.select_measure(place);
+        }
         let place_at = |end: fn(&crate::body::Layout) -> Option<Place>| {
             self.0.screen.with(|screen| end(&screen.health_layout()))
         };
@@ -144,10 +148,6 @@ impl Ui {
             _ => return false,
         }
         true
-    }
-
-    fn shows_history(&self) -> bool {
-        self.0.screen.with(|screen| !screen.health.shown_days.borrow().is_empty())
     }
 
     fn select_measure(&self, place: Place) {
@@ -217,9 +217,30 @@ impl Ui {
         self.ask_in_place(Typed { place, asks });
     }
 
+    pub(super) fn correct(&self, name: &str, day: Option<Date>) {
+        let known = self.0.screen.with(|screen| {
+            let place = Place::named(name)?;
+            let latest = screen.measured(place).map(|measure| measure.day)?;
+            Some((place, day.unwrap_or(latest)))
+        });
+        let Some((place, day)) = known else {
+            self.say("There is no value to correct yet. Press Space to type the first one");
+            return;
+        };
+        let reference = format!("{name}/{day}");
+        let is_saved = self.0.store.borrow().record("measure", &reference).is_some();
+        if !is_saved {
+            self.say("Life calculates this from your other measures");
+        } else if self.is_on_health() {
+            self.ask_in_place(Typed { place, asks: Asks::Correct(day) });
+        } else {
+            self.open_form("measure", Some(reference));
+        }
+    }
+
     pub(super) fn measure_all(&self) {
         let today = self.today();
-        let mut left: Vec<Place> = self.0.screen.with(|screen| {
+        let mut places: Vec<Place> = self.0.screen.with(|screen| {
             let health = &screen.data.health;
             let known = |only_older: bool| {
                 let known = health.still_measured().filter(move |measure| !only_older || measure.day < today);
@@ -230,10 +251,9 @@ impl Ui {
             let every = || Place::ALL.into_iter().filter(|place| place.is_on_the_tape()).collect();
             if known.is_empty() { every() } else { known }
         });
-        left.sort_unstable();
-        let first = left.remove(0);
-        self.ask_in_place(Typed { place: first, asks: Asks::Value });
-        *self.0.measurer.round.borrow_mut() = Some(Round { left, measured: Vec::new() });
+        places.sort_unstable();
+        self.ask_in_place(Typed { place: places[0], asks: Asks::Value });
+        *self.0.measurer.round.borrow_mut() = Some(Round { places, at: 0, measured: Vec::new() });
     }
 
     pub(super) fn ask_in_place(&self, typed: Typed) {
@@ -248,11 +268,20 @@ impl Ui {
     }
 
     fn open_field(&self, typed: Typed) {
-        self.select_measure(typed.place);
+        if !matches!(typed.asks, Asks::Correct(_)) {
+            self.select_measure(typed.place);
+        }
+        let is_measured_again = self.is_measured_in_the_round(typed);
         let text = self.0.screen.with(|screen| {
-            let target = screen.measured(typed.place).and_then(|measure| measure.target);
-            target.filter(|_| typed.asks == Asks::Target).map(trimmed).unwrap_or_default()
+            let measure = screen.measured(typed.place)?;
+            match typed.asks {
+                Asks::Value => is_measured_again.then_some(measure.value),
+                Asks::Correct(day) => value_on(measure, day),
+                Asks::Target => measure.target,
+                Asks::Height | Asks::Sex => None,
+            }
         });
+        let text = text.map(trimmed).unwrap_or_default();
         *self.0.typing.borrow_mut() = Typing::Measuring;
         self.0.screen.update(|screen| {
             screen.message = None;
@@ -264,6 +293,12 @@ impl Ui {
         line.visible(true).focus();
         line.perform(EditorAction::SelectAll);
         self.place_measurer();
+    }
+
+    fn is_measured_in_the_round(&self, typed: Typed) -> bool {
+        let round = self.0.measurer.round.borrow();
+        let is_measured = round.as_ref().is_some_and(|round| round.measured.contains(&typed.place));
+        typed.asks == Asks::Value && is_measured
     }
 
     fn close_measurer(&self) {
@@ -290,13 +325,32 @@ impl Ui {
 
     pub(super) fn click_while_measuring(&self, event: &MouseEvent) -> bool {
         let hit = self.0.screen.with(|screen| screen.hit(i32::from(event.x), i32::from(event.y)));
+        let typed = self.0.screen.with(|screen| screen.health.typed);
+        let is_inside = self.0.screen.with(|screen| {
+            let is_in = |area: Area| area.contains(i32::from(event.x), i32::from(event.y));
+            let label = typed.and_then(|typed| screen.health_layout().label(typed.place));
+            let is_in_history = screen.day_in_history().is_some();
+            let is_in_label = label.is_some_and(|label| is_in(label.paper())) && !is_in_history;
+            is_in_label || hit.as_ref().is_some_and(|hit| *hit == Hit::Row(self.row_typed(screen)))
+        });
         match hit {
+            _ if is_inside => {
+                self.0.measurer.line.focus();
+            }
             Some(Hit::Key(Act::Close)) => self.leave_measuring(),
             Some(Hit::Key(Act::Open)) => self.enter_value(None),
             Some(Hit::Key(Act::NextPane)) => self.enter_value(Some(1)),
             _ => return !self.finish_measuring(),
         }
         true
+    }
+
+    fn row_typed(&self, screen: &Screen) -> RowId {
+        let name = screen.chosen_place().name().to_owned();
+        match screen.day_in_history() {
+            Some(day) => RowId::MeasureDay(name, day),
+            None => RowId::Measure(name),
+        }
     }
 
     fn finish_measuring(&self) -> bool {
@@ -322,6 +376,7 @@ impl Ui {
         if typed.asks == Asks::Value
             && let Some(round) = &mut *self.0.measurer.round.borrow_mut()
         {
+            round.measured.retain(|place| *place != typed.place);
             round.measured.push(typed.place);
         }
         Some(Some(read.said))
@@ -338,7 +393,7 @@ impl Ui {
         let Some(said) = self.save_typed() else { return };
         let is_in_a_round = self.0.measurer.round.borrow().is_some();
         if is_in_a_round {
-            self.go_on_with_the_round();
+            self.go_on_with_the_round(step.unwrap_or(1));
             return;
         }
         if let Some(next) = self.asked_after(typed, step, said.is_some()) {
@@ -351,14 +406,11 @@ impl Ui {
         }
     }
 
-    fn go_on_with_the_round(&self) {
-        let next = self
-            .0
-            .measurer
-            .round
-            .borrow_mut()
-            .as_mut()
-            .and_then(|round| (!round.left.is_empty()).then(|| round.left.remove(0)));
+    fn go_on_with_the_round(&self, step: isize) {
+        let next = self.0.measurer.round.borrow_mut().as_mut().and_then(|round| {
+            round.at = round.at.saturating_add_signed(step);
+            round.places.get(round.at).copied()
+        });
         if let Some(place) = next {
             self.open_field(Typed { place, asks: Asks::Value });
             return;
@@ -380,7 +432,7 @@ impl Ui {
             (Asks::Height, None) => (is_saved && needs_sex).then_some(Typed { place, asks: Asks::Sex }),
             (Asks::Height, Some(1)) if needs_sex => Some(Typed { place, asks: Asks::Sex }),
             (Asks::Height | Asks::Sex, Some(1)) => Some(Typed { place, asks: Asks::Value }),
-            (_, None) => None,
+            (_, None) | (Asks::Correct(_), _) => None,
             (Asks::Target, Some(by)) => {
                 let around = (1..Place::ALL.len() as isize).map(|steps| place.beside(by * steps));
                 let is_measured =
@@ -396,7 +448,15 @@ impl Ui {
         if asks == Asks::Target && text.is_empty() {
             return Ok(self.without_target(place));
         }
-        if text.is_empty() {
+        let is_as_it_was = || {
+            let was = self.0.screen.with(|screen| match asks {
+                Asks::Correct(day) => value_on(screen.measured(place)?, day),
+                _ => screen.measured(place).map(|measure| measure.value),
+            });
+            let is_shown = matches!(asks, Asks::Correct(_)) || self.is_measured_in_the_round(typed);
+            is_shown && was.is_some_and(|was| trimmed(was) == text)
+        };
+        if text.is_empty() || is_as_it_was() {
             return Ok(None);
         }
         if asks == Asks::Sex {
@@ -420,7 +480,11 @@ impl Ui {
             parse_into(&line, &Target { day: Some(today), ..Target::default() }, today, &screen.data.known)
         });
         let capture = capture.filter(|capture| capture.kind == kind);
-        let capture = capture.ok_or_else(|| self.not_a_number(typed, text, &unit))?;
+        let refused = || {
+            let reason = self.refusal_of(&line).filter(|reason| reason.contains("hard to believe"));
+            reason.unwrap_or_else(|| self.not_a_number(typed, text, &unit))
+        };
+        let capture = capture.ok_or_else(refused)?;
         self.checked(typed, name, capture)
     }
 
@@ -448,24 +512,33 @@ impl Ui {
             Change::Drop { .. } => None,
         });
         let Some((value, unit)) = written else { return Ok(None) };
-        if let Some((least, most)) = believable_range(name, &unit)
-            && !(least..=most).contains(&value)
-        {
-            return Err(format!(
-                "{} is hard to believe. Type a number from {} to {}",
-                value_text(value, &unit),
-                trimmed(least),
-                trimmed(most)
-            ));
+        if let Some(reason) = unbelievable(name, value, &unit) {
+            return Err(reason);
+        }
+        let usual = self.0.screen.with(|screen| {
+            screen
+                .measured(typed.place)
+                .filter(|_| typed.asks != Asks::Height)
+                .map(|measure| measure.unit.clone())
+        });
+        if let Some(usual) = usual.filter(|usual| *usual != unit) {
+            return Err(format!("Your values are in {usual}. Type the number in {usual}"));
         }
         let title = typed.place.title();
         let told = value_text(value, &unit);
         let said = match typed.asks {
             Asks::Target => format!("Target of {title}: {told}{}", self.goal_beside(name, value)),
             Asks::Height => format!("Saved: height {told}{}", self.still_needed("height")),
+            Asks::Correct(day) => format!("Corrected: {title} {told} on {}", day.strftime("%-d %B")),
             _ => format!("Saved: {title} {told}"),
         };
-        Ok(Some(Read { changes: capture.changes, said }))
+        let changes = match typed.asks {
+            Asks::Correct(day) => {
+                vec![Change::set("measure", format!("{name}/{day}"), fields! { "value": value })]
+            }
+            _ => capture.changes,
+        };
+        Ok(Some(Read { changes, said }))
     }
 
     fn goal_beside(&self, name: &str, target: f64) -> String {
@@ -500,9 +573,7 @@ impl Ui {
         let (_, _, body) = Screen::inside(Area::new(0, 0, across, i32::from(height)));
         let field = self.0.screen.with(|screen| {
             screen.health.area.set(body);
-            let typed = screen.health.typed?;
-            let label = screen.health_layout().label(typed.place)?;
-            Some(input_area(label, typed, &screen.unit_typed(typed)))
+            screen.field_on_health()
         });
         if let Some(field) = field {
             let at = |value: i32| value.max(0) as u32;

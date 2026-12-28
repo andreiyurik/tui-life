@@ -37,7 +37,7 @@ A click selects. A second click, or `Enter`, opens the details, and `Esc` comes 
 
 `!` chooses the main task of the day. There is one a day, so the star moves, and one `u` brings it back. On a subtask it chooses the whole task. The keys in the last line, and words such as "Press a to add", are buttons. The wheel scrolls any list with an arrow, and a click on the arrow turns a page of it. In "Needs you" every line names what happens next, and the chosen line shows it as a button.
 
-Money needs no currency when it is clear: `coffee 4.50`, or `coffee 4` when you paid for coffee before, is an expense in your usual currency. On the Money page `lunch 12` is one too. A line with a time, `!`, a day, a repeat, a list or a goal is a plan, so without a currency it stays a task or an event. Only "today" with cents is still an expense: `coffee 4.50 today`. `salary 500 usd` is income, because it starts with the word. The line under the field says what it will be before you press `Enter`. A value that is not a number, such as `neck 6j`, is not saved: it stays in the field with the reason. `life add` saves the other lines and names the one it left out.
+Money needs no currency when it is clear: `coffee 4.50`, or `coffee 4` when you paid for coffee before, is an expense in your usual currency. With a currency the number may come first: `50 usd food`. On the Money page `lunch 12` is one too. A line with a time, `!`, a day, a repeat, a list or a goal is a plan, so without a currency it stays a task or an event. Only "today" with cents is still an expense: `coffee 4.50 today`. `salary 500 usd` is income, because it starts with the word. The line under the field says what it will be before you press `Enter`. A value that is not a number, such as `neck 6j`, is not saved: it stays in the field with the reason. `life add` saves the other lines and names the one it left out.
 
 ## The Cockpit
 
@@ -403,18 +403,20 @@ A task is finished on the day you ticked it off, not on the day it was planned f
 
 ## The Health page
 
-The figure is the same for everybody. A label stands beside each place of the tape, the weight and the body fat stand under the scale. A click on a label or on the place of the body chooses it, and its values are drawn on the right: a line is as long as what remains to the target, and the wall is the target. Without a target the lines begin at the lowest value. With years of values the latest are all shown, and above them the last of each month, quarter or year.
+The figure is the same for everybody. A label stands beside each place of the tape, the weight and the body fat stand under the scale. A click on a label or on the place of the body chooses it, and its values are drawn on the right: a line is as long as what remains to the target, and the wall is the target. Without a target the lines begin at the lowest value. "Lowest" is the lowest of all your values. When there are more values than rows, the latest are all shown, and above a gap stand the last ones of each week, month, quarter or year. The last line says which. A target counts from the value you had when you set it.
 
 | Key or click | What it does |
 | --- | --- |
 | `h` `j` `k` `l` | Move between the labels. `l` from the right side goes into the history |
 | `Space`, `Enter`, a second click, "+ add" | Opens a number field in the label. `Enter` saves, `Tab` saves and goes to the next place, `Esc` leaves |
-| `o`, "measure all" | Asks the places of the tape one after another. An empty `Enter` skips one |
+| `o`, "measure all" | Asks the places of the tape one after another. An empty `Enter` skips one, `Shift+Tab` goes back |
 | `T`, a click on the target | Sets the target. An empty field takes it away |
-| `i` `dd` | Correct the last value, drop the last value |
-| `Tab`, a click on a day | Goes into the history: `j` `k` choose a day, `Space` corrects it, `dd` drops it, `h` goes back |
+| `i` `dd` | Correct the last value in its label, drop the last value |
+| `Tab`, a click on a day | Goes into the history: `j` `k` choose a day, `Space` or `i` corrects it in its row, `dd` drops it, `h` goes back |
 
 The tape is asked for every 2 weeks, by the oldest place you still measure, so the waist alone does not silence the rest. A place that you left out for 4 weeks while you measured others is not asked for again.
+
+A number that is hard to believe, such as a weight of 806 kg, is not saved anywhere: not in the field, not with `a`, not with `life add`. `a` begins with the chosen measure.
 
 Body fat is worked out from the tape when Life knows your height and sex. It asks for them where the body fat stands. If your scale tells body fat, type that value instead.
 

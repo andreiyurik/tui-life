@@ -1,9 +1,14 @@
-use super::shape::{Dressed, HEADS_WITH_ROOM, Outline, Tape, Wardrobe};
+use super::shape::{Dressed, HEADS, HEADS_WITH_ROOM, Outline, Tape, Wardrobe};
 use crate::raster::{Drawing, Gallery, Size, draw};
 use crate::theme::Palette;
 use std::rc::Rc;
 
+const LEAST_FINE_ROWS: i32 = 23;
+
 pub fn scale_of(rows: i32) -> f32 {
+    if rows < LEAST_FINE_ROWS {
+        return rows as f32 * 2.0 / HEADS;
+    }
     (rows as f32 * 2.0 - 0.4) / HEADS_WITH_ROOM
 }
 
@@ -31,7 +36,7 @@ impl Portrait {
             page,
             self.is_plain,
             |_, _| true,
-            |y| outline.slice(y / scale - room_above(scale)),
+            |y| outline.slice(y / scale - room_above(scale)).with_even_hands(scale),
             |slice, x| dressed.color_at(slice, (x - middle) / scale),
         )
     }

@@ -13,7 +13,10 @@ use life_core::text::{signed, value_text};
 pub const WIDE_FROM: i32 = 40;
 const TALL_FROM: i32 = 18;
 const FARTHEST_ROWS: i32 = 4;
-const LEAST_ROWS_TO_THIN_OUT: usize = 7;
+const LEAST_ROWS_TO_THIN_OUT: usize = 6;
+const ROWS_OF_THE_FORECAST: i32 = 2;
+const ROWS_OF_THE_SUM: i32 = 3;
+const WIDTH_OF_A_FIELD: i32 = 14;
 const ROOM_FOR_A_VALUE: i32 = 7;
 const NEEDS_A_YEAR_AFTER_DAYS: i64 = 300;
 
@@ -62,31 +65,124 @@ impl Span {
 #[derive(Clone, Debug, PartialEq)]
 struct Rows {
     points: Vec<Point>,
-    thinned: Option<(usize, Span)>,
+    older: usize,
+    kept: Option<Span>,
+    left_out: usize,
 }
 
 impl Rows {
     fn that_fit(points: &[Point], room: usize) -> Self {
         let count = points.len();
-        if count <= room || room < LEAST_ROWS_TO_THIN_OUT {
-            return Self { points: points[count - count.min(room)..].to_vec(), thinned: None };
+        if count <= room {
+            return Self { points: points.to_vec(), older: 0, kept: None, left_out: 0 };
         }
-        let for_both = room - 1;
+        let room = room.saturating_sub(1).max(1);
+        Self::with_older_ones(points, room).unwrap_or_else(|| {
+            let left_out = count - room.min(count);
+            Self { points: points[left_out..].to_vec(), older: 0, kept: None, left_out }
+        })
+    }
+
+    fn with_older_ones(points: &[Point], room: usize) -> Option<Self> {
+        if room < LEAST_ROWS_TO_THIN_OUT {
+            return None;
+        }
+        let (count, for_both) = (points.len(), room - 1);
         let older = |span: Span, latest: usize| {
             let from = points[count - latest].0;
             let lasts = span.last_of_each(points);
             lasts.into_iter().filter(|(day, _)| *day < from).collect::<Vec<_>>()
         };
-        let latest = for_both / 2;
-        let fits = |span: &Span| older(*span, latest).len() <= for_both - latest;
-        let span = Span::ALL.into_iter().find(fits).unwrap_or(Span::Year);
-        let latest = for_both - older(span, latest).len().min(for_both - latest);
+        let fits = |span: Span, latest: usize| older(span, latest).len() + latest <= for_both;
+        let least = for_both / 2;
+        let span = Span::ALL.into_iter().find(|span| fits(*span, least)).unwrap_or(Span::Year);
+        let latest = (least..=for_both).rev().find(|latest| fits(span, *latest)).unwrap_or(least);
         let mut shown = older(span, latest);
         shown.drain(..shown.len().saturating_sub(for_both - latest));
-        let thinned = Some((shown.len(), span));
+        let older = shown.len();
         shown.extend(&points[count - latest..]);
-        Self { points: shown, thinned }
+        let left_out = count - shown.len();
+        (older > 0).then_some(Self { points: shown, older, kept: Some(span), left_out })
     }
+
+    fn told(&self) -> Vec<String> {
+        match self.kept.map(Span::name) {
+            Some(span) => vec![
+                format!("Above the gap, the last of each {span}"),
+                format!("Above the gap, by {span}"),
+                format!("Above, by {span}"),
+            ],
+            None if self.left_out > 0 => {
+                let left_out = self.left_out;
+                vec![
+                    format!("{left_out} earlier values are not shown"),
+                    format!("{left_out} earlier not shown"),
+                ]
+            }
+            None => Vec::new(),
+        }
+    }
+}
+
+struct Chart {
+    area: Area,
+    rows: Rows,
+    days: Vec<String>,
+    days_width: i32,
+    step: i32,
+}
+
+impl Chart {
+    fn of(area: Area, measure: &MeasureNow, today: Date) -> Option<Self> {
+        let for_forecast = if measure.reaches_on.is_some() { ROWS_OF_THE_FORECAST } else { 0 };
+        let room = area.height - 1 - for_forecast;
+        if room < 1 {
+            return None;
+        }
+        let rows = Rows::that_fit(&measure.points, room as usize);
+        let count = rows.points.len() as i32 + i32::from(rows.older > 0);
+        let step = ((room - 1 - ROWS_OF_THE_SUM) / (count - 1).max(1)).clamp(1, FARTHEST_ROWS);
+        let days: Vec<String> = rows
+            .points
+            .iter()
+            .enumerate()
+            .map(|(at, (day, _))| day_told(*day, today, at < rows.older))
+            .chain(measure.reaches_on.map(|day| day_told(day, today, true)))
+            .collect();
+        let days_width = days.iter().map(|day| day.chars().count() as i32).max().unwrap_or(0).max(6);
+        Some(Self { area, rows, days, days_width, step })
+    }
+
+    fn wall(&self) -> i32 {
+        self.area.x + self.days_width + 2
+    }
+
+    fn row(&self, at: usize) -> i32 {
+        let gap = usize::from(self.rows.older > 0 && at >= self.rows.older);
+        self.area.y + 1 + (at + gap) as i32 * self.step
+    }
+
+    fn last(&self) -> usize {
+        self.rows.points.len() - 1
+    }
+
+    fn field(&self, at: usize) -> Area {
+        let x = self.wall() + 2;
+        Area::new(x, self.row(at), (self.area.right() - x).clamp(1, WIDTH_OF_A_FIELD), 1)
+    }
+}
+
+fn rows_of_heading(area: Area) -> i32 {
+    if area.width >= WIDE_FROM && area.height >= TALL_FROM { 6 } else { 3 }
+}
+
+pub fn field_area(area: Area, screen: &Screen, place: Place, day: Date) -> Option<Area> {
+    let measure = screen.measured(place).filter(|_| !screen.is_worked_out(place))?;
+    let heading = rows_of_heading(area);
+    let area = Area { y: area.y + heading, height: area.height - heading, ..area };
+    let chart = Chart::of(area, measure, screen.data.today.day)?;
+    let at = chart.rows.points.iter().position(|(shown, _)| *shown == day)?;
+    Some(chart.field(at))
 }
 
 fn day_told(day: Date, today: Date, is_one_of_many: bool) -> String {
@@ -116,7 +212,7 @@ fn paint_measure(
     place: Place,
     measure: &MeasureNow,
 ) {
-    let y = if area.width >= WIDE_FROM && area.height >= TALL_FROM {
+    let y = if rows_of_heading(area) > 3 {
         paint_large_heading(canvas, area, screen, place, measure)
     } else {
         paint_small_heading(canvas, area, screen, place, measure)
@@ -151,6 +247,13 @@ fn way_left(measure: &MeasureNow, has_units: bool) -> Option<String> {
         }
         () => format!("On your target of {}", value_text(target, unit)),
     })
+}
+
+fn pace_told(pace: f64, unit: &str) -> String {
+    match signed(pace).as_str() {
+        "0" => "steady".to_owned(),
+        pace => format!("{pace}{unit} a week"),
+    }
 }
 
 fn rounded(value: f64) -> f64 {
@@ -194,10 +297,10 @@ fn paint_large_heading(
         }
     }
     if let Some(pace) = measure.per_week {
-        let text = format!("{} {} a week", signed(pace), measure.unit);
+        let text = pace_told(pace, &format!(" {}", measure.unit));
         canvas.text(x, area.y + 3, &canvas.fit(&text, area.right() - x), clear(palette.muted, palette.base));
     }
-    area.y + 6
+    area.y + rows_of_heading(area)
 }
 
 fn paint_small_heading(
@@ -214,16 +317,15 @@ fn paint_small_heading(
     let line = Area::new(area.x, area.y + 1, area.width, 1);
     if let (Some(whole), Some(short)) = (way_left(measure, true), way_left(measure, false)) {
         paint_target(canvas, line, screen, place, &[whole, short], palette.muted);
-        return area.y + 3;
+        return area.y + rows_of_heading(area);
     }
     let mut x = area.x;
     if let Some(pace) = measure.per_week {
-        x = canvas.text(x, line.y, &format!("{} a week", signed(pace)), clear(palette.muted, palette.base))
-            + 3;
+        x = canvas.text(x, line.y, &pace_told(pace, ""), clear(palette.muted, palette.base)) + 3;
     }
     let rest = Area::new(x, line.y, area.right() - x, 1);
     paint_target(canvas, rest, screen, place, &["+ target".to_owned()], palette.muted);
-    area.y + 3
+    area.y + rows_of_heading(area)
 }
 
 fn paint_what_remains(
@@ -233,31 +335,14 @@ fn paint_what_remains(
     place: Place,
     measure: &MeasureNow,
 ) {
-    const ROWS_OF_THE_FORECAST: i32 = 2;
-    const ROWS_OF_THE_SUM: i32 = 3;
     let palette = canvas.palette;
     let today = screen.data.today.day;
-    let for_forecast = if measure.reaches_on.is_some() { ROWS_OF_THE_FORECAST } else { 0 };
-    let room = area.height - 1 - for_forecast;
-    if room < 1 {
-        return;
-    }
-    let rows = Rows::that_fit(&measure.points, room as usize);
-    let count = rows.points.len() as i32 + i32::from(rows.thinned.is_some());
-    let step = ((room - 1 - ROWS_OF_THE_SUM) / (count - 1).max(1)).clamp(1, FARTHEST_ROWS);
-    let split = rows.thinned.map_or(0, |(older, _)| older);
-    let days: Vec<String> = rows
-        .points
-        .iter()
-        .enumerate()
-        .map(|(at, (day, _))| day_told(*day, today, at < split))
-        .chain(measure.reaches_on.map(|day| day_told(day, today, true)))
-        .collect();
-    let days_width = days.iter().map(|day| canvas.width_of(day)).max().unwrap_or(0).max(6);
-    let wall = area.x + days_width + 2;
+    let Some(chart) = Chart::of(area, measure, today) else { return };
+    let Chart { rows, days, days_width, .. } = &chart;
+    let (days_width, wall, last) = (*days_width, chart.wall(), chart.last());
     let end = area.right() - ROOM_FOR_A_VALUE;
     let span = f64::from((end - wall - 2).max(1));
-    let lowest = rows.points.iter().map(|(_, value)| *value).fold(f64::INFINITY, f64::min);
+    let lowest = measure.points.iter().map(|(_, value)| *value).fold(f64::INFINITY, f64::min);
     let remains = |value: f64| measure.left_to_target(value).unwrap_or(value - lowest);
     let most = rows.points.iter().map(|(_, value)| remains(*value)).fold(0.0, f64::max);
     let dot_at = |value: f64| {
@@ -277,26 +362,20 @@ fn paint_what_remains(
     }
     let color = tone(palette, measure);
     let is_correctable = !screen.is_worked_out(place);
-    let last = rows.points.len() - 1;
-    let row_of = |at: usize| area.y + 1 + (at + usize::from(split > 0 && at >= split)) as i32 * step;
     if measure.target.is_some() {
-        for y in area.y + 1..=row_of(last) {
-            canvas.text(wall, y, "┃", Ink::new(palette.bright));
+        let gap = (rows.older > 0).then(|| chart.row(rows.older) - chart.step);
+        for y in area.y + 1..=chart.row(last) {
+            let (sign, ink) = if gap == Some(y) { ("┊", palette.muted) } else { ("┃", palette.bright) };
+            canvas.text(wall, y, sign, Ink::new(ink));
         }
     }
-    if let Some((_, span)) = rows.thinned.filter(|_| split > 0) {
-        let y = area.y + 1 + split as i32 * step;
-        let texts = [
-            format!("above, the last of each {}", span.name()),
-            format!("above, by {}", span.name()),
-            format!("↑ by {}", span.name()),
-        ];
-        if let Some(text) = fitting(canvas, area.right() - wall - 2, &texts) {
-            canvas.text(wall + 2, y, text, clear(palette.muted, palette.base));
-        }
+    let is_told = rows.left_out > 0 && area.height > 2;
+    if let Some(text) = fitting(canvas, area.width, &rows.told()).filter(|_| is_told) {
+        canvas.text(area.x, area.bottom() - 1, text, clear(palette.muted, palette.base));
     }
+    let corrected = screen.health.typed.filter(|_| matches!(screen.selected(), Some(RowId::MeasureDay(..))));
     for (at, (day, value)) in rows.points.iter().enumerate() {
-        let y = row_of(at);
+        let y = chart.row(at);
         let id = RowId::MeasureDay(place.name().to_owned(), *day);
         let line = Area::new(area.x - 1, y, area.width + 1, 1);
         let is_chosen = screen.is_selected(&id);
@@ -314,6 +393,19 @@ fn paint_what_remains(
             (palette.muted, palette.text)
         };
         canvas.right(area.x + days_width, y, &days[at], clear(said, paper));
+        if is_correctable {
+            screen.mark_row(line, id);
+            screen.health.shown_days.borrow_mut().push(*day);
+        }
+        if corrected.is_some_and(|typed| typed.asks == Asks::Correct(*day)) {
+            let field = chart.field(at);
+            super::paint_field(canvas, field, &measure.unit);
+            let was = [format!("was {}", trimmed(*value))];
+            if let Some(was) = fitting(canvas, area.right() - field.right() - 1, &was) {
+                canvas.text(field.right() + 1, y, was, clear(palette.muted, paper));
+            }
+            continue;
+        }
         let dot = dot_at(*value);
         let shade = palette.base.mix(color, 0.35 + 0.35 * at as f32 / rows.points.len() as f32);
         let (stroke, ink) = if is_now { ("━", color) } else { ("─", shade) };
@@ -322,24 +414,21 @@ fn paint_what_remains(
         canvas.text(dot, y, "●", Ink::new(ink));
         let ink = clear(number, paper);
         canvas.text(dot + 2, y, &trimmed(*value), if is_now { ink.bold() } else { ink });
-        if is_correctable {
-            screen.mark_row(line, id);
-            screen.health.shown_days.borrow_mut().push(*day);
-        }
     }
-    let mut y = row_of(last);
+    let mut y = chart.row(last);
     if measure.reaches_on.is_some() {
         canvas.text(wall, y + 1, "┊", clear(palette.muted, palette.base));
         y += ROWS_OF_THE_FORECAST;
         canvas.right(area.x + days_width, y, &days[days.len() - 1], clear(palette.muted, palette.base));
         canvas.text(wall, y, "○", Ink::new(palette.bright));
-        let texts = ["you are there at this pace".to_owned(), "at this pace".to_owned()];
+        let texts =
+            ["you are there at this pace".to_owned(), "at this pace".to_owned(), "forecast".to_owned()];
         if let Some(text) = fitting(canvas, area.right() - wall - 2, &texts) {
             canvas.text(wall + 2, y, text, clear(palette.muted, palette.base));
         }
     }
     y += ROWS_OF_THE_SUM;
-    let Some(change) = measure.since_first.filter(|_| y < area.bottom()) else { return };
+    let Some(change) = measure.since_first.filter(|_| y < area.bottom() - i32::from(is_told)) else { return };
     let first = day_told(measure.points[0].0, today, false);
     let x = canvas.text(
         area.x,
@@ -370,11 +459,13 @@ fn paint_first_step(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen, pl
         let from = tell(canvas, "Life works it out from your height, sex, waist and neck", palette.text);
         let y = paint_needs(canvas, Area { y: from, height: area.bottom() - from, ..area }, screen);
         if y < area.bottom() && area.width >= WIDE_FROM {
+            let is_typed = screen.health.typed.is_some_and(|typed| typed.place == place);
             let text = "Or press Space and type what your scale says";
-            if health
-                .body_fat_needs
-                .iter()
-                .all(|need| Needed::of(need).is_none_or(|need| need.asks == Asks::Value))
+            if !is_typed
+                && health
+                    .body_fat_needs
+                    .iter()
+                    .all(|need| Needed::of(need).is_none_or(|need| need.asks == Asks::Value))
             {
                 canvas.hint(area.x, y + 1, text, clear(palette.muted, palette.base));
             }
@@ -382,7 +473,9 @@ fn paint_first_step(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen, pl
         return;
     }
     let is_empty = Place::ALL.iter().all(|place| screen.measured(*place).is_none());
+    let is_typed = screen.health.typed.is_some_and(|typed| typed.place == place);
     let step = match place {
+        _ if is_typed => "Type the number. Enter saves it",
         Place::Weight => "Press Space and type your weight",
         _ => "Press Space and type the first value",
     };
@@ -455,8 +548,10 @@ mod tests {
 
     #[test]
     fn a_few_values_are_all_shown_and_many_are_the_latest_and_the_last_of_each_span() {
-        assert_eq!(Rows::that_fit(&every(14, 4), 20), Rows { points: every(14, 4), thinned: None });
+        let few = every(14, 4);
+        assert_eq!(Rows::that_fit(&few, 20).points, few);
         for (days, count, room, span) in [
+            (1, 16, 14, Span::Week),
             (1, 60, 20, Span::Week),
             (4, 90, 25, Span::Month),
             (4, 280, 25, Span::Quarter),
@@ -464,19 +559,27 @@ mod tests {
         ] {
             let points = every(days, count);
             let rows = Rows::that_fit(&points, room);
-            let (older, used) = rows.thinned.unwrap();
-            assert_eq!(used, span, "{days} {count} {room}");
-            assert!(rows.points.len() < room && rows.points.len() + 3 > room);
+            assert_eq!(rows.kept, Some(span), "{days} {count} {room}");
+            assert!(rows.points.len() + 2 <= room && rows.points.len() + 4 > room, "{days} {count} {room}");
             assert!(rows.points.is_sorted_by(|one, next| one.0 < next.0));
             assert!(rows.points.iter().all(|point| points.contains(point)), "only real values");
-            assert_eq!(rows.points[older..], points[points.len() - (rows.points.len() - older)..]);
+            assert_eq!(rows.left_out, points.len() - rows.points.len());
+            assert_eq!(rows.points[rows.older..], points[points.len() - (rows.points.len() - rows.older)..]);
         }
     }
 
     #[test]
-    fn little_room_keeps_the_latest_values() {
-        let points = every(4, 100);
-        assert_eq!(Rows::that_fit(&points, 3).points, points[97..]);
+    fn no_value_is_left_out_without_a_word_and_no_row_stays_empty_meanwhile() {
+        for count in 1..40 {
+            for room in 2..30 {
+                let rows = Rows::that_fit(&every(1, count), room);
+                let used =
+                    rows.points.len() + usize::from(rows.older > 0) + usize::from(!rows.told().is_empty());
+                assert_eq!(rows.told().is_empty(), rows.left_out == 0, "{count} {room}");
+                assert!(used <= room, "{count} {room}");
+                assert!(rows.left_out == 0 || used + 1 >= room, "{count} {room} {rows:?}");
+            }
+        }
     }
 
     #[test]

@@ -101,8 +101,7 @@ fn weight(screen: &Screen) -> Meter {
     let empty = Meter::empty(Page::Health, "Weight", "add weight");
     let Some(weight) = screen.data.health.weight.as_ref() else { return empty };
     let is_moving = weight.per_week.and_then(|pace| weight.moves_toward_target(pace)) != Some(false);
-    let start = weight.points.first().map_or(weight.value, |(_, first)| *first);
-    let whole = weight.left_to_target(start).filter(|whole| *whole > 0.0);
+    let whole = weight.left_to_target(weight.way_from).filter(|whole| *whole > 0.0);
     let done = whole.zip(weight.left_to_target(weight.value)).map(|(whole, left)| 1.0 - left / whole);
     let mut goals = screen.data.today.goals.iter();
     let expected = goals.find(|goal| goal.measure == "weight" && !goal.follows_money);

@@ -7,10 +7,9 @@ use crate::keys::Act;
 use crate::pixels::Squares;
 use crate::screen::{Hit, RowId, Screen};
 use crate::theme::{Palette, Rgb};
+use jiff::civil::Date;
 use life_core::health::MeasureNow;
 use life_core::series::days_between;
-
-pub use labels::input_area;
 
 impl Screen {
     pub fn health_layout(&self) -> Layout {
@@ -37,13 +36,37 @@ impl Screen {
         place == Place::BodyFat && self.data.health.body_fat_is_calculated
     }
 
+    pub fn day_in_history(&self) -> Option<Date> {
+        match self.selected() {
+            Some(RowId::MeasureDay(_, day)) => Some(*day).filter(|day| self.health.shows(*day)),
+            _ => None,
+        }
+    }
+
+    pub fn field_on_health(&self) -> Option<Area> {
+        let typed = self.health.typed?;
+        let (layout, unit) = (self.health_layout(), self.unit_typed(typed));
+        let field = match self.field_in_history(typed, &layout) {
+            Some(field) => field,
+            None => labels::field_area(layout.label(typed.place)?, typed),
+        };
+        let taken = 2 + unit.chars().count() as i32;
+        Some(Area::new(field.x + 1, field.y, (field.width - taken).max(1), 1))
+    }
+
+    fn field_in_history(&self, typed: Typed, layout: &Layout) -> Option<Area> {
+        let Asks::Correct(day) = typed.asks else { return None };
+        matches!(self.selected(), Some(RowId::MeasureDay(..))).then_some(())?;
+        history::field_area(layout.history?, self, typed.place, day)
+    }
+
     pub fn is_tape_due(&self) -> bool {
         self.data.health.tape_due.is_some_and(|due| due <= self.data.today.day)
     }
 
     pub fn unit_typed(&self, typed: Typed) -> String {
         match typed.asks {
-            Asks::Value | Asks::Target => self.unit_of(typed.place),
+            Asks::Value | Asks::Correct(_) | Asks::Target => self.unit_of(typed.place),
             Asks::Height => "cm".to_owned(),
             Asks::Sex => String::new(),
         }
@@ -66,6 +89,13 @@ fn clear(color: Rgb, paper: Rgb) -> Ink {
     Ink::new(color.legible_on(paper, 4.5))
 }
 
+fn paint_field(canvas: &mut Canvas<'_, '_>, field: Area, unit: &str) {
+    let palette = canvas.palette;
+    let paper = palette.base.mix(palette.accent, 0.34);
+    canvas.fill(field, paper);
+    canvas.right(field.right(), field.y, unit, clear(palette.muted, paper));
+}
+
 fn fitting<'a>(canvas: &Canvas<'_, '_>, room: i32, texts: &'a [String]) -> Option<&'a str> {
     texts.iter().map(String::as_str).find(|text| canvas.width_of(text) <= room)
 }
@@ -77,7 +107,9 @@ pub fn paint(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
         paint_figure(canvas, figure, &layout, screen);
     }
     for label in &layout.labels {
-        labels::paint(canvas, *label, layout.figure.is_some(), screen);
+        let typed = screen.health.typed.filter(|typed| typed.place == label.place);
+        let typed = typed.filter(|typed| screen.field_in_history(*typed, &layout).is_none());
+        labels::paint(canvas, *label, typed, layout.figure.is_some(), screen);
     }
     paint_note(canvas, layout.note, screen);
     screen.health.shown_days.borrow_mut().clear();
@@ -95,7 +127,7 @@ pub fn paint(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
 fn paint_figure(canvas: &mut Canvas<'_, '_>, figure: Figure, layout: &Layout, screen: &Screen) {
     let palette = canvas.palette;
     let chosen = screen.chosen_place();
-    let color = screen.measured(chosen).map_or(palette.accent, |measure| tone(palette, measure));
+    let color = screen.measured(chosen).map_or(palette.cool, |measure| tone(palette, measure));
     let tape = chosen.is_on_the_tape().then_some(Tape { place: chosen, color });
     let is_plain = screen.squares == Squares::Joined;
     let drawing = screen.health.portraits.get(figure.size(), palette, tape, is_plain);
@@ -105,10 +137,18 @@ fn paint_figure(canvas: &mut Canvas<'_, '_>, figure: Figure, layout: &Layout, sc
         let line = if label.place == chosen { palette.accent } else { palette.faint };
         let (from, to) =
             if edge < figure.center() { (label.paper().right(), edge) } else { (edge + 1, label.paper().x) };
+        let row = label.area.y - figure.area.y;
         for x in from..to {
-            if !drawing.covers(x - figure.area.x, label.area.y - figure.area.y) {
+            if !drawing.covers(x - figure.area.x, row) {
                 canvas.text(x, label.area.y, "─", Ink::new(line));
             }
+        }
+        let is_behind_an_arm = !matches!(label.place, Place::Neck | Place::Arm);
+        let over = if edge < figure.center() { edge + 1..edge + 3 } else { edge - 2..edge };
+        for x in over.filter(|_| is_behind_an_arm) {
+            let paper = drawing.paper_at(x - figure.area.x, row).unwrap_or(palette.base);
+            let line = if label.place == chosen { palette.bright } else { palette.text };
+            canvas.cell(x, label.area.y, '─', paper.mix(line, 0.6), paper);
         }
     }
     let half = figure.floor.width / 2;

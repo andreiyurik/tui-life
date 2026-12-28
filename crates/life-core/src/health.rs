@@ -1,7 +1,9 @@
-use crate::capture::TAPE_MEASURES;
+use crate::capture::{TAPE_MEASURES, trimmed};
 use crate::goal::GoalNow;
+use crate::money::capitalized;
 use crate::series::{self, Point, Series, days_between};
 use crate::store::{Record, Store};
+use crate::text::value_text;
 use jiff::ToSpan;
 use jiff::civil::Date;
 use serde::{Deserialize, Serialize};
@@ -31,6 +33,26 @@ pub fn believable_range(name: &str, unit: &str) -> Option<(f64, f64)> {
     known.map(|(_, _, least, most)| (*least, *most))
 }
 
+pub fn usual_unit(name: &str) -> Option<&'static str> {
+    BELIEVABLE.iter().find(|(known, ..)| *known == name).map(|(_, unit, ..)| *unit)
+}
+
+pub fn unbelievable(name: &str, value: f64, unit: &str) -> Option<String> {
+    let (least, most) = believable_range(name, unit)?;
+    let told = || {
+        let title = capitalized(&name.replace('-', " "));
+        let value = value_text(value, unit);
+        format!("{title} {value} is hard to believe. Type {} to {}", trimmed(least), trimmed(most))
+    };
+    (!(least..=most).contains(&value)).then(told)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Aim {
+    target: f64,
+    from: Option<f64>,
+}
+
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 struct TargetRecord {
     value: f64,
@@ -54,6 +76,8 @@ pub struct MeasureNow {
     pub value: f64,
     pub day: Date,
     pub target: Option<f64>,
+    #[serde(skip)]
+    pub way_from: f64,
     pub since_last: Option<f64>,
     pub since_first: Option<f64>,
     pub per_week: Option<f64>,
@@ -63,16 +87,18 @@ pub struct MeasureNow {
 }
 
 impl MeasureNow {
-    fn new(name: &str, unit: &str, points: Vec<Point>, target: Option<f64>, today: Date) -> Option<Self> {
+    fn new(name: &str, unit: &str, points: Vec<Point>, aim: Option<Aim>, today: Date) -> Option<Self> {
         let (day, value) = *points.last()?;
         let before = points.len().checked_sub(2).map(|index| points[index].1);
         let per_week = series::per_week(&points, today);
+        let target = aim.map(|aim| aim.target);
         Some(Self {
             name: name.to_owned(),
             unit: unit.to_owned(),
             value,
             day,
             target,
+            way_from: aim.and_then(|aim| aim.from).unwrap_or(points[0].1),
             since_last: before.map(|before| value - before),
             since_first: before.map(|_| value - points[0].1),
             per_week,
@@ -90,8 +116,7 @@ impl MeasureNow {
 
     pub fn left_to_target(&self, value: f64) -> Option<f64> {
         let target = self.target?;
-        let start = self.points.first().map_or(value, |(_, first)| *first);
-        let has_passed = (start - target) * (value - target) < 0.0;
+        let has_passed = (self.way_from - target) * (value - target) < 0.0;
         Some(if has_passed { 0.0 } else { (value - target).abs() })
     }
 }
@@ -109,17 +134,22 @@ pub struct Health {
 
 impl Health {
     pub fn of(store: &Store, measures: &BTreeMap<String, Series>, goals: &[GoalNow], today: Date) -> Self {
-        let target = |name: &str| {
-            store
-                .record("target", name)
-                .and_then(Record::read::<TargetRecord>)
-                .map(|target| target.value)
-                .or_else(|| goals.iter().find(|goal| goal.measure == name).map(|goal| goal.target))
+        let own_aim = |name: &str| {
+            let record = store.record("target", name)?;
+            let target = record.read::<TargetRecord>()?.value;
+            let in_force = |day: Date| measures.get(name)?.latest(day).map(|(_, value)| value);
+            Some(Aim { target, from: record.changed.day().and_then(in_force) })
+        };
+        let aim = |name: &str| {
+            own_aim(name).or_else(|| {
+                let goal = goals.iter().find(|goal| goal.measure == name)?;
+                Some(Aim { target: goal.target, from: Some(goal.start) })
+            })
         };
         let now = |name: &str, default_unit: &str| {
             let series = measures.get(name)?;
             let unit = series.unit.as_deref().unwrap_or(default_unit);
-            MeasureNow::new(name, unit, series.until(today).collect(), target(name), today)
+            MeasureNow::new(name, unit, series.until(today).collect(), aim(name), today)
         };
         let tape: Vec<MeasureNow> = TAPE_MEASURES.iter().filter_map(|name| now(name, "cm")).collect();
         let measured = now(BODY_FAT, "%");
@@ -135,7 +165,7 @@ impl Health {
             weigh_due: weight.as_ref().map(|weight| weight.day.saturating_add(WEIGH_INTERVAL_DAYS.days())),
             tape_due: still_measured(&tape).map(next_round).min(),
             weight,
-            body_fat: measured.or_else(|| MeasureNow::new(BODY_FAT, "%", points, target(BODY_FAT), today)),
+            body_fat: measured.or_else(|| MeasureNow::new(BODY_FAT, "%", points, aim(BODY_FAT), today)),
             body_fat_is_calculated,
             body_fat_needs: if body_fat_is_calculated { body_fat_needs } else { Vec::new() },
             tape,
@@ -222,6 +252,26 @@ mod tests {
     use super::*;
     use jiff::civil::date;
 
+    fn toward(target: f64) -> Option<Aim> {
+        Some(Aim { target, from: None })
+    }
+
+    #[test]
+    fn the_way_to_a_target_begins_at_the_value_it_was_set_at() {
+        let days = [date(2025, 1, 10), date(2025, 10, 1), date(2026, 12, 7), date(2026, 12, 27)];
+        for (values, from, target, left) in [
+            ([70.0, 80.0, 86.0, 84.6], 86.0, 78.0, [0.0, 2.0, 8.0, 6.6]),
+            ([70.0, 80.0, 86.0, 84.6], 84.6, 78.0, [0.0, 2.0, 8.0, 6.6]),
+            ([90.0, 80.0, 74.0, 75.4], 74.0, 82.0, [0.0, 2.0, 8.0, 6.6]),
+        ] {
+            let points = days.into_iter().zip(values).collect();
+            let aim = Some(Aim { target, from: Some(from) });
+            let weight = MeasureNow::new(WEIGHT, "kg", points, aim, days[3]).unwrap();
+            let told = values.map(|value| (weight.left_to_target(value).unwrap() * 10.0).round() / 10.0);
+            assert_eq!(told, left, "{values:?} {target}");
+        }
+    }
+
     #[test]
     fn the_navy_formula_matches_worked_examples() {
         assert_eq!(navy_body_fat(Sex::Male, 180.0, 90.0, 38.0, 0.0), Some(19.8));
@@ -232,7 +282,7 @@ mod tests {
     #[test]
     fn a_change_is_good_only_in_the_direction_of_the_target() {
         let points = vec![(date(2026, 12, 1), 90.0), (date(2026, 12, 20), 88.0)];
-        let waist = MeasureNow::new("waist", "cm", points.clone(), Some(84.0), date(2026, 12, 27)).unwrap();
+        let waist = MeasureNow::new("waist", "cm", points.clone(), toward(84.0), date(2026, 12, 27)).unwrap();
         assert_eq!((waist.since_last, waist.moves_toward_target(-2.0)), (Some(-2.0), Some(true)));
         assert_eq!(waist.moves_toward_target(1.0), Some(false));
         assert_eq!([90.0, 84.0, 83.0].map(|value| waist.left_to_target(value)), [6.0, 0.0, 0.0].map(Some));
@@ -244,7 +294,7 @@ mod tests {
     #[test]
     fn a_goal_above_the_value_is_reached_by_growing() {
         let points = vec![(date(2026, 12, 1), 34.0), (date(2026, 12, 20), 35.0)];
-        let arm = MeasureNow::new("arm", "cm", points, Some(38.0), date(2026, 12, 27)).unwrap();
+        let arm = MeasureNow::new("arm", "cm", points, toward(38.0), date(2026, 12, 27)).unwrap();
         assert_eq!(
             [34.0, 35.0, 38.0, 39.0].map(|value| arm.left_to_target(value)),
             [4.0, 3.0, 0.0, 0.0].map(Some)

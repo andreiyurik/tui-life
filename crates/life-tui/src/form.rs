@@ -57,9 +57,8 @@ fn is_hidden(kind: &str, field: &str, is_new: bool, is_series: bool, is_one_of_m
         ("entry", "last_day") => is_series || is_one_of_many,
         ("entry", "repeat") => is_one_of_many,
         (_, "snooze" | "order") => true,
-        (_, "state" | "begin" | "since" | "added" | "finished" | "week") | ("measure", "name" | "day") => {
-            true
-        }
+        (_, "state" | "begin" | "since" | "added" | "finished" | "week")
+        | ("measure", "name" | "day" | "unit") => true,
         ("goal", "measure") | ("account", "name") | ("entry", "parent") => true,
         ("budget", "category") => !is_new,
         _ => false,
@@ -206,7 +205,16 @@ impl Form {
         let values = values.unwrap_or_else(|| defaults.clone());
         let panel = View::new(app).absolute().padding_x(3).padding_y(1);
         let own_type = values.get("type").and_then(|own_type| own_type.as_str()).filter(|_| kind == "entry");
-        let name = capitalized(own_type.unwrap_or(kind));
+        let text = |name: &str| values.get(name).and_then(|value| value.as_str());
+        let measured = text("name").zip(text("day")).filter(|_| kind == "measure");
+        let name = match measured {
+            Some((name, day)) => {
+                let day = day.parse::<Date>().map(|day| day.strftime("%-d %B %Y").to_string());
+                let title = capitalized(&name.replace('-', " "));
+                format!("{title} on {}", day.unwrap_or_default())
+            }
+            None => capitalized(own_type.unwrap_or(kind)),
+        };
         let title = Text::new(app, if is_new { format!("New {kind}") } else { name }).bold().grow(1.0);
         let is_series = values.contains_key("repeat") && reference.is_some();
         let is_one_of_many = reference.as_deref().is_some_and(|name| series_and_day(name).is_some());

@@ -81,6 +81,7 @@ impl Screen {
 
     pub fn first_words(&self) -> &'static str {
         match self.selected() {
+            _ if self.is_on_health() => self.chosen_place().first_words(),
             Some(RowId::Habit(_) | RowId::HabitDay(..) | RowId::Shelf(Shelf::Habits))
                 if self.is_on_goals() =>
             {

@@ -2,6 +2,7 @@ use crate::capture::clock_time;
 use crate::countdown::{Anchor, Shown};
 use crate::event::Fields;
 use crate::files::is_a_path;
+use crate::health::{unbelievable, usual_unit};
 use crate::lifetime;
 use crate::matrix::{LEVELS, Near, QUARTERS};
 use crate::money::parse_amount;
@@ -530,6 +531,14 @@ pub fn unclear_parts(kind: &str, fields: &Fields) -> Vec<String> {
             (!is_since || day.len() == 10, "countdown.day of a since needs its year, like 2026-02-20"),
             (!is_since || !has("repeat"), "countdown.repeat does not go with since, which counts up"),
         ]);
+    }
+    if matches!(kind, "measure" | "target") {
+        let text = |name: &str| fields.get(name).and_then(Value::as_str);
+        let value = fields.get("value").and_then(Value::as_f64);
+        let told = text("name")
+            .zip(value)
+            .and_then(|(name, value)| unbelievable(name, value, text("unit").or_else(|| usual_unit(name))?));
+        return told.into_iter().collect();
     }
     if kind != "entry" {
         return Vec::new();

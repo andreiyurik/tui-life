@@ -3,6 +3,7 @@ use crate::countdown::CountdownType;
 use crate::event::{Change, Fields, Value};
 use crate::fields;
 use crate::goal::GoalNow;
+use crate::health::unbelievable;
 use crate::library::{ItemType, is_web};
 use crate::lifetime::{BORN, birth_date};
 use crate::money::{
@@ -833,6 +834,9 @@ fn unit_named(typed: &str, usual: &str) -> Option<String> {
 }
 
 fn unclear_measure(words: &[&str], known: &Known) -> Option<String> {
+    if let Some((name, value, unit)) = measured_value(words, known) {
+        return unbelievable(&name, value, &unit);
+    }
     let (word, value, unit) = match words {
         [word, value] => (word, value, ""),
         [word, value, unit] => (word, value, *unit),
@@ -848,11 +852,7 @@ fn unclear_measure(words: &[&str], known: &Known) -> Option<String> {
         && (1..=LONGEST_MISTYPED_UNIT).contains(&length)
         && (is_body || !attached.is_empty() || length == 1);
     let means_something_else = NEVER_A_UNIT.contains(&mistyped.as_str()) || is_known_currency(&mistyped);
-    if number(digits).is_none()
-        || !is_a_slip
-        || means_something_else
-        || measured_value(words, known).is_some()
-    {
+    if number(digits).is_none() || !is_a_slip || means_something_else {
         return None;
     }
     let typed = format!("{value} {unit}");
@@ -972,6 +972,15 @@ fn expense(line: &Line<'_>, context: Context<'_>) -> Option<Capture> {
     let (text, amount, currency) = match words.as_slice() {
         [text @ .., amount, code] if !text.is_empty() && is_known_currency(code) => {
             (text, decimal(amount)?, Some(code.to_uppercase()))
+        }
+        [amount, code, text @ ..]
+            if !text.is_empty() && is_known_currency(code) && *code != "try" && decimal(amount).is_some() =>
+        {
+            (text, decimal(amount)?, Some(code.to_uppercase()))
+        }
+        [amount, text @ ..] if !text.is_empty() && with_symbol(amount).is_some() => {
+            let (amount, currency) = with_symbol(amount)?;
+            (text, amount, Some(currency))
         }
         [text @ .., last] if !text.is_empty() => match with_symbol(last) {
             Some((amount, currency)) => (text, amount, Some(currency)),
@@ -1415,14 +1424,16 @@ mod tests {
 
     #[test]
     fn a_currency_makes_an_expense_and_a_whole_number_alone_does_not() {
-        for input in ["coffee 4 usd", "coffee $4", "coffee 4$"] {
+        for input in ["coffee 4 usd", "coffee $4", "coffee 4$", "4 usd coffee", "$4 coffee", "4$ coffee"] {
             let (kind, fields) = captured(input);
             assert_eq!(
                 (kind, text(&fields, "amount"), text(&fields, "currency")),
                 (CaptureKind::Expense, "4", "USD")
             );
         }
-        assert_eq!(captured("Read chapter 4").0, CaptureKind::Task);
+        for input in ["Read chapter 4", "2 try again", "50 people for dinner"] {
+            assert_eq!(captured(input).0, CaptureKind::Task, "{input}");
+        }
         assert_eq!(captured("lunch 12,50 eur").1["amount"], "12.50");
     }
 
@@ -1537,6 +1548,10 @@ mod tests {
             refusal("weight 6j", SUNDAY, &known).as_deref(),
             Some("6j is not a value in kg for weight. Type a number, like weight 84")
         );
+        for input in ["weight 806", "hips 9897", "weight 8 kg"] {
+            assert_eq!(parse(input, SUNDAY, &known), None, "{input}");
+            assert!(refusal(input, SUNDAY, &known).unwrap().contains("is hard to believe. Type "), "{input}");
+        }
         for input in ["weight 180 lb", "neck 38cm", "weight 82.4"] {
             assert_eq!(captured_with(input, &known).0, CaptureKind::Measure, "{input}");
         }

@@ -1297,14 +1297,18 @@ impl Screen {
     fn hints_on_health(&self) -> Vec<(&'static str, &'static str)> {
         if let Some(typed) = self.health.typed {
             let next = match typed.asks {
+                Asks::Correct(_) => return vec![("Enter", "save"), ("Esc", "leave")],
                 Asks::Target => "save, next target",
                 Asks::Height | Asks::Sex => "save, next question",
                 Asks::Value => "save, next place",
             };
             return vec![("Enter", "save"), ("Tab", next), ("Esc", "leave")];
         }
+        if self.day_in_history().is_none() && matches!(self.selected(), Some(RowId::MeasureDay(..))) {
+            return vec![("?", "all keys"), ("a", "add"), ("Space", "new value"), ("hjkl", "move")];
+        }
         let mut hints = vec![("?", "all keys"), ("a", "add"), ("Space", self.space_does())];
-        if matches!(self.selected(), Some(RowId::MeasureDay(..))) {
+        if self.day_in_history().is_some() {
             hints.extend([("j k", "day"), ("h", "back"), ("dd", "drop"), ("u", "undo"), ("c", "ask")]);
             return hints;
         }
@@ -1331,6 +1335,7 @@ impl Screen {
         let typed = self.health.typed.filter(|_| self.is_on_health())?;
         Some(match typed.asks {
             Asks::Value => typed.place.how_to_measure(),
+            Asks::Correct(_) => "Empty leaves it as it was",
             Asks::Target => "Empty takes the target away",
             Asks::Height | Asks::Sex => "Body fat is worked out from height, sex, waist and neck",
         })

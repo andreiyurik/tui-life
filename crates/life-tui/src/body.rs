@@ -40,6 +40,7 @@ pub enum Side {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Asks {
     Value,
+    Correct(Date),
     Target,
     Height,
     Sex,
@@ -75,6 +76,19 @@ impl Place {
             Self::Thigh => "thigh",
             Self::Weight => WEIGHT,
             Self::BodyFat => BODY_FAT,
+        }
+    }
+
+    pub fn first_words(self) -> &'static str {
+        match self {
+            Self::Neck => "neck ",
+            Self::Chest => "chest ",
+            Self::Arm => "arm ",
+            Self::Waist => "waist ",
+            Self::Hips => "hips ",
+            Self::Thigh => "thigh ",
+            Self::Weight => "weight ",
+            Self::BodyFat => "body-fat ",
         }
     }
 
@@ -130,11 +144,11 @@ impl Place {
     pub fn height_on_body(self) -> Option<f32> {
         Some(match self {
             Self::Neck => 1.09,
-            Self::Chest => 2.12,
+            Self::Chest => 2.24,
             Self::Arm => 2.42,
             Self::Waist => 2.85,
             Self::Hips => 3.62,
-            Self::Thigh => 4.28,
+            Self::Thigh => 4.82,
             Self::Weight | Self::BodyFat => return None,
         })
     }
@@ -170,6 +184,12 @@ pub struct HealthPage {
     pub typed: Option<Typed>,
     pub portraits: Portraits,
     pub shown_days: RefCell<Vec<Date>>,
+}
+
+impl HealthPage {
+    pub fn shows(&self, day: Date) -> bool {
+        self.shown_days.borrow().contains(&day)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -260,7 +260,7 @@ impl Ui {
             RowId::Need(need_type, about) => self.take_care(need_type, about),
             RowId::Goal(reference) => self.advance_goal(&reference),
             RowId::Measure(name) => self.measure(&name),
-            RowId::MeasureDay(..) => self.edit_fields_of(id),
+            RowId::MeasureDay(name, day) => self.correct(&name, Some(day)),
             RowId::Account(name) => self.ask_value(&format!("balance {name}")),
             RowId::Bill(reference) => self.pay(&reference),
             RowId::Item(reference) => self.advance_item(&reference),
@@ -752,17 +752,8 @@ impl Ui {
                 values.extend(fields! { "week": week });
                 self.open_form_with("review", Some(reference), Some(values));
             }
-            RowId::Measure(name) => {
-                let day = self.0.screen.with(|screen| screen.measure(&name).map(|measure| measure.day));
-                let reference = format!("{name}/{}", day.unwrap_or(self.today()));
-                let exists = self.0.store.borrow().record("measure", &reference).is_some();
-                if exists {
-                    self.open_form("measure", Some(reference));
-                } else {
-                    self.say("Life calculates this from your other measures");
-                }
-            }
-            RowId::MeasureDay(name, day) => self.open_form("measure", Some(format!("{name}/{day}"))),
+            RowId::Measure(name) => self.correct(&name, None),
+            RowId::MeasureDay(name, day) => self.correct(&name, Some(day)),
             RowId::Need(need_type, about) => self.take_care(need_type, about),
             RowId::Calendar => self.open_capture(Typing::New, ""),
             RowId::Project(list) => self.open_form("list", Some(list)),

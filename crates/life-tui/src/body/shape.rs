@@ -104,14 +104,17 @@ const ARMS_FROM: f32 = 2.02;
 const LEGS_FROM: f32 = 3.86;
 const SHOULDER: f32 = 0.70;
 const BESIDE_SHOULDER: f32 = 0.72;
+const TORSO_AT_THE_ARMPIT: f32 = 0.735;
 const SLEEVE_ENDS: f32 = 2.52;
 const TROUSERS_FROM: f32 = 3.42;
+const HANDS_END: f32 = 4.47;
 const SHOES_FROM: f32 = 7.05;
 const CHIN: (f32, f32) = (0.95, 1.32);
 const FINE_HAIR_FROM_SCALE: f32 = 6.0;
 const TAPE_HALF_HEIGHT: f32 = 0.085;
 
 pub const WIDEST: f32 = 1.42;
+pub const HEADS: f32 = 7.5;
 pub const HEADS_WITH_ROOM: f32 = 7.58;
 
 struct Curve {
@@ -210,6 +213,13 @@ impl Outline {
 }
 
 impl Slice {
+    pub fn with_even_hands(self, scale: f32) -> Self {
+        let half_row = 1.0 / scale;
+        let ends = (HANDS_END / half_row).floor() * half_row;
+        let is_past = scale < FINE_HAIR_FROM_SCALE && self.y > ends;
+        Self { arm: self.arm.filter(|_| !is_past), ..self }
+    }
+
     fn part_at(&self, x: f32) -> Option<Part> {
         let beside = x.abs();
         match () {
@@ -241,8 +251,9 @@ impl Slice {
             (Part::Head, _) => x / self.head.unwrap_or_default().max(0.01),
             (Part::Arm, Some(inner)) => across(inner, self.outer),
             _ if y < ARMS_FROM => {
-                let upper = ((y - 1.45) / 0.5).clamp(0.0, 1.0);
-                let trunk = x / self.trunk.max(0.01) * (0.7 + 0.3 * upper);
+                let upper = ((y - 1.40) / (ARMS_FROM - 1.40)).clamp(0.0, 1.0);
+                let width = self.trunk / 0.7 * (1.0 - upper) + TORSO_AT_THE_ARMPIT * upper;
+                let trunk = (x / width.max(0.01)).clamp(-1.0, 1.0);
                 let shoulder =
                     ((y - 1.5) / 0.5).clamp(0.0, 1.0) * ((beside - SHOULDER) / 0.08).clamp(0.0, 1.0);
                 let outward = across(BESIDE_SHOULDER, self.outer).clamp(-1.0, 1.0);
@@ -282,9 +293,9 @@ impl Wardrobe {
         let cloth = |shade, light| Cloth { shade, light };
         if palette.is_dark() {
             return Self {
-                skin: cloth(base.mix(accent, 0.20), text.mix(accent, 0.35)),
-                shirt: cloth(base.mix(accent, 0.16), base.mix(accent, 0.66)),
-                trousers: cloth(base.mix(accent, 0.14), base.mix(accent, 0.50)),
+                skin: cloth(base.mix(accent, 0.24), text.mix(accent, 0.30).mix(base, 0.14)),
+                shirt: cloth(base.mix(accent, 0.20), base.mix(accent, 0.76)),
+                trousers: cloth(base.mix(accent, 0.20), base.mix(accent, 0.34).mix(text, 0.22)),
                 hair: cloth(base.mix(accent, 0.12), base.mix(text, 0.42)),
             };
         }
@@ -318,7 +329,7 @@ impl Dressed<'_> {
         if part == Part::Trunk && slice.y > CHIN.0 && slice.y < CHIN.1 {
             light *= 0.72 + 0.28 * ((slice.y - 1.0) / 0.3).clamp(0.0, 1.0);
         }
-        if let Some(tape) = self.tape.filter(|tape| is_under_the_tape(slice, x, part, tape.place)) {
+        if let Some(tape) = self.tape.filter(|tape| self.is_under_the_tape(slice, x, part, tape.place)) {
             let shade = tape.color.mix(self.paper, 0.35);
             return Some(shade.mix(tape.color, 0.35 + 0.75 * light));
         }
@@ -343,34 +354,41 @@ impl Dressed<'_> {
         let beside = (x.abs() - TEMPLE).max(0.0) * 3.4;
         y < TEMPLE + 0.05 * (x * 9.0).cos() + beside
     }
+
+    fn is_under_the_tape(&self, slice: &Slice, x: f32, part: Part, place: Place) -> bool {
+        let Some(y) = place.height_on_body() else { return false };
+        let is_small = self.scale < FINE_HAIR_FROM_SCALE;
+        let (y, half_height, sag) = if is_small {
+            let row = (y * self.scale / 2.0).floor();
+            ((row * 2.0 + 1.0) / self.scale, 1.0 / self.scale, 0.0)
+        } else {
+            (y, TAPE_HALF_HEIGHT, if matches!(place, Place::Arm | Place::Thigh) { 0.05 } else { 0.10 })
+        };
+        if (slice.y - y).abs() > half_height + sag {
+            return false;
+        }
+        let beside = x.abs();
+        let (offset, half) = match (place, part) {
+            (Place::Arm, Part::Arm) if x > 0.0 => {
+                let inner = slice.arm.unwrap_or(slice.outer);
+                (beside - (inner + slice.outer) / 2.0, (slice.outer - inner) / 2.0)
+            }
+            (Place::Thigh, Part::Trunk) if x < 0.0 => {
+                (beside - (slice.leg + slice.trunk) / 2.0, (slice.trunk - slice.leg) / 2.0)
+            }
+            (Place::Arm | Place::Thigh, _) => return false,
+            (_, Part::Trunk) => (x, slice.trunk),
+            _ => return false,
+        };
+        let around = (1.0 - (offset / half.max(0.01)).powi(2)).max(0.0).sqrt();
+        (slice.y - (y + sag * around - sag * 0.5)).abs() < half_height
+    }
 }
 
 fn is_shirt(y: f32, x: f32, part: Part) -> bool {
     let neckline = 1.30 + 0.16 * (1.0 - (x / 0.36).powi(2)).max(0.0).sqrt();
     let is_sleeve = part == Part::Arm || x.abs() > 0.76;
     y > neckline && y < if is_sleeve { SLEEVE_ENDS } else { TROUSERS_FROM }
-}
-
-fn is_under_the_tape(slice: &Slice, x: f32, part: Part, place: Place) -> bool {
-    let Some(y) = place.height_on_body() else { return false };
-    if (slice.y - y).abs() > 2.0 * TAPE_HALF_HEIGHT {
-        return false;
-    }
-    let beside = x.abs();
-    let (offset, half, sag) = match place {
-        Place::Arm => {
-            let Some(inner) = slice.arm.filter(|_| part == Part::Arm && x > 0.0) else { return false };
-            (beside - (inner + slice.outer) / 2.0, (slice.outer - inner) / 2.0, 0.05)
-        }
-        Place::Thigh if part == Part::Trunk && x > 0.0 => {
-            (beside - (slice.leg + slice.trunk) / 2.0, (slice.trunk - slice.leg) / 2.0, 0.05)
-        }
-        Place::Thigh => return false,
-        _ if part == Part::Trunk => (x, slice.trunk, 0.10),
-        _ => return false,
-    };
-    let around = (1.0 - (offset / half.max(0.01)).powi(2)).max(0.0).sqrt();
-    (slice.y - (y + sag * around - sag * 0.5)).abs() < TAPE_HALF_HEIGHT
 }
 
 #[cfg(test)]
