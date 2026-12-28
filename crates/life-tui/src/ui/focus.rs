@@ -84,7 +84,7 @@ impl Ui {
                 return Ok((Vec::new(), outcome));
             }
             let saved = self.0.store.borrow_mut().commit(Author::Me, changes);
-            Ok((saved.map_err(|error| error.to_string())?, outcome))
+            Ok((saved.map_err(|error| error.not_saved())?, outcome))
         })?;
         self.learn_timer(timer);
         if !done.0.is_empty() {

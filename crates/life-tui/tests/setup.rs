@@ -3,6 +3,7 @@ use jiff::tz::TimeZone;
 use life_agent::agent::{Agent, Connector, Standing};
 use life_agent::keys::{Keys, Secret};
 use life_agent::preferences::Preferences;
+use life_core::lifetime::Plan;
 use life_core::remind::Told;
 use life_core::timer::Keeper;
 use life_core::views::Views;
@@ -28,11 +29,12 @@ const PATIENCE: Duration = Duration::from_secs(8);
 const GOAL: usize = 1;
 const HABIT: usize = 2;
 const HEALTH: usize = 3;
-const CURRENCY: usize = 4;
-const ACCOUNTS: usize = 5;
-const BILLS: usize = 6;
-const ASSISTANT: usize = 7;
-const FINISH: usize = 8;
+const BIRTH_DATE: usize = 4;
+const CURRENCY: usize = 5;
+const ACCOUNTS: usize = 6;
+const BILLS: usize = 7;
+const ASSISTANT: usize = 8;
+const FINISH: usize = 9;
 
 struct Stage {
     app: TestApp,
@@ -143,6 +145,10 @@ impl Stage {
         Snapshot::of(&store, TODAY, TODAY)
     }
 
+    fn born(&self) -> Option<Date> {
+        Plan::of(&Store::open(self.folder.path().join("data"), "desktop").unwrap()).born
+    }
+
     fn preferences(&self) -> Preferences {
         Preferences::load(&self.folder.path().join("state"))
     }
@@ -194,6 +200,9 @@ fn a_whole_setup_is_answered_from_the_keyboard() {
     assert_eq!(stage.step(), HEALTH);
     stage.write(&["82.4", "78", "180", "88", "38", ""]);
     stage.press(&["right", "enter"]);
+    assert_eq!(stage.step(), BIRTH_DATE);
+    stage.must_show(&["When were you born?", "Shows your weeks in Review"]);
+    stage.write(&["31.05.1990"]);
     assert_eq!(stage.step(), CURRENCY);
     stage.press(&["ctrl+u"]);
     stage.write(&["eur"]);
@@ -214,6 +223,7 @@ fn a_whole_setup_is_answered_from_the_keyboard() {
     };
     let health = "weight 82.4, wanted weight 78, height 180, waist 88, neck 38, male";
     assert_eq!(told("Health").as_deref(), Some(health));
+    assert_eq!(told("Birth date").as_deref(), Some("31 May 1990"));
     stage.must_show(&["neck", "male", "Cash account Cash, 300 EUR"]);
     stage.must_show(&["Learn Spanish, 0 → 500 words", "Learn 20 words, every day, after breakfast", "EUR"]);
     assert!(stage.saved().today.goals.is_empty());
@@ -224,6 +234,7 @@ fn a_whole_setup_is_answered_from_the_keyboard() {
     assert_eq!(saved.today.habits[0].title, "Learn 20 words");
     assert_eq!((saved.money.accounts.len(), saved.money.bills.len()), (2, 1));
     assert_eq!(saved.money.currency, "EUR");
+    assert_eq!(stage.born(), Some(date(1990, 5, 31)));
     assert!(saved.health.body_fat.is_some());
     stage.press(&["u"]);
     assert!(stage.saved().today.goals.is_empty() && stage.saved().money.accounts.is_empty());
@@ -255,16 +266,56 @@ fn answers_typed_without_a_pause_all_arrive() {
 #[test]
 fn every_question_can_be_skipped_with_enter() {
     let stage = Stage::first_start();
-    for step in 0..ASSISTANT {
+    for step in 0..FINISH {
         assert_eq!(stage.step(), step);
+        if step == ASSISTANT {
+            stage.must_show(&["Skip", "press s to choose one later"]);
+        }
         stage.press(&["enter"]);
     }
-    stage.press(&["pagedown"]);
     assert_eq!(stage.step(), FINISH);
+    stage.must_show(&["not chosen yet"]);
     let states: Vec<StepState> = stage.ui.sheet().unwrap().steps.iter().map(|(_, state)| *state).collect();
     assert_eq!((states[GOAL], states[CURRENCY]), (StepState::Skipped, StepState::Answered));
     stage.press(&["enter"]);
     assert!(stage.ui.sheet().is_none() && stage.saved().today.goals.is_empty());
+    assert_eq!((stage.preferences(), stage.born()), (Preferences::default(), None));
+    assert!(!stage.folder.path().join("state/agents").exists());
+}
+
+#[test]
+fn a_birth_date_without_its_day_is_explained() {
+    let stage = Stage::new(80, 24, false);
+    stage.go_to(BIRTH_DATE);
+    stage.write(&["1990"]);
+    assert_eq!(stage.step(), BIRTH_DATE);
+    stage.must_show(&["Write a past day with its year, like 1990-05-31", "1990"]);
+    stage.app.type_text("-05-31");
+    stage.press(&["enter"]);
+    assert_eq!(stage.step(), CURRENCY);
+}
+
+#[test]
+fn a_setup_that_could_not_be_saved_keeps_every_answer() {
+    let stage = Stage::new(80, 24, false);
+    stage.go_to(GOAL);
+    stage.write(&["Learn Spanish"]);
+    stage.go_to(FINISH);
+    let data = stage.folder.path().join("data");
+    std::fs::write(&data, "in the way").unwrap();
+    stage.press(&["enter"]);
+    assert_eq!(stage.step(), FINISH);
+    stage.must_show(&["Not saved: ", "still here", "Learn Spanish"]);
+    std::fs::rename(&data, stage.folder.path().join("moved")).unwrap();
+    stage.press(&["enter"]);
+    assert!(stage.ui.sheet().is_none());
+    assert_eq!(stage.saved().today.goals[0].title, "Learn Spanish");
+}
+
+#[test]
+fn an_empty_start_names_the_folder_it_looked_in() {
+    let stage = Stage::new(80, 24, false);
+    stage.must_show(&["There is nothing in", "If you used Life before", "Start"]);
 }
 
 #[test]

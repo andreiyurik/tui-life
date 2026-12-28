@@ -191,6 +191,22 @@ fn a_damaged_line_is_reported_and_the_rest_still_loads() {
 }
 
 #[test]
+fn a_folder_that_disappears_is_told_and_never_made_anew() {
+    let folder = TempDir::new().unwrap();
+    let (root, moved) = (folder.path().join("life"), folder.path().join("moved"));
+    let mut store = open(&root, "desktop");
+    store.commit(Author::Me, vec![task("Before")]).unwrap();
+    fs::rename(&root, &moved).unwrap();
+    assert!(store.refresh().unwrap_err().to_string().contains("is gone, put it back"));
+    let refused = store.commit(Author::Me, vec![task("After")]).unwrap_err();
+    assert!(refused.not_saved().starts_with("Not saved: the folder is gone, put it back"), "{refused}");
+    assert_eq!((texts(&store), root.exists()), (vec!["Before".to_owned()], false));
+    fs::rename(&moved, &root).unwrap();
+    store.commit(Author::Me, vec![task("After")]).unwrap();
+    assert_eq!(texts(&store), ["Before", "After"]);
+}
+
+#[test]
 fn an_event_in_another_devices_folder_is_refused() {
     let folder = TempDir::new().unwrap();
     open(folder.path(), "desktop").commit(Author::Me, vec![task("Mine")]).unwrap();

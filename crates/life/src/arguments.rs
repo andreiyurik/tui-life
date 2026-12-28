@@ -36,7 +36,7 @@ life set <kind> <ref|new> k=v ... change or create a record
 life drop <kind> <ref>            remove a record
 life apply                        read many changes from standard input, one JSON object per line
 life undo | life redo
-life check                        look for damaged data
+life check [--repair]             look for damaged data; --repair moves damaged lines into a file beside it
 life schema                       every kind and its fields, as JSON
 life ledger                       your money as an hledger journal
 life guide                        instructions for an assistant such as Claude
@@ -78,7 +78,7 @@ pub enum Command {
     Drop { kind: String, reference: String },
     Undo,
     Redo,
-    Check,
+    Check { repair: bool },
     Schema,
     Help,
 }
@@ -144,7 +144,8 @@ pub fn parse(mut words: Vec<String>) -> Result<Arguments, String> {
         ("drop", 2) => Command::Drop { reference: rest.remove(1), kind: rest.remove(0) },
         ("undo", 0) => Command::Undo,
         ("redo", 0) => Command::Redo,
-        ("check", 0) => Command::Check,
+        ("check", 0) => Command::Check { repair: false },
+        ("check", 1) if rest[0] == "--repair" => Command::Check { repair: true },
         ("schema", 0) => Command::Schema,
         ("help" | "--help" | "-h", _) => Command::Help,
         _ => {

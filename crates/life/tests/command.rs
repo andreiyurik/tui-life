@@ -79,6 +79,88 @@ fn damaged_data_makes_check_fail() {
     assert!(!check.status.success() && text(&check).contains("2020-01.jsonl:1"), "{}", text(&check));
 }
 
+#[test]
+fn damaged_lines_are_set_aside_and_nothing_else_changes() {
+    let folder = TempDir::new().unwrap();
+    life(folder.path(), &["add", "Write"]);
+    let log = |name: &str| folder.path().join("events/desktop").join(name);
+    let month = std::fs::read_dir(folder.path().join("events/desktop")).unwrap();
+    let month = month.map(|entry| entry.unwrap().path()).find(|path| path.extension().is_some()).unwrap();
+    let fine = std::fs::read(&month).unwrap();
+    let cut = b"{\"id\":\"2026-12-27T10:0\xff";
+    std::fs::write(&month, [&fine[..], cut].concat()).unwrap();
+    std::fs::write(log("2020-01.jsonl"), "not json\n\nnot this\n").unwrap();
+    let check = life(folder.path(), &["check"]);
+    assert!(!check.status.success() && text(&check).contains("life check --repair"), "{}", text(&check));
+    let repaired = life(folder.path(), &["check", "--repair"]);
+    let said = text(&repaired);
+    assert!(repaired.status.success() && said.contains("1 events, 0 problems"), "{said}");
+    assert!(said.contains("moved 2 damaged lines to events/desktop/2020-01.damaged"), "{said}");
+    assert_eq!(std::fs::read(&month).unwrap(), fine);
+    assert_eq!(std::fs::read(month.with_extension("damaged")).unwrap(), cut);
+    assert_eq!(std::fs::read_to_string(log("2020-01.damaged")).unwrap(), "not json\nnot this\n");
+    assert!(text(&life(folder.path(), &["check", "--repair"])).starts_with("no damaged lines"));
+}
+
+#[test]
+fn a_folder_that_is_not_there_is_not_an_empty_life() {
+    let folder = TempDir::new().unwrap();
+    let check = life(&folder.path().join("lost"), &["check"]);
+    let said = String::from_utf8_lossy(&check.stderr).into_owned();
+    assert!(!check.status.success() && said.contains("there is no Life folder at"), "{said}");
+}
+
+fn life_with_little_room(folder: &Path, blocks: u32) -> Command {
+    let mut command = Command::new("sh");
+    let line = format!("trap '' XFSZ; ulimit -f {blocks}; exec \"$0\" apply");
+    command
+        .args(["-c", &line, env!("CARGO_BIN_EXE_life")])
+        .env("LIFE_DIR", folder)
+        .env("LIFE_DEVICE", "desktop")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    command
+}
+
+fn many_tasks(name: &str, count: usize) -> String {
+    let line = |index: usize| {
+        let fields = json!({ "type": "task", "text": format!("{name} {index}"), "state": "open" });
+        format!("{}\n", json!({ "do": "set", "kind": "entry", "fields": fields }))
+    };
+    (0..count).map(line).collect()
+}
+
+#[test]
+fn a_save_without_room_leaves_the_file_as_it_was_while_others_write() {
+    let folder = TempDir::new().unwrap();
+    assert!(life(folder.path(), &["add", "Before"]).status.success());
+    let children: Vec<_> = (0..12)
+        .map(|index| {
+            let has_room = index % 2 == 0;
+            let mut command = if has_room {
+                life_with_little_room(folder.path(), 100_000)
+            } else {
+                life_with_little_room(folder.path(), 1)
+            };
+            let mut child = command.spawn().unwrap();
+            let text = many_tasks(if has_room { "kept" } else { "lost" }, 40);
+            child.stdin.take().unwrap().write_all(text.as_bytes()).unwrap();
+            (has_room, child)
+        })
+        .collect();
+    for (has_room, child) in children {
+        let output = child.wait_with_output().unwrap();
+        let said = String::from_utf8_lossy(&output.stderr).into_owned();
+        assert_eq!(output.status.success(), has_room, "{said}");
+        assert!(has_room || said.contains("the file cannot grow"), "{said}");
+    }
+    let store = Store::open(folder.path(), "desktop").unwrap();
+    assert_eq!((store.event_count(), store.issues()), (1 + 6 * 40, &[][..]));
+    let is_lost = |text: &str| text.starts_with("lost");
+    assert!(!store.records("entry").any(|record| record.fields["text"].as_str().is_some_and(is_lost)));
+}
+
 fn life_reading(folder: &Path, arguments: &[&str], input: &str) -> Output {
     let mut child = Command::new(env!("CARGO_BIN_EXE_life"))
         .args(arguments)

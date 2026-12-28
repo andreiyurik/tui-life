@@ -104,7 +104,7 @@ pub fn take_in(root: &Path, parcel: &Parcel) -> Result<Taken> {
         }
     }
     if taken.added > 0 {
-        taken.bytes = append_lines(&path, &lines)?;
+        taken.bytes = append_lines(&path, lines.as_bytes())?;
     }
     Ok(taken)
 }

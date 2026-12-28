@@ -53,6 +53,10 @@ fn habit_items(screen: &Screen) -> Vec<Item<'_>> {
 }
 
 fn paint_in_one_list(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
+    if screen.rows().is_empty() {
+        paint_start(canvas, area);
+        return;
+    }
     let mut items = cockpit::goal_items(screen, 3);
     items.push(Item::Gap);
     items.extend(habit_items(screen));

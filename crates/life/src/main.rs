@@ -13,7 +13,9 @@ use life_core::ledger::hledger_journal;
 use life_core::lifetime;
 use life_core::location::Location;
 use life_core::money::Book;
+use life_core::need::counted;
 use life_core::remind::notify_desktop;
+use life_core::store::SetAside;
 use life_core::{Author, Change, Snapshot, Store, schema};
 use serde_json::Value;
 use std::error::Error;
@@ -34,6 +36,10 @@ fn print_json(value: &Value) -> Result<(), Box<dyn Error>> {
 
 const GUIDE: &str = include_str!("guide.md");
 const MOST_FOUND: usize = 30;
+const HOW_TO_REPAIR: &str = "
+Life cannot read a damaged line, so the change in it is missing. All other changes are safe.
+To stop the warning: life check --repair
+It moves damaged lines into a file beside the data. Nothing is deleted.";
 
 fn changes_from(text: &str) -> Result<Vec<Change>, String> {
     let lines = text.lines().enumerate().filter(|(_, line)| !line.trim().is_empty());
@@ -183,16 +189,34 @@ fn run(command: Command, author: Author, wants_json: bool) -> Result<ExitCode, B
                 None => println!("nothing to {verb}"),
             }
         }
-        Command::Check => {
+        Command::Check { repair } => {
+            if !store.root().is_dir() {
+                let folder = store.root().display();
+                return Err(
+                    format!("there is no Life folder at {folder}. If it was moved, put it back").into()
+                );
+            }
+            if repair {
+                let moved = store.set_damaged_lines_aside()?;
+                for SetAside { lines, place } in &moved {
+                    println!("moved {} to {place}", counted(*lines as i64, "damaged line"));
+                }
+                if moved.is_empty() {
+                    println!("no damaged lines to move");
+                }
+            }
             for issue in store.issues() {
                 println!("{}: {}", issue.place, issue.problem);
             }
             println!(
-                "{} events, {} problems, in {}",
+                "{} events, {}, in {}",
                 store.event_count(),
-                store.issues().len(),
+                counted(store.issues().len() as i64, "problem"),
                 store.root().display()
             );
+            if store.damaged_lines() > 0 {
+                println!("{HOW_TO_REPAIR}");
+            }
             if !store.issues().is_empty() {
                 return Ok(ExitCode::FAILURE);
             }

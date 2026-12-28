@@ -1234,9 +1234,8 @@ impl Screen {
             return;
         }
         if self.issue_count > 0 {
-            let text = format!("{} in your data files, run life check", counted(self.issue_count, "problem"));
-            canvas.text(area.x, area.y, &canvas.fit(&text, room), Ink::new(palette.warn));
-            return;
+            let sign = format!("{}: life check", counted(self.issue_count, "problem"));
+            end = canvas.right(end, area.y, &sign, Ink::new(palette.warn)) - 2;
         }
         let mut hints = self.hints();
         if hints.first().is_some_and(|(key, _)| *key == FOR_ALL_KEYS) {

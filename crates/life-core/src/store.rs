@@ -56,6 +56,12 @@ pub struct Issue {
     pub problem: String,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SetAside {
+    pub lines: usize,
+    pub place: String,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Reverted {
     pub kind: String,
@@ -145,7 +151,17 @@ impl Store {
         self.records.get(kind)?.get(reference).filter(|record| !record.dropped)
     }
 
+    pub fn damaged_lines(&self) -> usize {
+        self.files.values().map(|file| file.issues.len()).sum()
+    }
+
+    fn check_it_is_still_there(&self) -> Result<()> {
+        let is_gone = !self.files.is_empty() && !self.root.join("events").is_dir();
+        if is_gone { Err(Error::Gone(self.root.clone())) } else { Ok(()) }
+    }
+
     pub fn refresh(&mut self) -> Result<bool> {
+        self.check_it_is_still_there()?;
         let mut found = BTreeSet::new();
         let mut changed = false;
         for path in log_paths(&self.root)? {
@@ -182,6 +198,19 @@ impl Store {
         self.append(&events)?;
         self.refresh()?;
         Ok(references)
+    }
+
+    pub fn set_damaged_lines_aside(&mut self) -> Result<Vec<SetAside>> {
+        let mut all = Vec::new();
+        for path in log_paths(&self.root)? {
+            let Some(folder) = path.parent() else { continue };
+            let _lock = locked(&folder.join(".lock"))?;
+            if let Some((aside, lines)) = set_damaged_aside(&path)? {
+                all.push(SetAside { lines, place: self.relative(&aside) });
+            }
+        }
+        self.refresh()?;
+        Ok(all)
     }
 
     pub fn validate(&self, changes: &[Change]) -> Result<()> {
@@ -467,23 +496,19 @@ impl Store {
     fn read_log(&self, path: &Path, modified: Option<SystemTime>) -> Result<LogFile> {
         let bytes = fs::read(path).map_err(Error::io(path))?;
         let text = String::from_utf8_lossy(&bytes);
-        let folder = path.parent().and_then(Path::file_name).map(|name| name.to_string_lossy().into_owned());
+        let device = device_of(path);
         let mut file = LogFile { length: bytes.len() as u64, modified, ..LogFile::default() };
         for (index, line) in text.lines().enumerate() {
             if line.trim().is_empty() {
                 continue;
             }
-            let problem = match serde_json::from_str::<Event>(line) {
-                Ok(event) if folder.as_deref() == Some(event.id.device.as_str()) => {
-                    file.events.push(event);
-                    continue;
+            match event_on(line, &device) {
+                Ok(event) => file.events.push(event),
+                Err(problem) => {
+                    let place = format!("{}:{}", self.relative(path), index + 1);
+                    file.issues.push(Issue { place, problem });
                 }
-                Ok(event) => {
-                    format!("an event of \"{}\" is in the folder of another device", event.id.device)
-                }
-                Err(error) => format!("this line is not a valid event: {error}"),
-            };
-            file.issues.push(Issue { place: format!("{}:{}", self.relative(path), index + 1), problem });
+            }
         }
         Ok(file)
     }
@@ -497,6 +522,7 @@ impl Store {
     }
 
     fn lock(&self) -> Result<File> {
+        self.check_it_is_still_there()?;
         let folder = self.device_folder();
         fs::create_dir_all(&folder).map_err(Error::io(&folder))?;
         locked(&folder.join(".lock"))
@@ -513,17 +539,64 @@ impl Store {
             lines.push_str(&serde_json::to_string(event).map_err(Error::Encode)?);
             lines.push('\n');
         }
-        append_lines(&path, &lines).map(|_| ())
+        append_lines(&path, lines.as_bytes()).map(|_| ())
     }
 }
 
-pub(crate) fn append_lines(path: &Path, lines: &str) -> Result<u64> {
+pub(crate) fn append_lines(path: &Path, lines: &[u8]) -> Result<u64> {
     let mut file =
         OpenOptions::new().create(true).read(true).append(true).open(path).map_err(Error::io(path))?;
-    let start = if ends_mid_line(&mut file).map_err(Error::io(path))? { "\n" } else { "" };
-    let text = format!("{start}{lines}");
-    file.write_all(text.as_bytes()).and_then(|()| file.sync_data()).map_err(Error::io(path))?;
+    let length_before = file.metadata().map_err(Error::io(path))?.len();
+    let mut text =
+        if ends_mid_line(&mut file).map_err(Error::io(path))? { b"\n".to_vec() } else { Vec::new() };
+    text.extend(lines);
+    if let Err(error) = file.write_all(&text).and_then(|()| file.sync_data()) {
+        let _ = file.set_len(length_before).and_then(|()| file.sync_data());
+        return Err(Error::io(path)(error));
+    }
     Ok(text.len() as u64)
+}
+
+fn device_of(log: &Path) -> String {
+    let folder = log.parent().and_then(Path::file_name);
+    folder.map(|name| name.to_string_lossy().into_owned()).unwrap_or_default()
+}
+
+fn event_on(line: &str, device: &str) -> std::result::Result<Event, String> {
+    let event: Event =
+        serde_json::from_str(line).map_err(|error| format!("this line is not a valid event: {error}"))?;
+    if event.id.device == device {
+        Ok(event)
+    } else {
+        Err(format!("an event of \"{}\" is in the folder of another device", event.id.device))
+    }
+}
+
+fn set_damaged_aside(log: &Path) -> Result<Option<(PathBuf, usize)>> {
+    let bytes = fs::read(log).map_err(Error::io(log))?;
+    let device = device_of(log);
+    let is_fine = |line: &&[u8]| {
+        let line = String::from_utf8_lossy(line);
+        line.trim().is_empty() || event_on(line.trim_end(), &device).is_ok()
+    };
+    let (fine, damaged): (Vec<&[u8]>, Vec<&[u8]>) =
+        bytes.split_inclusive(|byte| *byte == b'\n').partition(is_fine);
+    if damaged.is_empty() {
+        return Ok(None);
+    }
+    let aside = log.with_extension("damaged");
+    append_lines(&aside, &damaged.concat())?;
+    replace_log(log, &fine.concat()).map_err(Error::io(log))?;
+    Ok(Some((aside, damaged.len())))
+}
+
+fn replace_log(log: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let fresh = log.with_extension("fresh");
+    let mut file = File::create(&fresh)?;
+    file.set_permissions(fs::metadata(log)?.permissions())?;
+    file.write_all(bytes)?;
+    file.sync_all()?;
+    fs::rename(&fresh, log)
 }
 
 pub(crate) fn log_paths(root: &Path) -> Result<Vec<PathBuf>> {

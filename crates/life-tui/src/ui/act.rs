@@ -605,7 +605,7 @@ impl Ui {
                 self.say(&format!("{verb}: {}{more}", reverted.text));
             }
             Ok(None) => self.say(if forward { "Nothing to redo" } else { "Nothing to undo" }),
-            Err(error) => self.complain(&error.to_string()),
+            Err(error) => self.complain(&error.not_saved()),
         }
     }
 

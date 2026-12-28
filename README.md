@@ -14,7 +14,7 @@ target/release/life --demo
 
 ## First setup
 
-An empty Life starts with a few questions: your main goal, a habit, your body, your currency, your accounts, your regular payments and your assistant. `Enter` skips a question, `Esc` goes back, and nothing is saved before the last page. One `u` takes the whole setup back. To answer again, press `s` and choose "First setup".
+An empty Life starts with a few questions: your main goal, a habit, your body, your birth date, your currency, your accounts, your regular payments and your assistant. `Enter` skips a question, also the one about the assistant: nothing is connected until you choose who answers. `Esc` goes back, and nothing is saved before the last page. One `u` takes the whole setup back. To answer again, press `s` and choose "First setup".
 
 ## Pages
 
@@ -508,7 +508,7 @@ Every change is one JSON line in `~/life/events/<device>/<year-month>.jsonl`:
 
 A device writes its own changes only to its own folder, so copying folders between devices never causes a conflict. All devices combine the same events in the same order. When two devices change the same field, the newest change wins and the older one stays in the file.
 
-`life schema` prints every kind and its fields. `life check` finds damaged lines. `LIFE_DIR` changes the data folder and `LIFE_DEVICE` the device name.
+`life schema` prints every kind and its fields. `life check` finds damaged lines, and `life check --repair` moves them into a file beside the others, such as `2026-12.damaged`, so that the warning goes away. `LIFE_DIR` changes the data folder and `LIFE_DEVICE` the device name.
 
 Something of several days is one record with `day` and `last_day`. `minutes` says how long something takes on its day; without it nothing is invented in the data.
 
@@ -527,6 +527,25 @@ An attached folder or file is an `attachment` record with its `list` and `path`.
 A filter is a `filter` record, such as `"title": "Work this week", "lists": ["work"], "dates": ["late", "next 7 days"]`. A task fits when it fits every part, and a part that is left out does not matter. All devices share your filters.
 
 The view of each list, how it is grouped, sorted and folded, what the Calendar shows, which smart lists stand beside your tasks, the file manager and what you opened lately from the search window, is kept on this computer in `~/.local/state/life/views.json`. Which reminders were already shown is kept on this computer in `~/.local/state/life/reminders.json`, and what the timer runs now in `~/.local/state/life/focus.json`. All three are outside the data.
+
+### Copy and restore
+
+Everything you wrote is in one folder, so a copy of `~/life` is a whole backup. The second line checks the copy:
+
+```sh
+cp -aT ~/life ~/life-copy
+LIFE_DIR=~/life-copy life check
+```
+
+To go back to the copy, put the present folder aside first. It stays there until you delete it yourself:
+
+```sh
+mv -T ~/life ~/life-before-restore
+cp -aT ~/life-copy ~/life
+life check
+```
+
+An open Life says that its folder is gone, and shows the restored data a moment after it is back. When something can't be saved, the line you typed stays open and the reason stands below it.
 
 ## Test
 

@@ -1,6 +1,7 @@
 use crate::capture::{CURRENCIES, Capture, CaptureKind, Known, KnownAccount, day_from_text, parse, trimmed};
 use crate::event::Value;
 use crate::fields;
+use crate::lifetime::{BORN, birth_date};
 use crate::money::{capitalized, plain};
 use crate::schema::{is_currency, slug};
 use crate::store::{Record, Store};
@@ -56,6 +57,7 @@ pub enum Topic {
     Goal,
     Habit,
     Health,
+    BirthDate,
     Currency,
     Accounts,
     Bills,
@@ -78,6 +80,7 @@ pub enum Ask {
     Neck,
     Hips,
     Sex,
+    BirthDate,
     Currency,
 }
 
@@ -146,6 +149,17 @@ pub const QUESTIONS: &[Question] = &[
             blank(Ask::Hips, "Hips, cm", "At the widest place. Only women's body fat needs it"),
             blank(Ask::Sex, "Sex", "male or female. Only the body fat formula uses it"),
         ]),
+    },
+    Question {
+        topic: Topic::BirthDate,
+        name: "Birth date",
+        title: "When were you born?",
+        about: "Shows your weeks in Review.",
+        shape: Shape::Blanks(&[blank(
+            Ask::BirthDate,
+            "Birth date",
+            "With the year, like 1990-05-31 or 31.05.1990",
+        )]),
     },
     Question {
         topic: Topic::Currency,
@@ -224,6 +238,7 @@ impl Answers {
         let known_ones = [
             (Ask::Currency, currency),
             (Ask::Sex, text("setting", "sex")),
+            (Ask::BirthDate, text("setting", BORN)),
             (Ask::WantedWeight, number(store.record("target", "weight"))),
             (Ask::Height, latest(snapshot, "height")),
         ];
@@ -327,6 +342,10 @@ impl Answers {
                 named(Ask::Hips, "hips"),
                 ask(Ask::Sex).map(str::to_owned),
             ],
+            Topic::BirthDate => {
+                let born = birth_date(self.blank(Ask::BirthDate), self.today);
+                vec![born.map(|born| born.strftime("%-d %B %Y").to_string())]
+            }
             Topic::Currency => vec![Some(self.currency())],
             Topic::Accounts | Topic::Bills => {
                 self.lines_about(topic).map(|line| Some(Self::told(topic, line))).collect()
@@ -379,6 +398,7 @@ impl Answers {
             Topic::Goal => self.goal(),
             Topic::Habit => self.habit(),
             Topic::Health => self.health(),
+            Topic::BirthDate => self.birth_date(),
             Topic::Currency => self.main_currency(),
             Topic::Accounts | Topic::Bills => {
                 Ok(self.lines_about(topic).flat_map(|line| line.capture.changes.clone()).collect())
@@ -477,6 +497,17 @@ impl Answers {
             _ => return Err(Problem::at(Ask::Sex, "Write male or female, or leave it empty")),
         }
         Ok(changes)
+    }
+
+    fn birth_date(&self) -> Result<Vec<Change>, Problem> {
+        let typed = self.blank(Ask::BirthDate);
+        if typed.is_empty() {
+            return Ok(Vec::new());
+        }
+        let born = birth_date(typed, self.today).ok_or_else(|| {
+            Problem::at(Ask::BirthDate, "Write a past day with its year, like 1990-05-31 or 31.05.1990")
+        })?;
+        Ok(vec![setting(BORN, &born.to_string())])
     }
 
     fn main_currency(&self) -> Result<Vec<Change>, Problem> {
@@ -647,6 +678,8 @@ mod tests {
             (Topic::Habit, vec![(Ask::Habit, "Read"), (Ask::PerWeek, "9")], Ask::PerWeek),
             (Topic::Health, vec![(Ask::Height, "1.8")], Ask::Height),
             (Topic::Health, vec![(Ask::Sex, "x")], Ask::Sex),
+            (Topic::BirthDate, vec![(Ask::BirthDate, "1990")], Ask::BirthDate),
+            (Topic::BirthDate, vec![(Ask::BirthDate, "2030-01-01")], Ask::BirthDate),
             (Topic::Currency, vec![(Ask::Currency, "dollars")], Ask::Currency),
         ] {
             let answers = filled(&home, &blanks);
@@ -730,6 +763,17 @@ mod tests {
             ]
         );
         assert!(answers.is_untouched(Topic::Bills) && !answers.is_untouched(Topic::Goal));
+    }
+
+    #[test]
+    fn a_birth_date_is_saved_as_the_setting_that_counts_the_weeks() {
+        let mut home = Home::empty();
+        let answers = filled(&home, &[(Ask::BirthDate, "31.05.1990")]);
+        assert_eq!(answers.summary(Topic::BirthDate).as_deref(), Some("31 May 1990"));
+        home.save(&answers);
+        assert_eq!(crate::lifetime::Plan::of(&home.store).born, Some(date(1990, 5, 31)));
+        let again = home.answers();
+        assert_eq!((again.blank(Ask::BirthDate), again.changes(&home.store)), ("1990-05-31", Vec::new()));
     }
 
     #[test]

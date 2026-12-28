@@ -140,6 +140,14 @@ impl Ui {
         self.place_chooser();
     }
 
+    fn open_again(&self, targets: Vec<String>) {
+        let chooser = &self.0.chooser;
+        *chooser.targets.borrow_mut() = targets;
+        *self.0.typing.borrow_mut() = Typing::Choosing;
+        chooser.panel.visible(true);
+        chooser.input.focus();
+    }
+
     pub(super) fn choose_what_to_turn(&self, title: &str, choices: Vec<Choice>, stand_on: Option<&Pick>) {
         self.choose(title, Vec::new(), choices, None);
         let chooser = &self.0.chooser;
@@ -242,6 +250,11 @@ impl Ui {
         let Some(pick) = pick else { return };
         self.close_chooser();
         let targets = self.0.chooser.targets.take();
+        self.0.is_unsaved.set(false);
         self.follow_pick(pick, &targets);
+        let has_typed = !self.0.chooser.typed().trim().is_empty();
+        if self.0.is_unsaved.take() && has_typed && *self.0.typing.borrow() == Typing::Nothing {
+            self.open_again(targets);
+        }
     }
 }

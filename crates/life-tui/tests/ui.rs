@@ -33,6 +33,7 @@ mod countdowns;
 mod find;
 mod habits;
 mod projects;
+mod saving;
 mod statistics;
 
 const TODAY: Date = date(2026, 12, 27);
@@ -324,6 +325,15 @@ fn an_empty_app_says_how_to_start_on_every_page() {
         stage.settle();
         assert!(stage.shows(hint), "{page:?}\n{}", stage.app.text());
     }
+}
+
+#[test]
+fn empty_goals_say_the_next_step_in_a_small_window() {
+    let stage = Stage::new(80, 24, Page::Goals, false);
+    assert!(stage.shows("Your first goal") && stage.shows("goal Learn Spanish 0..500 words"));
+    assert!(stage.shows("habit Learn words, after"), "{}", stage.app.text());
+    stage.add("habit Read, in bed");
+    assert!(stage.shows("Goals and habits") && !stage.shows("Your first goal"));
 }
 
 #[test]

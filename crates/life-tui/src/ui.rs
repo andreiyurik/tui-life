@@ -36,7 +36,7 @@ use jiff::civil::Date;
 use jiff::{Timestamp, ToSpan, Zoned};
 use life_core::action;
 use life_core::calendar::day_to_go;
-use life_core::capture::{self, Capture, Target, recipe_for};
+use life_core::capture::{self, BIRTH_DATE_WANTED, Capture, Target, is_unclear_birth_date, recipe_for};
 use life_core::filter::Filter;
 use life_core::focus::Period;
 use life_core::remind::{Alert, Told};
@@ -135,6 +135,8 @@ struct Inner {
     nudge_number: Cell<u64>,
     wheeled_at: Cell<Option<Instant>>,
     message_number: Cell<u64>,
+    is_unreadable: Cell<bool>,
+    is_unsaved: Cell<bool>,
     reminders: RefCell<VecDeque<Alert>>,
     is_away: Cell<bool>,
     touched_at: Cell<Option<Instant>>,
@@ -201,6 +203,8 @@ impl Ui {
             nudge_number: Cell::new(0),
             wheeled_at: Cell::new(None),
             message_number: Cell::new(0),
+            is_unreadable: Cell::new(false),
+            is_unsaved: Cell::new(false),
             reminders: RefCell::default(),
             is_away: Cell::new(false),
             touched_at: Cell::new(None),
@@ -275,6 +279,8 @@ impl Ui {
             .forget();
 
         let ui = self.clone();
+        app.on_key_capture(move |_, _| ui.forget_problem());
+        let ui = self.clone();
         app.on_key(move |cx, key| {
             ui.0.touched_at.set(Some(ui.0.app.now()));
             if ui.is_typing() {
@@ -323,6 +329,7 @@ impl Ui {
         let ui = self.clone();
         self.0.screen.on_mouse(move |_, event| {
             if event.kind == MouseEventKind::Down(MouseButton::Left) {
+                ui.forget_problem();
                 ui.leave_chat_for(&ui.0.screen);
                 ui.close_finder();
                 ui.close_chooser();
@@ -397,6 +404,7 @@ impl Ui {
         match self.try_commit(changes) {
             Ok(references) => Some(references),
             Err(error) => {
+                self.0.is_unsaved.set(true);
                 self.complain(&error);
                 None
             }
@@ -411,7 +419,7 @@ impl Ui {
             return finished;
         }
         let result = self.0.store.borrow_mut().commit(Author::Me, changes);
-        let references = result.map_err(|error| error.to_string())?;
+        let references = result.map_err(|error| error.not_saved())?;
         self.reload();
         self.tell_what_left_the_filter(watched, &references);
         Ok(references)
@@ -450,13 +458,18 @@ impl Ui {
         let shown = self.0.screen.with(|screen| screen.now);
         let new_minute =
             (now.date(), now.hour(), now.minute()) != (shown.date(), shown.hour(), shown.minute());
+        let was_unreadable = self.0.is_unreadable.replace(changed.is_err());
+        if was_unreadable && changed.is_ok() {
+            self.forget_problem();
+        }
         match changed {
             Ok(changed) if changed || new_minute => {
                 self.reload();
                 self.notice_reminders();
             }
             Ok(_) => {}
-            Err(error) => self.complain(&error.to_string()),
+            Err(_) if self.shows_problem() => {}
+            Err(error) => self.complain(&format!("Cannot read your data: {error}")),
         }
         self.watch_timer();
         self.show_reminder();
@@ -636,6 +649,9 @@ impl Ui {
     fn preview_of(&self, text: &str) -> String {
         let recipe = recipe_for(text);
         let is_bare = text.split_whitespace().count() == 1;
+        if is_unclear_birth_date(text, self.today()) {
+            return BIRTH_DATE_WANTED.to_owned();
+        }
         if let Some(recipe) = recipe.filter(|_| is_bare) {
             return match recipe.form {
                 Some(_) => format!("{}, or press Enter for a form", recipe.example),
@@ -653,6 +669,15 @@ impl Ui {
     }
 
     fn submit(&self, text: &str) {
+        let typing = self.0.typing.borrow().clone();
+        self.0.is_unsaved.set(false);
+        self.save_line(text);
+        if self.0.is_unsaved.take() {
+            self.open_capture(typing, text);
+        }
+    }
+
+    fn save_line(&self, text: &str) {
         let understood = self.understand(text);
         let typing = self.0.typing.replace(Typing::Nothing);
         self.close_capture();
@@ -697,6 +722,11 @@ impl Ui {
         let is_bare = !text.contains(' ');
         if let Some(kind) = recipe_for(text).filter(|_| is_bare).and_then(|recipe| recipe.form) {
             self.open_form(kind, None);
+            return;
+        }
+        if is_unclear_birth_date(text, self.today()) {
+            self.0.is_unsaved.set(true);
+            self.complain(&format!("Not saved. {BIRTH_DATE_WANTED}"));
             return;
         }
         let Some(capture) = understood else { return };
@@ -865,15 +895,33 @@ impl Ui {
     }
 
     fn show_message(&self, message: Message) {
+        let is_shown = self.0.screen.with(|screen| screen.message.as_ref() == Some(&message));
+        if message.is_problem && is_shown {
+            return;
+        }
+        let stays = message.is_problem;
         let number = self.0.message_number.get() + 1;
         self.0.message_number.set(number);
         self.0.screen.update(|screen| screen.message = Some(message));
+        if stays {
+            return;
+        }
         let ui = self.clone();
         self.0.app.set_timeout(MESSAGE_TIME, move |_| {
             if ui.0.message_number.get() == number {
                 ui.0.screen.update(|screen| screen.message = None);
             }
         });
+    }
+
+    fn shows_problem(&self) -> bool {
+        self.0.screen.with(|screen| screen.message.as_ref().is_some_and(|message| message.is_problem))
+    }
+
+    fn forget_problem(&self) {
+        if self.shows_problem() {
+            self.0.screen.update(|screen| screen.message = None);
+        }
     }
 
     fn reveal(&self) {

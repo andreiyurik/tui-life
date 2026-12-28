@@ -8,6 +8,7 @@ use crate::theme::Palette;
 use life_agent::agent::{Agent, Standing};
 use life_agent::keys::Secret;
 use life_agent::session::{Report, Session, Trouble};
+use life_core::files::text_of_path;
 use life_core::setup::{Answers, currency_of_locale};
 use life_core::{Author, Snapshot};
 use opentui::prelude::*;
@@ -185,7 +186,12 @@ impl Ui {
             Answers::new(&store, &Snapshot::of(&store, now.date(), now.date()), now.date(), currency)
         };
         let connections = Connections::new(self.preferences(), true);
-        self.open_sheet(Content::Setup(Box::new(Setup::new(answers, connections))));
+        let folder = {
+            let store = self.0.store.borrow();
+            let is_empty = store.event_count() == 0 && store.issues().is_empty();
+            is_empty.then(|| text_of_path(store.root(), &self.0.options.outside.home))
+        };
+        self.open_sheet(Content::Setup(Box::new(Setup::new(answers, connections, folder))));
     }
 
     pub(super) fn open_settings(&self) {
@@ -273,14 +279,21 @@ impl Ui {
         };
         let is_empty = changes.is_empty();
         let saved = self.0.store.borrow_mut().commit(Author::Me, changes);
+        if let Err(error) = saved {
+            if let Some(Content::Setup(setup)) = &mut *self.0.overlay.content.borrow_mut() {
+                setup.tell_not_saved(&error.not_saved());
+            }
+            self.show_sheet();
+            return;
+        }
         self.close_sheet();
         self.reload();
         self.go(Page::Cockpit);
-        match saved {
-            Ok(_) if is_empty => self.say("Nothing new to save. Press a to add anything"),
-            Ok(_) => self.say("Saved. Press a to add anything, ? to see all keys, u to take the setup back"),
-            Err(error) => self.complain(&error.to_string()),
-        }
+        self.say(if is_empty {
+            "Nothing new to save. Press a to add anything"
+        } else {
+            "Saved. Press a to add anything, ? to see all keys, u to take the setup back"
+        });
     }
 
     fn grant(&self, wish: Wish) {

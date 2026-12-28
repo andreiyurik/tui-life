@@ -376,7 +376,11 @@ impl Connections {
             preferences,
             standing: BTreeMap::new(),
             is_part_of_setup,
-            at: Agent::ALL.iter().position(|known| *known == agent).unwrap_or(0),
+            at: if is_part_of_setup {
+                LAST
+            } else {
+                Agent::ALL.iter().position(|known| *known == agent).unwrap_or(0)
+            },
             view: View::List,
             news: String::new(),
             before_trying: None,
@@ -649,6 +653,16 @@ impl Connections {
         }
     }
 
+    fn last_row(&self, name: &str, note: &str) -> Row {
+        Row::Item(Item {
+            index: LAST,
+            name: name.to_owned(),
+            note: note.to_owned(),
+            is_active: self.at == LAST,
+            ..Item::default()
+        })
+    }
+
     fn list(&self) -> Vec<Row> {
         let chosen = self.preferences.agent();
         let mut rows = vec![
@@ -660,6 +674,14 @@ impl Connections {
             ),
             Row::Space,
         ];
+        if self.is_part_of_setup {
+            rows.push(if self.preferences.is_chosen() {
+                self.last_row("Go on", "you can change this later: press s")
+            } else {
+                self.last_row("Skip", "press s to choose one later")
+            });
+            rows.push(Row::Space);
+        }
         for (index, agent) in Agent::ALL.into_iter().enumerate() {
             let (aside, tone) = match self.standing.get(&agent) {
                 Some(Standing::Ready(text)) => (format!("✓ {text}"), Tone::Good),
@@ -710,18 +732,9 @@ impl Connections {
                 ..Item::default()
             }));
         }
-        let (name, note) = if self.is_part_of_setup {
-            ("Go on", "you can change this later: press s")
-        } else {
-            ("First setup", "answer the first questions again")
-        };
-        rows.push(Row::Item(Item {
-            index: LAST,
-            name: name.to_owned(),
-            note: note.to_owned(),
-            is_active: self.at == LAST,
-            ..Item::default()
-        }));
+        if !self.is_part_of_setup {
+            rows.push(self.last_row("First setup", "answer the first questions again"));
+        }
         rows.push(Row::Space);
         if !self.news.is_empty() {
             rows.push(Row::Words(self.news.clone(), Tone::Good));

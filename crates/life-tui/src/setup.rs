@@ -19,6 +19,7 @@ pub struct Setup {
     draft: String,
     edition: usize,
     problem: Option<Problem>,
+    empty_folder: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -42,7 +43,7 @@ fn blanks(question: &Question) -> &'static [Blank] {
 }
 
 impl Setup {
-    pub fn new(answers: Answers, connections: Connections) -> Self {
+    pub fn new(answers: Answers, connections: Connections, empty_folder: Option<String>) -> Self {
         Self {
             connections,
             answers,
@@ -52,7 +53,12 @@ impl Setup {
             draft: String::new(),
             edition: 0,
             problem: None,
+            empty_folder,
         }
+    }
+
+    pub fn tell_not_saved(&mut self, text: &str) {
+        self.problem = Some(Problem { ask: None, text: text.to_owned() });
     }
 
     pub fn changes(&self, store: &Store) -> Vec<Change> {
@@ -310,7 +316,7 @@ impl Setup {
             steps: self.steps(),
             at: self.at,
             rows: match self.at {
-                WELCOME => welcome(),
+                WELCOME => welcome(self.empty_folder.as_deref()),
                 ASSISTANT => self.connections.rows(),
                 FINISH => self.summary(),
                 _ => self.question_rows(),
@@ -449,12 +455,15 @@ impl Setup {
             let told = self.answers.summary(question.topic)?;
             Some(Row::Fact(question.name.to_owned(), told))
         });
+        let usual = "This is what Life will save. You can change all of it later.";
         let mut rows = vec![
             Row::Title("Everything is ready".to_owned()),
-            Row::Words(
-                "This is what Life will save. You can change all of it later.".to_owned(),
-                Tone::Quiet,
-            ),
+            match &self.problem {
+                Some(problem) => {
+                    Row::Words(format!("{}. Your answers are still here.", problem.text), Tone::Warn)
+                }
+                None => Row::Words(usual.to_owned(), Tone::Quiet),
+            },
             Row::Space,
         ];
         rows.extend(facts);
@@ -479,7 +488,14 @@ impl Setup {
     }
 }
 
-fn welcome() -> Vec<Row> {
+fn welcome(empty_folder: Option<&str>) -> Vec<Row> {
+    let saved = "Your answers are saved on this computer, in plain text files that belong to you.";
+    let saved = match empty_folder {
+        Some(folder) => format!(
+            "{saved} There is nothing in {folder} yet. If you used Life before, put that folder back first."
+        ),
+        None => saved.to_owned(),
+    };
     vec![
         Row::Big("LIFE".to_owned()),
         Row::Space,
@@ -491,10 +507,7 @@ fn welcome() -> Vec<Row> {
             Tone::Plain,
         ),
         Row::Space,
-        Row::Words(
-            "Your answers are saved on this computer, in plain text files that belong to you.".to_owned(),
-            Tone::Quiet,
-        ),
+        Row::Words(saved, Tone::Quiet),
         Row::Space,
         Row::Buttons { next: "Start".to_owned(), next_key: "Enter", back: "Later".to_owned() },
     ]

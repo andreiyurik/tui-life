@@ -168,6 +168,20 @@ pub const RECIPES: &[Recipe] = &[
     recipe("focus", "focus 45m Write the report", "focus record", Some("focus")),
 ];
 
+pub const BIRTH_DATE_WANTED: &str = "Write your birth date with its year, like born 1990-05-31";
+
+pub fn is_unclear_birth_date(input: &str, today: Date) -> bool {
+    let mut words = input.split_whitespace();
+    if !words.next().is_some_and(|word| word.eq_ignore_ascii_case(BORN)) {
+        return false;
+    }
+    let words: Vec<&str> = words.collect();
+    let is_number = |word: &&str| word.starts_with(|letter: char| letter.is_ascii_digit());
+    let looks_like_a_date =
+        words.is_empty() || words.first().is_some_and(is_number) || words.last().is_some_and(is_number);
+    looks_like_a_date && birth_date(&words.join(" "), today).is_none()
+}
+
 pub fn recipe_for(input: &str) -> Option<&'static Recipe> {
     let word = input.split_whitespace().next()?.to_lowercase();
     RECIPES.iter().find(|recipe| !recipe.word.is_empty() && recipe.word == word)
@@ -553,7 +567,11 @@ pub fn parse_lines<'a>(
 ) -> Result<Vec<Capture>, String> {
     let mut captures = Vec::new();
     for line in lines {
-        let capture = parse(line, today, &known).ok_or_else(|| format!("\"{line}\" is empty"))?;
+        let problem = || match is_unclear_birth_date(line, today) {
+            true => BIRTH_DATE_WANTED.to_owned(),
+            false => format!("\"{line}\" is empty"),
+        };
+        let capture = parse(line, today, &known).ok_or_else(problem)?;
         known.learn(&capture.changes);
         captures.push(capture);
     }
@@ -584,6 +602,9 @@ fn parse_in(input: &str, context: Context<'_>) -> Option<Capture> {
     }
     if let Some(note) = note(&input, planned) {
         return Some(note);
+    }
+    if is_unclear_birth_date(&input, today) {
+        return None;
     }
     let line = Line::read(&input, context);
     if line.words.first().is_some_and(|word| COMMANDS.contains(&word.to_lowercase().as_str())) {
@@ -1552,6 +1573,22 @@ mod tests {
             matches!(&last.changes[..], [Change::Set { fields, .. }] if fields["account"] == "spanish-bank")
         );
         assert_eq!(parse_lines(["Call", " "], SUNDAY, Known::default()).unwrap_err(), "\" \" is empty");
+    }
+
+    #[test]
+    fn a_birth_date_without_its_day_or_year_never_becomes_a_task() {
+        let today = date(2026, 12, 27);
+        let read = |line: &str| parse(line, today, &Known::default()).map(|capture| capture.kind);
+        for line in
+            ["born", "Born 1990", "born 31 may", "born may 1990", "born 31.13.1990", "born 2030-01-01"]
+        {
+            assert_eq!(read(line), None, "{line}");
+            let refused = parse_lines([line], today, Known::default()).unwrap_err();
+            assert_eq!(refused, BIRTH_DATE_WANTED);
+        }
+        assert_eq!(read("born 31.05.1990"), Some(CaptureKind::Setting));
+        assert_eq!(read("Born to run, a book for Anna"), Some(CaptureKind::Task));
+        assert_eq!(read("Newborn 1990"), Some(CaptureKind::Task));
     }
 
     #[test]
