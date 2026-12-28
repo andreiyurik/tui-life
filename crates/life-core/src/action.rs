@@ -320,6 +320,61 @@ pub fn as_meant(store: &Store, changes: Vec<Change>, today: Date) -> Vec<Change>
     changes.into_iter().flat_map(meant).collect()
 }
 
+fn main_day(day: Option<Date>, today: Date) -> Option<Date> {
+    day.map(|day| day.max(today))
+}
+
+pub fn one_star_a_day(store: &Store, mut changes: Vec<Change>, today: Date) -> Vec<Change> {
+    let touches_a_star = |change: &Change| {
+        matches!(change, Change::Set { kind, fields, .. }
+            if kind == "entry" && (fields.get("top") == Some(&Value::Bool(true)) || fields.contains_key("day")))
+    };
+    if !changes.iter().any(touches_a_star) {
+        return changes;
+    }
+    let entries = every_entry(store, today);
+    let named: Vec<String> = changes
+        .iter()
+        .filter_map(|change| match change {
+            Change::Set { kind, reference: Some(reference), .. } if kind == "entry" => {
+                Some(reference.clone())
+            }
+            _ => None,
+        })
+        .collect();
+    let others = |day: Option<Date>| {
+        let is_other =
+            move |entry: &&Entry| entry.top && entry.is_open_task() && main_day(entry.day, today) == day;
+        entries.iter().filter(is_other).filter(|entry| !named.contains(&entry.reference))
+    };
+    let mut cleared: Vec<Change> = Vec::new();
+    for change in changes.iter_mut().filter(|change| touches_a_star(change)) {
+        let Change::Set { reference, fields, .. } = change else { continue };
+        let own = reference.as_ref().and_then(|own| entries.iter().find(|entry| entry.reference == *own));
+        let day = match fields.get("day") {
+            Some(day) => day.as_str().and_then(|day| day.parse().ok()),
+            None => own.and_then(|own| own.day),
+        };
+        let Some(day) = main_day(day, today) else { continue };
+        if fields.get("top") == Some(&Value::Bool(true)) {
+            for other in others(Some(day)) {
+                let clear = Change::set("entry", &other.reference, fields! { "top": false });
+                if !cleared.contains(&clear) {
+                    cleared.push(clear);
+                }
+            }
+        } else if own
+            .is_some_and(|own| own.top && own.is_open_task() && main_day(own.day, today) != Some(day))
+            && !fields.contains_key("top")
+            && others(Some(day)).next().is_some()
+        {
+            fields.extend(fields! { "top": false });
+        }
+    }
+    cleared.extend(changes);
+    cleared
+}
+
 fn finish_with(series: &Entry, fields: &Fields, today: Date) -> Option<Vec<Change>> {
     let (_, day) = series_of(series)?;
     let named = fields.get("day").and_then(Value::as_str).and_then(|day| day.parse::<Date>().ok());

@@ -1,3 +1,4 @@
+use crate::calendar::month_named;
 use crate::countdown::CountdownType;
 use crate::event::{Change, Fields, Value};
 use crate::fields;
@@ -170,16 +171,30 @@ pub const RECIPES: &[Recipe] = &[
 
 pub const BIRTH_DATE_WANTED: &str = "Write your birth date with its year, like born 1990-05-31";
 
+fn is_part_of_a_date(word: &str) -> bool {
+    let word = word.trim_end_matches(',').to_lowercase();
+    let ordinal = ["st", "nd", "rd", "th"].iter().find_map(|ending| word.strip_suffix(ending));
+    let digits = ordinal.unwrap_or(&word);
+    let is_number = digits.starts_with(|letter: char| letter.is_ascii_digit())
+        && digits.chars().all(|letter| letter.is_ascii_digit() || matches!(letter, '-' | '.' | '/'));
+    is_number || month_named(&word).is_some()
+}
+
 pub fn is_unclear_birth_date(input: &str, today: Date) -> bool {
-    let mut words = input.split_whitespace();
-    if !words.next().is_some_and(|word| word.eq_ignore_ascii_case(BORN)) {
-        return false;
+    let words: Vec<&str> = input.split_whitespace().collect();
+    let Some((first, rest)) = words.split_first() else { return false };
+    first.eq_ignore_ascii_case(BORN)
+        && rest.iter().all(|word| is_part_of_a_date(word))
+        && birth_date(&rest.join(" "), today).is_none()
+}
+
+pub fn refusal(input: &str, today: Date, known: &Known) -> Option<String> {
+    if is_unclear_birth_date(input, today) {
+        return Some(BIRTH_DATE_WANTED.to_owned());
     }
-    let words: Vec<&str> = words.collect();
-    let is_number = |word: &&str| word.starts_with(|letter: char| letter.is_ascii_digit());
-    let looks_like_a_date =
-        words.is_empty() || words.first().is_some_and(is_number) || words.last().is_some_and(is_number);
-    looks_like_a_date && birth_date(&words.join(" "), today).is_none()
+    let context = Context { today, planned: today, known, parent: None, target: None };
+    let input = input.split_whitespace().collect::<Vec<_>>().join(" ");
+    unclear_measure(&Line::read(&input, context).words, known)
 }
 
 pub fn recipe_for(input: &str) -> Option<&'static Recipe> {
@@ -233,6 +248,14 @@ pub(crate) const CURRENCIES: &[&str] = &[
 const SYMBOLS: &[(char, &str)] =
     &[('$', "USD"), ('€', "EUR"), ('£', "GBP"), ('₴', "UAH"), ('¥', "JPY"), ('₽', "RUB")];
 
+const INCOMES: &[&str] = &["salary", "wage", "wages", "paycheck", "payroll", "income"];
+
+const NUMBERED_PARTS: &[&str] =
+    &["chapter", "section", "part", "paragraph", "version", "release", "v", "at", "to", "from", "until"];
+
+const UNITS: &[&str] = &["kg", "lb", "lbs", "g", "cm", "mm", "m", "in", "inch", "inches", "ft", "%"];
+const LONGEST_MISTYPED_UNIT: usize = 3;
+
 const MOST_WHOLE_DIGITS: usize = 9;
 const YEARS_BETWEEN_LEAP_DAYS: i16 = 8;
 const MOST_DAYS_GUESSED: i64 = 183;
@@ -264,6 +287,7 @@ pub(crate) struct Used {
     pub(crate) text: String,
     pub(crate) times: usize,
     pub(crate) category: Option<String>,
+    pub(crate) is_income: bool,
     account: Option<String>,
 }
 
@@ -339,6 +363,7 @@ impl Known {
             let used = known.spending.entry(transaction.text.to_lowercase()).or_default();
             used.text.clone_from(&transaction.text);
             used.times += 1;
+            used.is_income = transaction.transaction_type == TransactionType::Income;
             if let Some(category) = &transaction.category {
                 *known.categories.entry(category.clone()).or_default() += 1;
             }
@@ -420,6 +445,16 @@ impl Known {
             .or_else(|| candidates.next().filter(|_| candidates.next().is_none()))
     }
 
+    fn is_income(&self, text: &str) -> bool {
+        match self.spending.get(&text.to_lowercase()) {
+            Some(used) => used.is_income,
+            None => {
+                let words = text.split(' ').next().into_iter().chain(text.rsplit(' ').next());
+                words.map(str::to_lowercase).any(|word| INCOMES.contains(&word.as_str()))
+            }
+        }
+    }
+
     fn usual_category(&self, text: &str) -> Option<String> {
         self.spending.get(&text.to_lowercase())?.category.clone()
     }
@@ -459,6 +494,7 @@ pub struct Target {
     pub priority: Option<Priority>,
     pub is_top: bool,
     pub order: Option<String>,
+    pub is_about_money: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -481,6 +517,10 @@ impl<'a> Context<'a> {
 
     fn gives_no_day(self) -> bool {
         self.parent.is_some() || self.target.is_some_and(|target| target.day.is_none())
+    }
+
+    fn is_about_money(self) -> bool {
+        self.target.is_some_and(|target| target.is_about_money)
     }
 
     fn happened(self) -> Date {
@@ -567,11 +607,10 @@ pub fn parse_lines<'a>(
 ) -> Result<Vec<Capture>, String> {
     let mut captures = Vec::new();
     for line in lines {
-        let problem = || match is_unclear_birth_date(line, today) {
-            true => BIRTH_DATE_WANTED.to_owned(),
-            false => format!("\"{line}\" is empty"),
-        };
-        let capture = parse(line, today, &known).ok_or_else(problem)?;
+        let capture = parse(line, today, &known).ok_or_else(|| match refusal(line, today, &known) {
+            Some(reason) => format!("nothing was saved, because of \"{line}\". {reason}"),
+            None => format!("\"{line}\" is empty"),
+        })?;
         known.learn(&capture.changes);
         captures.push(capture);
     }
@@ -607,6 +646,9 @@ fn parse_in(input: &str, context: Context<'_>) -> Option<Capture> {
         return None;
     }
     let line = Line::read(&input, context);
+    if unclear_measure(&line.words, context.known).is_some() {
+        return None;
+    }
     if line.words.first().is_some_and(|word| COMMANDS.contains(&word.to_lowercase().as_str())) {
         return command(&line, context).or_else(|| task_or_event(&line, context));
     }
@@ -745,10 +787,33 @@ fn measured_value(words: &[&str], known: &Known) -> Option<(String, f64, String)
     let attached = &value[digits.len()..];
     let unit = match (attached, unit) {
         ("", None) => usual,
-        ("", Some(unit)) | (unit, None) => unit.to_owned(),
+        ("", Some(unit)) | (unit, None) if is_a_unit(unit, &usual) => unit.to_owned(),
         _ => return None,
     };
     Some((name, number(digits)?, unit))
+}
+
+fn is_a_unit(typed: &str, usual: &str) -> bool {
+    usual.is_empty() || typed.eq_ignore_ascii_case(usual) || UNITS.contains(&typed.to_lowercase().as_str())
+}
+
+fn unclear_measure(words: &[&str], known: &Known) -> Option<String> {
+    let (word, value, unit) = match words {
+        [word, value] => (word, value, ""),
+        [word, value, unit] => (word, value, *unit),
+        _ => return None,
+    };
+    let (name, usual) = known_measure(word, known)?;
+    let starts_as_a_number = value.trim_start_matches('-').starts_with(|digit: char| digit.is_ascii_digit());
+    let is_a_sentence = unit.chars().count() > LONGEST_MISTYPED_UNIT || value.contains([':', '/']);
+    if !starts_as_a_number || is_a_sentence || measured_value(words, known).is_some() {
+        return None;
+    }
+    let typed = format!("{value} {unit}");
+    let unit = if usual.is_empty() { String::new() } else { format!(" in {usual}") };
+    let latest = known.measures.get(&name).and_then(|measure| measure.latest);
+    let example = latest.map(|latest| format!(", like {name} {}", trimmed(latest))).unwrap_or_default();
+    Some(format!("{} is not a value{unit} for {name}. Type a number{example}", typed.trim()))
 }
 
 fn measure(line: &Line<'_>, context: Context<'_>) -> Option<Capture> {
@@ -823,18 +888,28 @@ fn expense(line: &Line<'_>, context: Context<'_>) -> Option<Capture> {
     let words = line.without_tag();
     let is_spending = |tag: String| context.known.categories.contains_key(&tag);
     let is_marked = !line.accounts.is_empty() || line.category().is_some_and(is_spending);
+    let is_money = |text: &[&str], last: &str| {
+        let names_a_part =
+            text.last().is_some_and(|word| NUMBERED_PARTS.contains(&word.to_lowercase().as_str()));
+        is_marked
+            || context.is_about_money()
+            || context.known.spending.contains_key(&text.join(" ").to_lowercase())
+            || (has_cents(last) && !names_a_part)
+    };
     let (text, amount, currency) = match words.as_slice() {
         [text @ .., amount, code] if !text.is_empty() && is_known_currency(code) => {
             (text, decimal(amount)?, Some(code.to_uppercase()))
         }
         [text @ .., last] if !text.is_empty() => match with_symbol(last) {
             Some((amount, currency)) => (text, amount, Some(currency)),
-            None if is_marked => (text, decimal(last)?, None),
+            None if is_money(text, last) => (text, decimal(last)?, None),
             None => return None,
         },
         _ => return None,
     };
-    Some(flow(CaptureKind::Expense, text.join(" "), amount, currency, line, context))
+    let text = text.join(" ");
+    let kind = if context.known.is_income(&text) { CaptureKind::Income } else { CaptureKind::Expense };
+    Some(flow(kind, text, amount, currency, line, context))
 }
 
 fn flow(
@@ -1112,6 +1187,11 @@ pub(crate) fn decimal(text: &str) -> Option<Decimal> {
         .filter(|amount| !amount.is_zero() && amount.trunc().to_string().len() <= MOST_WHOLE_DIGITS)
 }
 
+fn has_cents(text: &str) -> bool {
+    let cents = text.rsplit_once(['.', ',']).map(|(_, cents)| cents.len());
+    matches!(cents, Some(1 | 2)) && decimal(text).is_some()
+}
+
 fn signed(text: &str) -> Option<Decimal> {
     let digits = text.strip_prefix('-').unwrap_or(text);
     let amount =
@@ -1172,8 +1252,12 @@ mod tests {
             balance: 4000.0,
         };
         let weight = KnownMeasure { unit: Some("kg".to_owned()), latest: Some(84.0) };
-        let used =
-            Used { text: "Coffee".to_owned(), times: 1, category: Some("food".to_owned()), account: None };
+        let used = Used {
+            text: "Coffee".to_owned(),
+            times: 1,
+            category: Some("food".to_owned()),
+            ..Used::default()
+        };
         Known {
             accounts: vec![
                 account("mono", "UAH", true),
@@ -1250,7 +1334,7 @@ mod tests {
     }
 
     #[test]
-    fn expenses_need_a_currency() {
+    fn a_currency_makes_an_expense_and_a_whole_number_alone_does_not() {
         for input in ["coffee 4 usd", "coffee $4", "coffee 4$"] {
             let (kind, fields) = captured(input);
             assert_eq!(
@@ -1260,6 +1344,65 @@ mod tests {
         }
         assert_eq!(captured("Read chapter 4").0, CaptureKind::Task);
         assert_eq!(captured("lunch 12,50 eur").1["amount"], "12.50");
+    }
+
+    #[test]
+    fn cents_after_words_or_known_words_make_an_expense_in_the_usual_currency() {
+        let known = known();
+        for (input, amount) in [("coffee 4.50", "4.50"), ("Taxi 12,5", "12.5"), ("Coffee 4", "4")] {
+            let (kind, fields) = captured_with(input, &known);
+            assert_eq!(
+                (kind, text(&fields, "amount"), text(&fields, "currency")),
+                (CaptureKind::Expense, amount, "USD"),
+                "{input}"
+            );
+        }
+        for input in ["Read chapter 4", "Read chapter 4.5", "Install version 2.1", "Call 3 people", "4.50"] {
+            assert_eq!(captured_with(input, &known).0, CaptureKind::Task, "{input}");
+        }
+    }
+
+    #[test]
+    fn on_the_money_page_words_and_a_number_are_an_expense() {
+        let target = Target { day: Some(SUNDAY), is_about_money: true, ..Target::default() };
+        let kind = |input: &str| parse_into(input, &target, SUNDAY, &known()).unwrap().kind;
+        assert_eq!(kind("lunch 12"), CaptureKind::Expense);
+        assert_eq!(kind("salary 500"), CaptureKind::Income);
+        assert_eq!(kind("weight 82"), CaptureKind::Measure);
+        assert_eq!(kind("Call the bank"), CaptureKind::Task);
+        assert_eq!(captured("lunch 12").0, CaptureKind::Task);
+    }
+
+    #[test]
+    fn a_mistyped_measurement_is_refused_with_the_reason_and_never_becomes_a_task() {
+        let known = known();
+        for input in ["neck 6j", "neck 6 j", "weight 82,4,1", "weight 82kgg", "waist 9o cm"] {
+            assert_eq!(parse(input, SUNDAY, &known), None, "{input}");
+            assert!(refusal(input, SUNDAY, &known).is_some(), "{input}");
+            assert!(parse_lines(["Call Anna", input], SUNDAY, known.clone()).is_err(), "{input}");
+        }
+        assert_eq!(
+            refusal("weight 6j", SUNDAY, &known).as_deref(),
+            Some("6j is not a value in kg for weight. Type a number, like weight 84")
+        );
+        for input in ["weight 180 lb", "neck 38cm", "weight 82.4"] {
+            assert_eq!(captured_with(input, &known).0, CaptureKind::Measure, "{input}");
+        }
+        for input in ["chest day", "arm 3 workouts", "weight training at the gym"] {
+            assert_eq!(captured_with(input, &known).0, CaptureKind::Task, "{input}");
+        }
+    }
+
+    #[test]
+    fn a_salary_is_income_without_a_plus() {
+        for input in ["salary 500 usd", "December salary $500", "salary 500.00"] {
+            assert_eq!(captured(input).0, CaptureKind::Income, "{input}");
+        }
+        let mut known = known();
+        let rent = Used { is_income: true, ..Used::default() };
+        known.spending.insert("rent from ola".to_owned(), rent);
+        assert_eq!(captured_with("Rent from Ola 300", &known).0, CaptureKind::Income);
+        assert_eq!(captured_with("salad 5 usd", &known).0, CaptureKind::Expense);
     }
 
     #[test]
@@ -1580,11 +1723,16 @@ mod tests {
         let today = date(2026, 12, 27);
         let read = |line: &str| parse(line, today, &Known::default()).map(|capture| capture.kind);
         for line in
-            ["born", "Born 1990", "born 31 may", "born may 1990", "born 31.13.1990", "born 2030-01-01"]
+            ["born", "Born 1990", "born 31 may", "born May 31st", "born 31.13.1990", "born 2030-01-01"]
         {
             assert_eq!(read(line), None, "{line}");
-            let refused = parse_lines([line], today, Known::default()).unwrap_err();
-            assert_eq!(refused, BIRTH_DATE_WANTED);
+            let refused = parse_lines(["Buy milk", line], today, Known::default()).unwrap_err();
+            assert_eq!(refused, format!("nothing was saved, because of \"{line}\". {BIRTH_DATE_WANTED}"));
+        }
+        for line in
+            ["Born to run 2", "born in the USA 1984", "Born 3 kittens", "born 2 be wild", "born today"]
+        {
+            assert_eq!(read(line), Some(CaptureKind::Task), "{line}");
         }
         assert_eq!(read("born 31.05.1990"), Some(CaptureKind::Setting));
         assert_eq!(read("Born to run, a book for Anna"), Some(CaptureKind::Task));

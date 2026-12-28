@@ -1,3 +1,4 @@
+use super::act::done_words;
 use super::{Typing, Ui};
 use crate::choices::{Choice, Pick};
 use crate::habits::{Moving, OnHabit, Shelf};
@@ -62,6 +63,8 @@ impl Ui {
             Act::PreviousPeriod if is_on_goals => self.browse_habit(-1),
             Act::NextPeriod if is_on_goals => self.browse_habit(1),
             Act::Toggle => self.do_on_habit(id, OnHabit::Press),
+            Act::Open if self.is_open_for_details(id) && is_on_goals => self.edit_fields_of(id.clone()),
+            Act::Open if self.is_open_for_details(id) => self.show_on_goals(id.clone()),
             Act::Open => self.do_on_habit(id, OnHabit::Type),
             Act::Longer => self.do_on_habit(id, OnHabit::More),
             Act::Shorter => self.do_on_habit(id, OnHabit::Less),
@@ -78,6 +81,11 @@ impl Ui {
             _ => return false,
         }
         true
+    }
+
+    fn is_open_for_details(&self, id: &RowId) -> bool {
+        let habit = self.habit_now(id).filter(|_| matches!(id, RowId::Habit(_)));
+        habit.is_some_and(|(habit, _)| habit.is_active() && habit.daily.is_none())
     }
 
     fn leave_habit_days(&self) {
@@ -182,9 +190,7 @@ impl Ui {
         }
         let is_done = self.habit_now(id).is_some_and(|(habit, day)| habit.on(day).is_done());
         if is_done && !was_done {
-            if self.0.focus_note.borrow().is_some() {
-                self.say_done(&format!("Done: {}", habit.title));
-            }
+            self.say_done(&done_words(&habit.title));
             self.sweep(id.clone());
         }
     }

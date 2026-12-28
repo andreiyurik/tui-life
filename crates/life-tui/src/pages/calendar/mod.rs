@@ -386,7 +386,7 @@ fn paint_plan_line(canvas: &mut Canvas<'_, '_>, line: Area, screen: &Screen, pla
 
 fn paint_line_of_help(canvas: &mut Canvas<'_, '_>, area: Area, texts: &[&str]) {
     if let Some(text) = texts.iter().find(|text| canvas.width_of(text) <= area.width - 2) {
-        canvas.centered(area, area.y, text, Ink::new(canvas.palette.muted));
+        canvas.hint_centered(area, area.y, text, Ink::new(canvas.palette.muted));
     }
 }
 

@@ -235,7 +235,11 @@ fn paint_drop_side(canvas: &mut Canvas<'_, '_>, area: Area, page: &TasksPage, la
 fn paint_nothing(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen, colors_from: i32) {
     for (y, text) in (area.y..area.bottom()).zip(nothing_here(screen)) {
         let color = if y == colors_from { canvas.palette.text } else { canvas.palette.muted };
-        canvas.centered(area, y, &text, Ink::new(color));
+        if y == colors_from {
+            canvas.centered(area, y, &text, Ink::new(color));
+        } else {
+            canvas.hint_centered(area, y, &text, Ink::new(color));
+        }
     }
 }
 
@@ -293,7 +297,7 @@ pub fn paint_board(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
         paint_cards(canvas, cards, screen, lane, chosen);
         if lane.tasks.is_empty() && spot(page).is_none() {
             let told = canvas.fit(nothing_in(page, lane), cards.width - 1);
-            canvas.text(cards.x + 1, cards.y, &told, muted);
+            canvas.hint(cards.x + 1, cards.y, &told, muted);
         }
         paint_drop_side(canvas, own, page, lane);
         screen.mark_row(own, id);
@@ -393,7 +397,7 @@ fn paint_field(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen, lane: &
     if inner.height > 0 {
         if lane.tasks.is_empty() {
             let told = canvas.fit(nothing_in(&screen.tasks, lane), title.width - 1);
-            canvas.text(title.x + 1, inner.y, &told, Ink::new(palette.muted));
+            canvas.hint(title.x + 1, inner.y, &told, Ink::new(palette.muted));
         }
         paint_lines(canvas, inner, screen, lane, chosen);
     }

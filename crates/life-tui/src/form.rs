@@ -19,6 +19,8 @@ use std::cell::Cell;
 const WIDTH: i32 = 84;
 const LABEL_WIDTH: u32 = 24;
 const KEYS: &str = "Tab next, Enter save, Esc cancel";
+const KEYS_TO_NEXT: &str = "Enter next, Esc cancel";
+const KEYS_AT_THE_END: &str = "Enter save, Esc cancel";
 const KEYS_FOR_A_SERIES: &str = "Tab next, Enter save every one";
 const ONLY_THIS_ONE: &str = "Ctrl+o saves only this one";
 const NEW_LINE: &str = " ⏎ ";
@@ -292,7 +294,24 @@ impl Form {
     }
 
     fn keys(&self) -> &'static str {
-        if self.is_series { KEYS_FOR_A_SERIES } else { KEYS }
+        match () {
+            () if self.asks_in_turn() && self.at.get() + 1 < self.lines.len() => KEYS_TO_NEXT,
+            () if self.asks_in_turn() => KEYS_AT_THE_END,
+            () if self.is_series => KEYS_FOR_A_SERIES,
+            () => KEYS,
+        }
+    }
+
+    fn asks_in_turn(&self) -> bool {
+        self.kind == "review"
+    }
+
+    pub fn asks_the_next_after(&self, index: usize) -> bool {
+        let has_next = self.asks_in_turn() && index + 1 < self.lines.len();
+        if has_next {
+            self.focus(index + 1);
+        }
+        has_next
     }
 
     pub fn tell_in_words(&self, today: Date) {

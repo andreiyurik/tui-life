@@ -218,7 +218,7 @@ fn paint_nothing(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen, numbe
     let lines = wrapped(canvas, &text, area.width);
     let top = area.y + (area.height - lines.len() as i32) / 2;
     for (y, line) in (top..area.bottom()).zip(&lines) {
-        canvas.centered(area, y, line, Ink::new(canvas.palette.muted));
+        canvas.hint_centered(area, y, line, Ink::new(canvas.palette.muted));
     }
 }
 

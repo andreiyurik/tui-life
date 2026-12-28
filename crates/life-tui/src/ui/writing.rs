@@ -311,7 +311,7 @@ impl Ui {
             let placed: Placed = placed_details(screen, area, entry, &measure);
             placed.place_of(&detail).map(|own| {
                 let bottom = own.bottom().min(area.bottom());
-                let top = own.y.clamp(area.y, area.bottom() - 1);
+                let top = own.y.min(area.bottom() - 1).max(area.y);
                 Area::new(own.x, top, own.width, (bottom - top).max(1))
             })
         });

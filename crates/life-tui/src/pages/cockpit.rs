@@ -3,10 +3,11 @@ use crate::bigtext;
 use crate::canvas::{Area, Canvas, Ink};
 use crate::chart::{self, Plot};
 use crate::habits::Shelf;
+use crate::keys::Act;
 use crate::list::{self, Item};
 use crate::page::Page;
 use crate::panel::{PANEL_FRAME, big_number, card, compact, panel};
-use crate::screen::{Hit, RowId, Screen};
+use crate::screen::{Hit, RowId, Screen, action_of_need};
 use crate::theme::Rgb;
 use jiff::ToSpan;
 use jiff::civil::Time;
@@ -434,12 +435,20 @@ fn need_items(screen: &Screen) -> Vec<Item<'static>> {
     let needs = screen.data.needs.iter().cloned();
     needs
         .map(|need| {
-            Item::row(RowId::Need(need.need_type, need.about.clone()), move |canvas, line| {
+            let id = RowId::Need(need.need_type, need.about.clone());
+            let is_chosen = screen.is_selected(&id);
+            Item::row(id, move |canvas, line| {
                 let palette = canvas.palette;
                 let is_urgent = need.deserves_notification();
                 let color = if is_urgent { palette.warn } else { palette.muted };
                 canvas.text(line.x, line.y, "▲", Ink::new(color));
-                let text = canvas.fit(&need.text, line.width - 3);
+                let does = action_of_need(need.need_type);
+                let end = if is_chosen {
+                    canvas.button(line.right() + 1, line.y, does, Act::Toggle)
+                } else {
+                    canvas.right(line.right(), line.y, does, Ink::new(palette.accent))
+                };
+                let text = canvas.fit(&need.text, end - 1 - line.x - 3);
                 canvas.text(line.x + 3, line.y, &text, Ink::new(palette.text));
             })
         })
@@ -455,6 +464,7 @@ fn paint_needs(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
             let y = inner.y + row as i32;
             canvas.text(inner.x, y, "›", Ink::new(canvas.palette.accent));
             canvas.text(inner.x + 3, y, &canvas.fit(example, inner.width - 3), Ink::new(canvas.palette.text));
+            canvas.press(Area::new(inner.x, y, inner.width, 1), Act::Add);
         }
         return;
     }
@@ -503,7 +513,7 @@ pub fn paint_goals(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
     let inner = panel(canvas, area, "Goals", aside, is_active);
     if count == 0 {
         let text = canvas.fit("Press a: goal Spanish 0..500 words @06-01", inner.width);
-        canvas.text(inner.x, inner.y, &text, Ink::new(canvas.palette.muted));
+        canvas.hint(inner.x, inner.y, &text, Ink::new(canvas.palette.muted));
         return;
     }
     let height = if inner.height >= count * 3 - 1 { 3 } else { 2 };
@@ -524,7 +534,7 @@ pub fn paint_habit_list(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen
     let inner = panel(canvas, area, "Habits", aside, is_active);
     if items.is_empty() {
         let text = canvas.fit("Press a: habit Read 20 pages, in bed", inner.width);
-        canvas.text(inner.x, inner.y, &text, Ink::new(canvas.palette.muted));
+        canvas.hint(inner.x, inner.y, &text, Ink::new(canvas.palette.muted));
         return;
     }
     list::paint(canvas, inner, screen, items);

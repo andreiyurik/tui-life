@@ -128,7 +128,7 @@ fn add_starts_with_the_word_for_the_panel_it_is_pressed_in() {
 #[test]
 fn a_habit_without_an_amount_works_with_one_key_as_before() {
     let stage = Stage::with_habits(&["habit Train"]);
-    for key in ["space", "enter", "shift+x", "+"] {
+    for key in ["space", "shift+x", "+"] {
         stage.press(&[key]);
         assert!(stage.habit("Train").done_today, "{key}");
         stage.press(&["-"]);
@@ -136,6 +136,9 @@ fn a_habit_without_an_amount_works_with_one_key_as_before() {
     }
     stage.press(&["space", "space"]);
     assert!(!stage.habit("Train").done_today);
+    stage.press(&["enter"]);
+    assert_eq!((stage.page(), stage.habit("Train").done_today), (Page::Goals, false));
+    stage.press(&["1"]);
     assert!(!stage.line_with("□  Train").contains("0/1"));
 }
 
@@ -149,10 +152,11 @@ fn a_click_on_the_box_adds_a_portion_and_a_click_on_the_amount_asks_for_it() {
     stage.click(&stage.on(OnHabit::Type, water.clone()));
     stage.enter("2");
     assert_eq!(stage.progress("Water", TODAY), "6/8 glasses");
-    let row = stage.place_of(&Hit::Row(water));
-    stage.app.click(row.0, row.1);
-    stage.settle();
-    assert_eq!(stage.progress("Water", TODAY), "7/8 glasses", "a click on the chosen row is Space");
+    let row = Hit::Row(water);
+    stage.click(&row);
+    stage.click(&row);
+    assert_eq!(stage.progress("Water", TODAY), "6/8 glasses", "a click on a title changes nothing");
+    assert!(stage.ui.is_typing());
 }
 
 #[test]

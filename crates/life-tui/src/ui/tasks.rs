@@ -1,3 +1,4 @@
+use super::act::done_words;
 use super::matrix::fields_told;
 use super::{Typing, Ui};
 use crate::choices::{Choice, Maker, Pick};
@@ -47,6 +48,9 @@ impl Ui {
         self.0.screen.update(|screen| {
             if column == Column::Details && screen.shown_task().is_none() {
                 return;
+            }
+            if column != Column::Details {
+                self.0.opened_from.take();
             }
             if screen.is_on_calendar() {
                 screen.calendar.enter(column);
@@ -216,7 +220,7 @@ impl Ui {
                 self.plan_tasks(&targets, today.tomorrow().unwrap_or(today), "Moved to tomorrow");
             }
             Act::Today => self.plan_tasks(&targets, today, "Planned for today"),
-            Act::Star => self.star_tasks(&targets),
+            Act::Star => self.say("Only one task a day is the main one. Choose it alone, then press !"),
             _ => self.skip_tasks(&targets),
         }
         true
@@ -234,6 +238,7 @@ impl Ui {
         match self.column() {
             _ if has_marks => self.0.screen.update(|screen| screen.tasks.unmark()),
             Column::Tasks => return false,
+            Column::Details if self.return_where_from() => {}
             Column::Lists | Column::Details => self.focus_column(Column::Tasks),
         }
         true
@@ -329,8 +334,8 @@ impl Ui {
         let what = told(&entries);
         self.say_done(&match (reopens, entries.len(), first.is_repeating()) {
             (true, _, _) => format!("Open again: {what}"),
-            (false, 1, true) => format!("Done: {what}. {}", self.what_comes_after(first)),
-            _ => format!("Done: {what}. Press u to undo"),
+            (false, 1, true) => format!("{}. {}", done_words(&what), self.what_comes_after(first)),
+            _ => done_words(&what),
         });
     }
 
@@ -381,13 +386,6 @@ impl Ui {
             self.0.screen.update(|screen| screen.tasks.unmark());
             self.say(&format!("Skipped once: {}. Press u to undo", told(&entries)));
         }
-    }
-
-    fn star_tasks(&self, targets: &[String]) {
-        let entries = self.entries(targets);
-        let is_top = entries.iter().all(|entry| entry.top);
-        let said = if is_top { "No longer on top" } else { "On top" };
-        self.change_tasks(&entries, |_| fields! { "top": !is_top }, said, true);
     }
 
     fn drop_tasks(&self, targets: &[String]) {

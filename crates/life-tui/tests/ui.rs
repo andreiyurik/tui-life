@@ -33,6 +33,7 @@ mod countdowns;
 mod find;
 mod habits;
 mod library;
+mod obvious;
 mod projects;
 mod saving;
 mod statistics;
@@ -986,18 +987,6 @@ fn a_habit_is_checked_from_the_list() {
 }
 
 #[test]
-fn a_click_selects_and_a_second_click_finishes() {
-    let stage = Stage::demo(Page::Cockpit);
-    let before = stage.tasks().0;
-    let frame = stage.app.text();
-    let row = frame.lines().position(|line| line.contains("Book the dentist")).unwrap() as u16;
-    stage.app.click(20, row);
-    assert_eq!(stage.tasks().0, before);
-    stage.app.click(20, row);
-    assert_eq!(stage.tasks().0, before + 1);
-}
-
-#[test]
 fn the_journal_turns_its_pages_and_comes_back() {
     let stage = Stage::new(130, 66, Page::Journal, true);
     assert!(stage.shows("Sunday") && stage.shows("Later") && stage.shows("Renew the passport"));
@@ -1105,10 +1094,11 @@ fn the_weekly_review_is_written_in_three_answers() {
     stage.select(RowId::Need(review.need_type, review.about));
     stage.press(&["space"]);
     assert_eq!(stage.page(), Page::Review);
-    stage.app.type_text("Shipped the page");
-    stage.press(&["tab"]);
-    stage.app.type_text("Fewer calls");
-    stage.press(&["tab"]);
+    assert!(stage.ui.form_hint().unwrap().ends_with("Enter next, Esc cancel"));
+    stage.enter("Shipped the page");
+    assert!(stage.ui.is_typing() && stage.saved().review.note.is_none());
+    stage.enter("Fewer calls");
+    assert!(stage.ui.form_hint().unwrap().ends_with("Enter save, Esc cancel"));
     stage.enter("Sleep");
     let review = stage.saved().review;
     let note = review.note.unwrap();
@@ -1495,7 +1485,7 @@ fn a_repeating_task_is_finished_for_today_and_comes_back() {
     let stage = alone(&["Water the plants every 3 days"]);
     assert!(stage.line_with("•  Water the plants").contains('↻'));
     stage.press(&["space"]);
-    assert!(stage.shows("Done: Water the plants. Next on Wednesday, 30 December"));
+    assert!(stage.shows("Done: Water the plants, u to undo. Next on Wednesday, 30 December"));
     assert!(stage.line_with("×  Water the plants").contains('↻'));
     assert_eq!(stage.tasks(), (1, 1));
     assert_eq!(on(&stage, date(2026, 12, 30)), ["Water the plants Open"]);
@@ -1512,7 +1502,7 @@ fn the_last_time_of_a_repeating_task_says_so() {
     stage.press(&["space"]);
     assert!(stage.shows("Next on Monday, 28 December"));
     stage.press(&["l", "space"]);
-    assert!(stage.shows("Done: Take the pills. That was the last one"), "{}", stage.app.text());
+    assert!(stage.shows("Done: Take the pills, u to undo. That was the last one"), "{}", stage.app.text());
 }
 
 #[test]
@@ -1636,7 +1626,7 @@ fn a_reminder_opens_a_window_and_done_finishes_the_task() {
     stage.press(&["j", "a"]);
     assert!(stage.shows("♪ Reminder") && !stage.ui.is_typing(), "other keys wait");
     stage.press(&["space"]);
-    assert!(!stage.shows("♪ Reminder") && stage.shows("Done: Call Olga. Press u to undo"));
+    assert!(!stage.shows("♪ Reminder") && stage.shows("Done: Call Olga, u to undo"));
     assert_eq!(stage.tasks(), (1, 1));
 }
 

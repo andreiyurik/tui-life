@@ -15,7 +15,7 @@ use life_core::views::TasksView;
 use opentui::input::Modifiers;
 use std::cmp::Ordering;
 
-const LINES_A_WHEEL_STEP: i32 = 3;
+pub(super) const LINES_A_WHEEL_STEP: i32 = 3;
 
 impl Ui {
     pub(super) fn is_over_columns(&self) -> bool {
@@ -246,6 +246,7 @@ impl Ui {
             Some(Hit::Box(task) | Hit::Fold(task)) if self.is_on_tasks() || self.is_on_calendar() => {
                 RowId::Entry(task)
             }
+            Some(Hit::Box(task)) => self.row_of_task(&task),
             Some(Hit::FirstDay(task) | Hit::LastDay(task)) => RowId::Entry(task),
             Some(Hit::AddTo(key) | Hit::Rules(key)) => RowId::Group(key),
             _ => return,

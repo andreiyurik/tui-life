@@ -156,7 +156,12 @@ pub fn paint(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
             }
             Part::Aside => {
                 let aside = aside.as_deref().unwrap_or_default();
-                canvas.centered(place, y, aside, Ink::new(palette.muted).italic());
+                let ink = Ink::new(palette.muted).italic();
+                if matches!(screen.selected_day_row(), Some(DayRow::Leftover(_))) {
+                    canvas.hint_centered(place, y, aside, ink);
+                } else {
+                    canvas.centered(place, y, aside, ink);
+                }
             }
             Part::Day => {
                 let width = 40.min(place.width);

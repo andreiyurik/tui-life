@@ -2,7 +2,7 @@ use super::{TWO_COLUMNS_FROM, side_by_side};
 use crate::canvas::{Area, Canvas, Ink};
 use crate::chart::{self, Plot};
 use crate::list::{self, Item};
-use crate::panel::{big_number, fact, panel};
+use crate::panel::{big_number, fact, panel, told_fact};
 use crate::screen::{RowId, Screen};
 use jiff::civil::Date;
 use life_core::capture::trimmed;
@@ -42,7 +42,7 @@ fn paint_start(canvas: &mut Canvas<'_, '_>, area: Area) {
         ("Tape", "waist 90, neck 38 and any of hips, chest, arm, thigh. Life reminds you every 2 weeks."),
         ("Body fat", "Life calculates it from height 180, sex male, waist and neck. Or type bodyfat 18."),
     ] {
-        y = fact(canvas, inner, y, label, text) + 1;
+        y = told_fact(canvas, inner, y, label, text) + 1;
     }
 }
 
@@ -154,7 +154,7 @@ fn paint_measure(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen, measu
         }
     });
     let hint = format!("Press a: target {} {}", measure.name, trimmed(measure.value.floor()));
-    canvas.text(after, inner.y, &canvas.fit(&to_go.unwrap_or(hint), room), Ink::new(palette.bright));
+    canvas.hint(after, inner.y, &canvas.fit(&to_go.unwrap_or(hint), room), Ink::new(palette.bright));
     if let Some(pace) = measure.per_week {
         let text = format!("{} {} a week", signed(pace), measure.unit);
         canvas.text(after, inner.y + 1, &canvas.fit(&text, room), Ink::new(palette.muted));

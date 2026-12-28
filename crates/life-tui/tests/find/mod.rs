@@ -54,14 +54,14 @@ fn slash_and_ctrl_k_open_the_same_window_and_esc_gives_back_the_same_screen() {
 fn a_click_on_the_hint_opens_the_window_and_a_click_beside_it_closes_it() {
     let stage = Stage::demo(Page::Cockpit);
     let before = stage.app.text();
-    stage.click(&Hit::Act(Act::Find));
+    stage.click(&Hit::Key(Act::Find));
     assert!(!stage.ui.found().is_empty());
     stage.app.click(1, 40);
     stage.settle();
     assert_eq!(stage.app.text(), before);
     for width in [130, 110, 100, 80, 60] {
         let stage = Stage::new(width, 24, Page::Tasks, true);
-        stage.click(&Hit::Act(Act::Find));
+        stage.click(&Hit::Key(Act::Find));
         assert!(!stage.ui.found().is_empty(), "{width}");
     }
 }

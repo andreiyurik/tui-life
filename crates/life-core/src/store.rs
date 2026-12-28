@@ -8,6 +8,7 @@ use crate::schema;
 use jiff::Timestamp;
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
+use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -17,6 +18,7 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 const CLOCK_TOLERANCE_MILLIS: i64 = 10 * 60 * 1000;
+const ACTIONS: &[&str] = &["set", "drop", "undo"];
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Record {
@@ -75,6 +77,8 @@ struct LogFile {
     modified: Option<SystemTime>,
     events: Vec<Event>,
     issues: Vec<Issue>,
+    damaged: usize,
+    from_newer: usize,
 }
 
 type Records = BTreeMap<String, BTreeMap<String, Record>>;
@@ -152,7 +156,11 @@ impl Store {
     }
 
     pub fn damaged_lines(&self) -> usize {
-        self.files.values().map(|file| file.issues.len()).sum()
+        self.files.values().map(|file| file.damaged).sum()
+    }
+
+    pub fn lines_of_a_newer_life(&self) -> usize {
+        self.files.values().map(|file| file.from_newer).sum()
     }
 
     fn check_it_is_still_there(&self) -> Result<()> {
@@ -495,20 +503,25 @@ impl Store {
 
     fn read_log(&self, path: &Path, modified: Option<SystemTime>) -> Result<LogFile> {
         let bytes = fs::read(path).map_err(Error::io(path))?;
-        let text = String::from_utf8_lossy(&bytes);
         let device = device_of(path);
         let mut file = LogFile { length: bytes.len() as u64, modified, ..LogFile::default() };
-        for (index, line) in text.lines().enumerate() {
-            if line.trim().is_empty() {
-                continue;
-            }
-            match event_on(line, &device) {
-                Ok(event) => file.events.push(event),
-                Err(problem) => {
-                    let place = format!("{}:{}", self.relative(path), index + 1);
-                    file.issues.push(Issue { place, problem });
+        for (index, line) in lines_of(&bytes).enumerate() {
+            let problem = match LogLine::read(line, &device) {
+                LogLine::Empty => continue,
+                LogLine::Holds(event) => {
+                    file.events.push(event);
+                    continue;
                 }
-            }
+                LogLine::FromNewerLife(problem) => {
+                    file.from_newer += 1;
+                    problem
+                }
+                LogLine::Damaged(problem) => {
+                    file.damaged += 1;
+                    problem
+                }
+            };
+            file.issues.push(Issue { place: format!("{}:{}", self.relative(path), index + 1), problem });
         }
         Ok(file)
     }
@@ -562,25 +575,68 @@ fn device_of(log: &Path) -> String {
     folder.map(|name| name.to_string_lossy().into_owned()).unwrap_or_default()
 }
 
-fn event_on(line: &str, device: &str) -> std::result::Result<Event, String> {
-    let event: Event =
-        serde_json::from_str(line).map_err(|error| format!("this line is not a valid event: {error}"))?;
-    if event.id.device == device {
-        Ok(event)
-    } else {
-        Err(format!("an event of \"{}\" is in the folder of another device", event.id.device))
+enum LogLine {
+    Empty,
+    Holds(Event),
+    FromNewerLife(String),
+    Damaged(String),
+}
+
+#[derive(Deserialize)]
+struct Envelope {
+    id: Stamp,
+    by: String,
+    #[serde(rename = "do")]
+    action: String,
+}
+
+impl Envelope {
+    fn unknown_word(&self) -> Option<&str> {
+        let is_known_author = Author::deserialize(Value::from(self.by.as_str())).is_ok();
+        let is_known_action = ACTIONS.contains(&self.action.as_str());
+        match (is_known_action, is_known_author) {
+            (false, _) => Some(&self.action),
+            (true, false) => Some(&self.by),
+            (true, true) => None,
+        }
     }
+}
+
+impl LogLine {
+    fn read(line: &[u8], device: &str) -> Self {
+        let line = String::from_utf8_lossy(line);
+        let line = line.trim_end_matches(['\n', '\r']);
+        if line.trim().is_empty() {
+            return Self::Empty;
+        }
+        let of_another = |id: &Stamp| {
+            Self::Damaged(format!("an event of \"{}\" is in the folder of another device", id.device))
+        };
+        let error = match serde_json::from_str::<Event>(line) {
+            Ok(event) if event.id.device == device => return Self::Holds(event),
+            Ok(event) => return of_another(&event.id),
+            Err(error) => error,
+        };
+        let envelope = serde_json::from_str::<Envelope>(line).ok();
+        match envelope.as_ref().and_then(|envelope| Some((envelope, envelope.unknown_word()?))) {
+            Some((envelope, _)) if envelope.id.device != device => of_another(&envelope.id),
+            Some((_, word)) => {
+                Self::FromNewerLife(format!("\"{word}\" was written by a newer Life, update this one"))
+            }
+            None => Self::Damaged(format!("this line is not a valid event: {error}")),
+        }
+    }
+}
+
+fn lines_of(log: &[u8]) -> impl Iterator<Item = &[u8]> {
+    log.split_inclusive(|byte| *byte == b'\n')
 }
 
 fn set_damaged_aside(log: &Path) -> Result<Option<(PathBuf, usize)>> {
     let bytes = fs::read(log).map_err(Error::io(log))?;
     let device = device_of(log);
-    let is_fine = |line: &&[u8]| {
-        let line = String::from_utf8_lossy(line);
-        line.trim().is_empty() || event_on(line.trim_end(), &device).is_ok()
-    };
-    let (fine, damaged): (Vec<&[u8]>, Vec<&[u8]>) =
-        bytes.split_inclusive(|byte| *byte == b'\n').partition(is_fine);
+    let (damaged, fine): (Vec<&[u8]>, Vec<&[u8]>) =
+        lines_of(&bytes).partition(|line| matches!(LogLine::read(line, &device), LogLine::Damaged(_)));
     if damaged.is_empty() {
         return Ok(None);
     }

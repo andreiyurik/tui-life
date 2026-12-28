@@ -117,15 +117,15 @@ impl Ui {
         true
     }
 
-    pub(super) fn click_on_library(&self, hit: &Hit, was_chosen: bool) -> bool {
+    pub(super) fn click_on_library(&self, hit: &Hit, is_second_click: bool) -> bool {
         match hit {
             Hit::Library(what) => self.do_on_library(*what),
             Hit::Row(RowId::Item(_)) => {
                 let now = self.0.app.now();
                 let last = self.0.clicked_at.replace(Some(now));
                 let is_double = last.is_some_and(|last| now.duration_since(last) < DOUBLE_CLICK);
-                if was_chosen && is_double {
-                    self.perform(Act::Edit);
+                if is_second_click && is_double {
+                    self.open_with_a_click();
                 }
             }
             _ => return false,

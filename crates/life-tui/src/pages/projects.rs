@@ -3,7 +3,7 @@ use super::tasks::mark_of as mark_of_list;
 use crate::canvas::{Area, Canvas, Ink};
 use crate::keys::Act;
 use crate::list::{self, Item, paint_entry};
-use crate::panel::{fact, inside, panel, wrapped};
+use crate::panel::{fact, inside, panel, told_fact, wrapped};
 use crate::preview::{Preview, can_be_shown};
 use crate::projects::{Contents, Line, PlaceNow, Version};
 use crate::screen::{Hit, RowId, Screen, counted};
@@ -143,7 +143,7 @@ fn paint_start(canvas: &mut Canvas<'_, '_>, area: Area) {
         ("Tasks", "Every list of tasks is a project too, with its board, calendar and timer"),
         ("Notes", "o opens your Obsidian"),
     ] {
-        y = fact(canvas, inner, y, label, text) + 1;
+        y = told_fact(canvas, inner, y, label, text) + 1;
     }
 }
 

@@ -193,7 +193,11 @@ impl Ui {
         }
         let page = |test: fn(&Screen) -> bool| self.0.screen.with(test);
         match () {
-            () if page(|screen| screen.calendar.is_open) => self.leave_details(),
+            () if page(|screen| screen.calendar.is_open) => {
+                if !self.return_where_from() {
+                    self.leave_details();
+                }
+            }
             () if self.column() == Column::Lists => self.focus_column(Column::Tasks),
             () if page(|screen| screen.message.is_some()) => return false,
             () => match self.0.screen.with(|screen| screen.calendar.came_from) {

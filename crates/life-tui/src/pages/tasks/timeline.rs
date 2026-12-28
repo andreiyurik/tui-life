@@ -202,7 +202,11 @@ fn paint_days(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
         };
         for (y, text) in (middle.y..list.bottom()).zip(texts) {
             let color = if y == middle.y { canvas.palette.text } else { canvas.palette.muted };
-            canvas.centered(middle, y, &text, Ink::new(color));
+            if y == middle.y {
+                canvas.centered(middle, y, &text, Ink::new(color));
+            } else {
+                canvas.hint_centered(middle, y, &text, Ink::new(color));
+            }
         }
     }
     let cells = window.scale.cells_a_day();

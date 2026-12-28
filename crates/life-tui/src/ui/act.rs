@@ -1,7 +1,9 @@
 use super::{Typing, Ui};
+use crate::habits::OnHabit;
 use crate::keys::Act;
 use crate::page::Page;
 use crate::screen::{DayRow, RowId, Screen};
+use crate::tasks::Column;
 use jiff::ToSpan;
 use jiff::civil::Date;
 use life_core::action;
@@ -9,7 +11,11 @@ use life_core::focus::Period;
 use life_core::need::NeedType;
 use life_core::occurrence::occurrence_ref;
 use life_core::today::{Entry, EntryState, EntryType};
-use life_core::{Author, Change, Fields, fields};
+use life_core::{Author, Change, fields};
+
+pub(super) fn done_words(title: &str) -> String {
+    format!("Done: {title}, u to undo")
+}
 
 impl Ui {
     pub fn perform(&self, act: Act) {
@@ -81,7 +87,8 @@ impl Ui {
             Act::NextPage => self.go(self.page().beside(1)),
             Act::PreviousPage => self.go(self.page().beside(-1)),
             Act::Focus => self.open_focus(),
-            Act::Toggle | Act::Open => self.toggle(),
+            Act::Toggle => self.toggle(),
+            Act::Open => self.open_selected(),
             Act::Add | Act::AddList | Act::AddFilter => {
                 let words = if self.is_focused() { "" } else { self.0.screen.with(Screen::first_words) };
                 self.open_capture(Typing::New, words);
@@ -233,8 +240,8 @@ impl Ui {
             }
             RowId::Need(need_type, about) => self.take_care(need_type, about),
             RowId::Goal(reference) => self.advance_goal(&reference),
-            RowId::Measure(name) => self.open_capture(Typing::New, &format!("{name} ")),
-            RowId::Account(name) => self.open_capture(Typing::New, &format!("balance {name} ")),
+            RowId::Measure(name) => self.ask_value(&name),
+            RowId::Account(name) => self.ask_value(&format!("balance {name}")),
             RowId::Bill(reference) => self.pay(&reference),
             RowId::Item(reference) => self.advance_item(&reference),
             RowId::Budget(_) | RowId::Transaction(_) | RowId::Session(_) | RowId::Review(_) => self.edit(),
@@ -247,6 +254,72 @@ impl Ui {
                 self.open_on_projects(&id);
             }
         }
+    }
+
+    fn open_selected(&self) {
+        match self.selected() {
+            Some(RowId::Entry(reference) | RowId::Leftover(reference)) => self.open_details(&reference),
+            Some(id @ RowId::Goal(_)) if self.page() != Page::Goals => self.show_goal(id),
+            Some(RowId::Goal(_) | RowId::Bill(_) | RowId::Item(_)) => self.edit_every_field(),
+            _ => self.toggle(),
+        }
+    }
+
+    pub(super) fn open_with_a_click(&self) {
+        match self.selected() {
+            Some(id @ RowId::HabitDay(..)) => self.do_on_habit(&id, OnHabit::Press),
+            Some(RowId::Habit(_) | RowId::Countdown(_)) => {
+                self.act_on_habits(Act::Open);
+            }
+            _ => self.open_selected(),
+        }
+    }
+
+    fn show_goal(&self, id: RowId) {
+        let from = self.standing();
+        self.go(Page::Goals);
+        self.select(Some(id));
+        self.remember_where_from(from);
+    }
+
+    fn open_details(&self, reference: &str) {
+        let Some(entry) = self.entry_now(reference) else { return };
+        if entry.entry_type == EntryType::Note {
+            self.edit_every_field();
+            return;
+        }
+        let from = self.standing();
+        let whole = entry.series.clone().filter(|_| entry.expected);
+        if self.show_entry(whole.as_deref().unwrap_or(reference)) {
+            self.focus_column(Column::Details);
+        }
+        self.remember_where_from(from);
+    }
+
+    fn standing(&self) -> Option<(Page, RowId)> {
+        self.0.screen.with(|screen| Some((screen.page, screen.selected()?.clone())))
+    }
+
+    fn remember_where_from(&self, from: Option<(Page, RowId)>) {
+        *self.0.opened_from.borrow_mut() = from.filter(|(page, _)| *page != self.page());
+    }
+
+    pub(super) fn return_where_from(&self) -> bool {
+        let Some((page, id)) = self.0.opened_from.borrow_mut().take() else { return false };
+        self.go(page);
+        self.select(Some(id).filter(|id| self.shows(id)));
+        true
+    }
+
+    pub(super) fn row_of_task(&self, reference: &str) -> RowId {
+        let leftover = RowId::Leftover(reference.to_owned());
+        if self.shows(&leftover) { leftover } else { RowId::Entry(reference.to_owned()) }
+    }
+
+    pub(super) fn finish_in_its_list(&self, reference: &str) {
+        let id = self.row_of_task(reference);
+        self.select(Some(id.clone()));
+        self.finish(id);
     }
 
     fn finish(&self, id: RowId) {
@@ -268,19 +341,25 @@ impl Ui {
             });
             return;
         }
-        if self.commit(changes).is_some() && done {
-            if entry.is_repeating() {
-                let after = self.what_comes_after(&entry);
-                self.say_done(&format!("Done: {}. {after}", entry.text));
-            } else if self.0.focus_note.borrow().is_some() {
-                self.say_done(&format!("Done: {}", entry.text));
-            }
+        if self.commit(changes).is_none() {
+            return;
+        }
+        if !done {
+            self.say(&format!("Open again: {}", entry.text));
+        } else {
+            self.say_done(&self.told_done(&entry));
             let id = self.finished_row(&entry);
             if self.shows(&id) {
                 self.select(Some(id.clone()));
                 self.sweep(id);
             }
         }
+    }
+
+    fn told_done(&self, entry: &Entry) -> String {
+        let after =
+            if entry.is_repeating() { format!(". {}", self.what_comes_after(entry)) } else { String::new() };
+        format!("{}{after}", done_words(&entry.text))
     }
 
     fn finished_row(&self, entry: &Entry) -> RowId {
@@ -314,12 +393,7 @@ impl Ui {
                 self.say(&format!("Open again: {}", entry.text));
                 return;
             }
-            let after = if entry.is_repeating() {
-                self.what_comes_after(&entry)
-            } else {
-                "Press u to undo".to_owned()
-            };
-            self.say_done(&format!("Done: {}. {after}", entry.text));
+            self.say_done(&self.told_done(&entry));
         }
     }
 
@@ -353,8 +427,8 @@ impl Ui {
                 self.edit();
             }
             NeedType::Tape => self.measure_next(),
-            NeedType::Weigh => self.open_capture(Typing::New, "weight "),
-            NeedType::Rate => self.open_capture(Typing::New, &format!("rate {} ", about.to_lowercase())),
+            NeedType::Weigh => self.ask_value("weight"),
+            NeedType::Rate => self.ask_value(&format!("rate {}", about.to_lowercase())),
             NeedType::Balances => {
                 let oldest = self.0.screen.with(|screen| {
                     let accounts = screen.data.money.accounts.iter();
@@ -380,7 +454,7 @@ impl Ui {
             let row = RowId::Account(goal.measure);
             self.select(Some(row).filter(|id| self.rows().contains(id)));
         } else {
-            self.open_capture(Typing::New, &format!("{} ", goal.measure));
+            self.ask_value(&goal.measure);
         }
     }
 
@@ -389,7 +463,11 @@ impl Ui {
         let next = bill.after_payment();
         let changes = action::pay(&bill, self.today());
         if self.commit(changes).is_some() {
-            self.say(&format!("Paid {}, next on {}", bill.title, next.strftime("%-d %B %Y")));
+            self.say(&format!(
+                "Paid {}, next on {}. Press u to undo",
+                bill.title,
+                next.strftime("%-d %B %Y")
+            ));
         }
     }
 
@@ -416,14 +494,6 @@ impl Ui {
             self.say("That works on tasks, events and notes");
         }
         reference
-    }
-
-    fn change_entry(&self, fields: Fields, said: &str) {
-        let Some(reference) = self.entry_reference() else { return };
-        let title = self.selected().map(|id| self.title_of(&id)).unwrap_or_default();
-        if self.commit(vec![Change::set("entry", reference, fields)]).is_some() {
-            self.say(&format!("{said}: {title}"));
-        }
     }
 
     fn move_to(&self, day: Date, said: &str) {
@@ -521,11 +591,29 @@ impl Ui {
     }
 
     fn star(&self) {
-        let is_top = self.0.screen.with(|screen| match screen.selected_day_row() {
-            Some(DayRow::Entry(entry) | DayRow::Leftover(entry)) => entry.top,
-            _ => false,
-        });
-        self.change_entry(fields! { "top": !is_top }, if is_top { "No longer on top" } else { "On top" });
+        let Some(reference) = self.entry_reference() else { return };
+        self.turn_star(&reference);
+    }
+
+    pub(super) fn turn_star(&self, reference: &str) {
+        let Some(entry) = self.main_of(reference) else { return };
+        if entry.entry_type != EntryType::Task {
+            self.say("Only a task can be the main one");
+            return;
+        }
+        let star = Change::set("entry", &entry.reference, fields! { "top": !entry.top });
+        if self.commit(vec![star]).is_some() {
+            let said = if entry.top { "No longer the main task" } else { "Main task" };
+            self.say(&format!("{said}: {}. Press u to undo", entry.text));
+        }
+    }
+
+    fn main_of(&self, reference: &str) -> Option<Entry> {
+        let entry = self.entry_now(reference)?;
+        match entry.parent.as_deref().filter(|_| !entry.stands_alone()) {
+            Some(parent) => self.entry_now(parent),
+            None => Some(entry),
+        }
     }
 
     fn clear_leftovers(&self) {

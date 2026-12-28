@@ -4,7 +4,7 @@ use life_core::{Author, Change, Store, fields};
 use serde_json::{Value, json};
 use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use tempfile::TempDir;
 
@@ -79,13 +79,18 @@ fn damaged_data_makes_check_fail() {
     assert!(!check.status.success() && text(&check).contains("2020-01.jsonl:1"), "{}", text(&check));
 }
 
+fn month_of(folder: &Path) -> PathBuf {
+    let logs = std::fs::read_dir(folder.join("events/desktop")).unwrap();
+    let mut logs = logs.map(|entry| entry.unwrap().path());
+    logs.find(|path| path.extension().is_some_and(|extension| extension == "jsonl")).unwrap()
+}
+
 #[test]
 fn damaged_lines_are_set_aside_and_nothing_else_changes() {
     let folder = TempDir::new().unwrap();
     life(folder.path(), &["add", "Write"]);
     let log = |name: &str| folder.path().join("events/desktop").join(name);
-    let month = std::fs::read_dir(folder.path().join("events/desktop")).unwrap();
-    let month = month.map(|entry| entry.unwrap().path()).find(|path| path.extension().is_some()).unwrap();
+    let month = month_of(folder.path());
     let fine = std::fs::read(&month).unwrap();
     let cut = b"{\"id\":\"2026-12-27T10:0\xff";
     std::fs::write(&month, [&fine[..], cut].concat()).unwrap();
@@ -100,6 +105,42 @@ fn damaged_lines_are_set_aside_and_nothing_else_changes() {
     assert_eq!(std::fs::read(month.with_extension("damaged")).unwrap(), cut);
     assert_eq!(std::fs::read_to_string(log("2020-01.damaged")).unwrap(), "not json\nnot this\n");
     assert!(text(&life(folder.path(), &["check", "--repair"])).starts_with("no damaged lines"));
+}
+
+#[test]
+fn check_and_repair_agree_about_what_is_damaged() {
+    let folder = TempDir::new().unwrap();
+    life(folder.path(), &["add", "Write"]);
+    let month = month_of(folder.path());
+    let fine = std::fs::read_to_string(&month).unwrap();
+    let odd_space = format!("{}\u{a0}\n", fine.trim_end());
+    std::fs::write(&month, format!("{}\r\n{odd_space}", fine.trim_end())).unwrap();
+    assert!(text(&life(folder.path(), &["check"])).contains("1 events, 1 problem"));
+    let repaired = life(folder.path(), &["check", "--repair"]);
+    assert!(repaired.status.success(), "{}", text(&repaired));
+    assert!(text(&repaired).contains("moved 1 damaged line"), "{}", text(&repaired));
+    assert_eq!(std::fs::read_to_string(month.with_extension("damaged")).unwrap(), odd_space);
+}
+
+#[test]
+fn what_a_newer_life_wrote_stays_where_it_is() {
+    let folder = TempDir::new().unwrap();
+    life(folder.path(), &["add", "Write"]);
+    let month = month_of(folder.path());
+    let newer = [
+        r#"{"id":"2026-12-27T10:00:00.000Z/0/desktop","by":"me","do":"join","kind":"entry","refs":["a","b"]}"#,
+        r#"{"id":"2026-12-27T10:00:00.000Z/1/desktop","by":"phone","do":"drop","kind":"entry","ref":"a"}"#,
+    ];
+    let damaged = r#"{"id":"2026-12-27T10:00:00.000Z/2/desktop","by":"me","do":"set","kind":"entry"}"#;
+    let before = std::fs::read_to_string(&month).unwrap();
+    let kept = format!("{before}{}\n{}\n", newer[0], newer[1]);
+    std::fs::write(&month, format!("{kept}{damaged}\n")).unwrap();
+    let said = text(&life(folder.path(), &["check", "--repair"]));
+    assert!(said.contains("moved 1 damaged line ") && said.contains("1 events, 2 problems"), "{said}");
+    assert!(said.contains("\"join\" was written by a newer Life") && said.contains("Update Life"), "{said}");
+    assert!(!said.contains("To stop the warning"), "{said}");
+    assert_eq!(std::fs::read_to_string(&month).unwrap(), kept);
+    assert_eq!(std::fs::read_to_string(month.with_extension("damaged")).unwrap(), format!("{damaged}\n"));
 }
 
 #[test]
@@ -129,6 +170,20 @@ fn many_tasks(name: &str, count: usize) -> String {
         format!("{}\n", json!({ "do": "set", "kind": "entry", "fields": fields }))
     };
     (0..count).map(line).collect()
+}
+
+#[test]
+fn a_save_that_stops_half_way_leaves_every_byte_as_it_was() {
+    let folder = TempDir::new().unwrap();
+    assert!(life(folder.path(), &["add", "Before"]).status.success());
+    let month = month_of(folder.path());
+    let before = std::fs::read(&month).unwrap();
+    let mut child = life_with_little_room(folder.path(), 1).spawn().unwrap();
+    child.stdin.take().unwrap().write_all(many_tasks("lost", 40).as_bytes()).unwrap();
+    let output = child.wait_with_output().unwrap();
+    let said = String::from_utf8_lossy(&output.stderr).into_owned();
+    assert!(!output.status.success() && said.contains("the file cannot grow"), "{said}");
+    assert_eq!(std::fs::read(&month).unwrap(), before);
 }
 
 #[test]
@@ -594,4 +649,20 @@ fn the_service_of_the_sync_starts_without_a_desktop() {
     let unit = text(&on_device(folder.path(), "desktop", &["sync", "--service"]).output().unwrap());
     assert!(unit.contains("/life\" sync\n") && unit.contains("WantedBy=default.target"), "{unit}");
     assert!(unit.contains("LIFE_DEVICE=desktop") && !unit.contains("graphical-session"), "{unit}");
+}
+
+#[test]
+fn one_task_a_day_has_the_star_and_a_mistyped_value_is_refused() {
+    let folder = TempDir::new().unwrap();
+    for line in ["! Write the report", "! Call Anna"] {
+        assert!(life(folder.path(), &["add", line]).status.success());
+    }
+    let entries = || text(&life(folder.path(), &["list", "entry"]));
+    let starred = |line: &&str| serde_json::from_str::<Value>(line).unwrap()["top"] == true;
+    assert_eq!(entries().lines().filter(starred).count(), 1);
+    let refused = life(folder.path(), &["add", "Buy milk", "neck 6j"]);
+    let problem = String::from_utf8_lossy(&refused.stderr).into_owned();
+    assert!(!refused.status.success());
+    assert!(problem.contains("nothing was saved, because of \"neck 6j\""), "{problem}");
+    assert!(!entries().contains("Buy milk"));
 }

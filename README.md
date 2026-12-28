@@ -28,10 +28,16 @@ An empty Life starts with a few questions: your main goal, a habit, your body, y
 | `6` | Health | Weight, body fat and tape measurements with targets |
 | `7` | Money | Net worth, accounts, budgets, bills and transactions |
 | `8` | Library | A bookcase: what you read now stands with its cover to you, what waits and what you finished lies in piles |
-| `9` | Review | The week in numbers and three questions |
+| `9` | Review | The week in numbers and three questions: `Enter` goes to the next one, the last one saves |
 | `0` | Projects | Your projects with their tasks and their files: tables, photos, documents, the newest first |
 
 `f` shows only one task and times the work on it. `a` adds anything: `Call Anna tomorrow`, `weight 82.4`, `coffee 4 usd #food`, `book Dune`. While you type, Life suggests commands, days, accounts, categories, goals and past expenses: `Tab` takes the first one, `Down` and `Up` pick another, and `Tab` on an empty line lists every command. A command typed on the Russian layout by mistake, such as `цушпре 82`, is offered as `weight 82`. `Space` does the main action for the selected line, `i` edits it, `u` undoes the last change. Hotkeys follow the position of the key, so they work the same on a Russian layout.
+
+A click selects. A second click, or `Enter`, opens the details, and `Esc` comes back to where you were. Only the box in front of a thing, or `Space`, finishes it, and the line below says so: `Done: Call Anna, u to undo`. Bills are paid and books are moved on with `Space` too, never with a click on their name.
+
+`!` chooses the main task of the day. There is one a day, so the star moves, and one `u` brings it back. On a subtask it chooses the whole task. The keys in the last line, and words such as "Press a to add", are buttons. The wheel scrolls any list with an arrow, and a click on the arrow turns a page of it. In "Needs you" every line names what happens next, and the chosen line shows it as a button.
+
+Money needs no currency when it is clear: `coffee 4.50`, or `coffee 4` when you paid for coffee before, is an expense in your usual currency. On the Money page `lunch 12` is one too. `salary 500 usd` is income. The line under the field says what it will be before you press `Enter`. A value that is not a number, such as `neck 6j`, is not saved: it stays in the field with the reason.
 
 ## Find anything
 
@@ -52,7 +58,7 @@ One line sets everything about a task: `Write the report ~work/website #writing 
 | --- | --- |
 | `~work`, `~work/website` | List, and a section in it. A new name makes a new list |
 | `#writing` | Tag. The word of a goal, such as `#launch`, links the task to that goal |
-| `!high` `!medium` `!low`, or `!1` `!2` `!3` | Priority. A lone `!` at the start makes it the top task of the day |
+| `!high` `!medium` `!low`, or `!1` `!2` `!3` | Priority. A lone `!` at the start makes it the main task of the day |
 | `for 45m`, `for 1h30m` | How long it takes |
 | `at 15:00`, `at 15:00-16:30` | When you plan to do it. A time at the very start makes an event |
 | `@fri`, `@01-15`, `@2027-03`, `@someday` | Day, month or no date |
@@ -304,7 +310,7 @@ One press adds the usual portion: 1 for a small count such as 8 glasses, and the
 | `Space`, or a click on the box | Adds one portion. What is done with one press is taken back by the next |
 | `+` `-` | One more, one less |
 | `X` | Fills the whole day |
-| `Enter`, or a click on the amount | Takes an amount: `3` adds, `-1` takes back, `=6` sets the day, `all` fills it |
+| `Enter`, a click on the amount, or a second click on the title | Takes an amount: `3` adds, `-1` takes back, `=6` sets the day, `all` fills it |
 | `J` `K`, or dragging | Order by hand, also into another part of the day |
 | `dd` | Pauses, archives or removes. Paused and archived habits keep their history and wait under "at rest" |
 
@@ -379,7 +385,7 @@ Books, films and articles stand on shelves: books to read, films to watch, finis
 | `Space` | Starts it, then finishes it and asks for one thing to remember. The line below says which |
 | `<` | One step back: from finished to now, from now to want |
 | `r` | Rating, one star less each time |
-| `i` | Edits it, with why you want it and what to remember |
+| `Enter` or `i` | Edits it, with why you want it and what to remember |
 | `o` | Adds to this shelf: `book ` or `film ` is already typed. `a` always starts with `book ` |
 | `gx` | Opens its link |
 
@@ -533,7 +539,7 @@ Every change is one JSON line in `~/life/events/<device>/<year-month>.jsonl`:
 
 A device writes its own changes only to its own folder, so copying folders between devices never causes a conflict. All devices combine the same events in the same order. When two devices change the same field, the newest change wins and the older one stays in the file.
 
-`life schema` prints every kind and its fields. `life check` finds damaged lines, and `life check --repair` moves them into a file beside the others, such as `2026-12.damaged`, so that the warning goes away. `LIFE_DIR` changes the data folder and `LIFE_DEVICE` the device name.
+`life schema` prints every kind and its fields. `life check` finds damaged lines, and `life check --repair` moves them into a file beside the others, such as `2026-12.damaged`, so that the warning goes away. A line that a newer Life wrote is not damaged: it stays in its place, and Life says to update. `LIFE_DIR` changes the data folder and `LIFE_DEVICE` the device name.
 
 Something of several days is one record with `day` and `last_day`. `minutes` says how long something takes on its day; without it nothing is invented in the data.
 
@@ -555,20 +561,26 @@ The view of each list, how it is grouped, sorted and folded, what the Calendar s
 
 ### Copy and restore
 
-Everything you wrote is in one folder, so a copy of `~/life` is a whole backup. The second line checks the copy:
+Everything you wrote is in one folder, so a copy of `~/life` is a whole backup. Each copy gets a name with the date and time, and the last line checks it:
 
 ```sh
-cp -aT ~/life ~/life-copy
-LIFE_DIR=~/life-copy life check
+copy=~/life-copy-$(date +%Y-%m-%d-%H%M%S) &&
+cp -aT ~/life/ "$copy" &&
+LIFE_DIR="$copy" life check
 ```
 
-To go back to the copy, put the present folder aside first. It stays there until you delete it yourself:
+To go back to a copy, first close Life everywhere: every window, `life sync` if it runs, and the reminders with `systemctl --user stop life-remind.service`. Then write the name of your copy in the first line and run the whole block. It puts the present folder aside under a name with the date and time, where it stays until you delete it yourself. When a step fails, the next ones do not run:
 
 ```sh
-mv -T ~/life ~/life-before-restore
-cp -aT ~/life-copy ~/life
+copy=~/life-copy-2026-12-28-193000 &&
+ls "$copy/events" &&
+folder=$(realpath ~/life) &&
+mv -vT "$folder" "$folder-before-$(date +%Y-%m-%d-%H%M%S)" &&
+cp -aT "$copy" "$folder" &&
 life check
 ```
+
+It also works when `~/life` is a link to a folder in another place. Then open Life again and start the reminders with `systemctl --user start life-remind.service`.
 
 An open Life says that its folder is gone, and shows the restored data a moment after it is back. When something can't be saved, the line you typed stays open and the reason stands below it.
 

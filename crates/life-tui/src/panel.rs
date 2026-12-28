@@ -31,7 +31,12 @@ pub fn panel(canvas: &mut Canvas<'_, '_>, area: Area, title: &str, aside: &str, 
         let title = canvas.fit(title, inner.width);
         let after = canvas.text(inner.x, area.y + 1, &title, Ink::new(color).bold());
         if after + 2 + canvas.width_of(aside) <= inner.right() {
-            canvas.right(inner.right(), area.y + 1, aside, Ink::new(palette.muted));
+            let start = inner.right() - canvas.width_of(aside);
+            if is_active || aside.starts_with("press ") {
+                canvas.hint(start, area.y + 1, aside, Ink::new(palette.muted));
+            } else {
+                canvas.text(start, area.y + 1, aside, Ink::new(palette.muted));
+            }
         }
     }
     inner
@@ -49,6 +54,28 @@ pub fn big_number(canvas: &mut Canvas<'_, '_>, x: i32, y: i32, text: &str, from:
 
 pub fn fact(canvas: &mut Canvas<'_, '_>, area: Area, y: i32, label: &str, text: &str) -> i32 {
     let ink = Ink::new(canvas.palette.text);
+    fact_in(canvas, area, y, label, (text, ink))
+}
+
+pub fn fact_or_hint(
+    canvas: &mut Canvas<'_, '_>,
+    area: Area,
+    y: i32,
+    label: &str,
+    written: Option<&str>,
+    hint: &str,
+) -> i32 {
+    match written {
+        Some(text) => fact(canvas, area, y, label, text),
+        None => told_fact(canvas, area, y, label, hint),
+    }
+}
+
+pub fn told_fact(canvas: &mut Canvas<'_, '_>, area: Area, y: i32, label: &str, text: &str) -> i32 {
+    let ink = Ink::new(canvas.palette.text);
+    for (line, row) in wrapped(canvas, text, area.width - LABEL).iter().zip(y..area.bottom()) {
+        canvas.hint(area.x + LABEL, row, line, ink);
+    }
     fact_in(canvas, area, y, label, (text, ink))
 }
 

@@ -2,7 +2,7 @@ use crate::canvas::{Area, Canvas, Ink};
 use crate::chips::{Chip, chip, placed};
 use crate::habits::{OnHabit, days_up_to, mark_of};
 use crate::keys::Act;
-use crate::panel::{big_number, fact, panel};
+use crate::panel::{big_number, fact, fact_or_hint, panel};
 use crate::screen::{Hit, RowId, Screen};
 use crate::theme::{Palette, Rgb};
 use jiff::ToSpan;
@@ -64,6 +64,10 @@ pub fn paint(
         paint_year(canvas, Area::new(inner.x, y, inner.width, YEAR_HEIGHT), habit);
         y += YEAR_HEIGHT + 1;
     }
+    if inner.bottom() > y {
+        let hint = "Press i: after what do you do it?";
+        y = fact_or_hint(canvas, inner, y, "Cue", habit.cue.as_deref(), hint);
+    }
     for (label, text) in facts(screen, habit) {
         if y < inner.bottom() {
             y = fact(canvas, inner, y, label, &text);
@@ -72,8 +76,7 @@ pub fn paint(
 }
 
 fn facts(screen: &Screen, habit: &HabitToday) -> Vec<(&'static str, String)> {
-    let cue = habit.cue.clone().unwrap_or_else(|| "Press i: after what do you do it?".to_owned());
-    let mut facts = vec![("Cue", cue)];
+    let mut facts = Vec::new();
     if let Some(goal) = habit.goal.as_deref().and_then(|goal| screen.goal(goal)) {
         facts.push(("Goal", goal.title.clone()));
     }

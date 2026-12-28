@@ -357,7 +357,12 @@ fn paint_task_rows(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
             let y = y + index as i32;
             if y < area.bottom() {
                 let color = if index == 0 { palette.text } else { palette.muted };
-                canvas.centered(Area::new(area.x, y, area.width, 1), y, text, Ink::new(color));
+                let line = Area::new(area.x, y, area.width, 1);
+                if index == 0 {
+                    canvas.centered(line, y, text, Ink::new(color));
+                } else {
+                    canvas.hint_centered(line, y, text, Ink::new(color));
+                }
             }
         }
     }

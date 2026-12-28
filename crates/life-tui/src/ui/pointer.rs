@@ -1,3 +1,4 @@
+use super::carry::LINES_A_WHEEL_STEP;
 use super::tasks::told;
 use super::{Typing, Ui};
 use crate::focus::FocusView;
@@ -28,7 +29,9 @@ pub(super) struct Press {
 
 fn entry_of(hit: &Hit) -> Option<&str> {
     match hit {
-        Hit::Row(RowId::Entry(reference) | RowId::Leftover(reference)) => Some(reference),
+        Hit::Row(RowId::Entry(reference) | RowId::Leftover(reference)) | Hit::Box(reference) => {
+            Some(reference)
+        }
         _ => None,
     }
 }
@@ -61,6 +64,8 @@ impl Ui {
             MouseEventKind::ScrollDown if self.wheel_on_library(x, y, 1, false) => {}
             MouseEventKind::ScrollLeft if self.wheel_on_library(x, y, -1, true) => {}
             MouseEventKind::ScrollRight if self.wheel_on_library(x, y, 1, true) => {}
+            MouseEventKind::ScrollUp if self.wheel_on_list(x, y, -1) => {}
+            MouseEventKind::ScrollDown if self.wheel_on_list(x, y, 1) => {}
             MouseEventKind::ScrollUp => self.wheel(hit.as_ref(), -1),
             MouseEventKind::ScrollDown => self.wheel(hit.as_ref(), 1),
             _ => {}
@@ -106,6 +111,14 @@ impl Ui {
         if !(self.wheel_turns_pages(x, y) && self.is_soon_after_a_wheel()) {
             self.wheel_on_calendar(x, y, by);
         }
+    }
+
+    fn wheel_on_list(&self, x: i32, y: i32, by: i32) -> bool {
+        let list = self.0.screen.with(|screen| screen.list_at(x, y));
+        if let Some(list) = list {
+            self.0.screen.update(|screen| screen.turn_list(list, by * LINES_A_WHEEL_STEP));
+        }
+        list.is_some()
     }
 
     fn wheel(&self, hit: Option<&Hit>, by: i32) {
@@ -160,6 +173,7 @@ impl Ui {
             Hit::Statistics(..) | Hit::FocusTime | Hit::ShowOnGoals(_) => {}
             Hit::Row(_) if self.holds_a_task() => {}
             _ if is_over_calendar => {}
+            Hit::Key(_) | Hit::Turn(..) | Hit::List(_) => {}
             Hit::Act(_) | Hit::Answer(_) | Hit::Box(_) | Hit::Fold(_) | Hit::Chip(_) | Hit::Drop(_) => {}
             Hit::Row(id) if self.would_slide(id) => {}
             Hit::Row(id) => self.select(Some(id.clone())),
@@ -243,7 +257,25 @@ impl Ui {
         if self.put_down() || hit != Some(&press.hit) {
             return;
         }
-        if self.click_on_library(&press.hit, press.was_chosen) {
+        let row = match &press.hit {
+            Hit::Row(id) => Some(id.clone()),
+            _ => None,
+        };
+        let is_again = row.is_some() && *self.0.clicked.borrow() == row;
+        *self.0.clicked.borrow_mut() = row;
+        let is_second_click = press.was_chosen && is_again;
+        match &press.hit {
+            Hit::Key(act) => {
+                self.perform(*act);
+                return;
+            }
+            Hit::Turn(list, by) => {
+                self.0.screen.update(|screen| screen.turn_list(*list, *by));
+                return;
+            }
+            _ => {}
+        }
+        if self.click_on_library(&press.hit, is_second_click) {
             return;
         }
         match press.hit {
@@ -270,7 +302,8 @@ impl Ui {
                 }
             }
             Hit::Row(id) if self.is_on_tasks() => self.click_on_tasks(id, press.was_chosen),
-            Hit::Box(task) => self.finish_clicked(task),
+            Hit::Box(task) if self.is_on_tasks() || self.is_on_calendar() => self.finish_clicked(task),
+            Hit::Box(task) => self.finish_in_its_list(&task),
             Hit::Fold(task) => {
                 self.select(Some(RowId::Entry(task)));
                 self.perform(Act::Fold);
@@ -298,8 +331,8 @@ impl Ui {
                     self.confirm_picker();
                 }
             }
-            Hit::Row(id @ RowId::File(_)) if press.was_chosen => self.open_on_projects(&id),
-            Hit::Row(_) if press.was_chosen => self.toggle(),
+            Hit::Row(id @ RowId::File(_)) if is_second_click => self.open_on_projects(&id),
+            Hit::Row(_) if is_second_click => self.open_with_a_click(),
             Hit::Day(_) if press.was_chosen => self.open_capture(Typing::New, ""),
             _ => {}
         }

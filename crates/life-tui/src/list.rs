@@ -3,6 +3,7 @@ use crate::habits::{OnHabit, Shelf, mark_of};
 use crate::screen::{Hit, RowId, Screen};
 use crate::theme::Palette;
 use jiff::ToSpan;
+use jiff::civil::Date;
 use life_core::habit::{Beside, HabitDay, PartOfDay};
 use life_core::series::days_between;
 use life_core::text::short_length;
@@ -14,6 +15,46 @@ const INDENT: i32 = 3;
 const LEAST_TITLE: i32 = 10;
 
 pub type Paint<'a> = Box<dyn Fn(&mut Canvas<'_, '_>, Area) + 'a>;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct ListPlace {
+    x: i32,
+    y: i32,
+    day: Date,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Scrolled {
+    offset: i32,
+    furthest: i32,
+    selected: Option<RowId>,
+    is_free: bool,
+}
+
+impl Scrolled {
+    fn settled(
+        before: Option<Self>,
+        selected: Option<&RowId>,
+        chosen: Option<(i32, i32)>,
+        (height, furthest): (i32, i32),
+    ) -> Self {
+        let is_new = before.is_none();
+        let before = before.unwrap_or_default();
+        let is_free = before.is_free && before.selected.as_ref() == selected;
+        let offset = before.offset.min(furthest);
+        let offset = match chosen.filter(|_| !is_free) {
+            Some((_, end)) if is_new || end > offset + height => end - height + SCROLL_MARGIN,
+            Some((start, _)) if start < offset => start - SCROLL_MARGIN,
+            _ => offset,
+        };
+        Self { offset: offset.clamp(0, furthest), furthest, selected: selected.cloned(), is_free }
+    }
+
+    pub fn turn(&mut self, by: i32) {
+        self.offset = (self.offset + by).clamp(0, self.furthest);
+        self.is_free = true;
+    }
+}
 
 pub enum Item<'a> {
     Gap,
@@ -57,16 +98,28 @@ pub fn paint_with_place(
         return;
     }
     let is_chosen = |id: &RowId| screen.is_selected(id) || place == Some(id);
-    let mut selected_end = 0;
+    let mut chosen = None;
     let mut total = 0;
     for item in items {
+        let start = total;
         total += item.height();
         if matches!(item, Item::Row { id, .. } if is_chosen(id)) {
-            selected_end = total;
+            chosen = Some((start, total));
         }
     }
     let furthest = (total - area.height).max(0);
-    let offset = (selected_end - area.height + SCROLL_MARGIN).clamp(0, furthest);
+    let own = ListPlace { x: area.x, y: area.y, day: screen.data.journal.day };
+    let scrolled =
+        Scrolled::settled(screen.scrolled(own), screen.selected(), chosen, (area.height, furthest));
+    let offset = scrolled.offset;
+    screen.keep_scrolled(own, scrolled);
+    let outer = Area::new(area.x - 2, area.y, area.width + 4, area.height);
+    let page = (area.height - SCROLL_MARGIN).max(1);
+    for (is_shown, y, by) in [(offset > 0, area.y, -page), (offset < furthest, area.bottom() - 1, page)] {
+        if is_shown {
+            screen.mark(Area::new(area.right(), y, 2, 1), Hit::Turn(own, by));
+        }
+    }
     let mut y = area.y - offset;
     for item in items {
         let line = Area::new(area.x, y, area.width, item.height());
@@ -77,7 +130,7 @@ pub fn paint_with_place(
         match item {
             Item::Gap => {}
             Item::Heading(text) => {
-                canvas.text(line.x, line.y, &canvas.fit(text, line.width), Ink::new(canvas.palette.muted));
+                canvas.hint(line.x, line.y, &canvas.fit(text, line.width), Ink::new(canvas.palette.muted));
             }
             Item::Row { id, paint, .. } => {
                 let around = Area::new(line.x - 2, line.y, line.width + 4, line.height);
@@ -102,6 +155,7 @@ pub fn paint_with_place(
     if offset < furthest {
         canvas.right(area.right() + 2, area.bottom() - 1, "↓", muted);
     }
+    screen.mark(outer, Hit::List(own));
 }
 
 pub fn entry_items<'a>(screen: &'a Screen, entries: &'a [Entry], empty: &str) -> Vec<Item<'a>> {
@@ -137,8 +191,9 @@ pub fn leftover_items(screen: &Screen) -> Vec<Item<'_>> {
     if leftovers.is_empty() {
         return Vec::new();
     }
-    let mut items =
-        vec![Item::Gap, Item::Heading("Left from earlier: t today, > tomorrow, dd drop".to_owned())];
+    let is_chosen = matches!(screen.selected(), Some(RowId::Leftover(_)));
+    let keys = if is_chosen { ": t today, > tomorrow, dd drop" } else { "" };
+    let mut items = vec![Item::Gap, Item::Heading(format!("Left from earlier{keys}"))];
     items.extend(leftovers.iter().map(|entry| {
         Item::row(RowId::Leftover(entry.reference.clone()), move |canvas, line| {
             paint_leftover(canvas, line, screen, entry);
@@ -189,6 +244,10 @@ pub fn shelf_item(shelf: Shelf, text: String, is_open: bool) -> Item<'static> {
     })
 }
 
+fn mark_box(screen: &Screen, line: Area, entry: &Entry) {
+    screen.mark(Area::new(line.x - 1, line.y, 3, 1), Hit::Box(entry.reference.clone()));
+}
+
 pub fn paint_entry(canvas: &mut Canvas<'_, '_>, line: Area, screen: &Screen, entry: &Entry) {
     let palette = canvas.palette;
     let sweep = screen.sweep_of(&RowId::Entry(entry.reference.clone()));
@@ -206,6 +265,9 @@ pub fn paint_entry(canvas: &mut Canvas<'_, '_>, line: Area, screen: &Screen, ent
         },
     };
     canvas.text(line.x, line.y, mark, mark_ink);
+    if entry.entry_type != EntryType::Note {
+        mark_box(screen, line, entry);
+    }
     let mut x = line.x + INDENT;
     if let Some(time) = &entry.time {
         let ink = Ink::new(if done || entry.expected { palette.muted } else { palette.cool });
@@ -318,6 +380,7 @@ fn paint_subtask(canvas: &mut Canvas<'_, '_>, line: Area, screen: &Screen, subta
     if subtask.state == EntryState::Open && subtask.priority.is_none() && !subtask.top {
         let palette = canvas.palette;
         canvas.text(inner.x, inner.y, "◦", Ink::new(palette.muted));
+        mark_box(screen, inner, subtask);
         let notes = notes(screen, subtask);
         let x = inner.x + INDENT;
         let room = inner.right() - x - canvas.width_of(&notes) - 2;
@@ -331,6 +394,7 @@ fn paint_subtask(canvas: &mut Canvas<'_, '_>, line: Area, screen: &Screen, subta
 fn paint_leftover(canvas: &mut Canvas<'_, '_>, line: Area, screen: &Screen, entry: &Entry) {
     let muted = Ink::new(canvas.palette.muted);
     canvas.text(line.x, line.y, "•", muted);
+    mark_box(screen, line, entry);
     let age = match entry.final_day().map(|day| days_between(day, screen.data.today.day)) {
         None => "planned for this month".to_owned(),
         Some(1) => "yesterday".to_owned(),

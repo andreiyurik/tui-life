@@ -38,12 +38,13 @@ use jiff::civil::Date;
 use jiff::{Timestamp, ToSpan, Zoned};
 use life_core::action;
 use life_core::calendar::day_to_go;
-use life_core::capture::{self, BIRTH_DATE_WANTED, Capture, Target, is_unclear_birth_date, recipe_for};
+use life_core::capture::{self, Capture, CaptureKind, Target, recipe_for, trimmed};
 use life_core::filter::Filter;
 use life_core::focus::Period;
 use life_core::remind::{Alert, Told};
 use life_core::repeat::weekday_named;
 use life_core::series::days_between;
+use life_core::text::value_text;
 use life_core::timer::Keeper;
 use life_core::today::{Entry, find_entry};
 use life_core::views::Views;
@@ -104,10 +105,30 @@ struct CapturePanel {
 }
 
 #[derive(Clone, Debug, PartialEq)]
+struct Asked {
+    words: String,
+    is_tape_round: bool,
+}
+
+impl Asked {
+    fn value_in<'a>(&self, text: &'a str) -> &'a str {
+        let text = text.trim();
+        let words = self.words.len();
+        let starts = text.get(..words).is_some_and(|start| start.eq_ignore_ascii_case(&self.words));
+        let ends = text.get(words..).is_some_and(|rest| rest.is_empty() || rest.starts_with(' '));
+        if starts && ends { text[words..].trim() } else { text }
+    }
+
+    fn line(&self, text: &str) -> String {
+        format!("{} {}", self.words, self.value_in(text))
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
 enum Typing {
     Nothing,
     New,
-    TapeRound,
+    Value(Asked),
     Subtask(String),
     Editing(String),
     Thought(String, Thought),
@@ -136,7 +157,9 @@ struct Inner {
     press: RefCell<Option<pointer::Press>>,
     nudge_number: Cell<u64>,
     wheeled_at: Cell<Option<Instant>>,
+    clicked: RefCell<Option<RowId>>,
     clicked_at: Cell<Option<Instant>>,
+    opened_from: RefCell<Option<(Page, RowId)>>,
     message_number: Cell<u64>,
     is_unreadable: Cell<bool>,
     is_unsaved: Cell<bool>,
@@ -205,7 +228,9 @@ impl Ui {
             press: RefCell::new(None),
             nudge_number: Cell::new(0),
             wheeled_at: Cell::new(None),
+            clicked: RefCell::default(),
             clicked_at: Cell::new(None),
+            opened_from: RefCell::default(),
             message_number: Cell::new(0),
             is_unreadable: Cell::new(false),
             is_unsaved: Cell::new(false),
@@ -393,6 +418,7 @@ impl Ui {
 
     fn go(&self, page: Page) {
         let is_new = self.0.screen.with(|screen| screen.page != page || screen.is_focused);
+        self.0.opened_from.take();
         if is_new {
             self.0.screen.update(|screen| {
                 screen.projects.grow_stale();
@@ -419,11 +445,14 @@ impl Ui {
         self.0.focus_note.take();
         self.0.filter_note.take();
         let watched = self.watch_the_filter();
+        let asked = changes.len();
+        let changes = action::one_star_a_day(&self.0.store.borrow(), changes, self.today());
+        let taken_stars = changes.len() - asked;
         if let Some(finished) = self.commit_and_tell_timer(changes.clone()) {
-            return finished;
+            return finished.map(|references| references.into_iter().skip(taken_stars).collect());
         }
         let result = self.0.store.borrow_mut().commit(Author::Me, changes);
-        let references = result.map_err(|error| error.not_saved())?;
+        let references = result.map_err(|error| error.not_saved())?.split_off(taken_stars);
         self.reload();
         self.tell_what_left_the_filter(watched, &references);
         Ok(references)
@@ -563,7 +592,8 @@ impl Ui {
             } else if let Some(project) = screen.project().filter(|_| screen.is_on_projects()) {
                 Target { list: Some(project.list.clone()), ..Target::default() }
             } else {
-                Target { day: Some(planned), ..Target::default() }
+                let is_about_money = screen.page == Page::Money && !screen.is_focused;
+                Target { day: Some(planned), is_about_money, ..Target::default() }
             };
             let lines = || text.split(LINE_MARK).map(str::trim).filter(|line| !line.is_empty());
             match &*self.0.typing.borrow() {
@@ -574,6 +604,14 @@ impl Ui {
                 Typing::New if text.contains(LINE_MARK) => {
                     let target = Target { time: None, minutes: None, order: None, ..target };
                     capture::parse_several(lines(), &target, today, known)
+                }
+                Typing::Value(asked) => {
+                    capture::parse_into(&asked.line(text), &target, today, known).filter(|capture| {
+                        matches!(
+                            capture.kind,
+                            CaptureKind::Measure | CaptureKind::Balance | CaptureKind::Rate
+                        )
+                    })
                 }
                 _ => capture::parse_into(text, &target, today, known),
             }
@@ -593,9 +631,51 @@ impl Ui {
             }
             Typing::Subtask(parent) => self.told_subtask(text, parent),
             Typing::Naming(naming) => self.told_name(naming),
+            Typing::Value(asked) => self.told_value(text, asked),
             _ => self.preview_of(text),
         };
         self.0.capture.preview.set_text(preview);
+    }
+
+    fn told_value(&self, text: &str, asked: &Asked) -> String {
+        match self.understand(text) {
+            _ if asked.value_in(text).is_empty() => {
+                format!("{}. Enter saves it, Esc leaves it as it was", self.wanted_for(asked))
+            }
+            Some(capture) => capture.told(self.today()),
+            None => self.refused_value(text, asked),
+        }
+    }
+
+    fn wanted_for(&self, asked: &Asked) -> String {
+        let latest = self.0.screen.with(|screen| {
+            if let Some(name) = asked.words.strip_prefix("balance ") {
+                let accounts = &screen.data.known.accounts;
+                let account = accounts.iter().find(|account| account.name == name)?;
+                return Some(format!("{} {}", trimmed(account.balance), account.currency.to_lowercase()));
+            }
+            let measure = screen.data.known.measures.get(&asked.words)?;
+            Some(value_text(measure.latest?, measure.unit.as_deref().unwrap_or_default()))
+        });
+        let example = if asked.words.starts_with("rate ") { "1.08 usd" } else { "82.4" };
+        match latest {
+            Some(latest) => format!("Type the new value, the last one is {latest}"),
+            None => format!("Type the value, like {example}"),
+        }
+    }
+
+    fn refused_value(&self, text: &str, asked: &Asked) -> String {
+        let value = asked.value_in(text);
+        format!("{value} is not a value for {}. {}", asked.words, self.wanted_for(asked))
+    }
+
+    fn ask_value(&self, words: &str) {
+        self.ask_for(words, false);
+    }
+
+    fn ask_for(&self, words: &str, is_tape_round: bool) {
+        let asked = Asked { words: words.to_owned(), is_tape_round };
+        self.open_capture(Typing::Value(asked), &format!("{words} "));
     }
 
     fn told_subtask(&self, text: &str, parent: &str) -> String {
@@ -658,8 +738,8 @@ impl Ui {
     fn preview_of(&self, text: &str) -> String {
         let recipe = recipe_for(text);
         let is_bare = text.split_whitespace().count() == 1;
-        if is_unclear_birth_date(text, self.today()) {
-            return BIRTH_DATE_WANTED.to_owned();
+        if let Some(reason) = self.refusal_of(text) {
+            return reason;
         }
         if let Some(recipe) = recipe.filter(|_| is_bare) {
             return match recipe.form {
@@ -670,11 +750,15 @@ impl Ui {
         let Some(capture) = self.understand(text) else { return self.hint() };
         let described = capture.told(self.today());
         match recipe {
-            Some(recipe) if capture.kind == capture::CaptureKind::Task => {
+            Some(recipe) if capture.kind == CaptureKind::Task => {
                 format!("{described}. For a {}: {}", recipe.makes, recipe.example)
             }
             _ => described,
         }
+    }
+
+    fn refusal_of(&self, text: &str) -> Option<String> {
+        self.0.screen.with(|screen| capture::refusal(text, screen.data.today.day, &screen.data.known))
     }
 
     fn submit(&self, text: &str) {
@@ -719,7 +803,13 @@ impl Ui {
             }
             Typing::Amount(habit, day) => self.log_amount(&text, habit, day),
             Typing::Naming(naming) => self.give_name(naming, &text),
-            Typing::New | Typing::TapeRound => self.add(understood, &text, typing == Typing::TapeRound),
+            Typing::New => self.add(understood, &text, false),
+            Typing::Value(asked) if asked.value_in(&text).is_empty() => {}
+            Typing::Value(asked) if understood.is_none() => {
+                self.0.is_unsaved.set(true);
+                self.complain(&format!("Not saved. {}", self.refused_value(&text, &asked)));
+            }
+            Typing::Value(asked) => self.add(understood, &text, asked.is_tape_round),
             Typing::Nothing | Typing::Choosing | Typing::Writing | Typing::Finding => {}
         }
     }
@@ -730,9 +820,9 @@ impl Ui {
             self.open_form(kind, None);
             return;
         }
-        if is_unclear_birth_date(text, self.today()) {
+        if let Some(reason) = self.refusal_of(text) {
             self.0.is_unsaved.set(true);
-            self.complain(&format!("Not saved. {BIRTH_DATE_WANTED}"));
+            self.complain(&format!("Not saved. {reason}"));
             return;
         }
         let Some(capture) = understood else { return };
@@ -762,7 +852,7 @@ impl Ui {
             tape.iter().find(|measure| measure.day != today).map(|measure| measure.name.clone())
         });
         if let Some(name) = next {
-            self.open_capture(Typing::TapeRound, &format!("{name} "));
+            self.ask_for(&name, true);
         }
     }
 
@@ -795,7 +885,7 @@ impl Ui {
             Form::new(&self.0.app, screen.palette, kind, reference, values, &context)
         });
         let Some(form) = form.map(Rc::new) else { return };
-        for input in form.inputs() {
+        for (index, input) in form.inputs().enumerate() {
             let ui = self.clone();
             input.on_key(move |cx, key| {
                 let Some(form) = ui.0.form.borrow().clone() else { return };
@@ -810,7 +900,13 @@ impl Ui {
                 cx.prevent_default();
             });
             let ui = self.clone();
-            input.on_submit(move |_, _| ui.save_form(false));
+            input.on_submit(move |_, _| {
+                let asks_more =
+                    ui.0.form.borrow().as_ref().is_some_and(|form| form.asks_the_next_after(index));
+                if !asks_more {
+                    ui.save_form(false);
+                }
+            });
             let ui = self.clone();
             input.on_change(move |_, _| {
                 if let Some(form) = ui.0.form.borrow().clone() {

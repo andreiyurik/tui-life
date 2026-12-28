@@ -4,8 +4,8 @@ use crate::canvas::{Area, Canvas, Ink};
 use crate::details::{self, Detail, Room};
 use crate::focus::{FocusPage, Stage};
 use crate::habits::{HabitsPart, OnHabit, Shelf};
-use crate::keys::{Act, Where, help_lines};
-use crate::list::nested;
+use crate::keys::{Act, Where, act_of_words, help_lines, keys_shown};
+use crate::list::{ListPlace, Scrolled, nested};
 use crate::page::Page;
 use crate::pages;
 use crate::panel::card;
@@ -123,6 +123,9 @@ pub enum Hit {
     Today,
     Calendar,
     Act(Act),
+    Key(Act),
+    Turn(ListPlace, i32),
+    List(ListPlace),
     Answer(Answer),
     Column(Column),
     Box(String),
@@ -183,6 +186,7 @@ pub struct Screen {
     pub writing_hint: Option<Message>,
     chosen: BTreeMap<Page, RowId>,
     hits: RefCell<Vec<(Area, Hit)>>,
+    scrolled: RefCell<BTreeMap<ListPlace, Scrolled>>,
 }
 
 impl Screen {
@@ -225,6 +229,7 @@ impl Screen {
             writing_hint: None,
             chosen: BTreeMap::new(),
             hits: RefCell::default(),
+            scrolled: RefCell::default(),
         };
         screen.go_to_now();
         screen.open(page);
@@ -240,6 +245,7 @@ impl Screen {
     }
 
     pub fn open(&mut self, page: Page) {
+        self.scrolled.borrow_mut().clear();
         self.page = page;
         self.is_focused = false;
         self.draft.take_if(|draft| draft.way != Way::Nudged);
@@ -701,7 +707,7 @@ impl Screen {
                 "done on its day"
             }
             RowId::Entry(_) | RowId::Leftover(_) => "done",
-            RowId::Need(..) => "take care of it",
+            RowId::Need(need_type, _) => action_of_need(*need_type),
             RowId::Goal(reference) => match self.goal(reference) {
                 Some(goal) if goal.is_reached() => "reached",
                 Some(goal) if goal.follows_money => "see the account",
@@ -808,6 +814,28 @@ impl Screen {
         self.mark(area, Hit::Row(id));
     }
 
+    pub fn scrolled(&self, place: ListPlace) -> Option<Scrolled> {
+        self.scrolled.borrow().get(&place).cloned()
+    }
+
+    pub fn keep_scrolled(&self, place: ListPlace, scrolled: Scrolled) {
+        self.scrolled.borrow_mut().insert(place, scrolled);
+    }
+
+    pub fn list_at(&self, x: i32, y: i32) -> Option<ListPlace> {
+        let hits = self.hits.borrow();
+        hits.iter().filter(|(area, _)| area.contains(x, y)).find_map(|(_, hit)| match hit {
+            Hit::List(place) => Some(*place),
+            _ => None,
+        })
+    }
+
+    pub fn turn_list(&self, place: ListPlace, by: i32) {
+        if let Some(scrolled) = self.scrolled.borrow_mut().get_mut(&place) {
+            scrolled.turn(by);
+        }
+    }
+
     pub fn forget_hits(&self) {
         self.hits.borrow_mut().clear();
     }
@@ -843,7 +871,9 @@ impl Screen {
     }
 
     pub fn hit(&self, x: i32, y: i32) -> Option<Hit> {
-        self.hits.borrow().iter().find(|(area, _)| area.contains(x, y)).map(|(_, hit)| hit.clone())
+        let hits = self.hits.borrow();
+        let mut under = hits.iter().filter(|(area, _)| area.contains(x, y)).map(|(_, hit)| hit);
+        under.find(|hit| !matches!(hit, Hit::List(_))).cloned()
     }
 
     fn paint_header(&self, canvas: &mut Canvas<'_, '_>, area: Area) {
@@ -1113,17 +1143,21 @@ impl Screen {
         let mut hints = vec![("?", "all keys"), ("a", "add"), ("c", "ask"), ("Space", self.space_does())];
         match self.selected() {
             Some(RowId::Entry(_) | RowId::Leftover(_)) => {
+                let entry = self.selected_entry();
+                if entry.is_some_and(Entry::is_open_task) {
+                    hints.push(("!", if entry.is_some_and(|entry| entry.top) { "not main" } else { "main" }));
+                }
+                hints.extend([("Enter", "open"), (">", "tomorrow")]);
+                if entry.is_some_and(can_be_skipped) {
+                    hints.push(("n", "skip once"));
+                }
                 hints.extend([
-                    (">", "tomorrow"),
                     ("m", "move"),
                     ("A", "subtask"),
                     ("dd", "drop"),
                     ("u", "undo"),
                     ("f", "focus"),
                 ]);
-                if self.selected_entry().is_some_and(can_be_skipped) {
-                    hints.insert(4, ("n", "skip once"));
-                }
             }
             Some(RowId::Calendar) => {
                 hints.extend([("hjkl", "choose"), ("[ ]", "month"), ("t", "today"), ("gd", "go to a day")]);
@@ -1260,7 +1294,10 @@ impl Screen {
         }
         if let Some(message) = &self.message {
             let color = if message.is_problem { palette.warn } else { palette.good };
-            canvas.text(area.x, area.y, &canvas.fit(&message.text, room), Ink::new(color));
+            let text = canvas.fit(&message.text, room);
+            let (said, keys) = text.split_at(said_about_keys(&text));
+            let x = canvas.text(area.x, area.y, said, Ink::new(color));
+            canvas.hint(x, area.y, keys, Ink::new(color));
             return;
         }
         if self.issue_count > 0 {
@@ -1278,13 +1315,16 @@ impl Screen {
             }
             let start = x;
             x = canvas.text(x, area.y, key, Ink::new(palette.text)) + 1;
-            x = canvas.text(x, area.y, does, Ink::new(palette.muted)) + 3;
-            let act = match key {
-                FOR_ALL_KEYS => Act::Help,
-                TO_FIND => Act::Find,
-                _ => continue,
-            };
-            self.mark(Area::new(start, area.y, x - 3 - start, 1), Hit::Act(act));
+            let end_of_hint = canvas.text(x, area.y, does, Ink::new(palette.muted));
+            let keys = keys_shown(key);
+            for (at, one, act) in &keys {
+                let place = Area::new(start + canvas.width_of(&key[..*at]), area.y, canvas.width_of(one), 1);
+                canvas.press(place, *act);
+            }
+            if let Some(act) = act_of_words(&keys) {
+                canvas.press(Area::new(x - 1, area.y, end_of_hint - x + 1, 1), act);
+            }
+            x = end_of_hint + 3;
         }
     }
 
@@ -1367,6 +1407,8 @@ impl Component for Screen {
             }
         }
         self.paint_footer(&mut canvas, Area::new(side + 1, area.height - 1, content.width - 2, 1));
+        let keys = canvas.take_keys().into_iter().map(|(area, act)| (area, Hit::Key(act)));
+        drop(self.hits.borrow_mut().splice(..0, keys));
         pages::small_month::paint_picker(&mut canvas, area, self);
         pages::calendar::paint_question(&mut canvas, area, self);
         if self.help {
@@ -1374,6 +1416,23 @@ impl Component for Screen {
         }
         reminder::paint(&mut canvas, area, self);
     }
+}
+
+pub const fn action_of_need(need_type: NeedType) -> &'static str {
+    match need_type {
+        NeedType::Bill => "open bill",
+        NeedType::Budget => "open budget",
+        NeedType::Deadline | NeedType::Behind => "open goal",
+        NeedType::Review => "write",
+        NeedType::Tape => "measure",
+        NeedType::Weigh => "weigh in",
+        NeedType::Balances => "count",
+        NeedType::Rate => "type the rate",
+    }
+}
+
+fn said_about_keys(message: &str) -> usize {
+    message.rfind("Press ").or_else(|| message.rfind("u to undo")).unwrap_or(message.len())
 }
 
 pub fn can_be_skipped(entry: &Entry) -> bool {

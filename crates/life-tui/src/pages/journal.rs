@@ -196,7 +196,7 @@ pub fn paint_later(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
     let inner = panel(canvas, area, "Later", "", is_active);
     if later.is_empty() {
         let text = canvas.fit("Press a: Renew the passport @2027-03", inner.width);
-        canvas.text(inner.x, inner.y, &text, Ink::new(canvas.palette.muted));
+        canvas.hint(inner.x, inner.y, &text, Ink::new(canvas.palette.muted));
         return;
     }
     list::paint(canvas, inner, screen, &later_items(screen));

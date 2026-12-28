@@ -2,6 +2,7 @@ use crate::page::Page;
 use life_core::layout::us_key;
 use life_core::views::TasksView;
 use opentui::input::{KeyCode, KeyEvent};
+use std::ops::Range;
 
 const RUSSIAN_QUESTION_MARK_KEY: char = ',';
 const RUSSIAN_HASH_KEY: char = '№';
@@ -249,6 +250,7 @@ pub const SHORTCUTS: &[Shortcut] = &[
     on_projects(Act::AddList, "o", "Obsidian"),
     with_next(on_projects(Act::ShowInList, "gl", "its tasks")),
     on_projects(Act::Arrange, "S", "file manager"),
+    on_library(Act::Open, "Enter", "every field of it"),
     on_library(Act::AddList, "o", "add to this shelf"),
     on_library(Act::NoDay, "<", "back to now, to want"),
     shortcut(Act::NextPage, &["shift+l"], "H L", "previous and next page"),
@@ -314,7 +316,7 @@ pub const SHORTCUTS: &[Shortcut] = &[
     with_next(shortcut(Act::Tomorrow, &[">"], ">", "to tomorrow")),
     shortcut(Act::Today, &["t"], "t", "to today"),
     shortcut(Act::Move, &["m"], "m", "move to another day"),
-    with_next(shortcut(Act::Star, &["!"], "!", "top task")),
+    with_next(shortcut(Act::Star, &["!"], "!", "main task")),
     shortcut(Act::Priority, &["p"], "p", "priority"),
     with_next(shortcut(Act::PutInList, &["shift+m", "~"], "M", "another list")),
     shortcut(Act::Tag, &["#"], "#", "tags"),
@@ -352,9 +354,112 @@ pub fn help_lines(is_told: impl Fn(Where) -> bool) -> Vec<(String, String)> {
     lines
 }
 
+fn binding_of(shown: &str) -> String {
+    let mut letters = shown.chars();
+    match (shown, letters.next(), letters.next()) {
+        ("Enter", ..) => "return".to_owned(),
+        ("Esc", ..) => "escape".to_owned(),
+        ("Space" | "Tab", ..) => shown.to_lowercase(),
+        (_, Some(letter), None) if letter.is_ascii_uppercase() => {
+            format!("shift+{}", letter.to_ascii_lowercase())
+        }
+        _ => shown.to_owned(),
+    }
+}
+
+pub fn act_of(shown: &str) -> Option<Act> {
+    let is_a_plain_word =
+        shown == "up" || (shown.len() > 2 && shown.chars().all(|letter| letter.is_lowercase()));
+    if is_a_plain_word {
+        return None;
+    }
+    let binding = binding_of(shown);
+    SHORTCUTS.iter().find(|shortcut| shortcut.keys.contains(&binding.as_str())).map(|shortcut| shortcut.act)
+}
+
+pub fn keys_shown(shown: &str) -> Vec<(usize, &str, Act)> {
+    if let Some(act) = act_of(shown) {
+        return vec![(0, shown, act)];
+    }
+    let one_by_one = shown.char_indices().filter(|(_, letter)| *letter != ' ');
+    one_by_one
+        .filter_map(|(at, letter)| {
+            let key = &shown[at..at + letter.len_utf8()];
+            Some((at, key, act_of(key)?))
+        })
+        .collect()
+}
+
+pub fn act_of_words(keys: &[(usize, &str, Act)]) -> Option<Act> {
+    let forward = |act: &Act| matches!(act, Act::Right | Act::NextPeriod | Act::Farther | Act::NextGroup);
+    let acts = || keys.iter().map(|(_, _, act)| *act);
+    acts().find(forward).or_else(|| acts().next())
+}
+
+pub fn keys_in_words(text: &str) -> Vec<(Range<usize>, Act)> {
+    let words: Vec<(usize, &str)> =
+        text.split_whitespace().map(|word| (word.as_ptr() as usize - text.as_ptr() as usize, word)).collect();
+    let is_end = |word: &str| word.ends_with([',', '.', ';']);
+    let mut found: Vec<(Range<usize>, Act)> = Vec::new();
+    for (index, (at, word)) in words.iter().enumerate() {
+        let press = index.checked_sub(1).map(|before| words[before]);
+        let press = press.filter(|(_, before)| before.eq_ignore_ascii_case("press"));
+        let bare = if word.len() > 1 { word.trim_end_matches([':', ',', '.']) } else { word };
+        let next = words.get(index + 1).map(|(_, next)| *next);
+        let is_alone = match bare {
+            "a" => next == Some("to"),
+            "i" | "x" | "-" => false,
+            _ => !bare.starts_with(|letter: char| letter.is_ascii_digit()),
+        };
+        let Some(act) = act_of(bare).filter(|_| press.is_some() || is_alone) else { continue };
+        let start = press.map_or(*at, |(before, _)| before);
+        if let Some((last, _)) = found.last_mut().filter(|(last, _)| last.end > start) {
+            last.end = text[..start].trim_end().len();
+        }
+        let closing = words[index..].iter().find(|(_, word)| is_end(word)).or(words.last());
+        let end = closing.map_or(text.len(), |(at, word)| at + word.trim_end_matches([',', '.', ';']).len());
+        found.push((start..end, act));
+    }
+    found
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn words_about_keys_name_what_a_click_on_them_does() {
+        let told = |text: &'static str| -> Vec<(&str, Act)> {
+            keys_in_words(text).into_iter().map(|(place, act)| (&text[place], act)).collect()
+        };
+        assert_eq!(told("Nothing here. Press a to add"), [("Press a to add", Act::Add)]);
+        assert_eq!(told("Space: write, 5 minutes"), [("Space: write", Act::Toggle)]);
+        assert_eq!(told("Done: Call Anna, u to undo"), [("u to undo", Act::Undo)]);
+        assert_eq!(
+            told("t today, > tomorrow, dd drop"),
+            [("t today", Act::Today), ("> tomorrow", Act::Tomorrow), ("dd drop", Act::Drop)]
+        );
+        assert_eq!(
+            told("Press f on a task and Enter to begin, or a to write down time that has passed"),
+            [
+                ("Press f on a task and", Act::Focus),
+                ("Enter to begin", Act::Open),
+                ("a to write down time that has passed", Act::Add)
+            ]
+        );
+        assert_eq!(told("If it is 8:00, I learn 5 words a day"), []);
+    }
+
+    #[test]
+    fn a_pair_of_keys_is_two_buttons() {
+        let acts = |shown| keys_shown(shown).into_iter().map(|(_, _, act)| act).collect::<Vec<_>>();
+        assert_eq!(acts("h l"), [Act::Left, Act::Right]);
+        assert_eq!(acts("hjkl"), [Act::Left, Act::Down, Act::Up, Act::Right]);
+        assert_eq!(acts("gd"), [Act::GoToDay]);
+        assert_eq!(acts("J K"), [Act::MoveDown, Act::MoveUp]);
+        assert_eq!(act_of_words(&keys_shown("[ ]")), Some(Act::NextPeriod));
+        assert_eq!(act_of_words(&keys_shown("+ -")), Some(Act::Longer));
+    }
     use opentui::input::Modifiers;
 
     #[test]

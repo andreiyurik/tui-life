@@ -448,7 +448,7 @@ fn the_selection_goes_on_after_finishing_and_stays_when_things_change() {
     stage.press(&["space"]);
     assert_eq!(stage.field("Back up the photos", "state"), "done");
     assert_eq!(stage.selected_title(), "Cancel the old phone plan");
-    stage.must_show("Done: Back up the photos. Press u to undo");
+    stage.must_show("Done: Back up the photos, u to undo");
     stage.press(&["u"]);
     assert_eq!(stage.selected_title(), "Cancel the old phone plan");
     assert_eq!(stage.rows()[0], "v Left from earlier 2");
@@ -965,7 +965,7 @@ fn several_marked_tasks_are_changed_together_and_undone_together() {
     stage.choose("Back up the photos");
     stage.press(&["shift+v", "j", "space"]);
     assert_eq!(fields("state"), ["done", "done", "open"].map(Value::from));
-    stage.must_show("Done: 2 tasks. Press u to undo");
+    stage.must_show("Done: 2 tasks, u to undo");
     assert_eq!(stage.selected_title(), "Finish the pricing page");
     stage.press(&["u"]);
     assert_eq!(fields("state"), ["open", "open", "open"].map(Value::from));

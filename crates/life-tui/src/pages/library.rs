@@ -45,7 +45,7 @@ fn paint_start(canvas: &mut Canvas<'_, '_>, area: Area) {
     ] {
         for line in wrapped(canvas, text, inner.width) {
             if y < inner.bottom() {
-                canvas.text(inner.x, y, &line, Ink::new(color));
+                canvas.hint(inner.x, y, &line, Ink::new(color));
             }
             y += 1;
         }

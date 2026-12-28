@@ -1,3 +1,4 @@
+use crate::keys::{Act, keys_in_words};
 use crate::theme::{Palette, Rgb};
 use opentui::prelude::{Attributes, Painter, Style};
 
@@ -106,11 +107,12 @@ pub struct Canvas<'c, 'p> {
     painter: &'c mut Painter<'p>,
     pub palette: Palette,
     reveal: f32,
+    keys: Vec<(Area, Act)>,
 }
 
 impl<'c, 'p> Canvas<'c, 'p> {
     pub fn new(painter: &'c mut Painter<'p>, palette: Palette, reveal: f32) -> Self {
-        Self { painter, palette, reveal }
+        Self { painter, palette, reveal, keys: Vec::new() }
     }
 
     pub fn area(&self) -> Area {
@@ -155,6 +157,37 @@ impl<'c, 'p> Canvas<'c, 'p> {
         }
         self.painter.text(x, y, text, Style::new().fg(shown.color()).add(ink.attributes));
         x + self.width_of(text)
+    }
+
+    pub fn hint(&mut self, x: i32, y: i32, text: &str, ink: Ink) -> i32 {
+        for (place, act) in keys_in_words(text) {
+            let start = x + self.width_of(&text[..place.start]);
+            self.keys.push((Area::new(start, y, self.width_of(&text[place]), 1), act));
+        }
+        self.text(x, y, text, ink)
+    }
+
+    pub fn hint_centered(&mut self, area: Area, y: i32, text: &str, ink: Ink) {
+        let text = self.fit(text, area.width);
+        self.hint(area.x + (area.width - self.width_of(&text)) / 2, y, &text, ink);
+    }
+
+    pub fn press(&mut self, area: Area, act: Act) {
+        self.keys.push((area, act));
+    }
+
+    pub fn button(&mut self, end: i32, y: i32, text: &str, act: Act) -> i32 {
+        let width = self.width_of(text) + 2;
+        let area = Area::new(end - width, y, width, 1);
+        let accent = self.palette.accent;
+        self.fill(area, accent);
+        self.text(area.x + 1, y, text, Ink::new(self.palette.on(accent)).bold());
+        self.press(area, act);
+        area.x
+    }
+
+    pub fn take_keys(&mut self) -> Vec<(Area, Act)> {
+        std::mem::take(&mut self.keys)
     }
 
     pub fn right(&mut self, end: i32, y: i32, text: &str, ink: Ink) -> i32 {

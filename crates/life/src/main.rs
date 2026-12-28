@@ -6,7 +6,8 @@ mod service;
 
 use arguments::{Command, Staying, USAGE};
 use jiff::Zoned;
-use life_core::action::as_meant;
+use jiff::civil::Date;
+use life_core::action::{as_meant, one_star_a_day};
 use life_core::capture;
 use life_core::exchange::{self, HELP_GUIDE, LINES_GUIDE};
 use life_core::ledger::hledger_journal;
@@ -22,6 +23,18 @@ use std::error::Error;
 use std::io::{self, Read};
 use std::os::unix::process::CommandExt;
 use std::process::{self, ExitCode};
+
+fn commit_with_one_star(
+    store: &mut Store,
+    author: Author,
+    changes: Vec<Change>,
+    day: Date,
+) -> life_core::Result<Vec<String>> {
+    let asked = changes.len();
+    let changes = one_star_a_day(store, changes, day);
+    let taken_stars = changes.len() - asked;
+    Ok(store.commit(author, changes)?.split_off(taken_stars))
+}
 
 fn open_interface(arguments: &[String]) -> Result<(), Box<dyn Error>> {
     let program = std::env::current_exe()?.with_file_name("life-tui");
@@ -40,6 +53,9 @@ const HOW_TO_REPAIR: &str = "
 Life cannot read a damaged line, so the change in it is missing. All other changes are safe.
 To stop the warning: life check --repair
 It moves damaged lines into a file beside the data. Nothing is deleted.";
+const HOW_TO_READ_ALL: &str = "
+A newer Life wrote something this one does not know. It is safe where it is, and --repair leaves it there.
+Update Life on this computer to see it.";
 
 fn changes_from(text: &str) -> Result<Vec<Change>, String> {
     let lines = text.lines().enumerate().filter(|(_, line)| !line.trim().is_empty());
@@ -106,7 +122,7 @@ fn run(command: Command, author: Author, wants_json: bool) -> Result<ExitCode, B
                 })
                 .collect();
             let changes = captures.into_iter().flat_map(|capture| capture.changes).collect();
-            let mut references = store.commit(author, changes)?.into_iter();
+            let mut references = commit_with_one_star(&mut store, author, changes, day)?.into_iter();
             for (summary, count) in added {
                 let reference = references.by_ref().take(count).last().unwrap_or_default();
                 println!("added {summary} ({reference})");
@@ -157,7 +173,8 @@ fn run(command: Command, author: Author, wants_json: bool) -> Result<ExitCode, B
         Command::Apply => {
             let mut text = String::new();
             io::stdin().read_to_string(&mut text)?;
-            let count = store.commit(author, as_meant(&store, changes_from(&text)?, day))?.len();
+            let changes = as_meant(&store, changes_from(&text)?, day);
+            let count = commit_with_one_star(&mut store, author, changes, day)?.len();
             println!("saved {count} changes");
         }
         Command::Ledger => print!("{}", hledger_journal(&Book::of(&store))),
@@ -172,7 +189,8 @@ fn run(command: Command, author: Author, wants_json: bool) -> Result<ExitCode, B
         Command::Set { kind, reference, mut fields } => {
             schema::coerce(&kind, &mut fields);
             let change = Change::Set { kind, reference, fields };
-            for reference in store.commit(author, as_meant(&store, vec![change], day))? {
+            let changes = as_meant(&store, vec![change], day);
+            for reference in commit_with_one_star(&mut store, author, changes, day)? {
                 println!("saved {reference}");
             }
         }
@@ -216,6 +234,9 @@ fn run(command: Command, author: Author, wants_json: bool) -> Result<ExitCode, B
             );
             if store.damaged_lines() > 0 {
                 println!("{HOW_TO_REPAIR}");
+            }
+            if store.lines_of_a_newer_life() > 0 {
+                println!("{HOW_TO_READ_ALL}");
             }
             if !store.issues().is_empty() {
                 return Ok(ExitCode::FAILURE);

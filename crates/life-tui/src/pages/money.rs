@@ -2,7 +2,7 @@ use super::{TWO_COLUMNS_FROM, side_by_side, stacked};
 use crate::canvas::{Area, Canvas, Ink};
 use crate::chart::{self, Plot};
 use crate::list::{self, Item};
-use crate::panel::{PANEL_FRAME, big_number, compact, fact, panel};
+use crate::panel::{PANEL_FRAME, big_number, compact, panel, told_fact};
 use crate::screen::{RowId, Screen};
 use jiff::ToSpan;
 use life_core::money::{
@@ -47,7 +47,7 @@ fn paint_start(canvas: &mut Canvas<'_, '_>, area: Area) {
         ("2", "Optional: coffee 4 usd #food for spending, +2500 usd salary for income."),
         ("3", "Optional: budget food 400 usd and bill Rent 800 usd monthly @01-05."),
     ] {
-        y = fact(canvas, inner, y, label, text) + 1;
+        y = told_fact(canvas, inner, y, label, text) + 1;
     }
 }
 

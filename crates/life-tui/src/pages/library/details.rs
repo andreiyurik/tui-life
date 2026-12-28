@@ -177,7 +177,7 @@ pub fn paint_caption(
     let end = paint_hidden_racks(canvas, second, screen, bookcase);
     let Some(item) = item else {
         let text = canvas.fit("Press a and type: book Dune by Frank Herbert", area.width);
-        canvas.text(area.x, area.y, &text, Ink::new(palette.text));
+        canvas.hint(area.x, area.y, &text, Ink::new(palette.text));
         let text = canvas.fit("Or click an empty place", end - area.x);
         canvas.text(second.x, second.y, &text, Ink::new(palette.muted));
         return;

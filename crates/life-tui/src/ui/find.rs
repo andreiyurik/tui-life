@@ -566,7 +566,7 @@ impl Ui {
         is_there
     }
 
-    fn show_entry(&self, reference: &str) -> bool {
+    pub(super) fn show_entry(&self, reference: &str) -> bool {
         let Some(entry) = self.entry_now(reference) else {
             self.say("It is gone");
             return true;

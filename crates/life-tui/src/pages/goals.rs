@@ -7,7 +7,7 @@ use crate::canvas::{Area, Canvas, Ink};
 use crate::chart::{self, Plot};
 use crate::habits::Shelf;
 use crate::list::{self, Item};
-use crate::panel::{PANEL_FRAME, big_number, fact, panel};
+use crate::panel::{PANEL_FRAME, big_number, fact, fact_or_hint, panel, told_fact};
 use crate::screen::{Hit, RowId, Screen, counted};
 use jiff::civil::Date;
 use life_core::goal::GoalNow;
@@ -102,7 +102,7 @@ fn paint_start(canvas: &mut Canvas<'_, '_>, area: Area) {
         ("2", "Press i on the goal to add why it matters and a plan: \"If it is 8:00, I learn 5 words\"."),
         ("3", "Add a habit that moves it forward: habit Learn words, after coffee"),
     ] {
-        y = fact(canvas, inner, y, label, text) + 1;
+        y = told_fact(canvas, inner, y, label, text) + 1;
     }
 }
 
@@ -167,8 +167,8 @@ fn paint_goal(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen, goal: &G
         },
     );
     y = fact(canvas, inner, y, "Pace", &pace);
-    y = fact(canvas, inner, y, "Why", goal.why.as_deref().unwrap_or("Press i and write why it matters"));
-    y = fact(canvas, inner, y, "Plan", goal.plan.as_deref().unwrap_or("Press i: If it is ..., I will ..."));
+    y = fact_or_hint(canvas, inner, y, "Why", goal.why.as_deref(), "Press i and write why it matters");
+    y = fact_or_hint(canvas, inner, y, "Plan", goal.plan.as_deref(), "Press i: If it is ..., I will ...");
     let habits: Vec<String> = screen
         .data
         .today
