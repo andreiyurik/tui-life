@@ -1,4 +1,4 @@
-use crate::bookcase::{LibraryPage, OnLibrary};
+use crate::bookcase::{LibraryPage, OnLibrary, Thought};
 use crate::calendar::{CalendarPage, Draft, Way};
 use crate::canvas::{Area, Canvas, Ink};
 use crate::details::{self, Detail, Room};
@@ -184,6 +184,7 @@ pub struct Screen {
     pub squares: Squares,
     pub writing: Option<(Detail, i32)>,
     pub writing_hint: Option<Message>,
+    pub can_undo: bool,
     chosen: BTreeMap<Page, RowId>,
     hits: RefCell<Vec<(Area, Hit)>>,
     scrolled: RefCell<BTreeMap<ListPlace, Scrolled>>,
@@ -227,6 +228,7 @@ impl Screen {
             tasks: TasksPage::new(views, data_day),
             writing: None,
             writing_hint: None,
+            can_undo: false,
             chosen: BTreeMap::new(),
             hits: RefCell::default(),
             scrolled: RefCell::default(),
@@ -1140,6 +1142,11 @@ impl Screen {
             hints.extend([("u", "undo"), ("Esc", "back")]);
             return hints;
         }
+        if self.is_on_library() && self.selected().is_none() {
+            let mut hints = vec![("?", "all keys"), ("a", "add"), ("c", "ask")];
+            hints.extend(self.can_undo.then_some(("u", "undo")));
+            return hints;
+        }
         let mut hints = vec![("?", "all keys"), ("a", "add"), ("c", "ask"), ("Space", self.space_does())];
         match self.selected() {
             Some(RowId::Entry(_) | RowId::Leftover(_)) => {
@@ -1197,6 +1204,9 @@ impl Screen {
         }
         if let Some(back) = self.one_step_back() {
             hints.push(("<", back));
+        }
+        if let Some(item) = item {
+            hints.push(("w", if Thought::wanted_for(item) == Thought::Why { "why" } else { "remember" }));
         }
         hints.extend([("dd", "drop"), ("u", "undo"), ("c", "ask")]);
         hints

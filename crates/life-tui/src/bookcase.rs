@@ -1,6 +1,6 @@
 mod rack;
 
-pub use rack::{Place, Rack, RackType};
+pub use rack::{AROUND_A_RATED_TITLE, AROUND_A_TITLE, Place, Rack, RackType};
 
 use crate::canvas::Area;
 use life_core::library::{Item, ItemState, ItemType, Library};
@@ -10,7 +10,8 @@ const WIDE_FROM: i32 = 90;
 const DETAILS_WIDTH: i32 = 36;
 const BETWEEN: i32 = 2;
 const CAPTION_ROWS: i32 = 2;
-const ROOM_FOR_CAPTION: i32 = 12;
+const HIGH_ENOUGH_FOR_DETAILS: i32 = 19;
+const ROOM_FOR_CAPTION: i32 = 5;
 const BOARD: i32 = 1;
 const HIGHEST_PITCH: i32 = 16;
 const SIDE: i32 = 2;
@@ -34,6 +35,12 @@ impl Thought {
             Self::Why => item.why.as_deref(),
             Self::Takeaway => item.takeaway.as_deref(),
         }
+        .filter(|text| !text.is_empty())
+    }
+
+    pub fn wanted_for(item: &Item) -> Self {
+        let is_only_why_missing = Self::Takeaway.of(item).is_some() && Self::Why.of(item).is_none();
+        if item.state == ItemState::Done && !is_only_why_missing { Self::Takeaway } else { Self::Why }
     }
 }
 
@@ -79,7 +86,7 @@ impl Sizes {
         const LARGE: Sizes = Sizes {
             pitch: 11,
             book: (14, 9),
-            film: (18, 7),
+            film: (19, 7),
             article: (16, 8),
             pile: 8,
             least_pile: 27,
@@ -88,7 +95,7 @@ impl Sizes {
         const SMALL: Sizes = Sizes {
             pitch: 8,
             book: (13, 6),
-            film: (16, 6),
+            film: (17, 6),
             article: (16, 5),
             pile: 6,
             least_pile: 26,
@@ -106,6 +113,10 @@ impl Sizes {
         let lower = |(width, _): (i32, i32)| (width, rows);
         let (book, film, article) = (lower(SMALL.book), lower(SMALL.film), lower(SMALL.article));
         Self { pitch, book, film, article, pile: rows as usize, racks: 1, ..SMALL }
+    }
+
+    fn tallest_pile(&self) -> usize {
+        (self.pitch - 1).max(1) as usize
     }
 
     pub fn of_one(&self, item_type: ItemType) -> (i32, i32) {
@@ -126,7 +137,7 @@ pub struct Frames {
 
 impl Frames {
     fn of(body: Area, library: &Library) -> (Self, Sizes) {
-        let is_wide = body.width >= WIDE_FROM;
+        let is_wide = body.width >= WIDE_FROM && body.height >= HIGH_ENOUGH_FOR_DETAILS;
         let has_caption = !is_wide && body.height >= ROOM_FOR_CAPTION;
         let caption_rows = if has_caption { CAPTION_ROWS } else { 0 };
         let height = body.height - BOARD - caption_rows;

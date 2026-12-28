@@ -18,6 +18,7 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 const CLOCK_TOLERANCE_MILLIS: i64 = 10 * 60 * 1000;
+const GONE: [&str; 3] = ["dropped", "stopped", "closed"];
 const ACTIONS: &[&str] = &["set", "drop", "undo"];
 
 #[derive(Clone, Debug, PartialEq)]
@@ -67,8 +68,10 @@ pub struct SetAside {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Reverted {
     pub kind: String,
+    pub reference: String,
     pub text: String,
     pub count: usize,
+    pub was_gone: bool,
 }
 
 #[derive(Default)]
@@ -399,7 +402,16 @@ impl Store {
             }
             _ => title(kind, reference).unwrap_or_else(|| reference.to_owned()),
         };
-        Reverted { kind: kind.to_owned(), text, count: changed.len() }
+        let state = self.record(kind, reference).map(|record| record.fields.get("state"));
+        let is_set_aside = |state: &Value| GONE.iter().any(|gone| state == gone);
+        let was_gone = state.is_none_or(|state| state.is_some_and(is_set_aside));
+        Reverted {
+            kind: kind.to_owned(),
+            reference: reference.to_owned(),
+            text,
+            count: changed.len(),
+            was_gone,
+        }
     }
 
     fn own_events(&self) -> impl DoubleEndedIterator<Item = &Event> {

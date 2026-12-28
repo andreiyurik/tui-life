@@ -4,25 +4,17 @@ use crate::canvas::{Area, Canvas, Ink};
 use crate::panel::{LABEL, fact, fact_in, panel, wrapped};
 use crate::screen::{Hit, Screen};
 use crate::theme::Rgb;
-use life_core::library::{Item, ItemState, ItemType};
+use life_core::library::{Item, ItemState, ItemType, is_web};
 
 const STATES: [(&str, ItemState); 3] =
     [("Want", ItemState::Want), ("Now", ItemState::Now), ("Finished", ItemState::Done)];
 const STARS: u8 = 5;
 const BUTTON_WIDTH: i32 = 10;
 
-fn is_web(link: &str) -> bool {
-    link.starts_with("https://") || link.starts_with("http://")
-}
-
-fn written(item: &Item, thought: Thought) -> Option<&str> {
-    thought.of(item).filter(|text| !text.is_empty())
-}
-
 fn asked(thought: Thought) -> &'static str {
     match thought {
-        Thought::Why => "Press i and write why you want it",
-        Thought::Takeaway => "Press i and write one thing to remember",
+        Thought::Why => "Press w to write why you want it",
+        Thought::Takeaway => "Press w to write one thing to remember",
     }
 }
 
@@ -105,15 +97,18 @@ pub fn paint_details(
     }
     y += 2;
     let thoughts: &[(&str, Thought)] = if item.state == ItemState::Done {
-        &[("Remember", Thought::Takeaway), ("Why", Thought::Why)]
-    } else if written(item, Thought::Takeaway).is_some() {
+        match (Thought::Takeaway.of(item), Thought::Why.of(item)) {
+            (None, None) => &[("Remember", Thought::Takeaway)],
+            _ => &[("Remember", Thought::Takeaway), ("Why", Thought::Why)],
+        }
+    } else if Thought::Takeaway.of(item).is_some() {
         &[("Why", Thought::Why), ("Remember", Thought::Takeaway)]
     } else {
         &[("Why", Thought::Why)]
     };
     for &(label, thought) in thoughts {
         let start = y;
-        let told = match written(item, thought) {
+        let told = match thought.of(item) {
             Some(text) => (text, Ink::new(palette.text)),
             None => (asked(thought), Ink::new(palette.muted)),
         };
@@ -178,7 +173,7 @@ pub fn paint_caption(
     let Some(item) = item else {
         let text = canvas.fit("Press a and type: book Dune by Frank Herbert", area.width);
         canvas.hint(area.x, area.y, &text, Ink::new(palette.text));
-        let text = canvas.fit("Or click an empty place", end - area.x);
+        let text = canvas.fit("Or click an empty shelf", end - area.x);
         canvas.text(second.x, second.y, &text, Ink::new(palette.muted));
         return;
     };
@@ -207,7 +202,7 @@ pub fn paint_caption(
     }
     let is_done = item.state == ItemState::Done;
     let first = if is_done { Thought::Takeaway } else { Thought::Why };
-    let (text, color) = match written(item, first) {
+    let (text, color) = match first.of(item) {
         Some(text) => (text, palette.text),
         None => (asked(first), palette.muted),
     };

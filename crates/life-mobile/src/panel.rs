@@ -4,7 +4,7 @@ use life_core::calendar::{Plan, PlanKind};
 use life_core::capture::{TAPE_MEASURES, times_a_week, trimmed};
 use life_core::goal::GoalNow;
 use life_core::health::MeasureNow;
-use life_core::library::{Item, ItemState, ItemType};
+use life_core::library::{Item, ItemState, ItemType, is_web};
 use life_core::money::{TransactionType, amount_text, capitalized, plain};
 use life_core::need::{NeedType, every_text};
 use life_core::series::days_between;
@@ -605,7 +605,6 @@ impl LibraryPage {
 
 impl ItemLine {
     fn of(item: &Item) -> Self {
-        let is_web = |link: &&String| link.starts_with("https://") || link.starts_with("http://");
         Self {
             reference: item.reference.clone(),
             kind: match item.item_type {
@@ -622,7 +621,7 @@ impl ItemLine {
             by: item.by.clone(),
             why: item.why.clone(),
             takeaway: item.takeaway.clone(),
-            link: item.link.as_ref().filter(is_web).cloned(),
+            link: item.link.as_ref().filter(|link| is_web(link)).cloned(),
             rating: item.rating.map(|rating| rating.round().clamp(1.0, 5.0) as i32),
             finished: item.finished,
         }

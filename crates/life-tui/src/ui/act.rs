@@ -1,4 +1,4 @@
-use super::{Typing, Ui};
+use super::{Typing, Ui, row_for};
 use crate::habits::OnHabit;
 use crate::keys::Act;
 use crate::page::Page;
@@ -7,9 +7,11 @@ use crate::tasks::Column;
 use jiff::ToSpan;
 use jiff::civil::Date;
 use life_core::action;
+use life_core::filter::Filter;
 use life_core::focus::Period;
 use life_core::need::NeedType;
 use life_core::occurrence::occurrence_ref;
+use life_core::store::Reverted;
 use life_core::today::{Entry, EntryState, EntryType};
 use life_core::{Author, Change, fields};
 
@@ -632,6 +634,19 @@ impl Ui {
         }
     }
 
+    fn select_what_came_back(&self, reverted: &Reverted) {
+        if !reverted.was_gone {
+            return;
+        }
+        let change = Change::set(&reverted.kind, &reverted.reference, fields! {});
+        let back = row_for(&change, &reverted.reference).map(|id| match id {
+            RowId::Entry(task) => self.row_of_task(&task),
+            RowId::List(Filter::List(list)) if self.is_on_projects() => RowId::Project(list),
+            id => id,
+        });
+        self.select(back.filter(|id| self.shows(id)));
+    }
+
     fn step_history(&self, forward: bool) {
         let result = {
             let mut store = self.0.store.borrow_mut();
@@ -640,6 +655,7 @@ impl Ui {
         match result {
             Ok(Some(reverted)) => {
                 self.reload();
+                self.select_what_came_back(&reverted);
                 let verb = if forward { "Redone" } else { "Undone" };
                 let more = if reverted.count > 1 {
                     format!(" and {} more", reverted.count - 1)

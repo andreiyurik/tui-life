@@ -10,6 +10,10 @@ pub enum ItemType {
     Article,
 }
 
+pub fn is_web(link: &str) -> bool {
+    link.starts_with("https://") || link.starts_with("http://")
+}
+
 impl ItemType {
     pub fn name(self) -> &'static str {
         match self {

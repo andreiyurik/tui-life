@@ -9,7 +9,7 @@ impl Ui {
         let list = &self.0.capture.list;
         let has_choice = list.with(|list| !list.is_empty());
         match () {
-            () if key.matches("escape") || key.matches("ctrl+c") => self.close_capture(),
+            () if key.matches("escape") || key.matches("ctrl+c") => self.leave_capture(),
             () if key.matches("ctrl+k") && self.capture_text().is_empty() => self.open_finder(),
             () if key.matches("tab") && has_choice => self.accept(),
             () if key.matches("tab") => {

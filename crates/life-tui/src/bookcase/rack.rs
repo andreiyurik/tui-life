@@ -2,12 +2,33 @@ use super::{Sizes, Way};
 use crate::canvas::Area;
 use life_core::library::{Item, ItemState, ItemType};
 
-const WIDEST_PILE: i32 = 36;
-const WIDEST_PILE_OF_LONG_TITLES: i32 = 60;
-const AROUND_A_TITLE: i32 = 5;
-const ROOM_FOR_STARS: i32 = 6;
+const LEAST_WANTED: i32 = 30;
+const MOST_WANTED: i32 = 80;
+pub const AROUND_A_TITLE: i32 = 5;
+pub const AROUND_A_RATED_TITLE: i32 = 13;
 const BETWEEN_PILES: i32 = 2;
 const LEAST_STANDING: i32 = 5;
+const LEAST_SHOWN: usize = 2;
+
+fn start_among(lying: usize, piles: usize, pile: usize) -> usize {
+    if piles == 0 {
+        return 0;
+    }
+    let pile = pile.min(piles);
+    pile * (lying / piles) + pile.min(lying % piles)
+}
+
+fn squeezed(mut widths: Vec<i32>, room: i32) -> Vec<i32> {
+    let mut by_need: Vec<usize> = (0..widths.len()).collect();
+    by_need.sort_by_key(|pile| widths[*pile]);
+    let mut left = room;
+    for (done, pile) in by_need.iter().enumerate() {
+        let share = left / (by_need.len() - done) as i32;
+        widths[*pile] = widths[*pile].min(share).max(1);
+        left -= widths[*pile];
+    }
+    widths
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RackType {
@@ -45,7 +66,7 @@ pub struct Rack<'a> {
     pub places: Vec<Place<'a>>,
     pub empty_place: Option<Area>,
     standing: usize,
-    in_pile: usize,
+    lying: usize,
     pub(super) piles: usize,
     pub(super) first: usize,
     pub(super) shown: usize,
@@ -63,7 +84,7 @@ impl<'a> Rack<'a> {
             places: Vec::new(),
             empty_place: None,
             standing: 0,
-            in_pile: 1,
+            lying: 0,
             piles: 0,
             first: 0,
             shown: 0,
@@ -91,37 +112,41 @@ impl<'a> Rack<'a> {
     }
 
     pub fn before(&self) -> usize {
-        self.first * self.in_pile
+        self.start_of(self.first) - self.standing
     }
 
     pub fn after(&self) -> usize {
-        let lying = self.items.len() - self.standing;
-        lying.saturating_sub((self.first + self.shown) * self.in_pile)
+        self.items.len() - self.start_of(self.first + self.shown)
     }
 
     pub(super) fn position(&self, reference: &str) -> Option<usize> {
         self.items.iter().position(|item| item.reference == reference)
     }
 
+    fn start_of(&self, pile: usize) -> usize {
+        self.standing + start_among(self.lying, self.piles, pile)
+    }
+
     fn rows_in(&self, pile: usize) -> usize {
-        (self.items.len() - self.standing - pile * self.in_pile).min(self.in_pile)
+        self.start_of(pile + 1) - self.start_of(pile)
     }
 
     pub(super) fn pile_and_row(&self, at: usize) -> Option<(usize, usize)> {
-        at.checked_sub(self.standing).map(|lying| (lying / self.in_pile, lying % self.in_pile))
+        let pile = (0..self.piles).rev().find(|pile| self.start_of(*pile) <= at)?;
+        Some((pile, at - self.start_of(pile)))
     }
 
     pub(super) fn across_from(&self, (pile, row): (usize, usize), other: usize) -> usize {
         let above_plank = self.rows_in(pile) - 1 - row;
         let last = self.rows_in(other) - 1;
-        self.standing + other * self.in_pile + last - above_plank.min(last)
+        self.start_of(other) + last - above_plank.min(last)
     }
 
     pub(super) fn beside(&self, at: usize, way: Way) -> Option<usize> {
         match (self.pile_and_row(at), way) {
             (None, Way::Left) => at.checked_sub(1),
             (None, _) if at + 1 < self.standing => Some(at + 1),
-            (None, _) => (self.piles > 0).then(|| self.standing + self.first * self.in_pile),
+            (None, _) => (self.piles > 0).then(|| self.start_of(self.first)),
             (Some((0, _)), Way::Left) => self.standing.checked_sub(1),
             (Some(from @ (pile, _)), Way::Left) => Some(self.across_from(from, pile - 1)),
             (Some(from @ (pile, _)), _) => (pile + 1 < self.piles).then(|| self.across_from(from, pile + 1)),
@@ -136,19 +161,40 @@ impl<'a> Rack<'a> {
         }
     }
 
-    fn widest_pile(&self) -> i32 {
+    fn wanted_widths(&self, piles: usize) -> Vec<i32> {
         let wanted = |item: &&Item| {
-            let stars = if item.rating.is_some() { ROOM_FOR_STARS } else { 0 };
-            item.title.chars().count() as i32 + AROUND_A_TITLE + stars
+            let around = if item.rating.is_some() { AROUND_A_RATED_TITLE } else { AROUND_A_TITLE };
+            item.title.chars().count() as i32 + around
         };
-        let longest = self.items[self.standing..].iter().map(wanted).max().unwrap_or_default();
-        longest.clamp(WIDEST_PILE, WIDEST_PILE_OF_LONG_TITLES)
+        let lying = &self.items[self.standing..];
+        let start = |pile| start_among(self.lying, piles, pile);
+        let longest = |pile| lying[start(pile)..start(pile + 1)].iter().map(wanted).max().unwrap_or_default();
+        (0..piles).map(|pile| longest(pile).clamp(LEAST_WANTED, MOST_WANTED)).collect()
+    }
+
+    fn divide(&mut self, room: i32, sizes: &Sizes) {
+        self.lying = self.items.len() - self.standing;
+        let with_gaps = |widths: &[i32]| widths.iter().map(|width| width + BETWEEN_PILES).sum::<i32>();
+        let is_finished = self.rack_type == RackType::Finished;
+        let for_stars = if is_finished { AROUND_A_RATED_TITLE - AROUND_A_TITLE } else { 0 };
+        let most = (room / (sizes.least_pile + for_stars)).max(1) as usize;
+        let fewest = self.lying.div_ceil(sizes.tallest_pile());
+        if fewest <= most {
+            let usual = self.lying.div_ceil(sizes.pile).min(most);
+            let fits = |piles: &usize| with_gaps(&self.wanted_widths(*piles)) <= room;
+            self.piles = (fewest..=usual).rev().find(fits).unwrap_or(fewest);
+            self.shown = self.piles;
+        } else {
+            self.piles = fewest;
+            let usual_width = with_gaps(&self.wanted_widths(fewest)) / fewest as i32;
+            self.shown = ((room / usual_width) as usize).clamp(most.min(LEAST_SHOWN), most);
+        }
+        self.first = self.first.min(self.piles - self.shown);
     }
 
     pub(super) fn lay_out(&mut self, room: (i32, i32), plank: i32, sizes: &Sizes) {
         let (start, end) = room;
         self.plank = plank;
-        self.in_pile = sizes.pile;
         let width = |item: &Item| sizes.of_one(item.item_type).0 + 1;
         let empty = self.rack_type.takes().map(|taken| sizes.of_one(taken));
         let can_stand = sizes.book.1 >= LEAST_STANDING;
@@ -173,20 +219,17 @@ impl<'a> Rack<'a> {
         }
         self.empty_place =
             empty.filter(|_| all_stand).map(|(wide, high)| Area::new(x, plank - high, wide, high));
-        self.piles = (self.items.len() - self.standing).div_ceil(self.in_pile);
-        if self.piles == 0 {
-            return;
-        }
         if self.standing > 0 {
             x += 1;
         }
         let room = end - x + BETWEEN_PILES;
-        self.shown = ((room / sizes.least_pile).max(1) as usize).min(self.piles);
-        self.first = self.first.min(self.piles - self.shown);
-        let pile_width = (room / self.shown as i32 - BETWEEN_PILES).clamp(1, self.widest_pile());
-        for pile in self.first..self.first + self.shown {
+        self.divide(room, sizes);
+        let mut widths = self.wanted_widths(self.piles);
+        widths.truncate(self.first + self.shown);
+        let widths = squeezed(widths.split_off(self.first), room - self.shown as i32 * BETWEEN_PILES);
+        for (pile, pile_width) in (self.first..).zip(widths) {
             let rows = self.rows_in(pile);
-            let from = self.standing + pile * self.in_pile;
+            let from = self.start_of(pile);
             for (row, item) in self.items[from..from + rows].iter().enumerate() {
                 let area = Area::new(x, plank - (rows - row) as i32, pile_width, 1);
                 self.places.push(Place { item, area, lies: true });
@@ -209,5 +252,30 @@ impl<'a> Rack<'a> {
             (outside, (area.x + area.width / 2 - center).abs())
         };
         self.places.iter().filter(is_at_edge).min_by_key(distance).map(|place| place.item)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn piles_differ_by_one_at_most_and_hold_everything() {
+        for lying in 1..60 {
+            for piles in 1..=lying {
+                let heights: Vec<usize> = (0..piles)
+                    .map(|pile| start_among(lying, piles, pile + 1) - start_among(lying, piles, pile))
+                    .collect();
+                assert_eq!(heights.iter().sum::<usize>(), lying);
+                assert!(heights[0] - heights[piles - 1] <= 1, "{heights:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn only_the_widest_piles_give_way_when_there_is_too_little_room() {
+        assert_eq!(squeezed(vec![30, 60, 40], 130), [30, 60, 40]);
+        assert_eq!(squeezed(vec![30, 60, 40], 110), [30, 40, 40]);
+        assert_eq!(squeezed(vec![30, 60, 40], 60), [20, 20, 20]);
     }
 }

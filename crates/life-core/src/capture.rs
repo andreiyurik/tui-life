@@ -3,6 +3,7 @@ use crate::countdown::CountdownType;
 use crate::event::{Change, Fields, Value};
 use crate::fields;
 use crate::goal::GoalNow;
+use crate::library::{ItemType, is_web};
 use crate::lifetime::{BORN, birth_date};
 use crate::money::{
     AccountType, Book, NET_WORTH, Transaction, TransactionType, amount_text, capitalized, parse_amount, plain,
@@ -163,8 +164,8 @@ pub const RECIPES: &[Recipe] = &[
     recipe("budget", "budget food 400 usd", "budget", Some("budget")),
     recipe("bill", "bill Rent 800 usd monthly @01-05", "bill", Some("bill")),
     recipe("rate", "rate eur 1.08 usd", "exchange rate", None),
-    recipe("book", "book Dune", "book", None),
-    recipe("film", "film Arrival", "film", None),
+    recipe("book", "book Dune by Frank Herbert", "book", None),
+    recipe("film", "film Stalker by Tarkovsky", "film", None),
     recipe("article", "article https://…", "article", None),
     recipe("focus", "focus 45m Write the report", "focus record", Some("focus")),
 ];
@@ -495,6 +496,7 @@ pub struct Target {
     pub is_top: bool,
     pub order: Option<String>,
     pub is_about_money: bool,
+    pub is_about_library: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -521,6 +523,10 @@ impl<'a> Context<'a> {
 
     fn is_about_money(self) -> bool {
         self.target.is_some_and(|target| target.is_about_money)
+    }
+
+    fn is_about_library(self) -> bool {
+        self.target.is_some_and(|target| target.is_about_library)
     }
 
     fn happened(self) -> Date {
@@ -653,7 +659,7 @@ fn parse_in(input: &str, context: Context<'_>) -> Option<Capture> {
         return command(&line, context).or_else(|| task_or_event(&line, context));
     }
     measure(&line, context)
-        .or_else(|| library(&input, today))
+        .or_else(|| library(&input, context))
         .or_else(|| income(&line, context))
         .or_else(|| expense(&line, context))
         .or_else(|| task_or_event(&line, context))
@@ -839,16 +845,42 @@ fn target(rest: &[&str], context: Context<'_>) -> Option<Capture> {
     Some(Capture::one(CaptureKind::Target, summary, None, change))
 }
 
-fn library(input: &str, today: Date) -> Option<Capture> {
-    let (word, title) = input.split_once(' ')?;
-    let (kind, name) = match word.to_lowercase().as_str() {
-        "book" => (CaptureKind::Book, "book"),
-        "film" | "movie" => (CaptureKind::Film, "film"),
-        "article" | "paper" => (CaptureKind::Article, "article"),
-        _ => return None,
+fn library_word(word: &str) -> Option<ItemType> {
+    match word {
+        "book" => Some(ItemType::Book),
+        "film" | "movie" => Some(ItemType::Film),
+        "article" | "paper" => Some(ItemType::Article),
+        _ => None,
+    }
+}
+
+fn corrected_library_word(title: &str) -> Option<(ItemType, &str)> {
+    let (word, rest) = title.split_once(' ')?;
+    let goes_on_as_a_title = word == "paper" || ["of ", "by "].iter().any(|next| rest.starts_with(next));
+    library_word(word).filter(|_| !goes_on_as_a_title).map(|item_type| (item_type, rest))
+}
+
+fn library(input: &str, context: Context<'_>) -> Option<Capture> {
+    let is_bare_link = |text: &str| is_web(text) && !text.contains(' ');
+    let (item_type, title) = if context.is_about_library() && is_bare_link(input) {
+        (ItemType::Article, input)
+    } else {
+        let (word, title) = input.split_once(' ')?;
+        let item_type = library_word(&word.to_lowercase())?;
+        corrected_library_word(title).unwrap_or((item_type, title))
     };
-    let mut fields = fields! { "type": name, "title": title, "state": "want", "added": today };
-    if title.starts_with("https://") || title.starts_with("http://") {
+    let item_type = match item_type {
+        ItemType::Book if is_bare_link(title) => ItemType::Article,
+        _ => item_type,
+    };
+    let kind = match item_type {
+        ItemType::Book => CaptureKind::Book,
+        ItemType::Film => CaptureKind::Film,
+        ItemType::Article => CaptureKind::Article,
+    };
+    let mut fields =
+        fields! { "type": item_type.name(), "title": title, "state": "want", "added": context.today };
+    if is_web(title) {
         fields.extend(fields! { "link": title });
     } else if let Some((title, by)) = title.rsplit_once(" by ") {
         fields.extend(fields! { "title": title, "by": by });
@@ -1411,6 +1443,37 @@ mod tests {
         assert_eq!(captured("movie Arrival").0, CaptureKind::Film);
         let (kind, fields) = captured("article https://example.com/paper");
         assert_eq!((kind, text(&fields, "link")), (CaptureKind::Article, "https://example.com/paper"));
+    }
+
+    #[test]
+    fn a_library_word_typed_after_a_ready_one_wins_and_a_bare_link_is_an_article() {
+        let read = |input: &str| {
+            let (kind, fields) = captured(input);
+            (kind, text(&fields, "title").to_owned())
+        };
+        for (input, kind, title) in [
+            ("book book Dune by Frank Herbert", CaptureKind::Book, "Dune"),
+            ("book film Arrival", CaptureKind::Film, "Arrival"),
+            ("film movie Arrival", CaptureKind::Film, "Arrival"),
+            ("book article Deep work", CaptureKind::Article, "Deep work"),
+            ("book Book of Sand", CaptureKind::Book, "Book of Sand"),
+            ("book book of sand", CaptureKind::Book, "book of sand"),
+            ("book Film Noir", CaptureKind::Book, "Film Noir"),
+            ("book film", CaptureKind::Book, "film"),
+            ("book paper towns", CaptureKind::Book, "paper towns"),
+        ] {
+            assert_eq!(read(input), (kind, title.to_owned()), "{input}");
+        }
+        let link = "https://doi.org/10.1/abc";
+        let on_library = Target { day: Some(SUNDAY), is_about_library: true, ..Target::default() };
+        for input in [format!("book {link}"), format!("book article {link}"), format!("film article {link}")]
+        {
+            let (kind, fields) = captured(&input);
+            assert_eq!((kind, text(&fields, "link")), (CaptureKind::Article, link), "{input}");
+        }
+        assert_eq!(captured(&format!("film {link}")).0, CaptureKind::Film);
+        assert_eq!(parse_into(link, &on_library, SUNDAY, &known()).unwrap().kind, CaptureKind::Article);
+        assert_eq!(captured(link).0, CaptureKind::Task);
     }
 
     #[test]

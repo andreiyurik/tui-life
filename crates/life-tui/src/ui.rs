@@ -36,6 +36,7 @@ use filters::{Draft, FilterStep};
 use find::Finder;
 use jiff::civil::Date;
 use jiff::{Timestamp, ToSpan, Zoned};
+use library::Rated;
 use life_core::action;
 use life_core::calendar::day_to_go;
 use life_core::capture::{self, Capture, CaptureKind, Target, recipe_for, trimmed};
@@ -158,7 +159,7 @@ struct Inner {
     nudge_number: Cell<u64>,
     wheeled_at: Cell<Option<Instant>>,
     clicked: RefCell<Option<RowId>>,
-    clicked_at: Cell<Option<Instant>>,
+    rated: RefCell<Option<Rated>>,
     opened_from: RefCell<Option<(Page, RowId)>>,
     message_number: Cell<u64>,
     is_unreadable: Cell<bool>,
@@ -229,7 +230,7 @@ impl Ui {
             nudge_number: Cell::new(0),
             wheeled_at: Cell::new(None),
             clicked: RefCell::default(),
-            clicked_at: Cell::new(None),
+            rated: RefCell::default(),
             opened_from: RefCell::default(),
             message_number: Cell::new(0),
             is_unreadable: Cell::new(false),
@@ -319,7 +320,7 @@ impl Ui {
                 ui.answer_with(key);
                 cx.stop_propagation();
                 cx.prevent_default();
-            } else if keymap.handle_key(&on_us_layout(key)).handled {
+            } else if ui.rate_with(&on_us_layout(key)) || keymap.handle_key(&on_us_layout(key)).handled {
                 cx.stop_propagation();
                 cx.prevent_default();
             }
@@ -468,7 +469,9 @@ impl Ui {
         let journal_day = self.0.journal_day.get().unwrap_or(now.date());
         let data = Snapshot::of(&store, now.date(), journal_day);
         let issue_count = store.issues().len();
+        let can_undo = store.can_undo();
         self.0.screen.update(|screen| {
+            screen.can_undo = can_undo;
             screen.now = now;
             screen.issue_count = issue_count;
             screen.replace_data(data);
@@ -593,7 +596,12 @@ impl Ui {
                 Target { list: Some(project.list.clone()), ..Target::default() }
             } else {
                 let is_about_money = screen.page == Page::Money && !screen.is_focused;
-                Target { day: Some(planned), is_about_money, ..Target::default() }
+                Target {
+                    day: Some(planned),
+                    is_about_money,
+                    is_about_library: screen.is_on_library(),
+                    ..Target::default()
+                }
             };
             let lines = || text.split(LINE_MARK).map(str::trim).filter(|line| !line.is_empty());
             match &*self.0.typing.borrow() {
@@ -924,7 +932,7 @@ impl Ui {
             });
         }
         self.0.app.root().add(form.panel());
-        form.focus(0);
+        form.focus_first();
         *self.0.form.borrow_mut() = Some(form);
         self.place_windows();
     }

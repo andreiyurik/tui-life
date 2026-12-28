@@ -1,3 +1,4 @@
+use crate::bookcase::{AROUND_A_RATED_TITLE, AROUND_A_TITLE};
 use crate::canvas::{Area, Canvas, Ink, Mosaic};
 use crate::theme::{Palette, Rgb};
 use life_core::library::{Item, ItemState, ItemType};
@@ -5,6 +6,8 @@ use life_core::schema::LIST_COLORS;
 
 const RIBBON: i32 = 4;
 const STARS: i32 = 5;
+const RAGGED_ENDS: usize = 3;
+const AFTER_STARS: i32 = 4;
 const PARTS_OF_NAMES: [&str; 8] = ["le", "la", "de", "da", "di", "van", "von", "der"];
 const TITLE_AT: i32 = 3;
 const LEAST_CONTRAST: f32 = 4.5;
@@ -170,17 +173,41 @@ fn wrap(canvas: &Canvas<'_, '_>, text: &str, width: i32, most: i32) -> Vec<Strin
     lines
 }
 
-fn last_name(item: &Item) -> Option<String> {
-    let mut words = item.by.as_deref()?.split_whitespace().rev();
+fn wrap_beside_ribbon(
+    canvas: &Canvas<'_, '_>,
+    title: &str,
+    (width, beside_ribbon): (i32, i32),
+    most: i32,
+) -> (i32, Vec<String>) {
+    let lines = wrap(canvas, title, width, most);
+    if canvas.width_of(&lines[0]) <= beside_ribbon {
+        return (0, lines);
+    }
+    let is_whole = |lines: &[String]| !lines.iter().any(|line| line.ends_with('…'));
+    let below = wrap(canvas, title, width, most - 1);
+    if most > 1 && (is_whole(&below) || !is_whole(&lines)) {
+        return (1, below);
+    }
+    (0, wrap(canvas, title, beside_ribbon, most))
+}
+
+fn last_name(name: &str) -> Option<String> {
+    let mut words = name.split_whitespace().rev();
     let last = words.next()?;
     let before = words.next().filter(|word| PARTS_OF_NAMES.contains(&word.to_lowercase().as_str()));
     Some(before.map_or(last.to_owned(), |before| format!("{before} {last}")))
 }
 
+fn names_on_cover(item: &Item) -> Option<String> {
+    let by = item.by.as_deref()?.replace(" and ", ",").replace('&', ",");
+    let names: Vec<String> = by.split(',').filter_map(last_name).collect();
+    (!names.is_empty()).then(|| names.join(", "))
+}
+
 fn paint_foot(canvas: &mut Canvas<'_, '_>, (x, y): (i32, i32), width: i32, item: &Item, look: &Look) {
     if let Some(rating) = item.rating {
         canvas.text(x, y, &stars(rating), Ink::new(look.stars));
-    } else if let Some(name) = last_name(item) {
+    } else if let Some(name) = names_on_cover(item) {
         canvas.text(x, y, &canvas.fit(&name, width), Ink::new(look.aside));
     }
 }
@@ -197,8 +224,11 @@ fn paint_book(canvas: &mut Canvas<'_, '_>, area: Area, item: &Item) {
     let (width, halves) = (area.width, area.height * 2);
     let is_low = area.height < 8;
     let room = if is_low { area.height - 2 } else { area.height - 3 };
-    let lines = wrap(canvas, &item.title, width - 3, room);
-    let end = 1 + lines.len() as i32;
+    let is_now = item.state == ItemState::Now;
+    let beside_ribbon = if is_now { width - 5 } else { width - 3 };
+    let (shift, lines) = wrap_beside_ribbon(canvas, &item.title, (width - 3, beside_ribbon), room);
+    let top = 1 + shift;
+    let end = top + lines.len() as i32;
     let foot = area.height - if is_low { 1 } else { 2 };
     let mut cover = Mosaic::new(width, area.height, look.paper);
     cover.fill((0, 1), (0, halves), look.hinge);
@@ -207,16 +237,16 @@ fn paint_book(canvas: &mut Canvas<'_, '_>, area: Area, item: &Item) {
         1 if !is_low && end + 1 < foot => {
             cover.fill((2, width - 3), (end * 2 + 1, end * 2 + 2), look.strong);
         }
-        2 => cover.fill((1, width), (halves - 1, halves), look.strong),
+        2 if !is_low => cover.fill((1, width), (halves - 1, halves), look.strong),
         _ => {}
     }
-    if item.state == ItemState::Now {
+    if is_now {
         cover.fill((width - 2, 1), (0, RIBBON), alarm);
     }
     cover.paint(canvas, area, 0);
-    paint_title(canvas, (area.x + 2, area.y + 1), &lines, Ink::new(look.ink).bold());
+    paint_title(canvas, (area.x + 2, area.y + top), &lines, Ink::new(look.ink).bold());
     if end <= foot {
-        paint_foot(canvas, (area.x + 2, area.y + foot), width - 3, item, &look);
+        paint_foot(canvas, (area.x + 2, area.y + foot), width - 2, item, &look);
     }
 }
 
@@ -230,7 +260,7 @@ fn paint_film(canvas: &mut Canvas<'_, '_>, area: Area, item: &Item) {
     let foot = area.height - 2;
     let has_foot = item.rating.is_some() || item.by.is_some();
     let room = foot - first + i32::from(!has_foot);
-    let lines = wrap(canvas, &item.title, width - 4 - i32::from(is_now), room);
+    let lines = wrap(canvas, &item.title, width - 4 - 2 * i32::from(is_now), room);
     let mut frame = Mosaic::new(width, area.height, film);
     frame.fill((1, width - 2), (2, halves - 2), look.paper);
     for x in (1..width - 1).step_by(2) {
@@ -261,14 +291,16 @@ fn paint_article(canvas: &mut Canvas<'_, '_>, area: Area, item: &Item) {
     }
     sheet.paint(canvas, area, 0);
     let rated = i32::from(item.rating.is_some());
-    let lines = wrap(canvas, &item.title, width - 2 - 3 * i32::from(is_now), area.height - 2 - rated);
-    paint_title(canvas, (area.x + 1, area.y + 1), &lines, Ink::new(look.ink));
+    let beside_ribbon = if is_now { width - 6 } else { width - 2 };
+    let room = area.height - 2 - rated;
+    let (shift, lines) = wrap_beside_ribbon(canvas, &item.title, (width - 2, beside_ribbon), room);
+    paint_title(canvas, (area.x + 1, area.y + 1 + shift), &lines, Ink::new(look.ink));
     if item.rating.is_some() {
         paint_foot(canvas, (area.x + 1, area.bottom() - 1), width - 2, item, &look);
     }
     let faint = Ink::new(look.paper.mix(look.ink, 0.3));
     let last = area.bottom() - 2 - rated;
-    for y in area.y + 2 + lines.len() as i32..=last {
+    for y in area.y + 2 + shift + lines.len() as i32..=last {
         let length = if y < last { width - 3 } else { (width - 3) / 2 };
         canvas.text(area.x + 1, y, &"─".repeat(length as usize), faint);
     }
@@ -297,11 +329,13 @@ pub fn paint_lying(canvas: &mut Canvas<'_, '_>, area: Area, item: &Item, is_sele
     let palette = canvas.palette;
     let look = Look::lying(&palette, item, is_selected);
     let seed = letters(item);
-    let marks = item.rating.map_or(0, |_| STARS + 1);
-    let wanted = canvas.width_of(&item.title) + 5 + marks;
-    let shift = if wanted < area.width - 1 { seed as i32 % 2 } else { 0 };
-    let ragged = (area.width - 3 - seed as i32 % 5).max(wanted.min(area.width));
-    let slab = Area::new(area.x + shift, area.y, ragged.min(area.width - shift), 1);
+    let has_stars = item.rating.is_some() && area.width > AROUND_A_RATED_TITLE;
+    let around = if has_stars { AROUND_A_RATED_TITLE } else { AROUND_A_TITLE };
+    let shift = seed as i32 % 2;
+    let ragged = area.width - (seed / 2 % RAGGED_ENDS) as i32;
+    let whole = canvas.width_of(&item.title) + AROUND_A_TITLE;
+    let end = if has_stars { ragged } else { ragged.max(whole.min(area.width)) };
+    let slab = Area::new(area.x + shift, area.y, end - shift, 1);
     canvas.fill(slab, look.paper);
     let ends = [slab.x, slab.right() - 1];
     match item.item_type {
@@ -321,12 +355,12 @@ pub fn paint_lying(canvas: &mut Canvas<'_, '_>, area: Area, item: &Item, is_sele
         canvas.fill(Area::new(ends[1], slab.y, 1, 1), palette.alarm);
     }
     let x = area.x + TITLE_AT;
-    let end = slab.right() - 2 - marks;
+    let room = if has_stars { area.width - around } else { slab.right() - 2 - x };
     let is_bold = is_selected || item.state == ItemState::Now;
     let ink = if is_bold { Ink::new(look.ink).bold() } else { Ink::new(look.ink) };
-    canvas.text(x, slab.y, &canvas.fit(&item.title, end - x), ink);
-    if let Some(rating) = item.rating.filter(|_| slab.width > marks + TITLE_AT) {
-        canvas.text(slab.right() - 2 - STARS, slab.y, &stars(rating), Ink::new(look.stars));
+    canvas.text(x, slab.y, &canvas.fit(&item.title, room), ink);
+    if let Some(rating) = item.rating.filter(|_| has_stars) {
+        canvas.text(area.right() - AFTER_STARS - STARS, slab.y, &stars(rating), Ink::new(look.stars));
     }
     if is_selected {
         let ink = Ink::new(palette.accent);
@@ -401,14 +435,18 @@ mod tests {
     }
 
     #[test]
-    fn a_cover_shows_the_whole_last_name() {
+    fn a_cover_shows_the_whole_last_name_of_every_author() {
         let by = |name: &str| Item {
             by: Some(name.to_owned()),
             ..item(ItemType::Book, ItemState::Want, String::new())
         };
-        let shown = |name| last_name(&by(name)).unwrap_or_default();
+        let shown = |name| names_on_cover(&by(name)).unwrap_or_default();
         assert_eq!([shown("Frank Herbert"), shown("Ursula K. Le Guin")], ["Herbert", "Le Guin"]);
         assert_eq!([shown("Plato"), shown("  ")], ["Plato", ""]);
+        assert_eq!(
+            [shown("Andrew Hunt and David Thomas"), shown("Ann Lee & Bo Li")],
+            ["Hunt, Thomas", "Lee, Li"]
+        );
     }
 
     #[test]

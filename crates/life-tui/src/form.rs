@@ -284,6 +284,11 @@ impl Form {
             .position(Edge::Top, ((down - tall) / 2).max(0) as u32);
     }
 
+    pub fn focus_first(&self) {
+        let title = self.lines.iter().position(|line| line.field.name == "title");
+        self.focus(title.filter(|_| self.kind == "item").unwrap_or_default());
+    }
+
     pub fn focus(&self, index: usize) {
         let index = index.min(self.lines.len().saturating_sub(1));
         self.at.set(index);

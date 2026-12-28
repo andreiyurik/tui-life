@@ -384,18 +384,19 @@ Books, films and articles stand on shelves: books to read, films to watch, finis
 | `Tab` | The next shelf |
 | `Space` | Starts it, then finishes it and asks for one thing to remember. The line below says which |
 | `<` | One step back: from finished to now, from now to want |
-| `r` | Rating, one star less each time |
-| `Enter` or `i` | Edits it, with why you want it and what to remember |
-| `o` | Adds to this shelf: `book ` or `film ` is already typed. `a` always starts with `book ` |
+| `r`, then `1` to `5` | That many stars. `r` alone gives five, and one star less each time |
+| `w` | Writes why you want it, or for a finished one what to remember |
+| `Enter` or `i` | Edits every field, from the title on |
+| `o` | Adds to this shelf: `book ` or `film ` is already typed. `a` always starts with `book `. Another word typed after it wins: `film Stalker by Tarkovsky`. A bare link becomes an article |
 | `gx` | Opens its link |
 
 | Mouse | What it does |
 | --- | --- |
 | Click | Selects |
-| Double click | Edits |
+| Second click | Edits every field |
 | Want, Now, Finished | Puts it there |
-| A star, "Why", "Remember", the link | Gives that rating, types the text in place, opens the link |
-| `+ add book`, `+ add film`, an empty place | Adds one |
+| A star, "Why", "Remember", the link | Gives that rating or takes it away again, types the text in place, opens the link |
+| `+ add book`, `+ add film`, an empty shelf | Adds one |
 | `3 more ›`, `‹ 12`, or the wheel over a shelf | Shows the other piles |
 | `Finished 20 ↓` in a small window | Shows the shelf that does not fit |
 

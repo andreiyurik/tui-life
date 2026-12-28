@@ -450,6 +450,8 @@ fn every_hotkey_does_the_same_on_a_russian_layout() {
         (Page::Library, "l", "h", "р"),
         (Page::Library, "", "<", "Б"),
         (Page::Library, "j", "o", "щ"),
+        (Page::Library, "", "w", "ц"),
+        (Page::Library, "", "r4", "к4"),
         (Page::Goals, "\tjjj", "X", "Ч"),
         (Page::Goals, "\tjjj", "+", "+"),
         (Page::Goals, "\tjjj", "-", "-"),
@@ -1181,6 +1183,7 @@ fn help_lists_every_shortcut_and_every_thing_to_type() {
         (Page::Tasks, &[][..]),
         (Page::Tasks, &["v", "v", "v"]),
         (Page::Calendar, &[]),
+        (Page::Library, &[]),
         (Page::Cockpit, &[]),
         (Page::Cockpit, &["f"]),
     ] {
@@ -1410,6 +1413,7 @@ fn help_shows_every_key_in_a_usual_small_window() {
         (Page::Tasks, &["v"]),
         (Page::Tasks, &["v", "v", "v"]),
         (Page::Calendar, &[]),
+        (Page::Library, &[]),
         (Page::Journal, &["f"]),
     ] {
         let stage = Stage::new(80, 24, page, true);

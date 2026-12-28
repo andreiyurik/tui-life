@@ -18,7 +18,7 @@ pub fn paint(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
     let selected = screen.selected_item();
     paint_case(canvas, bookcase.frames.case);
     for rack in bookcase.shown_racks() {
-        paint_rack(canvas, bookcase.frames.case, screen, rack);
+        paint_rack(canvas, (bookcase.frames.case, bookcase.sizes.pitch), screen, rack);
     }
     if let Some(area) = bookcase.frames.caption {
         paint_caption(canvas, area, screen, &bookcase, selected);
@@ -35,7 +35,7 @@ fn paint_start(canvas: &mut Canvas<'_, '_>, area: Area) {
     let palette = canvas.palette;
     let mut y = inner.y;
     for (text, color) in [
-        ("Press a, or click an empty place, and type:", palette.text),
+        ("Press a, or click an empty shelf, and type:", palette.text),
         ("", palette.text),
         ("book Dune by Frank Herbert", palette.bright),
         ("film Arrival", palette.bright),
@@ -65,7 +65,7 @@ fn add_words(item_type: ItemType) -> String {
     format!("add {}", item_type.name())
 }
 
-fn paint_rack(canvas: &mut Canvas<'_, '_>, case: Area, screen: &Screen, rack: &Rack<'_>) {
+fn paint_rack(canvas: &mut Canvas<'_, '_>, (case, pitch): (Area, i32), screen: &Screen, rack: &Rack<'_>) {
     for place in &rack.places {
         let id = RowId::Item(place.item.reference.clone());
         let is_selected = screen.is_selected(&id);
@@ -85,6 +85,10 @@ fn paint_rack(canvas: &mut Canvas<'_, '_>, case: Area, screen: &Screen, rack: &R
     if let (Some(area), Some(taken)) = (rack.empty_place, rack.rack_type.takes()) {
         paint_empty_place(canvas, area, &add_words(taken));
         screen.mark(area, Hit::Library(OnLibrary::Add(taken)));
+        if rack.items.is_empty() {
+            let bare = Area::new(case.x, rack.plank - pitch + 1, case.width, pitch - 1);
+            screen.mark(bare, Hit::Library(OnLibrary::Add(taken)));
+        }
     }
     if rack.rack_type == RackType::Finished && rack.items.is_empty() {
         let text =
