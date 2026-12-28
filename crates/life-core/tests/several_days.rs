@@ -276,3 +276,18 @@ fn a_chosen_time_is_used_until_another_one_is_typed() {
     assert_eq!(fields_of("Trip", Some(&days)).0["last_day"], "2026-12-30");
     assert!(!fields_of("Trip @fri", Some(&days)).0.contains_key("last_day"));
 }
+
+#[test]
+fn only_an_event_that_goes_on_after_midnight_is_still_told_on_the_next_day() {
+    let event = |reference: &str, time: &str, minutes: u32| {
+        let more = fields! { "type": "event", "day": TODAY, "time": time, "minutes": minutes };
+        task(reference, more)
+    };
+    let home = Home::with(vec![event("party", "22:00", 360), event("film", "20:00", 240)]);
+    let told = |day: Date| {
+        let today = Snapshot::of(&home.store, day, day).today;
+        today.from_last_night.into_iter().map(|entry| entry.text).collect::<Vec<_>>()
+    };
+    assert_eq!(told(MONDAY), ["party"]);
+    assert!(told(TODAY).is_empty() && told(WEDNESDAY).is_empty());
+}

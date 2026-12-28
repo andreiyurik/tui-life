@@ -1,12 +1,11 @@
 use crate::canvas::{Area, Canvas, Ink};
-use crate::goals::{OnGoal, time_left, time_left_told};
+use crate::goals::{OnGoal, color_of_forecast, is_behind, time_left, time_left_told};
 use crate::list::{self, Item};
 use crate::pages::goals::forecast;
 use crate::panel::{LABEL, big_number, card, wrapped};
 use crate::pixels::Squares;
 use crate::road::{Pace, Prefers, Road, Signs, Walk};
 use crate::screen::{Hit, RowId, Screen};
-use crate::theme::{Palette, Rgb};
 use jiff::ToSpan;
 use jiff::civil::Date;
 use life_core::goal::GoalNow;
@@ -27,10 +26,6 @@ const MOST_STEPS_AT_FIRST: i32 = 4;
 const ADD_A_STEP: &str = "add a step";
 const NO_STEPS: &str = "No next step yet";
 
-pub fn color_of(palette: Palette, goal: &GoalNow) -> Rgb {
-    if goal.on_track() { palette.good } else { palette.warn }
-}
-
 fn share_on(goal: &GoalNow, day: Date) -> f32 {
     days_between(goal.begin, day) as f32 / days_between(goal.begin, goal.due).max(1) as f32
 }
@@ -43,20 +38,27 @@ fn next_month(day: Date) -> Date {
     day.first_of_month().saturating_add(1.month())
 }
 
-fn stones(goal: &GoalNow, road: &Road) -> Vec<f32> {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Stones {
+    Weeks,
+    Months,
+    Years,
+}
+
+fn stones(goal: &GoalNow, road: &Road) -> Option<(Stones, Vec<f32>)> {
     let first_of_year = Date::new(goal.begin.year() + 1, 1, 1).unwrap_or(goal.due);
     let kinds = [
-        (goal.begin.saturating_add(1.week()), 1.week()),
-        (next_month(goal.begin), 1.month()),
-        (first_of_year, 1.year()),
+        (Stones::Weeks, goal.begin.saturating_add(1.week()), 1.week()),
+        (Stones::Months, next_month(goal.begin), 1.month()),
+        (Stones::Years, first_of_year, 1.year()),
     ];
-    for (first, span) in kinds {
+    for (kind, first, span) in kinds {
         let days = days_every(goal, first, span);
         if (days.len() + 1) as f32 * LEAST_BETWEEN_STONES <= road.length() {
-            return days.into_iter().map(|day| share_on(goal, day)).collect();
+            return Some((kind, days.into_iter().map(|day| share_on(goal, day)).collect()));
         }
     }
-    Vec::new()
+    None
 }
 
 fn months_told(goal: &GoalNow) -> Vec<(f32, String)> {
@@ -76,13 +78,14 @@ pub fn paint_road(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen, goal
     let reached = goal.and_then(|goal| screen.reached(&goal.reference));
     let pace = match goal {
         _ if reached.is_some() => Pace::Closed,
-        Some(goal) if !goal.on_track() => Pace::Behind,
+        Some(goal) if is_behind(goal) => Pace::Behind,
         _ => Pace::Good,
     };
+    let (kind, stones) = goal.and_then(|goal| stones(goal, &road)).unzip();
     let walk = Walk {
         you: goal.map_or(0.0, |goal| goal.progress as f32),
         today: goal.map(|goal| goal.expected as f32),
-        stones: goal.map(|goal| stones(goal, &road)).unwrap_or_default(),
+        stones: stones.unwrap_or_default(),
         road,
         pace,
         palette,
@@ -90,7 +93,7 @@ pub fn paint_road(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen, goal
     };
     let drawing = screen.goals.walks.get(walk.clone(), Walk::draw);
     drawing.paint(canvas, area);
-    let Walk { road, you, today, .. } = &walk;
+    let Walk { road, you, .. } = &walk;
     let mut signs = Signs::on(&drawing, road.size);
     let mut put = |canvas: &mut Canvas<'_, '_>, share: f32, texts: &[String], prefers, reach, ink| {
         texts.iter().find_map(|text| {
@@ -119,12 +122,24 @@ pub fn paint_road(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen, goal
             screen.mark(place, to_value.clone());
         }
         let own = [format!("today, {:.0}%", goal.expected * 100.0), "today".to_owned()];
-        put(canvas, today.unwrap_or_default(), &own, Prefers::Below, ANYWHERE, Ink::new(palette.text));
+        put(
+            canvas,
+            walk.today_apart().unwrap_or_default(),
+            &own,
+            Prefers::Below,
+            ANYWHERE,
+            Ink::new(palette.text),
+        );
     }
-    if road.size.rows > LOWEST_PATH + 1 {
+    if road.size.rows > LOWEST_PATH + 1 || kind != Some(Stones::Weeks) {
         for (share, name) in months_told(goal) {
             put(canvas, share, &[name], Prefers::Below, NEAR_A_MONTH, Ink::new(palette.muted));
         }
+    }
+    let mut seen = walk.stones.iter().copied().filter(|share| walk.shows_stone(*share));
+    if let Some(stone) = seen.next_back().filter(|_| kind == Some(Stones::Weeks)) {
+        let own = ["each dot is a week".to_owned(), "dot = week".to_owned()];
+        put(canvas, stone, &own, Prefers::Below, ANYWHERE, Ink::new(palette.muted));
     }
 }
 
@@ -147,7 +162,7 @@ pub fn outlook(screen: &Screen, goal: &GoalNow) -> String {
 }
 
 fn paint_outlook(canvas: &mut Canvas<'_, '_>, line: Area, screen: &Screen, goal: &GoalNow) {
-    let ink = Ink::new(color_of(canvas.palette, goal));
+    let ink = Ink::new(color_of_forecast(canvas.palette, goal));
     canvas.hint(line.x, line.y, &canvas.fit(&outlook(screen, goal), line.width), ink);
 }
 
@@ -394,7 +409,7 @@ pub fn paint_head_in_one_line(canvas: &mut Canvas<'_, '_>, line: Area, screen: &
     let x = canvas.text(line.x, line.y, &title, Ink::new(palette.accent).bold()) + 2;
     let [_, short] = far_told(goal);
     if x + canvas.width_of(&short) <= end {
-        canvas.text(x, line.y, &short, Ink::new(color_of(palette, goal)));
+        canvas.text(x, line.y, &short, Ink::new(color_of_forecast(palette, goal)));
     }
 }
 

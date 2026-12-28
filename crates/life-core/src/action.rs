@@ -97,6 +97,9 @@ fn move_on(entry: &Entry, day: Date, (next, repeat): (Date, Repeat)) -> Vec<Chan
     if entry.snooze.is_some() {
         fields.extend(fields! { "snooze": Value::Null });
     }
+    if entry.top {
+        fields.extend(fields! { "top": false });
+    }
     changes.push(Change::set("entry", &entry.reference, fields));
     changes
 }

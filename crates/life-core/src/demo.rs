@@ -29,7 +29,8 @@ pub fn fill(store: &mut Store, today: Date) -> Result<()> {
             Change::create(
                 "goal",
                 fields! {
-                    "title": "Launch the product", "measure": "milestones", "unit": "steps", "start": 0, "target": 8,
+                    "title": "Launch the product", "measure": "milestones", "unit": "milestones", "start": 0,
+                    "target": 8,
                     "begin": ago(60), "due": ahead(34), "state": "active",
                     "plan": "If it is 9:00, I open the editor before the mail",
                 },
@@ -87,7 +88,7 @@ pub fn fill(store: &mut Store, today: Date) -> Result<()> {
         changes.push(measure("weight", "kg", ago(back), value));
     }
     for (index, back) in [58, 44, 37, 21, 9].into_iter().enumerate() {
-        changes.push(measure("milestones", "steps", ago(back), index as f64 + 1.0));
+        changes.push(measure("milestones", "milestones", ago(back), index as f64 + 1.0));
     }
     changes.push(measure("height", "cm", ago(56), 181.0));
     for (back, waist, neck, chest) in
@@ -217,6 +218,7 @@ pub fn fill(store: &mut Store, today: Date) -> Result<()> {
         ),
     ]);
     store.commit(Author::Me, changes)?;
+    store.keep_everything_so_far();
     Ok(())
 }
 

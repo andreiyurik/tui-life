@@ -16,6 +16,9 @@ const LEAST_ROWS: i32 = 7;
 const STEEP: f32 = 1.4;
 const CLOSE_TO_A_MARK: f32 = 3.2;
 const WRONG_SIDE: f32 = 3.0;
+const GAP: f32 = 0.9;
+const MOST_STEPS_APART: i32 = 60;
+const STEPS_FOR_THE_WRONG_WAY: i32 = 20;
 
 type Point = (f32, f32);
 
@@ -204,6 +207,29 @@ impl Walk {
         if self.pace == Pace::Behind { self.palette.warn } else { self.palette.good }
     }
 
+    fn touches_you(&self, share: f32) -> bool {
+        let (you, post) = (cell_of(self.road.at(self.you)), cell_of(self.road.at(share)));
+        let (across, down) =
+            if self.road.is_steep(share) { (HALF_POST, HALF_CELL) } else { (HALF_CELL, HALF_POST) };
+        let (aside, above) = ((you.0 - post.0).abs(), (you.1 - post.1).abs());
+        aside < YOU + across + GAP && above < YOU + down + GAP
+    }
+
+    pub fn today_apart(&self) -> Option<f32> {
+        let today = self.today?;
+        if self.pace == Pace::Closed || !self.touches_you(today) {
+            return Some(today);
+        }
+        let way = if today >= self.you { 1.0 } else { -1.0 };
+        let step = HALF_CELL / self.road.length;
+        let places = (1..MOST_STEPS_APART).flat_map(|count| {
+            let away = count as f32 * step;
+            [(self.you + way * away, count), (self.you - way * away, count + STEPS_FOR_THE_WRONG_WAY)]
+        });
+        let free = places.filter(|(share, _)| (0.0..=1.0).contains(share) && !self.touches_you(*share));
+        free.min_by_key(|(_, cost)| *cost).map(|(share, _)| share).or(Some(today))
+    }
+
     fn paints(&self) -> Paints {
         let Palette { raised, text, warn, .. } = self.palette;
         let color = self.color();
@@ -231,10 +257,11 @@ impl Walk {
                 (cell_of(self.road.at(*share)), color)
             })
             .collect();
+        let today = self.today_apart();
         let marks = Marks {
             you: (self.pace != Pace::Closed).then(|| cell_of(self.road.at(self.you))),
-            today: self.today.filter(|_| self.pace != Pace::Closed).map(|today| cell_of(self.road.at(today))),
-            is_today_steep: self.today.is_some_and(|today| self.road.is_steep(today)),
+            today: today.filter(|_| self.pace != Pace::Closed).map(|today| cell_of(self.road.at(today))),
+            is_today_steep: today.is_some_and(|today| self.road.is_steep(today)),
             end: cell_of(self.road.at(1.0)),
         };
         let may_hold = |column: i32, row: i32| {
@@ -252,14 +279,14 @@ impl Walk {
         })
     }
 
-    fn shows_stone(&self, share: f32) -> bool {
+    pub fn shows_stone(&self, share: f32) -> bool {
         let is_clear = |mark: f32| (share - mark).abs() * self.road.length > CLOSE_TO_A_MARK;
         let is_on_a_side =
             share < self.you || self.today.is_none_or(|today| share > today) || self.pace != Pace::Behind;
         (0.0..1.0).contains(&share)
             && is_on_a_side
             && is_clear(1.0)
-            && (self.pace == Pace::Closed || (is_clear(self.you) && self.today.is_none_or(is_clear)))
+            && (self.pace == Pace::Closed || (is_clear(self.you) && self.today_apart().is_none_or(is_clear)))
     }
 
     fn road_at(&self, point: Point, near: &[(Piece, f32)], paints: &Paints) -> Option<Rgb> {
@@ -405,6 +432,22 @@ mod tests {
                 let (x, y) = cell_of(road.at(share));
                 assert!(x - YOU >= -1.1 && x + ROOM_FOR_FLAG - 1.0 <= columns as f32, "{share} {x}");
                 assert!(y - HALF_POST >= 0.0 && y + YOU <= rows as f32 * 2.0, "{columns}x{rows} {share} {y}");
+            }
+        }
+    }
+
+    #[test]
+    fn you_and_today_never_touch() {
+        for (columns, rows) in SIZES {
+            for you in 0..=20 {
+                for away in -20..=20 {
+                    let (you, today) =
+                        (you as f32 / 20.0, (you as f32 / 20.0 + away as f32 / 200.0).clamp(0.0, 1.0));
+                    let walk = walk(columns, rows, you, today);
+                    let shown = walk.today_apart().unwrap();
+                    assert!((0.0..=1.0).contains(&shown));
+                    assert!(!walk.touches_you(shown), "{columns}x{rows} {you} {today}");
+                }
             }
         }
     }

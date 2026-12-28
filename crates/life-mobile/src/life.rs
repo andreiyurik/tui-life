@@ -3,7 +3,7 @@ use crate::typing::{Understanding, is_unfinished_command, understand, whole};
 use jiff::Zoned;
 use jiff::civil::Date;
 use life_core::action;
-use life_core::capture::{CaptureKind, parse_for};
+use life_core::capture::{CaptureKind, parse_for, refusal};
 use life_core::event::Value;
 use life_core::journal::Journal;
 use life_core::money::capitalized;
@@ -148,9 +148,13 @@ impl Life {
 
     pub fn add(&self, text: String, planned: Date, today: Date) -> Said {
         let mut desk = self.desk();
-        let mut capture = parse_for(&text, planned, today, &desk.data(today)?.known)
+        let known = &desk.data(today)?.known;
+        let mut capture = parse_for(&text, planned, today, known)
             .filter(|_| !is_unfinished_command(&text))
-            .ok_or_else(|| LifeError::new("Type what to add"))?;
+            .ok_or_else(|| {
+            let reason = refusal(&text, today, known).filter(|_| !is_unfinished_command(&text));
+            LifeError::new(reason.unwrap_or_else(|| "Type what to add".to_owned()))
+        })?;
         capture.summary = whole(&capture.summary).to_owned();
         let said = format!("Added {}", capture.told(today));
         desk.save(capture.changes)?;

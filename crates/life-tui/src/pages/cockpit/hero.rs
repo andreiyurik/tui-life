@@ -2,7 +2,7 @@ use crate::bigtext;
 use crate::canvas::{Area, Canvas, Ink};
 use crate::chips::{Chip, chip, placed};
 use crate::cockpit::{Closing, OnCockpit, reason_told};
-use crate::goals::time_left_told;
+use crate::goals::{color_of, time_left_told};
 use crate::keys::Act;
 use crate::list::Item;
 use crate::panel::{big_number, wrapped};
@@ -15,6 +15,9 @@ use life_core::today::{Entry, EntryState};
 
 const CLOSED: &str = "The day is closed. Rest well";
 const MOST_BIG_LINES: usize = 2;
+const MOST_BIG_LINES_IN_A_TALL_PLACE: i32 = 4;
+const ROWS_ABOVE_A_TITLE: i32 = 2;
+const ROWS_OF_CHIPS: i32 = 2;
 const ROOM_FOR_EVERY_CHIP: i32 = 58;
 const LONGEST_BAR: i32 = 40;
 const BIG_ROWS: i32 = 4;
@@ -23,6 +26,7 @@ struct Page<'s> {
     area: Area,
     y: i32,
     is_large: bool,
+    rows_below_the_title: i32,
     screen: &'s Screen,
 }
 
@@ -33,6 +37,11 @@ impl Page<'_> {
 
     fn has_row(&self) -> bool {
         self.y < self.area.bottom()
+    }
+
+    fn most_big_lines(&self) -> usize {
+        let lines = (self.area.height - ROWS_ABOVE_A_TITLE - self.rows_below_the_title) / BIG_ROWS;
+        lines.clamp(1, MOST_BIG_LINES_IN_A_TALL_PLACE) as usize
     }
 
     fn label(&mut self, canvas: &mut Canvas<'_, '_>, text: &str, aside: &str) {
@@ -48,7 +57,11 @@ impl Page<'_> {
     fn title(&mut self, canvas: &mut Canvas<'_, '_>, text: &str, id: &RowId, is_done: bool) {
         let palette = canvas.palette;
         let (area, start) = (self.area, self.y);
-        let big = if self.is_large && !is_done { evenly_wrapped(text, area.width as usize) } else { None };
+        let big = if self.is_large && !is_done {
+            evenly_wrapped(text, area.width as usize, self.most_big_lines())
+        } else {
+            None
+        };
         if let Some(lines) = big {
             self.gap();
             for line in lines {
@@ -82,7 +95,7 @@ impl Page<'_> {
 
     fn goal(&mut self, canvas: &mut Canvas<'_, '_>, goal: &GoalNow) {
         let palette = canvas.palette;
-        let color = if goal.on_track() { palette.good } else { palette.warn };
+        let color = color_of(palette, goal);
         let time = time_left_told(goal.days_left);
         let steps = format!("{} of {}", value_text(goal.current, ""), value_text(goal.target, &goal.unit));
         let long = if goal.start < goal.target { format!("{steps}, {time}") } else { time.clone() };
@@ -160,8 +173,8 @@ impl Page<'_> {
     }
 }
 
-fn evenly_wrapped(text: &str, width: usize) -> Option<Vec<String>> {
-    let widest = bigtext::wrap(text, width, MOST_BIG_LINES)?;
+fn evenly_wrapped(text: &str, width: usize, most_lines: usize) -> Option<Vec<String>> {
+    let widest = bigtext::wrap(text, width, most_lines)?;
     let narrower = (1..width).rev().map_while(|limit| bigtext::wrap(text, limit, widest.len()));
     Some(narrower.last().unwrap_or(widest))
 }
@@ -193,7 +206,7 @@ fn paint_candidate(canvas: &mut Canvas<'_, '_>, place: Area, screen: &Screen, ca
 }
 
 fn question(screen: &Screen) -> &'static str {
-    if screen.cockpit.is_closing { "What is tomorrow's one thing?" } else { "What is the one thing today?" }
+    if screen.is_closing() { "What is tomorrow's one thing?" } else { "What is the one thing today?" }
 }
 
 pub fn title_of_the_list(screen: &Screen) -> String {
@@ -201,6 +214,7 @@ pub fn title_of_the_list(screen: &Screen) -> String {
         _ if screen.cockpit.shows_the_one_thing.get() => "Today".to_owned(),
         Some(Closing::Things(count)) => format!("Close the day: {count} left"),
         Some(Closing::Closed) => CLOSED.to_owned(),
+        None if screen.is_day_closed() => CLOSED.to_owned(),
         _ if screen.is_offering() && !screen.candidates().is_empty() => question(screen).to_owned(),
         _ => "Today".to_owned(),
     }
@@ -223,11 +237,12 @@ pub fn items(screen: &Screen) -> Vec<Item<'_>> {
 }
 
 pub fn paint(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen, is_large: bool) {
-    let mut page = Page { area, y: area.y, is_large, screen };
+    let mut page = Page { area, y: area.y, is_large, rows_below_the_title: ROWS_OF_CHIPS, screen };
     match screen.closing() {
         Some(Closing::Things(count)) => paint_thing_left(canvas, &mut page, count),
         Some(Closing::Choosing) => paint_question(canvas, &mut page),
         Some(Closing::Closed) => paint_closed(canvas, &mut page),
+        None if screen.is_day_closed() => paint_closed(canvas, &mut page),
         None => match screen.main_thing() {
             Some(entry) => paint_main(canvas, &mut page, entry),
             None => paint_question(canvas, &mut page),
@@ -244,8 +259,11 @@ fn paint_main(canvas: &mut Canvas<'_, '_>, page: &mut Page<'_>, entry: &Entry) {
     let id = RowId::Entry(entry.reference.clone());
     let is_done = entry.state == EntryState::Done;
     page.label(canvas, if is_done { "The one thing is done" } else { "The one thing today" }, "");
-    page.title(canvas, &entry.text, &id, is_done);
     let goal = entry.goal.as_deref().and_then(|goal| screen.goal(goal));
+    let time = screen.progress_on(entry);
+    let has_progress = time.planned.is_some() || time.done > 0 || !entry.subtasks.is_empty();
+    page.rows_below_the_title += i32::from(goal.is_some()) + if has_progress { 2 } else { 0 };
+    page.title(canvas, &entry.text, &id, is_done);
     if let Some(goal) = goal {
         page.goal(canvas, goal);
     }
@@ -285,7 +303,7 @@ fn paint_question(canvas: &mut Canvas<'_, '_>, page: &mut Page<'_>) {
     page.label(canvas, question(screen), "");
     page.gap();
     let candidates = screen.candidates();
-    let is_closing = screen.cockpit.is_closing;
+    let is_closing = screen.is_closing();
     if candidates.is_empty() {
         let text =
             if is_closing { "Nothing is waiting for tomorrow." } else { "Nothing is waiting for you." };
@@ -324,6 +342,7 @@ fn paint_thing_left(canvas: &mut Canvas<'_, '_>, page: &mut Page<'_>, count: usi
     page.label(canvas, "Close the day", &format!("{count} left"));
     let Some(id) = screen.selected() else { return };
     let Some(entry) = screen.entry_named_by(id).and_then(|reference| screen.entry(reference)) else { return };
+    page.rows_below_the_title = 3;
     page.title(canvas, &entry.text, id, false);
     let goal = entry.goal.as_deref().and_then(|goal| screen.goal(goal));
     match goal {
@@ -369,6 +388,7 @@ fn paint_closed(canvas: &mut Canvas<'_, '_>, page: &mut Page<'_>) {
             page.goal(canvas, goal);
         }
     }
-    page.gap();
-    page.chips(canvas, vec![chip("Esc", "back", Hit::Key(Act::Close)).first()]);
+    if screen.is_tomorrow_chosen().is_none() {
+        page.chips(canvas, vec![chip("E", "choose tomorrow's one thing", Hit::Key(Act::CloseDay)).first()]);
+    }
 }

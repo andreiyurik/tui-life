@@ -29,8 +29,9 @@ pub enum OnCockpit {
 #[derive(Default)]
 pub struct CockpitPage {
     pub dials: Gallery<Dial>,
-    pub is_closing: bool,
-    pub set_aside: Option<String>,
+    pub closing_day: Option<Date>,
+    pub closed_on: Option<Date>,
+    pub set_aside: Option<(Date, String)>,
     pub shows_the_one_thing: Cell<bool>,
 }
 
@@ -43,10 +44,26 @@ pub enum Closing {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Planned {
-    pub reference: String,
+    pub reference: Option<String>,
+    pub title: String,
+    pub is_event: bool,
     pub from: i32,
     pub to: i32,
+    pub drawn_to: i32,
     pub is_over: bool,
+}
+
+impl Planned {
+    pub fn is_on_the_dial(&self) -> bool {
+        self.drawn_to > DAY_STARTS
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Told {
+    pub reference: Option<String>,
+    pub title: String,
+    pub when: String,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -65,6 +82,10 @@ fn minute_of(time: Time) -> i32 {
     i32::from(time.hour()) * HOUR + i32::from(time.minute())
 }
 
+fn is_ended((from, to): (i32, i32), now: i32) -> bool {
+    to < now || (from < to && to == now)
+}
+
 fn is_drawn(entry: &Entry) -> bool {
     match entry.entry_type {
         EntryType::Event => entry.state != EntryState::Dropped,
@@ -74,23 +95,30 @@ fn is_drawn(entry: &Entry) -> bool {
 }
 
 impl DayLeft {
-    pub fn of(entries: &[Entry], now: Time) -> Self {
+    pub fn of(entries: &[Entry], last_night: &[Entry], now: Time) -> Self {
         let now = minute_of(now);
         let counted_from = now.max(DAY_STARTS);
         let mut planned: Vec<Planned> = Vec::new();
         let mut taken: Vec<(i32, i32)> = Vec::new();
-        for entry in entries.iter().filter(|entry| is_drawn(entry)) {
-            let Some(from) = entry.starts_at().map(minute_of) else { continue };
-            let length = entry.minutes.unwrap_or(0) as i32;
-            let to = (from + length).min(DAY_ENDS);
-            let is_over = to < now || (length > 0 && to == now) || entry.state == EntryState::Done;
+        let today = entries.iter().map(|entry| (entry, 0));
+        let all = last_night.iter().map(|entry| (entry, DAY_ENDS)).chain(today);
+        for (entry, earlier) in all.filter(|(entry, _)| is_drawn(entry)) {
+            let Some(from) = entry.starts_at().map(|start| minute_of(start) - earlier) else { continue };
+            let to = from + entry.minutes.unwrap_or(0) as i32;
+            let is_over = is_ended((from, to), now) || entry.state == EntryState::Done;
             if !is_over {
-                taken.push((from.max(counted_from), to));
+                taken.push((from.max(counted_from), to.clamp(counted_from, DAY_ENDS)));
             }
             let drawn_to = to.max(from + SHORTEST_DRAWN).min(DAY_ENDS);
-            if drawn_to > DAY_STARTS {
-                planned.push(Planned { reference: entry.reference.clone(), from, to: drawn_to, is_over });
-            }
+            planned.push(Planned {
+                reference: (earlier == 0).then(|| entry.reference.clone()),
+                title: entry.text.clone(),
+                is_event: entry.entry_type == EntryType::Event,
+                from,
+                to,
+                drawn_to,
+                is_over,
+            });
         }
         planned.sort_by_key(|one| (one.from, one.to));
         taken.sort_unstable();
@@ -112,14 +140,18 @@ impl DayLeft {
         self.now >= EVENING
     }
 
-    pub fn in_large(&self, has_room: bool) -> String {
-        let (hours, minutes) = (self.left / HOUR, self.left % HOUR);
-        match hours {
-            0 => format!("{minutes}m"),
-            _ if has_room => format!("{hours}h {minutes:02}m"),
-            _ if minutes == 0 => format!("{hours}h"),
-            10.. => format!("{hours}h{minutes:02}"),
-            _ => format!("{hours}h {minutes:02}"),
+    pub fn in_large(&self) -> String {
+        match (self.left / HOUR, self.left % HOUR) {
+            (0, minutes) => format!("{minutes}m"),
+            (hours, minutes) => format!("{hours}h {minutes:02}m"),
+        }
+    }
+
+    pub fn hours_and_minutes(&self) -> (String, String) {
+        match (self.left / HOUR, self.left % HOUR) {
+            (0, minutes) => (format!("{minutes}m"), String::new()),
+            (hours, 0) => (format!("{hours}h"), String::new()),
+            (hours, minutes) => (format!("{hours}h"), format!("{minutes:02}m")),
         }
     }
 
@@ -136,27 +168,38 @@ impl DayLeft {
         }
     }
 
-    pub fn next<'a>(&self, entries: &'a [Entry]) -> Option<(&'a Entry, String)> {
-        let coming = self.planned.iter().filter(|one| !one.is_over);
-        let mut events = coming.filter_map(|one| {
-            let entry = entries.iter().find(|entry| entry.reference == one.reference)?;
-            (entry.entry_type == EntryType::Event).then_some((one, entry))
-        });
-        let (one, entry) = events.next()?;
-        let when = match entry.ends_at().filter(|_| one.from <= self.now) {
-            Some(end) => format!("until {end}"),
-            None if one.from <= self.now => "now".to_owned(),
-            None => format!("in {}", short_length((one.from - self.now) as u32)),
+    pub fn next(&self) -> Vec<Vec<Told>> {
+        let told = |one: &Planned| Told {
+            reference: one.reference.clone(),
+            title: one.title.clone(),
+            when: match one.from {
+                from if from > self.now => format!("in {}", short_length((from - self.now) as u32)),
+                _ if one.to > one.from => {
+                    format!("until {:02}:{:02}", one.to % DAY_ENDS / HOUR, one.to % HOUR)
+                }
+                _ => "now".to_owned(),
+            },
         };
-        Some((entry, when))
+        let events = || self.planned.iter().filter(|one| one.is_event && !one.is_over);
+        let running = events().find(|one| one.from <= self.now);
+        let coming = events().find(|one| one.from > self.now);
+        match (running, coming) {
+            (Some(running), Some(coming)) => {
+                let alone = if coming.from < running.to { coming } else { running };
+                vec![vec![told(running), told(coming)], vec![told(alone)]]
+            }
+            (running, coming) => running.or(coming).map(|one| vec![told(one)]).into_iter().collect(),
+        }
     }
 }
 
 pub fn reason_told(screen: &Screen, candidate: &Candidate) -> String {
     let title = candidate.task.goal.as_deref().and_then(|goal| screen.data.today.goal_title(goal));
     let goal = title.map(|title| format!("→ {title}"));
+    let day = candidate.task.day.filter(|day| *day > screen.day_to_choose_for());
+    let planned = day.map(|day| day.strftime("planned for %-d %b").to_string());
     let why = match candidate.reason {
-        Reason::Due if screen.cockpit.is_closing => Some("planned for tomorrow".to_owned()),
+        Reason::Due if screen.is_closing() => Some("planned for tomorrow".to_owned()),
         Reason::Due => Some("planned for today".to_owned()),
         Reason::Late(1) => Some("from yesterday".to_owned()),
         Reason::Late(days) => Some(format!("from {days} days ago")),
@@ -164,7 +207,7 @@ pub fn reason_told(screen: &Screen, candidate: &Candidate) -> String {
         Reason::Step => None,
         Reason::Waiting => Some("no day yet".to_owned()),
     };
-    goal.into_iter().chain(why).collect::<Vec<_>>().join(", ")
+    goal.into_iter().chain(planned).chain(why).collect::<Vec<_>>().join(", ")
 }
 
 impl Screen {
@@ -173,13 +216,17 @@ impl Screen {
     }
 
     pub fn is_over_already(&self, entry: &Entry) -> bool {
-        let end = entry.starts_at().map(|start| minute_of(start) + entry.minutes.unwrap_or(0) as i32);
+        let start = entry.starts_at().map(minute_of);
+        let span = start.map(|start| (start, start + entry.minutes.unwrap_or(0) as i32));
         let is_event = entry.entry_type == EntryType::Event;
-        self.is_on_cockpit() && is_event && end.is_some_and(|end| end <= minute_of(self.now.time()))
+        self.is_on_cockpit()
+            && is_event
+            && span.is_some_and(|span| is_ended(span, minute_of(self.now.time())))
     }
 
     pub fn day_left(&self) -> DayLeft {
-        DayLeft::of(&self.data.today.entries, self.now.time())
+        let today = &self.data.today;
+        DayLeft::of(&today.entries, &today.from_last_night, self.now.time())
     }
 
     pub fn main_thing(&self) -> Option<&Entry> {
@@ -188,9 +235,30 @@ impl Screen {
         tops.clone().find(|entry| entry.is_open_task()).or_else(|| tops.find(is_task))
     }
 
-    fn day_to_choose_for(&self) -> Date {
+    pub fn is_closing(&self) -> bool {
+        self.cockpit.closing_day == Some(self.data.today.day)
+    }
+
+    pub fn stop_closing(&mut self) {
+        if self.is_closing() && self.things_left().is_empty() {
+            self.cockpit.closed_on = Some(self.data.today.day);
+        }
+        self.cockpit.closing_day = None;
+    }
+
+    pub fn is_day_closed(&self) -> bool {
+        let was_closed = self.cockpit.closed_on == Some(self.data.today.day);
+        let is_ready_for_tomorrow = self.day_left().is_evening() && self.is_tomorrow_chosen().is_some();
+        !self.is_closing() && self.things_left().is_empty() && (was_closed || is_ready_for_tomorrow)
+    }
+
+    pub fn asks_for_the_one_on(&self) -> Option<Date> {
+        (self.is_on_cockpit() && self.is_offering()).then(|| self.day_to_choose_for())
+    }
+
+    pub fn day_to_choose_for(&self) -> Date {
         let today = self.data.today.day;
-        if self.cockpit.is_closing { today.saturating_add(1.day()) } else { today }
+        if self.is_closing() { today.saturating_add(1.day()) } else { today }
     }
 
     pub fn is_tomorrow_chosen(&self) -> Option<&Entry> {
@@ -200,13 +268,15 @@ impl Screen {
 
     pub fn candidates(&self) -> Vec<Candidate> {
         let (open, goals) = (&self.data.tasks.open, &self.data.today.goals);
-        one_thing::candidates(open, goals, self.day_to_choose_for(), self.cockpit.set_aside.as_deref())
+        let set_aside = self.cockpit.set_aside.as_ref().filter(|(day, _)| *day == self.data.today.day);
+        let set_aside = set_aside.map(|(_, task)| task.as_str());
+        one_thing::candidates(open, goals, self.day_to_choose_for(), set_aside)
     }
 
     pub fn is_offering(&self) -> bool {
         match self.closing() {
             Some(closing) => closing == Closing::Choosing,
-            None => self.main_thing().is_none(),
+            None => self.main_thing().is_none() && !self.is_day_closed(),
         }
     }
 
@@ -219,7 +289,7 @@ impl Screen {
     }
 
     pub fn closing(&self) -> Option<Closing> {
-        if !self.cockpit.is_closing {
+        if !self.is_closing() {
             return None;
         }
         Some(match self.things_left().len() {
@@ -233,8 +303,7 @@ impl Screen {
         let is_all_done = self.things_left().is_empty();
         let has_done_something = self.data.today.tasks_done_and_total().1 > 0;
         let is_time = self.day_left().is_evening() || (is_all_done && has_done_something);
-        let is_closed = is_all_done && self.is_tomorrow_chosen().is_some();
-        is_time && !is_closed && !self.cockpit.is_closing && !self.data.tasks.open.is_empty()
+        is_time && !self.is_day_closed() && !self.is_closing() && !self.data.tasks.open.is_empty()
     }
 
     fn candidate_rows(&self) -> Vec<RowId> {
@@ -257,7 +326,10 @@ impl Screen {
                 ("Space", "done"),
                 (">", "tomorrow"),
                 ("m", "other day"),
-                ("dd", "drop"),
+                match self.selected_entry() {
+                    Some(entry) if entry.is_repeating() => ("n", "skip once"),
+                    _ => ("dd", "drop"),
+                },
                 ("j k", "another one"),
                 ("u", "undo"),
                 ("Esc", "later"),
@@ -266,7 +338,7 @@ impl Screen {
                 vec![("!", "choose"), ("j k", "another one"), ("a", "add"), ("u", "undo"), ("Esc", "not now")]
             }
             Closing::Choosing => vec![("a", "add"), ("u", "undo"), ("Esc", "back")],
-            Closing::Closed => vec![("Esc", "back"), ("u", "undo")],
+            Closing::Closed => vec![("?", "all keys"), ("a", "add"), ("u", "undo")],
         }
     }
 }
@@ -283,33 +355,67 @@ mod tests {
         serde_json::from_str(&text).unwrap()
     }
 
+    fn at(entries: &[Entry], last_night: &[Entry], hour: i8, minute: i8) -> DayLeft {
+        DayLeft::of(entries, last_night, time(hour, minute, 0, 0))
+    }
+
+    fn told(day: &DayLeft) -> Vec<String> {
+        let line = |events: Vec<Told>| {
+            let parts = events.into_iter().map(|one| format!("{} {}", one.title, one.when));
+            parts.collect::<Vec<_>>().join(", ")
+        };
+        day.next().into_iter().map(line).collect()
+    }
+
     #[test]
     fn what_is_left_and_free_is_counted_without_counting_an_hour_twice() {
         let entries = [event("past", "10:00", 60), event("dinner", "18:00", 120), event("call", "19:00", 90)];
-        let day = DayLeft::of(&entries, time(14, 20, 0, 0));
+        let day = at(&entries, &[], 14, 20);
         assert_eq!((day.left, day.free), (580, 430));
-        assert_eq!((day.in_large(true), day.in_large(false)), ("9h 40m".to_owned(), "9h 40".to_owned()));
+        assert_eq!(day.in_large(), "9h 40m");
+        assert_eq!(day.hours_and_minutes(), ("9h".to_owned(), "40m".to_owned()));
         assert_eq!(day.how_free(), "7h10m of it free");
-        assert_eq!(day.next(&entries).unwrap().1, "in 3h40m");
+        assert_eq!(told(&day), ["dinner in 3h40m"]);
         assert_eq!(day.planned.iter().map(|one| one.is_over).collect::<Vec<_>>(), [true, false, false]);
     }
 
     #[test]
-    fn an_event_that_goes_on_is_told_with_its_end() {
-        let entries = [event("dinner", "18:00", 120)];
-        let day = DayLeft::of(&entries, time(19, 0, 0, 0));
-        assert_eq!((day.next(&entries).unwrap().1.as_str(), day.free), ("until 20:00", 240));
+    fn an_event_that_goes_on_is_told_with_its_end_and_never_hides_the_next_one() {
+        let dinner = [event("dinner", "18:00", 120)];
+        let day = at(&dinner, &[], 19, 0);
+        assert_eq!((told(&day), day.free), (vec!["dinner until 20:00".to_owned()], 240));
+        let long = [event("conference", "09:00", 720), event("dinner", "20:00", 60)];
+        assert_eq!(
+            told(&at(&long, &[], 18, 52)),
+            ["conference until 21:00, dinner in 1h08m", "dinner in 1h08m"]
+        );
+        let apart = [event("lunch", "12:00", 60), event("dinner", "20:00", 60)];
+        assert_eq!(told(&at(&apart, &[], 12, 30))[1], "lunch until 13:00");
+        assert_eq!(told(&at(&[event("bell", "12:00", 0)], &[], 12, 0)), ["bell now"]);
+    }
+
+    #[test]
+    fn the_night_knows_what_comes_before_six_and_what_went_on_since_yesterday() {
+        let early = [event("flight", "05:00", 30), event("dentist", "11:00", 30)];
+        let day = at(&early, &[], 2, 48);
+        assert_eq!(told(&day), ["flight in 2h12m"]);
+        assert_eq!((day.left, day.free), (18 * 60, 18 * 60 - 30));
+        assert_eq!(day.planned.iter().filter(|one| one.is_on_the_dial()).count(), 1);
+        let party = [event("party", "22:00", 360)];
+        assert_eq!(told(&at(&[], &party, 2, 48)), ["party until 04:00"]);
+        assert_eq!(at(&party, &[], 23, 0).free, 0);
+        assert_eq!(told(&at(&party, &[], 23, 0)), ["party until 04:00"]);
+        assert!(told(&at(&[], &party, 4, 0)).is_empty());
     }
 
     #[test]
     fn the_night_and_the_late_evening_are_told_calmly() {
-        let at = |hour, minute| DayLeft::of(&[], time(hour, minute, 0, 0));
-        let night = at(3, 15);
-        assert_eq!((night.left, night.in_large(true).as_str()), (18 * 60, "18h 00m"));
-        assert_eq!(night.in_large(false), "18h");
+        let night = at(&[], &[], 3, 15);
+        assert_eq!((night.left, night.in_large().as_str()), (18 * 60, "18h 00m"));
+        assert_eq!(night.hours_and_minutes(), ("18h".to_owned(), String::new()));
         assert_eq!((night.what_is_left(), share_of_day(night.now)), ("ahead, from 6 in the morning", 0.0));
-        let late = at(23, 10);
-        assert_eq!((late.in_large(true).as_str(), late.how_free().as_str()), ("50m", "the rest can wait"));
-        assert_eq!(at(6, 0).how_free(), "all of it free");
+        let late = at(&[], &[], 23, 10);
+        assert_eq!((late.in_large().as_str(), late.how_free().as_str()), ("50m", "the rest can wait"));
+        assert_eq!(at(&[], &[], 6, 0).how_free(), "all of it free");
     }
 }

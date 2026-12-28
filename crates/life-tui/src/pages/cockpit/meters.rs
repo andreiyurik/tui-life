@@ -1,9 +1,10 @@
 use crate::canvas::{Area, Canvas, Ink};
 use crate::dial::{Arc, Band, Dial, Needle};
+use crate::goals::is_behind;
 use crate::page::Page;
 use crate::panel::compact;
 use crate::pixels::Squares;
-use crate::screen::{Hit, Screen};
+use crate::screen::{Hit, RowId, Screen};
 use crate::theme::{Palette, Rgb};
 use life_core::capture::trimmed;
 use life_core::money::{amount_text, plain};
@@ -16,6 +17,7 @@ const COLUMNS: i32 = 11;
 const SWEEP: f32 = 210.0;
 const THICKNESS: f32 = 1.5;
 const BETWEEN_SHARES: f32 = 0.03;
+const HABITS: &str = "Habits";
 const NO_VALUE: &str = "–";
 
 struct Meter {
@@ -23,6 +25,8 @@ struct Meter {
     title: &'static str,
     value: String,
     notes: Vec<String>,
+    more: Vec<String>,
+    in_a_line: &'static str,
     is_good: Option<bool>,
     good: f32,
     behind: f32,
@@ -36,11 +40,18 @@ impl Meter {
             title,
             value: NO_VALUE.to_owned(),
             notes: vec![note.to_owned()],
+            more: Vec::new(),
+            in_a_line: "",
             is_good: None,
             good: 0.0,
             behind: 0.0,
             mark: None,
         }
+    }
+
+    fn hit(&self, screen: &Screen) -> Hit {
+        let first = screen.data.today.habits.first().filter(|_| self.title == HABITS);
+        first.map_or(Hit::Page(self.page), |habit| Hit::ShowOnGoals(RowId::Habit(habit.reference.clone())))
     }
 
     fn filled(self, share: f64) -> Self {
@@ -129,19 +140,18 @@ fn money(screen: &Screen) -> Meter {
         let left = budget - budgeted().map(|(_, spent)| spent).sum::<Decimal>();
         let share = plain(left) / plain(budget);
         let amount = |amount: Decimal| amount_text(amount.round());
-        let notes = if left >= Decimal::ZERO {
-            vec![
-                format!("{} {} to spend", amount(left), money.currency),
-                format!("{} {} left", amount(left), money.currency),
-                format!("{} {}", amount(left), money.currency),
-                format!("{} left", compact(left)),
-            ]
+        let sum = |amount_left: Decimal| format!("{} {}", amount(amount_left), money.currency);
+        let (notes, more, in_a_line) = if left >= Decimal::ZERO {
+            let notes = vec!["of budgets left".to_owned(), "of budgets".to_owned()];
+            (notes, vec![sum(left), format!("left, {}", sum(left)), "left".to_owned()], "left")
         } else {
-            vec![format!("{} {} over", amount(-left), money.currency), format!("{} over", compact(-left))]
+            (vec![format!("{} over", sum(-left)), format!("{} over", compact(-left))], Vec::new(), "left")
         };
-        let is_good = Some(left >= Decimal::ZERO);
+        let day = screen.data.today.day;
+        let days = f64::from(day.days_in_month());
+        let is_good = Some(share >= (days - f64::from(day.day()) + 1.0) / days);
         let value = format!("{:.0}%", (share * 100.0).clamp(0.0, 100.0));
-        return Meter { value, notes, is_good, ..empty }.filled(share);
+        return Meter { value, notes, more, in_a_line, is_good, ..empty }.filled(share);
     }
     if money.accounts.is_empty() {
         return empty;
@@ -161,7 +171,7 @@ fn goals(screen: &Screen) -> Meter {
     if goals.is_empty() {
         return empty;
     }
-    let on_track = goals.iter().filter(|goal| goal.on_track()).count();
+    let on_track = goals.iter().filter(|goal| !is_behind(goal)).count();
     let behind = goals.len() - on_track;
     let share = |count: usize| count as f32 / goals.len() as f32;
     Meter {
@@ -175,7 +185,7 @@ fn goals(screen: &Screen) -> Meter {
 }
 
 fn habits(screen: &Screen) -> Meter {
-    let empty = Meter::empty(Page::Goals, "Habits", "add a habit");
+    let empty = Meter::empty(Page::Goals, HABITS, "add habit");
     let habits = &screen.data.today.habits;
     if habits.is_empty() {
         return empty;
@@ -206,13 +216,18 @@ pub fn paint(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
         let value_ink = Ink::new(if is_set_up { palette.bright } else { palette.muted }).bold();
         canvas.centered(dial, dial.y + 2, &meter.value, value_ink);
         let x = dial.right() + 1;
-        let room = step - COLUMNS - 2;
+        let room = step - COLUMNS - 3;
         canvas.text(x, dial.y + 1, meter.title, Ink::new(palette.muted));
-        let fitting = meter.notes.iter().find(|note| canvas.width_of(note) <= room).or(meter.notes.last());
-        let note = canvas.fit(fitting.map_or("", String::as_str), room);
+        let fits = |note: &&String| canvas.width_of(note) <= room;
+        let fitting = meter.notes.iter().position(|note| fits(&note));
+        let note = fitting.map(|at| &meter.notes[at]).or(meter.notes.last());
+        let note = canvas.fit(note.map_or("", String::as_str), room);
+        let after_a_whole_note = usize::from(fitting != Some(0));
+        let more = meter.more.iter().skip(after_a_whole_note).find(fits);
         let color = if meter.is_good == Some(false) { palette.warn } else { palette.text };
         canvas.text(x, dial.y + 2, &note, Ink::new(color));
-        screen.mark(Area::new(dial.x, dial.y, step - 1, ROWS), Hit::Page(meter.page));
+        canvas.text(x, dial.y + 3, more.map_or("", String::as_str), Ink::new(color));
+        screen.mark(Area::new(dial.x, dial.y, step - 1, ROWS), meter.hit(screen));
     }
 }
 
@@ -220,7 +235,8 @@ pub fn paint_line(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
     let palette = canvas.palette;
     let meters = meters(screen);
     let width = |canvas: &Canvas<'_, '_>, meter: &Meter| {
-        canvas.width_of(meter.title) + canvas.width_of(&meter.value) + 3
+        let more = if meter.in_a_line.is_empty() { 0 } else { canvas.width_of(meter.in_a_line) + 1 };
+        canvas.width_of(meter.title) + canvas.width_of(&meter.value) + 3 + more
     };
     let whole: i32 = meters.iter().map(|meter| width(canvas, meter)).sum();
     let gap = ((area.width - 2 - whole) / 4).clamp(2, 6);
@@ -232,8 +248,9 @@ pub fn paint_line(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
         }
         canvas.text(x, area.y, "●", Ink::new(meter.color(palette)));
         let after = canvas.text(x + 2, area.y, meter.title, Ink::new(palette.muted));
-        canvas.text(after + 1, area.y, &meter.value, Ink::new(palette.bright).bold());
-        screen.mark(place, Hit::Page(meter.page));
+        let after = canvas.text(after + 1, area.y, &meter.value, Ink::new(palette.bright).bold());
+        canvas.text(after + 1, area.y, meter.in_a_line, Ink::new(palette.muted));
+        screen.mark(place, meter.hit(screen));
         x = place.right() + gap;
     }
 }

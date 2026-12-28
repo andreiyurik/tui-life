@@ -61,7 +61,7 @@ pub(crate) fn understand(text: &str, planned: Date, today: Date, known: &Known) 
         return Understanding { preview: None, hint: example, suggestions };
     }
     let capture = parse_for(text, planned, today, known);
-    let is_missed_command = capture.as_ref().is_some_and(|capture| capture.kind == CaptureKind::Task);
+    let is_missed_command = capture.as_ref().is_none_or(|capture| capture.kind == CaptureKind::Task);
     Understanding {
         preview: capture.map(|capture| Preview {
             kind: capture.kind.name().to_owned(),

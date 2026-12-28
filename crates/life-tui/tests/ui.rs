@@ -749,7 +749,7 @@ fn an_unfinished_line_explains_itself() {
     assert!(stage.ui.capture_preview().contains("press Enter for a form"));
     stage.app.type_text(" planning");
     let preview = stage.ui.capture_preview();
-    assert!(preview.starts_with("task: goal planning, today. For a goal: goal Spanish"), "{preview}");
+    assert!(preview.starts_with("By when? Add a day, or press Enter for a form"), "{preview}");
 }
 
 #[test]

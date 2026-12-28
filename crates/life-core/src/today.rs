@@ -1,6 +1,7 @@
 use crate::goal::{self, GoalNow, Reached};
 pub use crate::habit::HabitToday;
 use crate::habit::every_habit;
+use crate::hours::minute_in;
 use crate::library::{ItemState, Library};
 use crate::money::{Book, TransactionType};
 use crate::occurrence::{Course, series_and_day, settle};
@@ -261,6 +262,8 @@ pub struct Today {
     pub day: Date,
     pub entries: Vec<Entry>,
     pub leftovers: Vec<Entry>,
+    #[serde(skip)]
+    pub from_last_night: Vec<Entry>,
     pub goals: Vec<GoalNow>,
     #[serde(skip)]
     pub reached: Vec<Reached>,
@@ -288,6 +291,7 @@ impl Today {
             day,
             entries: entries_on(entries, day, day),
             leftovers: leftovers(entries, day),
+            from_last_night: from_last_night(entries, day),
             goals: goal::active(store, measures, book, day),
             reached: goal::reached(store, measures, book, day),
             habits,
@@ -329,6 +333,17 @@ pub(crate) fn entries_on(entries: &[Entry], day: Date, today: Date) -> Vec<Entry
         importance(left).cmp(&importance(right)).then_with(|| left.order.cmp(&right.order))
     });
     found
+}
+
+fn from_last_night(entries: &[Entry], day: Date) -> Vec<Entry> {
+    const MINUTES_IN_A_DAY: u32 = 24 * 60;
+    let Ok(yesterday) = day.yesterday() else { return Vec::new() };
+    let goes_on = |entry: &Entry| {
+        let start = entry.time.as_deref().and_then(minute_in);
+        let end = start.zip(entry.minutes).map(|(start, minutes)| start + minutes);
+        entry.entry_type == EntryType::Event && end.is_some_and(|end| end > MINUTES_IN_A_DAY)
+    };
+    entries_on(entries, yesterday, day).into_iter().filter(goes_on).collect()
 }
 
 fn leftovers(entries: &[Entry], day: Date) -> Vec<Entry> {

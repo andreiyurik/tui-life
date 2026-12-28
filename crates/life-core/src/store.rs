@@ -29,6 +29,7 @@ pub struct Record {
     pub changed: Stamp,
     pub moves: u32,
     pub finished: Option<Finished>,
+    pub state_changed: Option<Stamp>,
     dropped: bool,
 }
 
@@ -93,6 +94,7 @@ pub struct Store {
     files: BTreeMap<PathBuf, LogFile>,
     events: BTreeMap<Stamp, Event>,
     undone: BTreeSet<Stamp>,
+    kept_from_undo: Option<Stamp>,
     records: Records,
     issues: Vec<Issue>,
 }
@@ -109,6 +111,7 @@ impl Store {
             files: BTreeMap::new(),
             events: BTreeMap::new(),
             undone: BTreeSet::new(),
+            kept_from_undo: None,
             records: Records::new(),
             issues: Vec::new(),
         };
@@ -238,8 +241,14 @@ impl Store {
         Some((last.by, kinds.collect()))
     }
 
+    pub fn keep_everything_so_far(&mut self) {
+        self.kept_from_undo = self.events.keys().next_back().cloned();
+    }
+
     fn last_change(&self) -> Option<&Event> {
-        self.own_events().rev().find(|event| !event.is_undo() && !self.undone.contains(event.undo_key()))
+        let is_kept = |event: &Event| self.kept_from_undo.as_ref().is_some_and(|kept| event.id <= *kept);
+        let mut events = self.own_events().rev().take_while(|event| !is_kept(event));
+        events.find(|event| !event.is_undo() && !self.undone.contains(event.undo_key()))
     }
 
     fn draft(&self, author: Author, changes: Vec<Change>) -> Result<(Vec<Event>, Vec<String>)> {
@@ -738,6 +747,7 @@ fn fold(events: &BTreeMap<Stamp, Event>, undone: &BTreeSet<Stamp>) -> Records {
                             changed: event.id.clone(),
                             moves: 0,
                             finished: None,
+                            state_changed: None,
                             dropped: false,
                         }
                     });
@@ -746,7 +756,11 @@ fn fold(events: &BTreeMap<Stamp, Event>, undone: &BTreeSet<Stamp>) -> Records {
                 let has_state = kind == "entry" && fields.contains_key("state");
                 let was_done = has_state && is_done(&record.fields);
                 let was_planned = if has_state { planned_until(&record.fields) } else { None };
+                let state_before = record.fields.get("state").cloned();
                 merge(&mut record.fields, fields);
+                if state_before.as_ref() != record.fields.get("state") {
+                    record.state_changed = Some(event.id.clone());
+                }
                 if has_state && !is_done(&record.fields) {
                     record.finished = None;
                 } else if has_state && !(was_done && record.finished.is_some()) {

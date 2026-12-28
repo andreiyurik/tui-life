@@ -98,14 +98,14 @@ impl Ui {
     pub(super) fn make_main_today(&self, reference: &str) {
         let Some(entry) = self.entry_now(reference) else { return };
         let today = self.today();
-        let is_main_already = entry.top && entry.day == Some(today);
+        let is_main_already = entry.top && entry.is_on(today);
         let is_step_of_a_task = !entry.stands_alone();
         if is_main_already || is_step_of_a_task || entry.state != EntryState::Open {
             self.turn_star(reference);
             return;
         }
         if self.commit(one_thing::choose(&entry, today, today)).is_some() {
-            self.say(&format!("Main task today: {}. Press u to undo", entry.text));
+            self.say(&super::cockpit::told_choice(&entry, today, today));
         }
     }
 

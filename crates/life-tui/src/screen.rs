@@ -2,7 +2,7 @@ use crate::body::{Asks, HealthPage, Place as BodyPlace, Typed};
 use crate::bookcase::{LibraryPage, OnLibrary, Thought};
 use crate::calendar::{CalendarPage, Draft, Way};
 use crate::canvas::{Area, Canvas, Ink};
-use crate::cockpit::{CockpitPage, OnCockpit};
+use crate::cockpit::{Closing, CockpitPage, OnCockpit};
 use crate::details::{self, Detail, Room};
 use crate::focus::{FocusPage, Stage};
 use crate::goals::{GoalsPage, OnGoal};
@@ -263,9 +263,9 @@ impl Screen {
 
     pub fn open(&mut self, page: Page) {
         self.scrolled.borrow_mut().clear();
+        self.stop_closing();
         self.page = page;
         self.is_focused = false;
-        self.cockpit.is_closing = false;
         self.draft.take_if(|draft| draft.way != Way::Nudged);
         self.choose_something();
     }
@@ -478,8 +478,8 @@ impl Screen {
         if self.is_on_goals() {
             self.learn_shown_goal(&id);
         }
-        if self.cockpit.is_closing && !self.rows().contains(&id) {
-            self.cockpit.is_closing = false;
+        if self.is_closing() && !self.rows().contains(&id) {
+            self.stop_closing();
         }
         match &id {
             RowId::Project(list) => self.projects.choose(list),
@@ -651,7 +651,7 @@ impl Screen {
         }
     }
 
-    fn selected_entry(&self) -> Option<&Entry> {
+    pub fn selected_entry(&self) -> Option<&Entry> {
         match self.selected_day_row()? {
             DayRow::Entry(entry) | DayRow::Leftover(entry) => Some(entry),
             DayRow::Habit(_) => None,
@@ -1221,7 +1221,9 @@ impl Screen {
             hints.extend(self.can_undo.then_some(("u", "undo")));
             return hints;
         }
-        if let Some(closing) = self.closing().filter(|_| self.is_on_cockpit()) {
+        if let Some(closing) =
+            self.closing().filter(|_| self.is_on_cockpit()).filter(|closing| *closing != Closing::Closed)
+        {
             return self.hints_while_closing(closing);
         }
         let is_on_the_path = matches!(self.selected(), Some(RowId::Entry(_) | RowId::Goal(_)));

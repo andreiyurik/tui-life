@@ -4,7 +4,7 @@ mod meters;
 
 use super::TWO_COLUMNS_FROM;
 use crate::canvas::{Area, Canvas, Ink};
-use crate::goals::time_left_told;
+use crate::goals::{color_of, time_left_told};
 use crate::habits::Shelf;
 use crate::keys::Act;
 use crate::list::{self, Item};
@@ -113,7 +113,7 @@ fn paint_lists(canvas: &mut Canvas<'_, '_>, body: Area, screen: &Screen, has_lin
         paint_needs(canvas, areas[1], screen);
         paint_habits(canvas, areas[2], screen, true);
     } else {
-        let areas = columns(&[54, 44, 36, 36]);
+        let areas = columns(&[66, 45, 34, 35]);
         paint_day(canvas, areas[0], screen);
         paint_needs(canvas, areas[1], screen);
         paint_habits(canvas, areas[2], screen, false);
@@ -278,7 +278,9 @@ fn need_items(screen: &Screen) -> Vec<Item<'static>> {
                 let has_room =
                     start + canvas.width_of(&need.text) + 2 + canvas.width_of(does) <= line.right();
                 let end = match () {
-                    () if is_chosen => canvas.button(line.right() + 1, line.y, does, Act::Toggle) - 1,
+                    () if is_chosen && has_room => {
+                        canvas.button(line.right() + 1, line.y, does, Act::Toggle) - 1
+                    }
                     () if has_room => canvas.right(line.right(), line.y, does, Ink::new(palette.accent)) - 1,
                     () => line.right(),
                 };
@@ -296,7 +298,20 @@ fn paint_needs(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
         return;
     }
     let inner = section(canvas, area, "Needs you", "", is_active);
+    paint_action_above(canvas, area, screen);
     list::paint(canvas, inner, screen, &need_items(screen));
+}
+
+fn paint_action_above(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
+    let Some(RowId::Need(need_type, _)) = screen.selected() else { return };
+    let does = action_of_need(*need_type);
+    let width = canvas.width_of("Space ") + canvas.width_of(does);
+    if area.height >= 2 && width + 12 <= area.width {
+        let x = area.right() - width;
+        let after = canvas.text(x, area.y, "Space ", Ink::new(canvas.palette.bright));
+        canvas.text(after, area.y, does, Ink::new(canvas.palette.accent));
+        screen.mark(Area::new(x, area.y, width, 1), Hit::Key(Act::Toggle));
+    }
 }
 
 fn paint_first_steps(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
@@ -326,7 +341,7 @@ fn goal_items(screen: &Screen) -> Vec<Item<'static>> {
 
 fn paint_goal(canvas: &mut Canvas<'_, '_>, line: Area, goal: &GoalNow) {
     let palette = canvas.palette;
-    let color = if goal.on_track() { palette.good } else { palette.warn };
+    let color = color_of(palette, goal);
     let whole = time_left_told(goal.days_left);
     let short = whole.replace(" weeks left", "w").replace(" days left", "d").replace(" day left", "d");
     let start = line.x + 3;
@@ -403,7 +418,10 @@ fn paint_the_rest(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
         items.extend(list::habit_items(screen));
     }
     let items = with_goals(screen, items);
-    let inner = section(canvas, area, "Needs you", &counted(screen.data.needs.len(), "thing"), is_active);
+    let count = counted(screen.data.needs.len(), "thing");
+    let is_on_a_need = matches!(screen.selected(), Some(RowId::Need(..)));
+    let inner = section(canvas, area, "Needs you", if is_on_a_need { "" } else { &count }, is_active);
+    paint_action_above(canvas, area, screen);
     list::paint(canvas, inner, screen, &items);
 }
 

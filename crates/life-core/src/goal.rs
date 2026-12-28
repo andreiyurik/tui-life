@@ -50,6 +50,11 @@ impl GoalNow {
         self.progress + ON_TRACK_MARGIN >= self.expected
     }
 
+    pub fn days_late(&self) -> Option<i64> {
+        self.per_week?;
+        Some(days_between(self.due, self.reaches_on?))
+    }
+
     pub fn is_reached(&self) -> bool {
         self.progress >= 1.0
     }
@@ -74,7 +79,11 @@ pub fn reached(store: &Store, measures: &BTreeMap<String, Series>, book: &Book, 
     let closed = |(record, goal): (&Record, GoalRecord)| {
         let mut goal = describe(&record.reference, goal, measures, book, today);
         let day_of_target = goal.points.iter().find(|(_, value)| goal.share_of(*value) >= 1.0);
-        let on = day_of_target.map(|(day, _)| *day).or(record.changed.day()).unwrap_or(today).min(today);
+        let on = day_of_target
+            .map(|(day, _)| *day)
+            .or(record.state_changed.as_ref().unwrap_or(&record.changed).day())
+            .unwrap_or(today)
+            .min(today);
         goal.points.retain(|(day, _)| *day <= on);
         goal.current = goal.points.last().map_or(goal.target, |(_, value)| *value);
         goal.progress = 1.0;

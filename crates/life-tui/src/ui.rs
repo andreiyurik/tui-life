@@ -46,6 +46,7 @@ use life_core::calendar::day_to_go;
 use life_core::capture::{self, Capture, CaptureKind, Target, recipe_for, trimmed};
 use life_core::filter::Filter;
 use life_core::focus::Period;
+use life_core::money::capitalized;
 use life_core::remind::{Alert, Told};
 use life_core::repeat::weekday_named;
 use life_core::series::days_between;
@@ -599,10 +600,12 @@ impl Ui {
     }
 
     fn understand(&self, text: &str) -> Option<Capture> {
+        let is_new = *self.0.typing.borrow() == Typing::New;
         self.0.screen.with(|screen| {
             let (today, known) = (screen.data.today.day, &screen.data.known);
+            let wanted_on = screen.asks_for_the_one_on().filter(|_| is_new);
             let is_journal = screen.page == Page::Journal && !screen.is_focused;
-            let planned = if is_journal { screen.data.journal.day } else { today };
+            let planned = if is_journal { screen.data.journal.day } else { wanted_on.unwrap_or(today) };
             let target = if screen.is_on_tasks() {
                 Self::target_of_new(screen)
             } else if screen.is_on_calendar() {
@@ -640,7 +643,13 @@ impl Ui {
                         )
                     })
                 }
-                _ => capture::parse_into(text, &target, today, known),
+                _ => {
+                    let capture = capture::parse_into(text, &target, today, known);
+                    capture.map(|capture| match wanted_on {
+                        Some(day) => as_the_one_thing(capture, day),
+                        None => capture,
+                    })
+                }
             }
         })
     }
@@ -739,6 +748,10 @@ impl Ui {
             return format!("The next step to {title}. Try: Call Anna, or Call Anna tomorrow");
         }
         let is_new = matches!(*self.0.typing.borrow(), Typing::New);
+        if is_new && let Some(day) = self.0.screen.with(Screen::asks_for_the_one_on) {
+            let named = if day == self.today() { "Today" } else { "Tomorrow" };
+            return format!("{named}'s one thing. Try: Write the report for 45m");
+        }
         let place = self.0.screen.with(|screen| {
             let page = &screen.tasks;
             match screen.selected()? {
@@ -765,17 +778,21 @@ impl Ui {
     fn preview_of(&self, text: &str) -> String {
         let recipe = recipe_for(text);
         let is_bare = text.split_whitespace().count() == 1;
-        if let Some(reason) = self.refusal_of(text) {
-            return reason;
-        }
         if let Some(recipe) = recipe.filter(|_| is_bare) {
             return match recipe.form {
                 Some(_) => format!("{}, or press Enter for a form", recipe.example),
                 None => recipe.example.to_owned(),
             };
         }
+        if let Some(known) = self.unfinished_goal(text) {
+            let wanted = if known.contains_key("title") { "By when? Add a day" } else { "What is it?" };
+            return format!("{wanted}, or press Enter for a form: goal Spanish 0..500 words @06-01");
+        }
+        if let Some(reason) = self.refusal_of(text) {
+            return reason;
+        }
         let Some(capture) = self.understand(text) else { return self.hint() };
-        let described = capture.told(self.today());
+        let described = self.told(&capture);
         match recipe {
             Some(recipe) if capture.kind == CaptureKind::Task => {
                 format!("{described}. For a {}: {}", recipe.makes, recipe.example)
@@ -798,6 +815,11 @@ impl Ui {
     }
 
     fn save_line(&self, text: &str) {
+        if let Some(known) = self.unfinished_goal(text) {
+            self.close_capture();
+            self.open_form_with("goal", None, Some(known));
+            return;
+        }
         let understood = self.understand(text);
         let typing = self.0.typing.replace(Typing::Nothing);
         self.close_capture();
@@ -853,7 +875,7 @@ impl Ui {
             return;
         }
         let Some(capture) = understood else { return };
-        let said = capture.told(self.today());
+        let said = self.told(&capture);
         let Some(references) = self.commit(capture.changes.clone()) else { return };
         let mut new =
             capture.changes.iter().zip(&references).filter_map(|(change, new)| row_for(change, new));
@@ -867,7 +889,25 @@ impl Ui {
             self.unfold(task);
         }
         self.select(chosen.filter(|id| self.shows(id)));
-        self.say(&format!("Added {said}"));
+        self.say(&match is_the_one_thing(&capture) {
+            true => format!("{}. Press u to undo", capitalized(&said)),
+            false => format!("Added {said}"),
+        });
+    }
+
+    fn told(&self, capture: &Capture) -> String {
+        let told = capture.told(self.today());
+        match is_the_one_thing(capture) {
+            true => format!("main {told}"),
+            false => told,
+        }
+    }
+
+    fn unfinished_goal(&self, text: &str) -> Option<Fields> {
+        if text.contains(LINE_MARK) || *self.0.typing.borrow() != Typing::New {
+            return None;
+        }
+        self.0.screen.with(|screen| capture::unfinished_goal(text, screen.data.today.day, &screen.data.known))
     }
 
     fn open_form(&self, kind: &'static str, reference: Option<String>) {
@@ -1075,6 +1115,18 @@ impl Ui {
             })
         });
     }
+}
+
+fn as_the_one_thing(mut capture: Capture, day: Date) -> Capture {
+    let is_for_the_day = capture.kind == CaptureKind::Task && capture.count == 1 && capture.when == Some(day);
+    if let Some(Change::Set { fields, .. }) = capture.changes.last_mut().filter(|_| is_for_the_day) {
+        fields.extend(fields! { "top": true });
+    }
+    capture
+}
+
+fn is_the_one_thing(capture: &Capture) -> bool {
+    matches!(capture.changes.last(), Some(Change::Set { fields, .. }) if fields.get("top") == Some(&true.into()))
 }
 
 fn form_context(screen: &Screen) -> Context<'_> {

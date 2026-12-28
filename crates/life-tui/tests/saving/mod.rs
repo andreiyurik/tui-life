@@ -25,7 +25,7 @@ impl Stage {
         fs::rename(self.events().join(".aside"), self.events().join(".lock")).unwrap();
     }
 
-    fn footer(&self) -> String {
+    pub fn footer(&self) -> String {
         self.app.text().lines().last().unwrap().trim().to_owned()
     }
 
@@ -50,7 +50,7 @@ fn a_line_that_could_not_be_saved_stays_until_it_is() {
     assert!(stage.ui.is_typing() && stage.footer().starts_with("Not saved: "), "{}", stage.footer());
     stage.allow_saving();
     stage.press(&["enter"]);
-    assert!(!stage.ui.is_typing() && stage.shows("Added task: A long thought"));
+    assert!(!stage.ui.is_typing() && stage.shows("Main task: A long thought, today"));
     assert_eq!(stage.texts().len(), 2);
 }
 

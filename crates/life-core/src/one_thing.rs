@@ -80,7 +80,7 @@ pub fn candidates(open: &[Entry], goals: &[GoalNow], day: Date, set_aside: Optio
 }
 
 pub fn choose(task: &Entry, day: Date, today: Date) -> Vec<Change> {
-    if task.day == Some(day) {
+    if task.is_on(day) {
         return vec![Change::set("entry", &task.reference, fields! { "top": true })];
     }
     let mut changes = move_this_one(task, day, today);
@@ -163,6 +163,16 @@ mod tests {
         ]);
         let shown: Vec<String> = offered(&store, TODAY, None).into_iter().map(|(text, _)| text).collect();
         assert_eq!(shown, ["today", "yesterday", "ancient"]);
+    }
+
+    #[test]
+    fn choosing_a_task_of_several_days_never_moves_its_days() {
+        let days = fields! { "day": date(2026, 12, 26), "last_day": date(2026, 12, 30) };
+        let (_folder, mut store) = stage(vec![task("long", days)]);
+        let chosen = Snapshot::of(&store, TODAY, TODAY).tasks.open.remove(0);
+        store.commit(Author::Me, choose(&chosen, TODAY, TODAY)).unwrap();
+        let after = Snapshot::of(&store, TODAY, TODAY).tasks.open.remove(0);
+        assert_eq!((after.day, after.last_day, after.top), (chosen.day, chosen.last_day, true));
     }
 
     #[test]

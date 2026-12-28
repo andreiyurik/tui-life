@@ -2,6 +2,7 @@ use crate::keys::Act;
 use crate::raster::Gallery;
 use crate::road::Walk;
 use crate::screen::{RowId, Screen, counted};
+use crate::theme::{Palette, Rgb};
 use jiff::civil::Date;
 use life_core::capture::Target;
 use life_core::goal::{GoalNow, Reached};
@@ -9,6 +10,8 @@ use life_core::series::days_between;
 use life_core::tasks::List;
 use life_core::today::{Entry, EntryState, EntryType};
 use std::cell::Cell;
+
+const DAYS_THAT_DO_NOT_MATTER: i64 = 3;
 
 const LONGEST_IN_DAYS: i64 = 13;
 const DAYS_IN_A_WEEK: i64 = 7;
@@ -62,6 +65,26 @@ pub fn distance_told(goal: &GoalNow) -> String {
         0 => "on time".to_owned(),
         early @ 1.. => format!("{} early", counted(early as usize, "day")),
         late => format!("{} late", counted(-late as usize, "day")),
+    }
+}
+
+pub fn is_behind(goal: &GoalNow) -> bool {
+    !goal.on_track() || goal.days_late().is_some_and(|late| late > DAYS_THAT_DO_NOT_MATTER)
+}
+
+pub fn color_of(palette: Palette, goal: &GoalNow) -> Rgb {
+    if is_behind(goal) { palette.warn } else { palette.good }
+}
+
+pub fn color_of_forecast(palette: Palette, goal: &GoalNow) -> Rgb {
+    let is_measured = !goal.points.is_empty() || goal.follows_money;
+    match (goal.per_week, goal.days_late()) {
+        _ if goal.is_reached() => palette.good,
+        _ if !is_measured => palette.muted,
+        (None, _) => palette.text,
+        (Some(_), Some(..=0)) => palette.good,
+        (Some(_), Some(1..=DAYS_THAT_DO_NOT_MATTER)) => palette.text,
+        (Some(_), _) => palette.warn,
     }
 }
 

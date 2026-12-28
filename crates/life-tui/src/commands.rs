@@ -184,7 +184,7 @@ pub fn works_here(screen: &Screen, act: Act, history: History) -> bool {
     match act {
         Act::Shorter | Act::Open | Act::Fill if screen.selected_habit().is_some() => has_amount,
         Act::Fill => false,
-        Act::CloseDay => screen.is_on_cockpit() && !screen.cockpit.is_closing,
+        Act::CloseDay => screen.is_on_cockpit() && !screen.is_closing(),
         Act::Go(_) | Act::AddList | Act::AddFilter | Act::StopTimer | Act::TakeBreak => false,
         act if act.is_a_step() => false,
         Act::Toggle | Act::Open => chosen.is_some(),

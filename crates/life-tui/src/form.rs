@@ -23,6 +23,7 @@ const KEYS_TO_NEXT: &str = "Enter next, Esc cancel";
 const KEYS_AT_THE_END: &str = "Enter save, Esc cancel";
 const KEYS_FOR_A_SERIES: &str = "Tab next, Enter save every one";
 const ONLY_THIS_ONE: &str = "Ctrl+o saves only this one";
+const NEEDED: &str = "needed";
 const NEW_LINE: &str = " ⏎ ";
 
 struct Line {
@@ -200,9 +201,13 @@ impl Form {
         values: Option<Fields>,
         context: &Context<'_>,
     ) -> Option<Self> {
-        let is_new = values.is_none();
-        let defaults = if is_new { defaults(kind, context) } else { Fields::new() };
-        let values = values.unwrap_or_else(|| defaults.clone());
+        let is_new = reference.is_none();
+        let mut defaults = if is_new { defaults(kind, context) } else { Fields::new() };
+        let mut values = values.unwrap_or_default();
+        if is_new {
+            defaults.extend(values);
+            values = defaults.clone();
+        }
         let panel = View::new(app).absolute().padding_x(3).padding_y(1);
         let own_type = values.get("type").and_then(|own_type| own_type.as_str()).filter(|_| kind == "entry");
         let text = |name: &str| values.get(name).and_then(|value| value.as_str());
@@ -236,6 +241,9 @@ impl Form {
                 let label = Text::new(app, label(kind, field.name)).width(LABEL_WIDTH);
                 let input = Input::new(app).scroll_margin(0.0).grow(1.0);
                 input.set_value(&before);
+                if is_new && field.required {
+                    input.placeholder(NEEDED);
+                }
                 panel.add(&View::new(app).row().height(1).child(&label).child(&input));
                 Line { field, label, input, before }
             })
@@ -278,7 +286,8 @@ impl Form {
             line.input
                 .colors(palette.text.color(), Color::TRANSPARENT)
                 .focused_colors(palette.bright.color(), palette.selection.color())
-                .cursor_color(palette.accent.color());
+                .cursor_color(palette.accent.color())
+                .placeholder_color(palette.muted.color());
         }
     }
 
@@ -294,7 +303,9 @@ impl Form {
 
     pub fn focus_first(&self) {
         let title = self.lines.iter().position(|line| line.field.name == "title");
-        self.focus(title.filter(|_| self.kind == "item").unwrap_or_default());
+        let is_missing = |line: &Line| line.field.required && line.input.value().trim().is_empty();
+        let missing = self.lines.iter().position(is_missing).filter(|_| self.reference.is_none());
+        self.focus(title.filter(|_| self.kind == "item").or(missing).unwrap_or_default());
     }
 
     pub fn focus(&self, index: usize) {
@@ -426,7 +437,7 @@ impl Form {
             if self.kind == "list" {
                 reference.clone_from(&title);
             }
-            if let (Some(name), Some(title)) = (named, title) {
+            if let (Some(name), Some(title)) = (named.filter(|name| !fields.contains_key(*name)), title) {
                 fields.insert(name.to_owned(), json!(title));
             }
         }

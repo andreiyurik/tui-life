@@ -6,7 +6,7 @@ use self::habit::Beside;
 use super::{TWO_COLUMNS_FROM, side_by_side, stacked};
 use crate::canvas::{Area, Canvas, Ink};
 use crate::chart::{self, Plot};
-use crate::goals::distance_told;
+use crate::goals::{color_of, color_of_forecast, distance_told};
 use crate::habits::Shelf;
 use crate::list::{self, Item, shelf_item};
 use crate::panel::{LABEL, PANEL_FRAME, card, panel, told_fact, wrapped};
@@ -24,6 +24,8 @@ const LEAST_FOR_TWO_COLUMNS: i32 = 12;
 const LEAST_FOR_A_HEAD: i32 = 8;
 const SMALL_PATH: i32 = 7;
 const ROOM_FOR_A_BAR: i32 = 50;
+const ROOM_FOR_A_BAR_AND_WORDS: i32 = 64;
+const DISTANCE: i32 = 16;
 const SIDE: i32 = 3;
 const TALLEST_FIRST_PATH: i32 = 16;
 const FIRST_STEPS: [(&str, &str); 4] = [
@@ -99,7 +101,7 @@ fn reached_items(screen: &Screen) -> Vec<Item<'_>> {
 
 fn paint_goal_line(canvas: &mut Canvas<'_, '_>, line: Area, screen: &Screen, goal: &GoalNow) {
     let palette = canvas.palette;
-    let color = path::color_of(palette, goal);
+    let color = color_of(palette, goal);
     let is_shown = screen.shown_goal().is_some_and(|shown| shown.reference == goal.reference);
     let left = path::time_left_of(screen, goal);
     let end = canvas.right(line.right(), line.y, &left, Ink::new(palette.muted)) - 2;
@@ -109,7 +111,13 @@ fn paint_goal_line(canvas: &mut Canvas<'_, '_>, line: Area, screen: &Screen, goa
     let title = canvas.fit(&goal.title, start - 2 - line.x);
     canvas.text(line.x, line.y, &title, if is_shown { ink.bold() } else { ink });
     if has_bar {
-        let width = line.right() - "reached 20 Dec 2026".len() as i32 - start;
+        let mut end = line.right() - "13 weeks left".len() as i32 - 2;
+        if line.width >= ROOM_FOR_A_BAR_AND_WORDS {
+            let ink = Ink::new(color_of_forecast(palette, goal));
+            canvas.text(end - DISTANCE, line.y, &canvas.fit(&distance_told(goal), DISTANCE), ink);
+            end -= DISTANCE + 2;
+        }
+        let width = end - start;
         let bar = Area::new(start, line.y, width.min(end - start), 1);
         canvas.bar(bar, goal.progress, Some(goal.expected), color);
     }
@@ -117,7 +125,7 @@ fn paint_goal_line(canvas: &mut Canvas<'_, '_>, line: Area, screen: &Screen, goa
 
 fn paint_goal(canvas: &mut Canvas<'_, '_>, line: Area, screen: &Screen, goal: &GoalNow) {
     let palette = canvas.palette;
-    let color = Ink::new(path::color_of(palette, goal));
+    let color = Ink::new(color_of_forecast(palette, goal));
     let is_shown = screen.shown_goal().is_some_and(|shown| shown.reference == goal.reference);
     let muted = Ink::new(palette.muted);
     let end = canvas.right(line.right(), line.y, &path::time_left_of(screen, goal), muted) - 2;
@@ -130,7 +138,7 @@ fn paint_goal(canvas: &mut Canvas<'_, '_>, line: Area, screen: &Screen, goal: &G
         width = canvas.right(line.right(), line.y + 1, &distance, color) - 2 - line.x;
     }
     let bar = Area::new(line.x, line.y + 1, width, 1);
-    canvas.bar(bar, goal.progress, Some(goal.expected), color.color);
+    canvas.bar(bar, goal.progress, Some(goal.expected), color_of(palette, goal));
     if line.height >= 3 {
         let y = line.y + 2;
         let end = canvas.right(line.right(), y, &distance, color) - 2;

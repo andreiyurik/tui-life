@@ -143,7 +143,7 @@ fn a_step_becomes_the_main_thing_today_in_one_key_and_one_undo() {
     let step = stage.step(LETTER);
     assert_eq!((step.day, step.top), (Some(TODAY), true));
     assert!(!stage.step(PRICING).top);
-    assert!(stage.shows("Main task today: Write the launch letter"));
+    assert!(stage.shows("Moved to today as the main task: Write the launch letter"));
     stage.press(&["u"]);
     assert_eq!((stage.step(LETTER).day, stage.step(LETTER).top), (before.day, before.top));
     assert!(stage.step(PRICING).top);
@@ -313,4 +313,97 @@ fn every_text_on_goals_is_readable_on_what_is_painted_behind_it_in_both_themes()
 fn an_idle_path_does_not_repaint() {
     let stage = Stage::demo_goals((130, 40));
     assert_eq!(stage.app.idle(Duration::from_secs(20)).frames, 0);
+}
+
+#[test]
+fn a_goal_typed_after_the_ready_word_is_not_doubled_and_without_a_day_the_form_opens_with_what_is_known() {
+    let stage = Stage::on_goals((80, 24), Vec::new());
+    stage.press(&["a"]);
+    stage.enter("goal Learn Spanish 0..500 words @2027-06-01");
+    assert_eq!(stage.goal("Learn Spanish").target, 500.0);
+    for page in ["5", "1", "2"] {
+        let stage = Stage::on_goals((80, 24), Vec::new());
+        stage.press(&[page]);
+        let text = if page == "5" { "Run 0..10 km" } else { "goal Run 0..10 km" };
+        stage.press(&["a"]);
+        stage.app.type_text(text);
+        assert!(stage.ui.capture_preview().starts_with("By when?"), "{}", stage.ui.capture_preview());
+        stage.press(&["enter"]);
+        assert!(
+            stage.shows("New goal") && stage.shows("Run") && stage.shows("needed"),
+            "{}",
+            stage.app.text()
+        );
+        stage.enter("2027-06-01");
+        let goal = stage.goal("Run");
+        assert_eq!((goal.target, goal.unit.as_str(), goal.due), (10.0, "km", date(2027, 6, 1)));
+        assert!(stage.saved().tasks.open.is_empty());
+    }
+}
+
+#[test]
+fn a_new_goal_form_marks_what_it_needs() {
+    let stage = Stage::on_goals((80, 24), Vec::new());
+    stage.press(&["a", "enter"]);
+    assert_eq!(stage.app.text().matches("needed").count(), 3, "{}", stage.app.text());
+}
+
+#[test]
+fn a_value_that_cannot_be_true_is_refused_here_too() {
+    let stage = Stage::demo_goals((130, 40));
+    let before = stage.goal("Weigh 78 kg").current;
+    stage.select(stage.goal_row("Weigh 78 kg"));
+    stage.press(&["space"]);
+    stage.enter("802");
+    assert!(stage.ui.is_typing());
+    assert_eq!(stage.goal("Weigh 78 kg").current, before);
+}
+
+#[test]
+fn late_is_never_green() {
+    let stage = Stage::demo_goals((130, 40));
+    let palette = Palette::default();
+    let days = |text: &str| {
+        let frame = stage.app.text();
+        let (y, line) = frame.lines().enumerate().find(|(_, line)| line.contains(text)).unwrap();
+        let x = line[..line.find(text).unwrap()].chars().count();
+        let color = stage.app.render().cell(x as u32, y as u32).unwrap().fg;
+        Rgb(color.r, color.g, color.b)
+    };
+    assert_ne!(days("2 days late"), days("8 days early"));
+    assert_eq!(days("116 days late"), palette.warn);
+}
+
+#[test]
+fn in_a_small_window_every_goal_tells_how_it_goes_and_the_dots_are_explained_once() {
+    let stage = Stage::demo_goals((80, 24));
+    for text in ["2 days late", "8 days early", "116 days late"] {
+        assert!(stage.shows(text), "{text}\n{}", stage.app.text());
+    }
+    assert_eq!(stage.app.text().matches("dot").count(), 1);
+    stage.select(stage.goal_row(SAVE));
+    assert!(stage.shows("Jan") && stage.shows("Mar") && !stage.shows("dot"), "{}", stage.app.text());
+}
+
+#[test]
+fn a_reached_goal_keeps_its_day_when_its_words_change_later() {
+    let stage = Stage::on_goals((130, 40), vec![goal_with("Paint", fields! { "state": "reached" })]);
+    let day = stage.saved().today.reached[0].on;
+    let goal = stage.goal("Paint").reference;
+    let mut store = Store::open(stage.folder.path(), "desktop").unwrap();
+    store.commit(Author::Me, vec![Change::set("goal", goal, fields! { "why": "For the wall" })]).unwrap();
+    assert_eq!(stage.saved().today.reached[0].on, day);
+}
+
+#[test]
+fn undo_never_takes_the_sample_data_away() {
+    let folder = TempDir::new().unwrap();
+    let mut store = Store::open(folder.path(), "demo").unwrap();
+    life_core::demo::fill(&mut store, TODAY).unwrap();
+    assert!(!store.can_undo() && store.undo(Author::Me).unwrap().is_none());
+    store
+        .commit(Author::Me, vec![Change::create("list", fields! { "title": "Mine", "state": "active" })])
+        .unwrap();
+    assert!(store.undo(Author::Me).unwrap().is_some() && store.undo(Author::Me).unwrap().is_none());
+    assert!(store.records("goal").count() == 3);
 }

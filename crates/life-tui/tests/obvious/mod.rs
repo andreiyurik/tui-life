@@ -212,7 +212,7 @@ fn a_plan_is_never_an_expense_and_the_line_below_says_so() {
         ("Call the bank at 5", "task: "),
         ("Read chapter 4", "task: "),
         ("15:00 Dentist 4.5", "event: 15:00 Dentist 4.5"),
-        ("! Call Anna 2.5", "task: Call Anna 2.5"),
+        ("! Call Anna 2.5", "main task: Call Anna 2.5"),
         ("Pay wages 500 usd", "expense: Pay wages"),
     ] {
         stage.press(&["a"]);
@@ -357,12 +357,11 @@ fn a_need_names_its_action_and_one_click_on_the_button_starts_it() {
     let review = stage.saved().needs.into_iter().find(|need| need.need_type == NeedType::Review).unwrap();
     let row = RowId::Need(review.need_type, review.about);
     stage.click(&Hit::Row(row.clone()));
-    assert!(stage.line_with("Look back at the week").contains("write"));
+    assert!(stage.line_with("Needs you").contains("Space write"));
     assert_eq!((stage.page(), stage.selected(), stage.ui.is_typing()), (Page::Cockpit, row, false));
     let frame = stage.app.text();
-    let (y, line) =
-        frame.lines().enumerate().find(|(_, line)| line.contains("Look back at the week")).unwrap();
-    let x = line[..line.rfind("write").unwrap()].chars().count() + 1;
+    let (y, line) = frame.lines().enumerate().find(|(_, line)| line.contains("Space write")).unwrap();
+    let x = line[..line.find("Space write").unwrap()].chars().count() + 1;
     stage.app.click(x as u16, y as u16);
     stage.settle();
     assert!(stage.page() == Page::Review && stage.ui.is_typing());

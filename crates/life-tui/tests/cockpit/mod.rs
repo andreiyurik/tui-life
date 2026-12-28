@@ -21,7 +21,7 @@ impl Stage {
     fn with_tasks(size: (u16, u16), lines: &[&str]) -> Self {
         let folder = TempDir::new().unwrap();
         let store = Store::open(folder.path(), "desktop").unwrap().with_clock(long_ago);
-        let first = Self::with(folder, store, size, Page::Cockpit, false);
+        let first = Self::with(folder, store, size, Page::Journal, false);
         for line in lines {
             first.add(line);
         }
@@ -178,9 +178,11 @@ fn the_day_is_closed_thing_by_thing_and_tomorrow_gets_its_one_thing() {
         let stage = Stage::new(size.0, size.1, Page::Cockpit, true);
         assert!(!stage.shows("Close the day"), "too early in the day");
         stage.at_time(18, 30);
-        assert!(stage.shows("lose the day") || size.0 < 80, "{size:?}\n{}", stage.app.text());
+        assert!(stage.ui.screen().with(|screen| screen.can_close_the_day()), "{size:?}");
+        assert_eq!(stage.shows("lose the day"), size.0 >= 80, "{size:?}\n{}", stage.app.text());
         stage.press(&["shift+e"]);
-        assert!(stage.shows("Close the day") && stage.shows("5"), "{size:?}\n{}", stage.app.text());
+        let told = if size.0 < 80 { "Close the day: 5 left" } else { "5 left" };
+        assert!(stage.shows(told), "{size:?}\n{}", stage.app.text());
         let count = || stage.ui.screen().with(|screen| screen.things_left().len());
         assert_eq!(count(), 5);
         assert_eq!(stage.selected_title(), PRICING);
@@ -196,7 +198,10 @@ fn the_day_is_closed_thing_by_thing_and_tomorrow_gets_its_one_thing() {
         assert_eq!(count(), 0);
         assert!(stage.shows("The day is closed"), "the main task went on to tomorrow\n{}", stage.app.text());
         stage.press(&["escape"]);
-        assert!(!stage.shows("The day is closed") && stage.page() == Page::Cockpit);
+        assert!(stage.shows("The day is closed") && stage.page() == Page::Cockpit);
+        stage.press(&["2", "1"]);
+        assert!(stage.shows("The day is closed"), "it stays closed\n{}", stage.app.text());
+        assert!(!stage.shows("What is the one thing today?"));
     }
 }
 
@@ -321,6 +326,177 @@ fn every_offered_thing_is_seen_and_the_chosen_one_is_marked_in_every_window() {
                 let text = stage.app.text();
                 assert!(text.lines().any(|line| line.contains('☆') && line.contains(&title)), "{told}");
                 stage.press(&["j"]);
+            }
+        }
+    }
+}
+
+#[test]
+fn what_is_typed_under_the_question_becomes_the_one_thing_of_that_day() {
+    for size in WINDOWS.into_iter().chain([(40, 12)]) {
+        let stage = Stage::new(size.0, size.1, Page::Cockpit, false);
+        assert_eq!(stage.ui.screen().with(|screen| screen.asks_for_the_one_on()), Some(TODAY));
+        stage.press(&["a"]);
+        assert!(stage.ui.capture_preview().starts_with("Today's one thing"), "{size:?}");
+        stage.enter("Read the contract");
+        assert_eq!(stage.mains_on(TODAY), ["Read the contract"], "{size:?}");
+        stage.press(&["a"]);
+        stage.enter("Buy milk");
+        assert_eq!(stage.mains_on(TODAY), ["Read the contract"], "only the answer is the main thing");
+    }
+}
+
+#[test]
+fn a_plan_for_another_day_or_an_expense_never_answers_the_question() {
+    let stage = Stage::new(130, 40, Page::Cockpit, false);
+    for line in ["Call Anna @2027-01-08", "coffee 4 usd", "- An idea"] {
+        stage.add(line);
+        assert!(stage.shows("What is the one thing today?"), "{line}\n{}", stage.app.text());
+    }
+    assert!(!stage.found("Call Anna").top);
+}
+
+#[test]
+fn what_is_typed_while_closing_becomes_the_one_thing_of_tomorrow() {
+    let stage = Stage::with_tasks((130, 40), &["Call Olga"]);
+    stage.at_time(21, 0);
+    stage.press(&["shift+e", "space"]);
+    assert!(stage.shows("What is tomorrow's one thing?"), "{}", stage.app.text());
+    stage.press(&["a"]);
+    assert!(stage.ui.capture_preview().starts_with("Tomorrow's one thing"));
+    stage.enter("Write to Olga");
+    assert_eq!((stage.mains_on(TOMORROW), stage.mains_on(TODAY)), (vec!["Write to Olga".to_owned()], vec![]));
+    assert!(stage.shows("The day is closed"));
+    stage.press(&["escape"]);
+    assert!(stage.shows("The day is closed") && !stage.shows("Close the day"));
+    stage.add("Water the cat");
+    assert!(!stage.shows("The day is closed") && stage.shows("What is the one thing today?"));
+}
+
+#[test]
+fn a_day_closed_without_a_plan_for_tomorrow_stays_closed_too() {
+    let stage = Stage::with_tasks((130, 40), &["Call Olga"]);
+    stage.at_time(21, 0);
+    stage.press(&["shift+e", "space", "escape"]);
+    assert!(stage.shows("The day is closed") && stage.shows("E choose tomorrow's one thing"));
+    stage.press(&["shift+e"]);
+    assert!(stage.shows("What is tomorrow's one thing?"));
+}
+
+#[test]
+fn closing_ends_at_midnight_and_leaves_the_new_day_alone() {
+    let stage = Stage::with_tasks((130, 40), &["Call Olga", "Paint the door @tomorrow"]);
+    stage.at_time(23, 59);
+    stage.press(&["shift+e", ">"]);
+    assert!(stage.shows("What is tomorrow's one thing?"), "{}", stage.app.text());
+    stage.clock.set(TOMORROW.at(0, 0, 30, 0));
+    stage.app.advance(Duration::from_secs(61));
+    stage.settle();
+    assert!(!stage.shows("Close the day") && !stage.shows("The day is closed"), "{}", stage.app.text());
+    assert!(stage.shows("What is the one thing today?"));
+    assert_eq!(stage.planned("Call Olga"), Some(TOMORROW));
+}
+
+#[test]
+fn a_task_of_several_days_keeps_them_and_a_later_step_says_that_it_moves() {
+    let folder = TempDir::new().unwrap();
+    let mut store = Store::open(folder.path(), "desktop").unwrap().with_clock(long_ago);
+    let days = fields! { "type": "task", "text": "Paint the house", "state": "open", "day": "2026-12-26", "last_day": "2026-12-30" };
+    store.commit(Author::Me, vec![Change::create("entry", days)]).unwrap();
+    let stage = Stage::with(folder, store, (130, 40), Page::Cockpit, false);
+    stage.press(&["home", "!"]);
+    let task = stage.found("Paint the house");
+    assert_eq!((task.day, task.last_day), (Some(date(2026, 12, 26)), Some(date(2026, 12, 30))));
+    assert!(task.top && stage.shows("The one thing today"), "{}", stage.app.text());
+    let stage = Stage::with_tasks((130, 40), &["goal Spanish 0..500 words @06-01"]);
+    let goal = stage.saved().today.goals[0].reference.clone();
+    let step =
+        fields! { "type": "task", "text": "Lesson", "state": "open", "goal": goal, "day": "2027-01-09" };
+    let mut store = Store::open(stage.folder.path(), "phone").unwrap();
+    store.commit(Author::Me, vec![Change::create("entry", step)]).unwrap();
+    stage.app.advance(Duration::from_secs(2));
+    assert!(stage.shows("planned for 9 Jan"), "{}", stage.app.text());
+    stage.press(&["home", "!"]);
+    assert_eq!(stage.mains_on(TODAY), ["Lesson"]);
+    assert!(stage.shows("Moved to today as the main task: Lesson"), "{}", stage.app.text());
+}
+
+#[test]
+fn a_repeating_one_thing_gives_the_star_only_to_its_day_and_is_skipped_not_ended() {
+    let stage = Stage::with_tasks((130, 40), &["Walk every day"]);
+    stage.press(&["!"]);
+    assert_eq!(stage.mains_on(TODAY), ["Walk"]);
+    stage.at_time(20, 0);
+    stage.press(&["shift+e"]);
+    assert!(stage.footer().contains("n skip once") && !stage.footer().contains("dd"), "{}", stage.footer());
+    stage.press(&["space"]);
+    assert!(stage.mains_on(TOMORROW).is_empty());
+    assert!(stage.shows("What is tomorrow's one thing?"), "{}", stage.app.text());
+}
+
+#[test]
+fn the_text_of_a_chosen_need_is_never_cut_for_its_action() {
+    let stage = Stage::new(130, 40, Page::Cockpit, true);
+    for need in stage.saved().needs {
+        stage.select(RowId::Need(need.need_type, need.about.clone()));
+        assert!(stage.shows(&need.text), "{}\n{}", need.text, stage.app.text());
+        assert!(stage.line_with("Needs you").contains("Space "));
+    }
+}
+
+#[test]
+fn a_russian_title_stands_in_large_letters_and_a_strange_sign_leaves_it_plain() {
+    for (title, is_large) in [("Написать письмо", true), ("Подзвонити їй", true), ("電話する", false)]
+    {
+        let stage = Stage::with_tasks((130, 40), &[title]);
+        stage.press(&["!"]);
+        let rows = life_tui::bigtext::render(title);
+        assert_eq!(rows.is_some_and(|rows| stage.shows(rows[1].trim())), is_large, "{}", stage.app.text());
+    }
+}
+
+#[test]
+fn money_says_of_what_and_warns_when_less_is_left_than_the_month_has() {
+    let stage = Stage::new(200, 55, Page::Cockpit, true);
+    assert!(stage.shows("of budgets left"), "{}", stage.app.text());
+    let stage = Stage::new(80, 24, Page::Cockpit, true);
+    let line = stage.line_with("Money");
+    assert!(line.contains("% left"), "{line}");
+    let (y, line) = stage
+        .app
+        .text()
+        .lines()
+        .map(str::to_owned)
+        .enumerate()
+        .find(|(_, line)| line.contains("● Money"))
+        .unwrap();
+    let x = line[..line.find("● Money").unwrap()].chars().count();
+    let warn = stage.ui.screen().with(|screen| screen.palette.warn);
+    let color = stage.app.render().cell(x as u32, y as u32).unwrap().fg;
+    assert_eq!((color.r, color.g, color.b), (warn.0, warn.1, warn.2));
+}
+
+#[test]
+fn the_habits_dial_opens_the_first_habit() {
+    for size in WINDOWS {
+        let stage = Stage::new(size.0, size.1, Page::Cockpit, true);
+        let habit = RowId::Habit(stage.saved().today.habits[0].reference.clone());
+        stage.click(&Hit::ShowOnGoals(habit.clone()));
+        assert_eq!((stage.page(), stage.selected()), (Page::Goals, habit));
+        assert!(stage.shows("Train"));
+    }
+}
+
+#[test]
+fn a_long_title_in_large_letters_leaves_the_buttons_in_sight() {
+    let titles =
+        ["Подзвонити їй, щодня чай і ґанок", "Write the whole letter to every old customer of the shop"];
+    for (width, height) in [(110, 32), (130, 40), (130, 50), (160, 45), (200, 55)] {
+        for title in titles {
+            let stage = Stage::with_tasks((width, height), &[title]);
+            stage.press(&["!"]);
+            for text in ["f focus", "Space done", "! another one"] {
+                assert!(stage.shows(text), "{width}x{height} {text}\n{}", stage.app.text());
             }
         }
     }

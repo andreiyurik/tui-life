@@ -171,6 +171,8 @@ pub const RECIPES: &[Recipe] = &[
     recipe("focus", "focus 45m Write the report", "focus record", Some("focus")),
 ];
 
+pub const GOAL_WANTED: &str =
+    "A goal needs what you want to reach and by when, like goal Spanish 0..500 words @06-01";
 pub const BIRTH_DATE_WANTED: &str = "Write your birth date with its year, like born 1990-05-31";
 
 fn is_part_of_a_date(word: &str) -> bool {
@@ -196,7 +198,60 @@ pub fn refusal(input: &str, today: Date, known: &Known) -> Option<String> {
     }
     let context = Context { today, planned: today, known, parent: None, target: None };
     let input = input.split_whitespace().collect::<Vec<_>>().join(" ");
-    unclear_measure(&Line::read(&input, context).words, known)
+    let line = Line::read(after_a_ready_word(&input, context), context);
+    let is_goal_unfinished = is_goal(&line) && command(&line, context).is_none();
+    is_goal_unfinished.then(|| GOAL_WANTED.to_owned()).or_else(|| unclear_measure(&line.words, known))
+}
+
+fn is_goal(line: &Line<'_>) -> bool {
+    line.words.first().is_some_and(|word| word.eq_ignore_ascii_case("goal"))
+}
+
+pub fn unfinished_goal(input: &str, today: Date, known: &Known) -> Option<Fields> {
+    let context = Context { today, planned: today, known, parent: None, target: None };
+    let input = input.split_whitespace().collect::<Vec<_>>().join(" ");
+    let line = Line::read(after_a_ready_word(&input, context), context);
+    if !is_goal(&line) || goal(&line.words[1..], &line, context).is_some() {
+        return None;
+    }
+    let plan = GoalPlan::read(&line.words[1..], known);
+    let mut fields = Fields::new();
+    if !plan.measure.is_empty() {
+        fields.extend(fields! { "title": plan.title, "measure": plan.measure });
+    }
+    if plan.has_range {
+        fields.extend(fields! { "start": plan.start, "target": plan.target });
+    }
+    if plan.has_range && !plan.unit.is_empty() {
+        fields.extend(fields! { "unit": plan.unit });
+    }
+    if let Some(due) = line.due_after(today) {
+        fields.extend(fields! { "due": due });
+    }
+    Some(fields)
+}
+
+fn after_a_ready_word<'a>(input: &'a str, context: Context<'_>) -> &'a str {
+    const THINGS_ON_ONE_PAGE: [(&str, CaptureKind); 3] =
+        [("goal", CaptureKind::Goal), ("habit", CaptureKind::Habit), ("countdown", CaptureKind::Countdown)];
+    let Some((ready, rest)) = input.split_once(' ') else { return input };
+    let ready = ready.to_lowercase();
+    let typed = rest.split(' ').next().unwrap_or_default();
+    let is_measure = |word: &str| MEASURES.iter().any(|(known, _, _)| *known == word);
+    if typed == ready && (COMMANDS.contains(&typed) || is_measure(typed)) {
+        return rest;
+    }
+    if is_measure(&ready) && is_measure(typed) {
+        return rest;
+    }
+    let kind_of =
+        |word: &str| THINGS_ON_ONE_PAGE.iter().find(|(known, _)| *known == word).map(|(_, kind)| *kind);
+    let read = |text: &str| command(&Line::read(text, context), context).map(|capture| capture.kind);
+    match (kind_of(&ready), kind_of(typed)) {
+        (Some(CaptureKind::Goal), Some(_)) if read(input).is_some() => input,
+        (Some(_), Some(kind)) if read(rest) == Some(kind) => rest,
+        _ => input,
+    }
 }
 
 pub fn recipe_for(input: &str) -> Option<&'static Recipe> {
@@ -608,6 +663,11 @@ impl<'a> Line<'a> {
         line
     }
 
+    fn due_after(&self, today: Date) -> Option<Date> {
+        let month = self.month.as_ref().and_then(|month| format!("{month}-01").parse::<Date>().ok());
+        self.day.or_else(|| month.map(Date::last_of_month)).filter(|due| *due > today)
+    }
+
     fn without_tag(&self) -> Vec<&'a str> {
         self.words.iter().filter(|word| Some(**word) != self.tag).copied().collect()
     }
@@ -673,15 +733,19 @@ fn parse_in(input: &str, context: Context<'_>) -> Option<Capture> {
     if is_unclear_birth_date(&input, today) {
         return None;
     }
-    let line = Line::read(&input, context);
+    let input = after_a_ready_word(&input, context);
+    let line = Line::read(input, context);
     if unclear_measure(&line.words, context.known).is_some() {
         return None;
+    }
+    if is_goal(&line) {
+        return command(&line, context);
     }
     if line.words.first().is_some_and(|word| COMMANDS.contains(&word.to_lowercase().as_str())) {
         return command(&line, context).or_else(|| task_or_event(&line, context));
     }
     measure(&line, context)
-        .or_else(|| library(&input, context))
+        .or_else(|| library(input, context))
         .or_else(|| income(&line, context))
         .or_else(|| expense(&line, context))
         .or_else(|| task_or_event(&line, context))
@@ -746,32 +810,45 @@ fn setting(name: &str, value: &str) -> Capture {
     Capture::one(CaptureKind::Setting, format!("{name} is {value}"), None, change)
 }
 
-fn goal(rest: &[&str], line: &Line<'_>, context: Context<'_>) -> Option<Capture> {
-    let month_end = line.month.as_ref().and_then(|month| format!("{month}-01").parse::<Date>().ok());
-    let due = line.day.or_else(|| month_end.map(Date::last_of_month)).filter(|due| *due > context.today)?;
-    let range = rest.iter().enumerate().find_map(|(index, word)| {
-        let (start, target) = word.split_once("..")?;
-        Some((index, number(start)?, number(target)?))
-    });
-    let measured = || {
-        let (name, value) = (slug(rest.first()?), number(rest.get(1)?)?);
-        let (latest, unit) = context.known.measure(&name)?;
-        (rest.len() <= 3).then_some((
-            name,
-            latest,
-            value,
-            rest.get(2).map_or(unit, |unit| (*unit).to_owned()),
-        ))
-    };
-    let (title, measure, start, target, unit) = if let Some((index, start, target)) = range {
-        let title = rest[..index].join(" ");
-        (title.clone(), slug(&title), start, target, rest[index + 1..].join(" "))
-    } else if let Some((name, latest, value, unit)) = measured() {
-        (format!("{} {} {unit}", capitalized(&name), trimmed(value)), name, latest, value, unit)
-    } else {
+struct GoalPlan {
+    title: String,
+    measure: String,
+    start: f64,
+    target: f64,
+    unit: String,
+    has_range: bool,
+}
+
+impl GoalPlan {
+    fn read(rest: &[&str], known: &Known) -> Self {
+        let range = rest.iter().enumerate().find_map(|(index, word)| {
+            let (start, target) = word.split_once("..")?;
+            Some((index, number(start)?, number(target)?))
+        });
+        if let Some((index, start, target)) = range {
+            let title = rest[..index].join(" ");
+            let (measure, unit) = (slug(&title), rest[index + 1..].join(" "));
+            return Self { title, measure, start, target, unit, has_range: true };
+        }
+        let measured = || {
+            let (name, value) = (slug(rest.first()?), number(rest.get(1)?)?);
+            let (latest, unit) = known.measure(&name)?;
+            let unit = rest.get(2).map_or(unit, |unit| (*unit).to_owned());
+            (rest.len() <= 3).then_some((name, latest, value, unit))
+        };
+        if let Some((measure, start, target, unit)) = measured() {
+            let title = format!("{} {} {unit}", capitalized(&measure), trimmed(target));
+            return Self { title, measure, start, target, unit, has_range: true };
+        }
         let title = rest.join(" ");
-        (title.clone(), slug(&title), 0.0, 100.0, "%".to_owned())
-    };
+        let measure = slug(&title);
+        Self { title, measure, start: 0.0, target: 100.0, unit: "%".to_owned(), has_range: false }
+    }
+}
+
+fn goal(rest: &[&str], line: &Line<'_>, context: Context<'_>) -> Option<Capture> {
+    let due = line.due_after(context.today)?;
+    let GoalPlan { title, measure, start, target, unit, .. } = GoalPlan::read(rest, context.known);
     if measure.is_empty() || start == target {
         return None;
     }
@@ -1628,6 +1705,52 @@ mod tests {
     }
 
     #[test]
+    fn a_word_typed_after_the_same_ready_word_is_not_a_part_of_the_name() {
+        let title = |input: &str| {
+            let (kind, fields) = captured(input);
+            (kind, text(&fields, "title").to_owned())
+        };
+        for (input, kind, wanted) in [
+            ("goal goal Learn Spanish 0..500 words @2027-06-01", CaptureKind::Goal, "Learn Spanish"),
+            ("goal Goal keeping 0..500 hours @2027-06-01", CaptureKind::Goal, "Goal keeping"),
+            ("goal habit Learn words, after coffee", CaptureKind::Habit, "Learn words"),
+            ("goal habit streak 0..100 days @2027-06-01", CaptureKind::Goal, "habit streak"),
+            ("habit goal Spanish 0..500 words @2027-06-01", CaptureKind::Goal, "Spanish"),
+            ("habit habit Read 3x", CaptureKind::Habit, "Read"),
+            ("countdown countdown Trip @05-12", CaptureKind::Countdown, "Trip"),
+            ("project project Blog", CaptureKind::Project, "Blog"),
+        ] {
+            assert_eq!(title(input), (kind, wanted.to_owned()), "{input}");
+        }
+        for input in ["weight weight 82", "waist weight 82"] {
+            let (kind, fields) = captured(input);
+            assert_eq!((kind, text(&fields, "name")), (CaptureKind::Measure, "weight"), "{input}");
+        }
+        assert!(refusal("weight weight 802", SUNDAY, &known()).is_some());
+    }
+
+    #[test]
+    fn a_goal_without_a_day_is_never_a_task_and_what_is_known_is_kept_for_the_form() {
+        let of = |input: &str| {
+            assert_eq!(parse(input, SUNDAY, &known()), None, "{input}");
+            assert_eq!(refusal(input, SUNDAY, &known()).as_deref(), Some(GOAL_WANTED), "{input}");
+            unfinished_goal(input, SUNDAY, &known()).unwrap()
+        };
+        let run = of("goal Run 0..10 km");
+        assert_eq!(
+            run,
+            fields! { "title": "Run", "measure": "run", "start": 0.0, "target": 10.0, "unit": "km" }
+        );
+        assert_eq!(text(&of("goal goal Learn to swim"), "title"), "Learn to swim");
+        assert_eq!(text(&of("goal Выучить испанский 0..10"), "title"), "Выучить испанский");
+        assert_eq!(text(&of("goal weight 78"), "measure"), "weight");
+        assert_eq!(of("goal 0..10 km @2027-06-01").get("due"), Some(&json!("2027-06-01")));
+        assert_eq!(of("goal"), Fields::new());
+        assert_eq!(unfinished_goal("goal Spanish 0..500 words @2027-06-01", SUNDAY, &known()), None);
+        assert_eq!(unfinished_goal("Call Anna", SUNDAY, &known()), None);
+    }
+
+    #[test]
     fn a_library_word_typed_after_a_ready_one_wins_and_a_bare_link_is_an_article() {
         let read = |input: &str| {
             let (kind, fields) = captured(input);
@@ -1805,7 +1928,7 @@ mod tests {
         assert_eq!((fields["start"].as_f64(), text(&fields, "due")), (Some(84.0), "2027-03-31"));
         let (_, fields) = captured("goal Write a book @2027-06-01");
         assert_eq!((fields["target"].as_f64(), text(&fields, "unit")), (Some(100.0), "%"));
-        assert_eq!(captured("goal planning with Ann").0, CaptureKind::Task);
+        assert_eq!(parse("goal planning with Ann", SUNDAY, &known()), None);
     }
 
     #[test]

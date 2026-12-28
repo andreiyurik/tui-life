@@ -546,6 +546,6 @@ mod tests {
                 assert!(!told.contains(": ,") && !told.ends_with(": "), "{told}");
             }
         }
-        assert_eq!(store.next_undo().map(|(by, _)| by), Some(Author::Me));
+        assert!(store.next_undo().is_none());
     }
 }

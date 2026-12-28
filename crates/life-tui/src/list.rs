@@ -1,4 +1,5 @@
 use crate::canvas::{Area, Canvas, Ink};
+use crate::goals::color_of;
 use crate::habits::{OnHabit, Shelf, mark_of};
 use crate::pages::tasks::day_shown;
 use crate::screen::{Hit, RowId, Screen};
@@ -406,7 +407,15 @@ fn facts(palette: Palette, screen: &Screen, entry: &Entry, done: bool) -> Vec<(S
     }
     if let Some(title) = entry.goal.as_deref().and_then(|goal| screen.data.today.goal_title(goal)) {
         if screen.is_on_cockpit() {
-            let ink = if entry.top && !done { Ink::new(palette.good) } else { muted };
+            let ink = if entry.top && !done {
+                Ink::new(
+                    screen
+                        .goal(entry.goal.as_deref().unwrap_or_default())
+                        .map_or(palette.good, |goal| color_of(palette, goal)),
+                )
+            } else {
+                muted
+            };
             facts.insert(0, (format!("→ {title}"), ink));
         } else {
             facts.push((title.to_owned(), muted.italic()));

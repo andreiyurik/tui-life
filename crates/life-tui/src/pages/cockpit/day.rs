@@ -1,5 +1,5 @@
 use crate::canvas::{Area, Canvas, Ink};
-use crate::cockpit::{DayLeft, OnCockpit, share_of_day};
+use crate::cockpit::{DayLeft, OnCockpit, Told, share_of_day};
 use crate::dial::{Arc, Band, Dial, Needle};
 use crate::panel::big_number;
 use crate::pixels::Squares;
@@ -10,6 +10,7 @@ const SWEEP: f32 = 200.0;
 const GLOW: f32 = 0.45;
 const HALF_GAP: f32 = 0.006;
 const AROUND_THE_NEEDLE: f32 = 0.03;
+const AHEAD: &str = "ahead, from 6:00";
 const HOURS_TOLD: [i32; 5] = [9, 12, 15, 18, 21];
 
 fn arc(columns: i32) -> Arc {
@@ -28,8 +29,8 @@ fn dial(palette: Palette, day: &DayLeft, columns: i32, is_plain: bool) -> Dial {
         Band::plain(now, 1.0, palette.accent),
         Band { from: now, to: (now + GLOW).min(1.0), colors: Some((lit, palette.accent)) },
     ];
-    for one in &day.planned {
-        let (from, to) = (share_of_day(one.from), share_of_day(one.to));
+    for one in day.planned.iter().filter(|one| one.is_on_the_dial()) {
+        let (from, to) = (share_of_day(one.from), share_of_day(one.drawn_to));
         let color = if one.is_over { palette.base.mix(palette.text, 0.3) } else { palette.cool };
         bands.push(Band::plain(from, to, color));
         if !one.is_over {
@@ -63,11 +64,53 @@ fn paint_dial(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen, day: &Da
 fn hit_at(arc: Arc, day: &DayLeft, column: i32, row: i32) -> Option<Hit> {
     let share = arc.share_of_cell(column, row)?;
     let is_here = |from: i32, to: i32| (share_of_day(from)..=share_of_day(to)).contains(&share);
-    let event = day.planned.iter().rev().find(|one| is_here(one.from, one.to));
-    Some(match event {
-        Some(event) => Hit::Row(RowId::Entry(event.reference.clone())),
+    let mut on_the_dial = day.planned.iter().rev().filter(|one| one.is_on_the_dial());
+    Some(hit_of(
+        on_the_dial.find(|one| is_here(one.from, one.drawn_to)).and_then(|one| one.reference.as_ref()),
+    ))
+}
+
+fn hit_of(event: Option<&String>) -> Hit {
+    match event {
+        Some(event) => Hit::Row(RowId::Entry(event.clone())),
         None => Hit::OnCockpit(OnCockpit::Calendar),
-    })
+    }
+}
+
+fn told(event: &Told) -> String {
+    format!("{} {}", event.title, event.when)
+}
+
+fn events_that_fit(canvas: &Canvas<'_, '_>, day: &DayLeft, room: i32) -> Option<(Vec<Told>, i32)> {
+    let width =
+        |events: &[Told]| events.iter().map(|event| canvas.width_of(&told(event)) + 2).sum::<i32>() - 2;
+    let mut kinds = day.next();
+    let last = kinds.pop()?;
+    let events = kinds.into_iter().find(|events| width(events) <= room).unwrap_or(last);
+    let width = width(&events);
+    Some((events, width))
+}
+
+fn paint_events(
+    canvas: &mut Canvas<'_, '_>,
+    (mut x, y): (i32, i32),
+    room: i32,
+    events: &[Told],
+    screen: &Screen,
+) {
+    let ink = Ink::new(canvas.palette.cool);
+    for (at, event) in events.iter().enumerate() {
+        if at > 0 {
+            x = canvas.text(x, y, ", ", Ink::new(canvas.palette.muted));
+        }
+        let title = match events {
+            [_] => canvas.fit(&event.title, room - canvas.width_of(&event.when) - 1),
+            _ => event.title.clone(),
+        };
+        let start = x;
+        x = canvas.text(x, y, &format!("{title} {}", event.when), ink);
+        screen.mark(Area::new(start, y, x - start, 1), hit_of(event.reference.as_ref()));
+    }
 }
 
 fn paint_large_number(canvas: &mut Canvas<'_, '_>, area: Area, y: i32, text: &str) {
@@ -93,18 +136,14 @@ pub fn paint_large(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
         canvas.text(area.x + column - 1, area.y + row, &format!("{hour:02}"), Ink::new(palette.muted));
     }
     let middle = area.y + area.height / 2;
-    paint_large_number(canvas, area, middle, &day.in_large(true));
+    paint_large_number(canvas, area, middle, &day.in_large());
     canvas.centered(area, middle + 4, day.what_is_left(), Ink::new(palette.text));
     canvas.centered(area, middle + 5, &day.how_free(), Ink::new(palette.muted));
     mark_the_middle(area, (middle, middle + 5), screen);
-    if let Some((event, when)) = day.next(&screen.data.today.entries) {
-        let room = area.width - 14;
-        let title = canvas.fit(&event.text, room - canvas.width_of(&when) - 1);
-        let text = format!("{title} {when}");
-        let y = area.bottom() - 1;
-        let x = area.x + (area.width - canvas.width_of(&text)) / 2;
-        let end = canvas.text(x, y, &text, Ink::new(palette.cool));
-        screen.mark(Area::new(x, y, end - x, 1), Hit::Row(RowId::Entry(event.reference.clone())));
+    let room = area.width - 14;
+    if let Some((events, width)) = events_that_fit(canvas, &day, room) {
+        let x = area.x + (area.width - width.min(room)) / 2;
+        paint_events(canvas, (x, area.bottom() - 1), room, &events, screen);
     }
 }
 
@@ -113,8 +152,13 @@ pub fn paint_small(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
     let day = screen.day_left();
     paint_dial(canvas, area, screen, &day);
     let middle = area.y + 4;
-    paint_large_number(canvas, area, middle, &day.in_large(false));
-    let left = if day.is_before() { "ahead, from 6:00" } else { day.what_is_left() };
+    let (hours, minutes) = day.hours_and_minutes();
+    let taken = if minutes.is_empty() { 0 } else { canvas.width_of(&minutes) + 1 };
+    paint_large_number(canvas, Area { width: area.width - taken, ..area }, middle, &hours);
+    let wide = crate::bigtext::width(&hours).unwrap_or_default() as i32;
+    let after = area.x + (area.width - taken - wide) / 2 + wide + 1;
+    canvas.text(after, middle + 1, &minutes, Ink::new(palette.bright).bold());
+    let left = if day.is_before() { AHEAD } else { day.what_is_left() };
     canvas.centered(area, middle + 3, left, Ink::new(palette.text));
     let free = day.how_free().replace(" of it", "");
     canvas.centered(area, middle + 4, &free, Ink::new(palette.muted));
@@ -124,19 +168,12 @@ pub fn paint_small(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
 pub fn paint_line(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
     let palette = canvas.palette;
     let day = screen.day_left();
-    let left = if day.is_before() { "ahead, from 6:00" } else { day.what_is_left() };
-    let x = canvas.text(area.x + 2, area.y, &day.in_large(true), Ink::new(palette.bright).bold()) + 1;
+    let left = if day.is_before() { AHEAD } else { day.what_is_left() };
+    let x = canvas.text(area.x + 2, area.y, &day.in_large(), Ink::new(palette.bright).bold()) + 1;
     let end = canvas.text(x, area.y, left, Ink::new(palette.text));
-    if let Some((event, when)) = day.next(&screen.data.today.entries) {
-        let text = format!("{} {when}", event.text);
-        if end + 3 + canvas.width_of(&text) <= area.right() {
-            let start = end + 3;
-            let after = canvas.text(start, area.y, &text, Ink::new(palette.cool));
-            screen.mark(
-                Area::new(start, area.y, after - start, 1),
-                Hit::Row(RowId::Entry(event.reference.clone())),
-            );
-        }
+    let room = area.right() - end - 3;
+    if let Some((events, _)) = events_that_fit(canvas, &day, room).filter(|(_, width)| *width <= room) {
+        paint_events(canvas, (end + 3, area.y), room, &events, screen);
     }
     let end = end.min(area.right());
     screen.mark(Area::new(area.x + 2, area.y, end - area.x - 2, 1), Hit::OnCockpit(OnCockpit::Calendar));
