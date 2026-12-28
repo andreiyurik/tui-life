@@ -32,6 +32,7 @@ use tempfile::TempDir;
 mod countdowns;
 mod find;
 mod habits;
+mod library;
 mod projects;
 mod saving;
 mod statistics;
@@ -442,6 +443,12 @@ fn every_hotkey_does_the_same_on_a_russian_layout() {
         (Page::Cockpit, "jjjj", "t", "е"),
         (Page::Cockpit, "", "C", "С"),
         (Page::Library, "G", "r", "к"),
+        (Page::Library, "", "j", "о"),
+        (Page::Library, "j", "k", "л"),
+        (Page::Library, "", "l", "д"),
+        (Page::Library, "l", "h", "р"),
+        (Page::Library, "", "<", "Б"),
+        (Page::Library, "j", "o", "щ"),
         (Page::Goals, "\tjjj", "X", "Ч"),
         (Page::Goals, "\tjjj", "+", "+"),
         (Page::Goals, "\tjjj", "-", "-"),

@@ -45,6 +45,10 @@ impl Rgb {
             .unwrap_or(toward)
     }
 
+    pub fn legible_on(self, paper: Self, ratio: f32) -> Self {
+        self.readable_on(paper, contrast_end(paper), ratio)
+    }
+
     pub fn color(self) -> Color {
         Color::rgb(self.0, self.1, self.2)
     }
@@ -163,12 +167,11 @@ impl Palette {
             Weight::Strong => (0.5, self.bright, 6.0),
         };
         let paper = self.raised.mix(color, depth);
-        let end = contrast_end(paper);
         Fill {
             paper,
             edge: if weight == Weight::Quiet { paper.mix(color, 0.4) } else { color },
-            ink: ink.readable_on(paper, end, contrast),
-            aside: self.muted.readable_on(paper, end, 4.5),
+            ink: ink.legible_on(paper, contrast),
+            aside: self.muted.legible_on(paper, 4.5),
         }
     }
 

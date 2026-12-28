@@ -57,6 +57,10 @@ impl Ui {
             MouseEventKind::ScrollRight if self.is_over_columns() => self.wheel_sideways(1),
             MouseEventKind::ScrollUp if self.is_over_calendar() => self.wheel_over_calendar(x, y, -1),
             MouseEventKind::ScrollDown if self.is_over_calendar() => self.wheel_over_calendar(x, y, 1),
+            MouseEventKind::ScrollUp if self.wheel_on_library(x, y, -1, false) => {}
+            MouseEventKind::ScrollDown if self.wheel_on_library(x, y, 1, false) => {}
+            MouseEventKind::ScrollLeft if self.wheel_on_library(x, y, -1, true) => {}
+            MouseEventKind::ScrollRight if self.wheel_on_library(x, y, 1, true) => {}
             MouseEventKind::ScrollUp => self.wheel(hit.as_ref(), -1),
             MouseEventKind::ScrollDown => self.wheel(hit.as_ref(), 1),
             _ => {}
@@ -149,7 +153,7 @@ impl Ui {
             }
             Hit::TasksView(_) | Hit::Side(_) | Hit::AddTo(_) => {}
             Hit::AddHere | Hit::NewSection | Hit::Rules(_) => {}
-            Hit::OnHabit(..) | Hit::Habits => {}
+            Hit::OnHabit(..) | Hit::Habits | Hit::Library(_) => {}
             Hit::HabitMonth(by) => self.browse_habit(*by),
             Hit::Today if is_on_timeline => {}
             Hit::Timer => self.show_timer(),
@@ -237,6 +241,9 @@ impl Ui {
             return;
         }
         if self.put_down() || hit != Some(&press.hit) {
+            return;
+        }
+        if self.click_on_library(&press.hit, press.was_chosen) {
             return;
         }
         match press.hit {

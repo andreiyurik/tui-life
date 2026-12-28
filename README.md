@@ -27,7 +27,7 @@ An empty Life starts with a few questions: your main goal, a habit, your body, y
 | `5` | Goals | Progress against the pace you need, with a forecast, your habits with a month to fill in, and the days that matter |
 | `6` | Health | Weight, body fat and tape measurements with targets |
 | `7` | Money | Net worth, accounts, budgets, bills and transactions |
-| `8` | Library | Books, films and articles |
+| `8` | Library | A bookcase: what you read now stands with its cover to you, what waits and what you finished lies in piles |
 | `9` | Review | The week in numbers and three questions |
 | `0` | Projects | Your projects with their tasks and their files: tables, photos, documents, the newest first |
 
@@ -367,6 +367,31 @@ The focus time in detail shows the total and the period before, the time per day
 | `Tab`, `Enter` | The focus time in detail |
 
 A task is finished on the day you ticked it off, not on the day it was planned for. When it was opened and finished again, the last time counts, and `u` brings back the time before. A repeating task counts once for each date you finished. A task written down as already done counts on its own day. It was on time when it was finished no later than the last day planned for it at that moment. Subtasks belong to their task and are not counted. A running period is compared with the same part of the one before.
+
+## The Library page
+
+Books, films and articles stand on shelves: books to read, films to watch, finished. When they all fit, every one stands with its cover to you. When there are more, only what you read or watch now stands, with a ribbon, and the rest lies in piles, one line for each. Articles share the shelf of the films, and get their own in a tall window. The color of a cover comes from its title, so it is always the same.
+
+| Key | What it does |
+| --- | --- |
+| `h` `j` `k` `l` | The thing beside, below, above, also on the next shelf and in a hidden pile |
+| `Tab` | The next shelf |
+| `Space` | Starts it, then finishes it and asks for one thing to remember. The line below says which |
+| `<` | One step back: from finished to now, from now to want |
+| `r` | Rating, one star less each time |
+| `i` | Edits it, with why you want it and what to remember |
+| `o` | Adds to this shelf: `book ` or `film ` is already typed. `a` always starts with `book ` |
+| `gx` | Opens its link |
+
+| Mouse | What it does |
+| --- | --- |
+| Click | Selects |
+| Double click | Edits |
+| Want, Now, Finished | Puts it there |
+| A star, "Why", "Remember", the link | Gives that rating, types the text in place, opens the link |
+| `+ add book`, `+ add film`, an empty place | Adds one |
+| `3 more ›`, `‹ 12`, or the wheel over a shelf | Shows the other piles |
+| `Finished 20 ↓` in a small window | Shows the shelf that does not fit |
 
 ## The small month in the Journal
 

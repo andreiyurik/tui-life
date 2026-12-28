@@ -1,3 +1,4 @@
+use crate::bookcase::{LibraryPage, OnLibrary};
 use crate::calendar::{CalendarPage, Draft, Way};
 use crate::canvas::{Area, Canvas, Ink};
 use crate::details::{self, Detail, Room};
@@ -135,6 +136,7 @@ pub enum Hit {
     Statistics(Period, Date),
     FocusTime,
     ShowOnGoals(RowId),
+    Library(OnLibrary),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -175,6 +177,7 @@ pub struct Screen {
     pub focus: FocusPage,
     pub habits: HabitsPart,
     pub projects: ProjectsPage,
+    pub library: LibraryPage,
     pub squares: Squares,
     pub writing: Option<(Detail, i32)>,
     pub writing_hint: Option<Message>,
@@ -198,6 +201,7 @@ impl Screen {
             focus: FocusPage::new(data.today.day),
             habits: HabitsPart::default(),
             projects: ProjectsPage::default(),
+            library: LibraryPage::default(),
             squares: Squares::default(),
             data,
             page,
@@ -382,7 +386,9 @@ impl Screen {
                 money.recent.iter().map(|spent| RowId::Transaction(spent.reference.clone())).collect(),
             ],
             Page::Library => {
-                vec![library.items.iter().map(|item| RowId::Item(item.reference.clone())).collect()]
+                let row = |item: &Item| RowId::Item(item.reference.clone());
+                let racks = self.library.rows(library).into_iter();
+                racks.map(|items| items.into_iter().map(row).collect()).collect()
             }
             Page::Tasks | Page::Calendar => Vec::new(),
             Page::Review => {
@@ -729,6 +735,7 @@ impl Screen {
         match act {
             Act::Toggle => Some(self.space_does()),
             Act::Shorter if is_habit => Some("take one back"),
+            Act::NoDay => self.one_step_back(),
             Act::Fill => Some("fill the whole day"),
             Act::Drop if is_habit => Some("pause, archive or remove"),
             Act::Drop if countdown.is_some() => Some("archive or remove"),
@@ -1132,9 +1139,7 @@ impl Screen {
             }
             Some(RowId::Shelf(_)) => hints.extend([("Tab", "next panel"), ("u", "undo")]),
             Some(RowId::Need(..)) => hints.extend([("Tab", "next panel"), ("u", "undo")]),
-            Some(RowId::Item(_)) => {
-                hints.extend([("i", "edit"), ("r", "rate"), ("gx", "open the link"), ("dd", "drop")]);
-            }
+            Some(RowId::Item(reference)) => return self.hints_on_item(reference),
             Some(RowId::Review(_)) => hints.extend([("v", "statistics"), ("u", "undo")]),
             None => hints.push(("u", "undo")),
             Some(_) => hints.extend([("i", "edit"), ("dd", "drop"), ("Tab", "next panel"), ("u", "undo")]),
@@ -1144,6 +1149,31 @@ impl Screen {
             hints.push(("v", "calendar"));
         }
         hints
+    }
+
+    fn hints_on_item(&self, reference: &str) -> Vec<(&'static str, &'static str)> {
+        let item = self.item(reference);
+        let mut hints = vec![("?", "all keys"), ("a", "add")];
+        if item.is_some_and(|item| item.state != ItemState::Done) {
+            hints.push(("Space", self.space_does()));
+        }
+        hints.extend([("r", "rate"), ("i", "edit")]);
+        if item.is_some_and(|item| item.link.is_some()) {
+            hints.push(("gx", "open the link"));
+        }
+        if let Some(back) = self.one_step_back() {
+            hints.push(("<", back));
+        }
+        hints.extend([("dd", "drop"), ("u", "undo"), ("c", "ask")]);
+        hints
+    }
+
+    pub fn one_step_back(&self) -> Option<&'static str> {
+        match self.selected_item()?.state {
+            ItemState::Done => Some("back to now"),
+            ItemState::Now => Some("back to want"),
+            ItemState::Want => None,
+        }
     }
 
     fn carrying_told(&self) -> Option<String> {

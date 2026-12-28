@@ -8,6 +8,7 @@ mod find;
 mod focus;
 mod habits;
 mod lanes;
+mod library;
 mod lists;
 mod matrix;
 mod pointer;
@@ -20,6 +21,7 @@ mod tasks;
 mod timeline;
 mod writing;
 
+use crate::bookcase::Thought;
 use crate::form::{Context, Form};
 use crate::keys::{SHORTCUTS, on_us_layout};
 use crate::lanes::takes_new;
@@ -108,7 +110,7 @@ enum Typing {
     TapeRound,
     Subtask(String),
     Editing(String),
-    Takeaway(String),
+    Thought(String, Thought),
     GoToDay,
     Amount(String, Date),
     Naming(Naming),
@@ -134,6 +136,7 @@ struct Inner {
     press: RefCell<Option<pointer::Press>>,
     nudge_number: Cell<u64>,
     wheeled_at: Cell<Option<Instant>>,
+    clicked_at: Cell<Option<Instant>>,
     message_number: Cell<u64>,
     is_unreadable: Cell<bool>,
     is_unsaved: Cell<bool>,
@@ -202,6 +205,7 @@ impl Ui {
             press: RefCell::new(None),
             nudge_number: Cell::new(0),
             wheeled_at: Cell::new(None),
+            clicked_at: Cell::new(None),
             message_number: Cell::new(0),
             is_unreadable: Cell::new(false),
             is_unsaved: Cell::new(false),
@@ -581,7 +585,12 @@ impl Ui {
             Typing::Editing(_) => "Enter saves the new text, Esc leaves it as it was".to_owned(),
             Typing::GoToDay => self.told_day(text),
             Typing::Amount(habit, day) => self.told_amount(text, habit, *day),
-            Typing::Takeaway(_) => "One thing worth remembering. Enter saves it, Esc skips it".to_owned(),
+            Typing::Thought(_, Thought::Why) => {
+                "Why you want it, in one line. Enter saves it, Esc leaves it as it was".to_owned()
+            }
+            Typing::Thought(_, Thought::Takeaway) => {
+                "One thing worth remembering. Enter saves it, Esc skips it".to_owned()
+            }
             Typing::Subtask(parent) => self.told_subtask(text, parent),
             Typing::Naming(naming) => self.told_name(naming),
             _ => self.preview_of(text),
@@ -682,7 +691,8 @@ impl Ui {
         let typing = self.0.typing.replace(Typing::Nothing);
         self.close_capture();
         let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
-        if text.is_empty() && typing != Typing::Naming(Naming::Filter) {
+        let may_be_empty = matches!(typing, Typing::Naming(Naming::Filter) | Typing::Thought(..));
+        if text.is_empty() && !may_be_empty {
             return;
         }
         match typing {
@@ -691,11 +701,7 @@ impl Ui {
                     self.say("Saved");
                 }
             }
-            Typing::Takeaway(reference) => {
-                if self.commit(vec![Change::set("item", reference, fields! { "takeaway": text })]).is_some() {
-                    self.say("Saved to remember");
-                }
-            }
+            Typing::Thought(reference, thought) => self.save_thought(reference, thought, &text),
             Typing::GoToDay => match self.typed_day(&text) {
                 Some(day) if self.is_on_calendar() => self.go_on_calendar(day),
                 Some(day) if self.is_on_timeline() => self.go_on_timeline(day),

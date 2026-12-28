@@ -5,6 +5,7 @@ use rust_decimal::Decimal;
 
 pub const PANEL_FRAME: i32 = 4;
 const SIDE: i32 = 3;
+pub const LABEL: i32 = 9;
 
 pub fn card(canvas: &mut Canvas<'_, '_>, area: Area) {
     if area.height < 3 || area.width < 1 {
@@ -47,7 +48,17 @@ pub fn big_number(canvas: &mut Canvas<'_, '_>, x: i32, y: i32, text: &str, from:
 }
 
 pub fn fact(canvas: &mut Canvas<'_, '_>, area: Area, y: i32, label: &str, text: &str) -> i32 {
-    const LABEL: i32 = 9;
+    let ink = Ink::new(canvas.palette.text);
+    fact_in(canvas, area, y, label, (text, ink))
+}
+
+pub fn fact_in(
+    canvas: &mut Canvas<'_, '_>,
+    area: Area,
+    y: i32,
+    label: &str,
+    (text, ink): (&str, Ink),
+) -> i32 {
     let palette = canvas.palette;
     let mut y = y;
     if y < area.bottom() {
@@ -55,7 +66,7 @@ pub fn fact(canvas: &mut Canvas<'_, '_>, area: Area, y: i32, label: &str, text: 
     }
     for line in wrapped(canvas, text, area.width - LABEL) {
         if y < area.bottom() {
-            canvas.text(area.x + LABEL, y, &line, Ink::new(palette.text));
+            canvas.text(area.x + LABEL, y, &line, ink);
         }
         y += 1;
     }

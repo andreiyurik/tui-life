@@ -184,6 +184,7 @@ pub fn works_here(screen: &Screen, act: Act, history: History) -> bool {
         Act::Toggle | Act::Open => chosen.is_some(),
         Act::ShowInList | Act::AddSubtask | Act::PutInList => is_a_task,
         Act::PickUp => entry.is_some() && screen.column() != Column::Lists,
+        Act::NoDay if item.is_some() => screen.one_step_back().is_some(),
         Act::NoDay => entry.is_some_and(|entry| entry.day.is_some()),
         Act::Today => entry.is_some() || is_a_place,
         Act::Star if is_countdown => true,

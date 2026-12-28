@@ -25,7 +25,7 @@ impl Ink {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Area {
     pub x: i32,
     pub y: i32,
@@ -128,7 +128,7 @@ impl<'c, 'p> Canvas<'c, 'p> {
         }
     }
 
-    fn halves(&mut self, area: Area, (upper, lower): (Rgb, Rgb)) {
+    pub fn halves(&mut self, area: Area, (upper, lower): (Rgb, Rgb)) {
         if upper == lower {
             self.fill(area, upper);
             return;

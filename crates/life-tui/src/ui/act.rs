@@ -6,7 +6,6 @@ use jiff::ToSpan;
 use jiff::civil::Date;
 use life_core::action;
 use life_core::focus::Period;
-use life_core::library::ItemState;
 use life_core::need::NeedType;
 use life_core::occurrence::occurrence_ref;
 use life_core::today::{Entry, EntryState, EntryType};
@@ -38,6 +37,9 @@ impl Ui {
             return;
         }
         if self.is_on_projects() && self.act_on_projects(act) {
+            return;
+        }
+        if self.act_on_library(act) {
             return;
         }
         if self.act_on_habits(act) {
@@ -388,52 +390,6 @@ impl Ui {
         let changes = action::pay(&bill, self.today());
         if self.commit(changes).is_some() {
             self.say(&format!("Paid {}, next on {}", bill.title, next.strftime("%-d %B %Y")));
-        }
-    }
-
-    fn advance_item(&self, reference: &str) {
-        let Some(item) = self.0.screen.with(|screen| screen.item(reference).cloned()) else { return };
-        let put = |state: ItemState| vec![action::put_item(&item, state, self.today())];
-        match item.state {
-            ItemState::Want => {
-                if self.commit(put(ItemState::Now)).is_some() {
-                    self.say(&format!("Started {}", item.title));
-                }
-            }
-            ItemState::Now => {
-                if self.commit(put(ItemState::Done)).is_some() {
-                    self.say(&format!("Finished {}. Press r to rate it", item.title));
-                    self.open_capture(Typing::Takeaway(reference.to_owned()), "");
-                }
-            }
-            ItemState::Done => self.edit(),
-        }
-    }
-
-    fn rate(&self) {
-        let Some(RowId::Item(reference)) = self.selected() else {
-            self.say("Only books, films and articles have a rating");
-            return;
-        };
-        let rating = self.0.screen.with(|screen| screen.item(&reference).and_then(|item| item.rating));
-        let next = rating.map_or(5.0, |rating| if rating <= 1.0 { 5.0 } else { rating.round() - 1.0 });
-        self.commit(vec![Change::set("item", reference, fields! { "rating": next })]);
-    }
-
-    fn open_link(&self) {
-        let link = match self.selected() {
-            Some(RowId::Item(reference)) => {
-                self.0.screen.with(|screen| screen.item(&reference).and_then(|item| item.link.clone()))
-            }
-            _ => None,
-        };
-        let is_web = |link: &String| link.starts_with("https://") || link.starts_with("http://");
-        match link.filter(is_web) {
-            None => self.say("There is no web link here"),
-            Some(link) => match (self.0.options.open_link)(&link) {
-                Ok(()) => self.say(&format!("Opened {link}")),
-                Err(error) => self.complain(&format!("Could not open the link: {error}")),
-            },
         }
     }
 

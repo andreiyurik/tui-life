@@ -127,6 +127,7 @@ pub enum Where {
     NotOnTasks,
     OnReview,
     OnProjects,
+    OnLibrary,
     Elsewhere,
     WithHabits,
     InFocus,
@@ -150,6 +151,7 @@ impl Where {
             Self::NotOnTasks => page != Page::Tasks,
             Self::OnReview => page == Page::Review,
             Self::OnProjects => page == Page::Projects,
+            Self::OnLibrary => page == Page::Library,
             Self::Elsewhere => !matches!(page, Page::Tasks | Page::Calendar | Page::Review | Page::Projects),
             Self::WithHabits => matches!(page, Page::Cockpit | Page::Journal | Page::Goals),
         }
@@ -202,6 +204,10 @@ const fn on_projects(act: Act, shown: &'static str, does: &'static str) -> Short
     told(Where::OnProjects, shortcut(act, &[], shown, does))
 }
 
+const fn on_library(act: Act, shown: &'static str, does: &'static str) -> Shortcut {
+    told(Where::OnLibrary, shortcut(act, &[], shown, does))
+}
+
 const fn in_focus(act: Act, shown: &'static str, does: &'static str) -> Shortcut {
     told(Where::InFocus, shortcut(act, &[], shown, does))
 }
@@ -243,6 +249,8 @@ pub const SHORTCUTS: &[Shortcut] = &[
     on_projects(Act::AddList, "o", "Obsidian"),
     with_next(on_projects(Act::ShowInList, "gl", "its tasks")),
     on_projects(Act::Arrange, "S", "file manager"),
+    on_library(Act::AddList, "o", "add to this shelf"),
+    on_library(Act::NoDay, "<", "back to now, to want"),
     shortcut(Act::NextPage, &["shift+l"], "H L", "previous and next page"),
     hidden(Act::PreviousPage, &["shift+h"]),
     told(Where::NotOnCalendar, shortcut(Act::Down, &["j", "down"], "j k", "down and up")),
