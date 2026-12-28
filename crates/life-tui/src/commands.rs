@@ -35,6 +35,7 @@ pub enum Doing {
     Sort(Sorting),
     ChangeFilter,
     Shelves,
+    MeasureAll,
     Attach,
     Obsidian,
     Manager,
@@ -125,6 +126,7 @@ fn is_about_the_chosen(act: Act) -> bool {
             | Act::Mark
             | Act::Skip
             | Act::Rate
+            | Act::Target
             | Act::OpenLink
             | Act::OpenFolder
     )
@@ -205,6 +207,7 @@ pub fn works_here(screen: &Screen, act: Act, history: History) -> bool {
         Act::NextView if screen.is_on_tasks() => screen.tasks.which != Filter::Done,
         Act::ClearLeftovers => !screen.data.today.leftovers.is_empty(),
         Act::Rate => item.is_some(),
+        Act::Target => matches!(chosen, Some(RowId::Measure(_) | RowId::MeasureDay(..))),
         Act::OpenLink => item.is_some_and(|item| item.link.is_some()),
         Act::Undo => history.can_undo,
         Act::Redo => history.can_redo,
@@ -313,12 +316,19 @@ pub fn commands(screen: &Screen, history: History) -> Vec<Command> {
         let command = Command::new("Attach a folder or a file", Doing::Attach);
         command.about(&project.title).also_found_by("add link files").with_key("+")
     });
+    let round = (screen.is_on_health()).then(|| {
+        Command::new("Measure all places", Doing::MeasureAll)
+            .about("one after another")
+            .also_found_by("tape round body")
+            .with_key("o")
+    });
     let manager = Command::new("Choose the file manager", Doing::Manager)
         .about("it opens the folders of your projects")
         .also_found_by("files folder tfm yazi dolphin");
     from_keys(screen, history)
         .into_iter()
         .chain(attach)
+        .chain(round)
         .chain(pages)
         .chain(views)
         .chain(times)

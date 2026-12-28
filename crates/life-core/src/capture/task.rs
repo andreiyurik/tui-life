@@ -266,10 +266,10 @@ impl<'a> Parts<'a> {
     }
 }
 
-pub(super) fn carries_a_plan(line: &Line<'_>, context: Context<'_>) -> bool {
+pub(super) fn carries_a_plan(line: &Line<'_>, context: Context<'_>, is_a_price: bool) -> bool {
     let parts = Parts::read(line, context);
     let is_a_category = line.category().is_some_and(|tag| context.known.categories.contains_key(&tag));
-    line.day.or(parts.day).is_some_and(|day| day >= context.today)
+    line.day.or(parts.day).is_some_and(|day| day > context.today || (day == context.today && !is_a_price))
         || line.month.is_some()
         || line.is_undated
         || line.words.iter().any(|word| span(word).is_some())

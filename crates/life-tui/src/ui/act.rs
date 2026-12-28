@@ -47,7 +47,7 @@ impl Ui {
         if self.is_on_projects() && self.act_on_projects(act) {
             return;
         }
-        if self.act_on_library(act) {
+        if self.act_on_library(act) || self.act_on_health(act) {
             return;
         }
         if self.act_on_habits(act) {
@@ -120,6 +120,7 @@ impl Ui {
                 self.say("That key works in Tasks and in the Calendar. Press 2 or 3")
             }
             Act::Mark | Act::FoldAll => self.say("That key works on the Tasks page. Press 2 to open it"),
+            Act::Target => self.say("That key sets a target on the Health page. Press 6 to open it"),
             Act::StopTimer => self.go(Page::Projects),
             Act::OpenFolder => self.say("That key works on the Projects page. Press 0 to open it"),
             Act::TakeBreak => self.say("That key works in Focus. Press f to open it"),
@@ -242,7 +243,8 @@ impl Ui {
             }
             RowId::Need(need_type, about) => self.take_care(need_type, about),
             RowId::Goal(reference) => self.advance_goal(&reference),
-            RowId::Measure(name) => self.ask_value(&name),
+            RowId::Measure(name) => self.measure(&name),
+            RowId::MeasureDay(..) => self.edit_fields_of(id),
             RowId::Account(name) => self.ask_value(&format!("balance {name}")),
             RowId::Bill(reference) => self.pay(&reference),
             RowId::Item(reference) => self.advance_item(&reference),
@@ -428,7 +430,10 @@ impl Ui {
                 show(Page::Review, RowId::Review(week));
                 self.edit();
             }
-            NeedType::Tape => self.measure_next(),
+            NeedType::Tape => {
+                self.go(Page::Health);
+                self.measure_all();
+            }
             NeedType::Weigh => self.ask_value("weight"),
             NeedType::Rate => self.ask_value(&format!("rate {}", about.to_lowercase())),
             NeedType::Balances => {
@@ -543,6 +548,7 @@ impl Ui {
                 let reference = format!("{name}/{}", day.unwrap_or(self.today()));
                 (Change::drop("measure", reference), "Dropped the last value of")
             }
+            RowId::MeasureDay(name, day) => (Change::drop("measure", format!("{name}/{day}")), "Dropped"),
             RowId::Calendar => {
                 let how =
                     if self.is_on_calendar() { "{ and } go between things" } else { "Tab goes to the list" };
@@ -639,7 +645,8 @@ impl Ui {
             return;
         }
         let change = Change::set(&reverted.kind, &reverted.reference, fields! {});
-        let back = row_for(&change, &reverted.reference).map(|id| match id {
+        let measured = || self.row_of_measure(&reverted.reference).filter(|_| reverted.kind == "measure");
+        let back = row_for(&change, &reverted.reference).or_else(measured).map(|id| match id {
             RowId::Entry(task) => self.row_of_task(&task),
             RowId::List(Filter::List(list)) if self.is_on_projects() => RowId::Project(list),
             id => id,
@@ -728,6 +735,7 @@ impl Ui {
                     self.say("Life calculates this from your other measures");
                 }
             }
+            RowId::MeasureDay(name, day) => self.open_form("measure", Some(format!("{name}/{day}"))),
             RowId::Need(need_type, about) => self.take_care(need_type, about),
             RowId::Calendar => self.open_capture(Typing::New, ""),
             RowId::Project(list) => self.open_form("list", Some(list)),

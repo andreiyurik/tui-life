@@ -1,6 +1,7 @@
 use crate::capture::{CURRENCIES, Capture, CaptureKind, Known, KnownAccount, day_from_text, parse, trimmed};
 use crate::event::Value;
 use crate::fields;
+use crate::health::{WEIGHT, believable_range};
 use crate::lifetime::{BORN, birth_date};
 use crate::money::{capitalized, plain};
 use crate::schema::{is_currency, slug};
@@ -467,16 +468,17 @@ impl Answers {
     }
 
     fn health(&self) -> Result<Vec<Change>, Problem> {
-        const MEASURED: &[(Ask, &str, &str, (f64, f64))] = &[
-            (Ask::Weight, "weight", "kg", (20.0, 400.0)),
-            (Ask::Height, "height", "cm", (100.0, 250.0)),
-            (Ask::Waist, "waist", "cm", (40.0, 250.0)),
-            (Ask::Neck, "neck", "cm", (20.0, 80.0)),
-            (Ask::Hips, "hips", "cm", (50.0, 250.0)),
+        const MEASURED: &[(Ask, &str, &str)] = &[
+            (Ask::Weight, WEIGHT, "kg"),
+            (Ask::Height, "height", "cm"),
+            (Ask::Waist, "waist", "cm"),
+            (Ask::Neck, "neck", "cm"),
+            (Ask::Hips, "hips", "cm"),
         ];
+        let believable = |name, unit| believable_range(name, unit).unwrap_or((0.0, f64::MAX));
         let mut changes = Vec::new();
-        for (ask, name, unit, range) in MEASURED {
-            if let Some(value) = self.number(*ask, *range)? {
+        for (ask, name, unit) in MEASURED {
+            if let Some(value) = self.number(*ask, believable(name, unit))? {
                 let is_known =
                     self.known.measures.get(*name).is_some_and(|known| known.latest == Some(value));
                 if *ask != Ask::Height || !is_known {
@@ -485,15 +487,13 @@ impl Answers {
                 }
             }
         }
-        if let Some(value) = self.number(Ask::WantedWeight, (20.0, 400.0))? {
+        if let Some(value) = self.number(Ask::WantedWeight, believable(WEIGHT, "kg"))? {
             changes
                 .push(Change::create("target", fields! { "name": "weight", "value": value, "unit": "kg" }));
         }
-        let sex = self.blank(Ask::Sex).to_lowercase();
-        match sex.as_str() {
-            "" => {}
-            "male" | "m" | "man" => changes.push(setting("sex", "male")),
-            "female" | "f" | "woman" => changes.push(setting("sex", "female")),
+        match (self.blank(Ask::Sex), sex_named(self.blank(Ask::Sex))) {
+            ("", _) => {}
+            (_, Some(sex)) => changes.push(setting("sex", sex)),
             _ => return Err(Problem::at(Ask::Sex, "Write male or female, or leave it empty")),
         }
         Ok(changes)
@@ -539,6 +539,14 @@ impl Answers {
 
 fn latest(snapshot: &Snapshot, measure: &str) -> Option<String> {
     snapshot.known.measures.get(measure)?.latest.map(trimmed)
+}
+
+pub fn sex_named(typed: &str) -> Option<&'static str> {
+    match typed.to_lowercase().as_str() {
+        "male" | "m" | "man" => Some("male"),
+        "female" | "f" | "woman" => Some("female"),
+        _ => None,
+    }
 }
 
 fn setting(name: &str, value: &str) -> Change {

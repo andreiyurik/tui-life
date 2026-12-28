@@ -1,0 +1,184 @@
+mod history;
+mod labels;
+
+use crate::body::{Asks, Figure, Layout, Place, Tape, Typed};
+use crate::canvas::{Area, Canvas, Ink};
+use crate::keys::Act;
+use crate::pixels::Squares;
+use crate::screen::{Hit, RowId, Screen};
+use crate::theme::{Palette, Rgb};
+use life_core::health::MeasureNow;
+use life_core::series::days_between;
+
+pub use labels::input_area;
+
+impl Screen {
+    pub fn health_layout(&self) -> Layout {
+        Layout::of(self.health.area.get(), self.chosen_place())
+    }
+
+    pub fn chosen_place(&self) -> Place {
+        let name = match self.selected() {
+            Some(RowId::Measure(name) | RowId::MeasureDay(name, _)) => Some(name.as_str()),
+            _ => None,
+        };
+        name.and_then(Place::named).unwrap_or(Place::Weight)
+    }
+
+    pub fn measured(&self, place: Place) -> Option<&MeasureNow> {
+        self.data.health.measure(place.name())
+    }
+
+    pub fn unit_of(&self, place: Place) -> String {
+        self.measured(place).map_or_else(|| place.usual_unit().to_owned(), |measure| measure.unit.clone())
+    }
+
+    pub fn is_worked_out(&self, place: Place) -> bool {
+        place == Place::BodyFat && self.data.health.body_fat_is_calculated
+    }
+
+    pub fn is_tape_due(&self) -> bool {
+        self.data.health.tape_due.is_some_and(|due| due <= self.data.today.day)
+    }
+
+    pub fn unit_typed(&self, typed: Typed) -> String {
+        match typed.asks {
+            Asks::Value | Asks::Target => self.unit_of(typed.place),
+            Asks::Height => "cm".to_owned(),
+            Asks::Sex => String::new(),
+        }
+    }
+}
+
+fn tone(palette: Palette, measure: &MeasureNow) -> Rgb {
+    if measure.left_to_target(measure.value) == Some(0.0) {
+        return palette.good;
+    }
+    let change = measure.since_last.filter(|change| *change != 0.0).or(measure.per_week);
+    match change.and_then(|change| measure.moves_toward_target(change)) {
+        Some(true) => palette.good,
+        Some(false) => palette.warn,
+        None => palette.cool,
+    }
+}
+
+fn clear(color: Rgb, paper: Rgb) -> Ink {
+    Ink::new(color.legible_on(paper, 4.5))
+}
+
+fn fitting<'a>(canvas: &Canvas<'_, '_>, room: i32, texts: &'a [String]) -> Option<&'a str> {
+    texts.iter().map(String::as_str).find(|text| canvas.width_of(text) <= room)
+}
+
+pub fn paint(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
+    screen.health.area.set(area);
+    let layout = screen.health_layout();
+    if let Some(figure) = layout.figure {
+        paint_figure(canvas, figure, &layout, screen);
+    }
+    for label in &layout.labels {
+        labels::paint(canvas, *label, layout.figure.is_some(), screen);
+    }
+    paint_note(canvas, layout.note, screen);
+    screen.health.shown_days.borrow_mut().clear();
+    if let Some(area) = layout.history {
+        if layout.figure.is_some() && area.width < history::WIDE_FROM {
+            let faint = Ink::new(canvas.palette.faint);
+            for y in area.y..area.bottom() {
+                canvas.text(area.x - 3, y, "│", faint);
+            }
+        }
+        history::paint(canvas, area, screen, screen.chosen_place());
+    }
+}
+
+fn paint_figure(canvas: &mut Canvas<'_, '_>, figure: Figure, layout: &Layout, screen: &Screen) {
+    let palette = canvas.palette;
+    let chosen = screen.chosen_place();
+    let color = screen.measured(chosen).map_or(palette.accent, |measure| tone(palette, measure));
+    let tape = chosen.is_on_the_tape().then_some(Tape { place: chosen, color });
+    let is_plain = screen.squares == Squares::Joined;
+    let drawing = screen.health.portraits.get(figure.size(), palette, tape, is_plain);
+    drawing.paint(canvas, figure.area);
+    for label in layout.labels.iter().filter(|label| label.place.is_on_the_tape()) {
+        let Some(edge) = figure.edge_of(label.place) else { continue };
+        let line = if label.place == chosen { palette.accent } else { palette.faint };
+        let (from, to) =
+            if edge < figure.center() { (label.paper().right(), edge) } else { (edge + 1, label.paper().x) };
+        for x in from..to {
+            if !drawing.covers(x - figure.area.x, label.area.y - figure.area.y) {
+                canvas.text(x, label.area.y, "─", Ink::new(line));
+            }
+        }
+    }
+    let half = figure.floor.width / 2;
+    let light = if chosen.is_on_the_tape() { palette.muted } else { palette.accent };
+    for (index, x) in (figure.floor.x..figure.floor.right()).enumerate() {
+        let from_center = (index as i32 - half) as f32 / half as f32;
+        let ink = Ink::new(palette.base.mix(light, 1.0 - from_center * from_center * 0.75));
+        canvas.text(x, figure.floor.y, "▔", ink);
+    }
+    for (area, place) in figure.spots() {
+        screen.mark_row(area, RowId::Measure(place.name().to_owned()));
+    }
+}
+
+fn paint_note(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
+    let palette = canvas.palette;
+    let (health, today) = (&screen.data.health, screen.data.today.day);
+    let mut y = area.y + i32::from(area.height > 4);
+    let tape_due = health.tape_due.map(|due| days_between(today, due));
+    let ago = |days: i64| if days == 1 { "1 day ago".to_owned() } else { format!("{days} days ago") };
+    if let Some(days) = health.days_since_tape(today).filter(|_| screen.is_tape_due()) {
+        let texts = [format!("▲ Tape, {}", ago(days)), format!("▲ Tape, {days} days"), "▲ Tape".to_owned()];
+        if y + 1 < area.bottom()
+            && let Some(text) = fitting(canvas, area.width, &texts)
+        {
+            told_as_due(canvas, area.x, y, text);
+            y += 1;
+            y += i32::from(paint_measure_all(canvas, Area::new(area.x, y, area.width, 1)));
+        }
+    }
+    let weighed =
+        health.weigh_due.filter(|due| *due <= today).and_then(|_| health.days_since_weighing(today));
+    if let Some(days) = weighed.filter(|_| y < area.bottom()) {
+        let texts =
+            [format!("▲ Weight, {}", ago(days)), format!("▲ Weight, {days} days"), "▲ Weight".to_owned()];
+        if let Some(text) = fitting(canvas, area.width, &texts) {
+            let end = told_as_due(canvas, area.x, y, text);
+            let place = Area::new(area.x, y, end - area.x, 1);
+            screen.mark(place, Hit::Ask(Typed { place: Place::Weight, asks: Asks::Value }));
+            y += 1;
+        }
+    }
+    if let Some(days) = tape_due.filter(|days| *days > 0 && y < area.bottom()) {
+        let when = if days == 1 { "tomorrow".to_owned() } else { format!("in {days} days") };
+        if let Some(text) = fitting(canvas, area.width, &[format!("Tape {when}")]) {
+            canvas.text(area.x, y, text, clear(palette.muted, palette.base));
+        }
+    }
+}
+
+fn told_as_due(canvas: &mut Canvas<'_, '_>, x: i32, y: i32, text: &str) -> i32 {
+    let palette = canvas.palette;
+    let end = canvas.text(x, y, text, Ink::new(palette.text));
+    canvas.text(x, y, "▲", Ink::new(palette.warn));
+    end
+}
+
+fn paint_measure_all(canvas: &mut Canvas<'_, '_>, area: Area) -> bool {
+    const KEY: &str = " o ";
+    const DOES: &str = "measure all ";
+    let palette = canvas.palette;
+    let width = canvas.width_of(KEY) + canvas.width_of(DOES);
+    if width > area.width {
+        return false;
+    }
+    let paper = palette.base.mix(palette.text, 0.2);
+    let button = Area { width, ..area };
+    canvas.fill(button, paper);
+    let x = canvas.text(area.x, area.y, KEY, clear(palette.accent, paper).bold());
+    canvas.text(x, area.y, DOES, clear(palette.bright, paper));
+    canvas.press(button, Act::AddList);
+    true
+}

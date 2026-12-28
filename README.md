@@ -25,7 +25,7 @@ An empty Life starts with a few questions: your main goal, a habit, your body, y
 | `3` | Calendar | Your time in blocks: a day, 3 days, a week, a month, a year, or a list of what comes |
 | `4` | Journal | One day, a small month and what comes later. `v` opens the day in the Calendar |
 | `5` | Goals | Progress against the pace you need, with a forecast, your habits with a month to fill in, and the days that matter |
-| `6` | Health | Weight, body fat and tape measurements with targets |
+| `6` | Health | Your measurements on a figure that stands on a scale: a click on a place opens it, and each has its way to the target |
 | `7` | Money | Net worth, accounts, budgets, bills and transactions |
 | `8` | Library | A bookcase: what you read now stands with its cover to you, what waits and what you finished lies in piles |
 | `9` | Review | The week in numbers and three questions: `Enter` goes to the next one, the last one saves |
@@ -37,7 +37,7 @@ A click selects. A second click, or `Enter`, opens the details, and `Esc` comes 
 
 `!` chooses the main task of the day. There is one a day, so the star moves, and one `u` brings it back. On a subtask it chooses the whole task. The keys in the last line, and words such as "Press a to add", are buttons. The wheel scrolls any list with an arrow, and a click on the arrow turns a page of it. In "Needs you" every line names what happens next, and the chosen line shows it as a button.
 
-Money needs no currency when it is clear: `coffee 4.50`, or `coffee 4` when you paid for coffee before, is an expense in your usual currency. On the Money page `lunch 12` is one too. A line with a time, `!`, a day, a repeat, a list or a goal is a plan, so without a currency it stays a task or an event. `salary 500 usd` is income, because it starts with the word. The line under the field says what it will be before you press `Enter`. A value that is not a number, such as `neck 6j`, is not saved: it stays in the field with the reason. `life add` saves the other lines and names the one it left out.
+Money needs no currency when it is clear: `coffee 4.50`, or `coffee 4` when you paid for coffee before, is an expense in your usual currency. On the Money page `lunch 12` is one too. A line with a time, `!`, a day, a repeat, a list or a goal is a plan, so without a currency it stays a task or an event. Only "today" with cents is still an expense: `coffee 4.50 today`. `salary 500 usd` is income, because it starts with the word. The line under the field says what it will be before you press `Enter`. A value that is not a number, such as `neck 6j`, is not saved: it stays in the field with the reason. `life add` saves the other lines and names the one it left out.
 
 ## Find anything
 
@@ -373,6 +373,23 @@ The focus time in detail shows the total and the period before, the time per day
 | `Tab`, `Enter` | The focus time in detail |
 
 A task is finished on the day you ticked it off, not on the day it was planned for. When it was opened and finished again, the last time counts, and `u` brings back the time before. A repeating task counts once for each date you finished. A task written down as already done counts on its own day. It was on time when it was finished no later than the last day planned for it at that moment. Subtasks belong to their task and are not counted. A running period is compared with the same part of the one before.
+
+## The Health page
+
+The figure is the same for everybody. A label stands beside each place of the tape, the weight and the body fat stand under the scale. A click on a label or on the place of the body chooses it, and its values are drawn on the right: a line is as long as what remains to the target, and the wall is the target. Without a target the lines begin at the lowest value. With years of values the latest are all shown, and above them the last of each month, quarter or year.
+
+| Key or click | What it does |
+| --- | --- |
+| `h` `j` `k` `l` | Move between the labels. `l` from the right side goes into the history |
+| `Space`, `Enter`, a second click, "+ add" | Opens a number field in the label. `Enter` saves, `Tab` saves and goes to the next place, `Esc` leaves |
+| `o`, "measure all" | Asks the places of the tape one after another. An empty `Enter` skips one |
+| `T`, a click on the target | Sets the target. An empty field takes it away |
+| `i` `dd` | Correct the last value, drop the last value |
+| `Tab`, a click on a day | Goes into the history: `j` `k` choose a day, `Space` corrects it, `dd` drops it, `h` goes back |
+
+The tape is asked for every 2 weeks, by the oldest place you still measure, so the waist alone does not silence the rest. A place that you left out for 4 weeks while you measured others is not asked for again.
+
+Body fat is worked out from the tape when Life knows your height and sex. It asks for them where the body fat stands. If your scale tells body fat, type that value instead.
 
 ## The Library page
 

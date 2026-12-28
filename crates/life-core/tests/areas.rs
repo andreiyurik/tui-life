@@ -199,6 +199,36 @@ fn tape_is_due_after_two_weeks_and_weighing_after_one() {
 }
 
 #[test]
+fn the_waist_alone_does_not_silence_the_tape_while_other_places_are_older() {
+    let mut life = Life::empty();
+    let day = |after: i64| TODAY.saturating_add(after.days());
+    life.add(&["waist 90", "neck 38", "chest 102"]);
+    life.add_on(day(14), &["waist 89"]);
+    let need = life.on(day(14)).needs.remove(0);
+    assert_eq!(
+        (need.need_type, need.text.as_str()),
+        (NeedType::Tape, "Measure neck and chest, last 14 days ago")
+    );
+    life.add_on(day(14), &["neck 38", "chest 101"]);
+    assert!(life.needs(day(15)).is_empty());
+    assert_eq!(life.on(day(15)).health.tape_due, Some(day(28)));
+}
+
+#[test]
+fn a_place_that_was_left_out_of_three_rounds_is_not_asked_for_again() {
+    let mut life = Life::empty();
+    let day = |after: i64| TODAY.saturating_add(after.days());
+    life.add(&["waist 90", "thigh 58"]);
+    for after in [14, 28] {
+        life.add_on(day(after), &["waist 89"]);
+        assert_eq!(life.needs(day(after)), [NeedType::Tape], "{after}");
+    }
+    life.add_on(day(42), &["waist 88"]);
+    assert!(life.needs(day(42)).is_empty());
+    assert_eq!(life.on(day(42)).health.tape_due, Some(day(56)));
+}
+
+#[test]
 fn bills_warn_three_days_ahead() {
     let mut life = Life::empty();
     life.add(&["bill Rent 800 usd @2027-01-10"]);

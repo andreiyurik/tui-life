@@ -1,10 +1,12 @@
 mod typed;
 
 use crate::calendar::day_to_go;
+use crate::capture::TAPE_MEASURES;
 use crate::countdown::CountdownType;
 use crate::event::Value;
 use crate::filter::Filter;
 use crate::habit::{DailyAmount, HabitState};
+use crate::health::{BODY_FAT, WEIGHT};
 use crate::money::{amount_text, capitalized};
 use crate::series::days_between;
 use crate::snapshot::Snapshot;
@@ -350,6 +352,11 @@ fn records_of(store: &Store, snapshot: &Snapshot) -> Vec<Thing> {
     things.extend(measures.map(|measure| {
         Thing::new(What::Measure(measure.name.clone()), "measurement", capitalized(&measure.name))
             .placed(value_text(measure.value, &measure.unit))
+    }));
+    let places = [WEIGHT, BODY_FAT].into_iter().chain(TAPE_MEASURES.iter().copied());
+    things.extend(places.filter(|name| health.measure(name).is_none()).map(|name| {
+        Thing::new(What::Measure(name.to_owned()), "measurement", capitalized(name))
+            .placed("not measured yet")
     }));
     things.extend(snapshot.library.items.iter().map(|item| {
         let by = item.by.as_ref().map(|by| format!("by {by}")).unwrap_or_default();

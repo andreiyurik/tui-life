@@ -248,11 +248,8 @@ fn a_mistyped_value_stays_in_its_field_with_the_reason() {
     for typed in ["abc", "6j", "Call Anna"] {
         stage.select(RowId::Measure("neck".to_owned()));
         stage.press(&["space"]);
-        assert!(stage.ui.capture_preview().starts_with("Type the new value, the last one is"));
-        stage.app.type_text(typed);
-        assert!(stage.ui.capture_preview().starts_with(&format!("{typed} is not a value for neck")));
-        stage.press(&["enter"]);
-        assert_eq!(stage.ui.capture_text(), format!("neck {typed}"));
+        stage.enter(typed);
+        assert!(stage.ui.is_typing() && stage.shows(&format!("{typed} is not a value in cm")));
         assert_eq!(stage.saved(), before, "{typed}");
         stage.press(&["escape"]);
     }

@@ -7,6 +7,7 @@ mod filters;
 mod find;
 mod focus;
 mod habits;
+mod health;
 mod lanes;
 mod library;
 mod lists;
@@ -34,6 +35,7 @@ use crate::theme::Palette;
 use choose::Chooser;
 use filters::{Draft, FilterStep};
 use find::Finder;
+use health::Measurer;
 use jiff::civil::Date;
 use jiff::{Timestamp, ToSpan, Zoned};
 use library::Rated;
@@ -108,7 +110,6 @@ struct CapturePanel {
 #[derive(Clone, Debug, PartialEq)]
 struct Asked {
     words: String,
-    is_tape_round: bool,
 }
 
 impl Asked {
@@ -138,6 +139,7 @@ enum Typing {
     Naming(Naming),
     Choosing,
     Writing,
+    Measuring,
     Finding,
 }
 
@@ -150,6 +152,7 @@ struct Inner {
     chooser: Chooser,
     finder: Finder,
     writer: Writer,
+    measurer: Measurer,
     files: Files,
     typing: RefCell<Typing>,
     form: RefCell<Option<Rc<Form>>>,
@@ -206,6 +209,7 @@ impl Ui {
         let files = Files::new(app);
         app.root().add(files.picture());
         let writer = Writer::new(app);
+        let measurer = Measurer::new(app);
         app.root().add(chat.view()).add(&capture.panel);
         let chooser = Chooser::new(app, palette);
         let overlay = Overlay::new(app, palette);
@@ -221,6 +225,7 @@ impl Ui {
             chooser,
             finder,
             writer,
+            measurer,
             files,
             typing: RefCell::new(Typing::Nothing),
             form: RefCell::new(None),
@@ -364,6 +369,9 @@ impl Ui {
                 ui.close_finder();
                 ui.close_chooser();
                 ui.finish_writing();
+                if ui.is_measuring() && ui.click_while_measuring(event) {
+                    return;
+                }
             }
             if !ui.is_typing() {
                 ui.point(event);
@@ -389,6 +397,7 @@ impl Ui {
         self.listen_to_chooser();
         self.listen_to_finder();
         self.listen_to_writer();
+        self.listen_to_measurer();
         self.listen_to_files();
     }
 
@@ -479,6 +488,7 @@ impl Ui {
         drop(store);
         self.settle_focus();
         self.place_writer();
+        self.place_measurer();
         self.forget_answered_reminders();
         self.renew_finder();
         self.follow_files();
@@ -528,6 +538,7 @@ impl Ui {
         self.0.chooser.apply_palette(palette);
         self.0.finder.apply_palette(palette);
         self.0.writer.apply_palette(palette);
+        self.0.measurer.apply_palette(palette);
         if let Some(form) = &*self.0.form.borrow() {
             form.apply_palette(palette);
         }
@@ -561,6 +572,7 @@ impl Ui {
         self.place_chooser();
         self.place_finder();
         self.place_writer();
+        self.place_measurer();
         self.follow_files();
     }
 
@@ -678,11 +690,7 @@ impl Ui {
     }
 
     fn ask_value(&self, words: &str) {
-        self.ask_for(words, false);
-    }
-
-    fn ask_for(&self, words: &str, is_tape_round: bool) {
-        let asked = Asked { words: words.to_owned(), is_tape_round };
+        let asked = Asked { words: words.to_owned() };
         self.open_capture(Typing::Value(asked), &format!("{words} "));
     }
 
@@ -811,18 +819,18 @@ impl Ui {
             }
             Typing::Amount(habit, day) => self.log_amount(&text, habit, day),
             Typing::Naming(naming) => self.give_name(naming, &text),
-            Typing::New => self.add(understood, &text, false),
+            Typing::New => self.add(understood, &text),
             Typing::Value(asked) if asked.value_in(&text).is_empty() => {}
             Typing::Value(asked) if understood.is_none() => {
                 self.0.is_unsaved.set(true);
                 self.complain(&format!("Not saved. {}", self.refused_value(&text, &asked)));
             }
-            Typing::Value(asked) => self.add(understood, &text, asked.is_tape_round),
-            Typing::Nothing | Typing::Choosing | Typing::Writing | Typing::Finding => {}
+            Typing::Value(_) => self.add(understood, &text),
+            Typing::Nothing | Typing::Choosing | Typing::Writing | Typing::Measuring | Typing::Finding => {}
         }
     }
 
-    fn add(&self, understood: Option<Capture>, text: &str, is_tape_round: bool) {
+    fn add(&self, understood: Option<Capture>, text: &str) {
         let is_bare = !text.contains(' ');
         if let Some(kind) = recipe_for(text).filter(|_| is_bare).and_then(|recipe| recipe.form) {
             self.open_form(kind, None);
@@ -841,6 +849,7 @@ impl Ui {
         let chosen = if capture.count > 1 { new.next() } else { new.next_back() };
         let chosen = chosen.map(|id| match id {
             RowId::List(Filter::List(list)) if self.is_on_projects() => RowId::Project(list),
+            RowId::Account(name) if self.is_on_health() => RowId::Measure(name),
             id => id,
         });
         if let Some(RowId::Entry(task)) = chosen.as_ref().filter(|id| !self.shows(id)) {
@@ -848,20 +857,6 @@ impl Ui {
         }
         self.select(chosen.filter(|id| self.shows(id)));
         self.say(&format!("Added {said}"));
-        if is_tape_round {
-            self.measure_next();
-        }
-    }
-
-    fn measure_next(&self) {
-        let today = self.today();
-        let next = self.0.screen.with(|screen| {
-            let tape = &screen.data.health.tape;
-            tape.iter().find(|measure| measure.day != today).map(|measure| measure.name.clone())
-        });
-        if let Some(name) = next {
-            self.ask_for(&name, true);
-        }
     }
 
     fn open_form(&self, kind: &'static str, reference: Option<String>) {

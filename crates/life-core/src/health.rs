@@ -10,7 +10,26 @@ use std::collections::BTreeMap;
 pub const TAPE_INTERVAL_DAYS: i64 = 14;
 pub const WEIGH_INTERVAL_DAYS: i64 = 7;
 pub const BODY_FAT: &str = "body-fat";
-const WEIGHT: &str = "weight";
+pub const WEIGHT: &str = "weight";
+pub const NEEDS_HEIGHT: &str = "height 180";
+pub const NEEDS_SEX: &str = "sex male or sex female";
+const ROUNDS_BEFORE_A_PLACE_IS_GIVEN_UP: i64 = 2;
+const BELIEVABLE: &[(&str, &str, f64, f64)] = &[
+    (WEIGHT, "kg", 20.0, 400.0),
+    (BODY_FAT, "%", 2.0, 70.0),
+    ("height", "cm", 100.0, 250.0),
+    ("waist", "cm", 40.0, 250.0),
+    ("neck", "cm", 20.0, 80.0),
+    ("hips", "cm", 50.0, 250.0),
+    ("chest", "cm", 50.0, 250.0),
+    ("arm", "cm", 10.0, 100.0),
+    ("thigh", "cm", 20.0, 150.0),
+];
+
+pub fn believable_range(name: &str, unit: &str) -> Option<(f64, f64)> {
+    let known = BELIEVABLE.iter().find(|(known, usual, ..)| *known == name && *usual == unit);
+    known.map(|(_, _, least, most)| (*least, *most))
+}
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 struct TargetRecord {
@@ -68,6 +87,13 @@ impl MeasureNow {
         let left = self.target? - self.value;
         (change != 0.0 && left != 0.0).then_some((change > 0.0) == (left > 0.0))
     }
+
+    pub fn left_to_target(&self, value: f64) -> Option<f64> {
+        let target = self.target?;
+        let start = self.points.first().map_or(value, |(_, first)| *first);
+        let has_passed = (start - target) * (value - target) < 0.0;
+        Some(if has_passed { 0.0 } else { (value - target).abs() })
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -107,11 +133,7 @@ impl Health {
         let weight = now(WEIGHT, "kg");
         Self {
             weigh_due: weight.as_ref().map(|weight| weight.day.saturating_add(WEIGH_INTERVAL_DAYS.days())),
-            tape_due: tape
-                .iter()
-                .map(|measure| measure.day)
-                .max()
-                .map(|day| day.saturating_add(TAPE_INTERVAL_DAYS.days())),
+            tape_due: still_measured(&tape).map(next_round).min(),
             weight,
             body_fat: measured.or_else(|| MeasureNow::new(BODY_FAT, "%", points, target(BODY_FAT), today)),
             body_fat_is_calculated,
@@ -124,6 +146,15 @@ impl Health {
         self.weight.iter().chain(&self.body_fat).chain(&self.tape).find(|measure| measure.name == name)
     }
 
+    pub fn still_measured(&self) -> impl Iterator<Item = &MeasureNow> {
+        still_measured(&self.tape)
+    }
+
+    pub fn tape_to_measure(&self, today: Date) -> Vec<&str> {
+        let due = self.still_measured().filter(|measure| next_round(measure) <= today);
+        due.map(|measure| measure.name.as_str()).collect()
+    }
+
     pub fn days_since_tape(&self, today: Date) -> Option<i64> {
         self.tape_due.map(|due| days_between(due, today) + TAPE_INTERVAL_DAYS)
     }
@@ -131,6 +162,20 @@ impl Health {
     pub fn days_since_weighing(&self, today: Date) -> Option<i64> {
         self.weight.as_ref().map(|weight| days_between(weight.day, today))
     }
+}
+
+fn next_round(measure: &MeasureNow) -> Date {
+    measure.day.saturating_add(TAPE_INTERVAL_DAYS.days())
+}
+
+fn still_measured(tape: &[MeasureNow]) -> impl Iterator<Item = &MeasureNow> {
+    tape.iter().filter(|measure| {
+        let later = || tape.iter().flat_map(|other| &other.points).map(|(day, _)| *day);
+        let later = || later().filter(|day| *day > measure.day);
+        let went_on_for =
+            later().min().zip(later().max()).map_or(0, |(first, last)| days_between(first, last));
+        went_on_for < ROUNDS_BEFORE_A_PLACE_IS_GIVEN_UP * TAPE_INTERVAL_DAYS
+    })
 }
 
 fn calculated_body_fat(
@@ -141,9 +186,9 @@ fn calculated_body_fat(
     let on = |name: &str, day: Date| measures.get(name)?.latest(day).map(|(_, value)| value);
     let mut needs = Vec::new();
     if sex.is_none() {
-        needs.push("sex male or sex female");
+        needs.push(NEEDS_SEX);
     }
-    let mut parts = vec![("height", "height 180"), ("waist", "waist 85"), ("neck", "neck 38")];
+    let mut parts = vec![("height", NEEDS_HEIGHT), ("waist", "waist 85"), ("neck", "neck 38")];
     if sex == Some(Sex::Female) {
         parts.push(("hips", "hips 95"));
     }
@@ -190,7 +235,20 @@ mod tests {
         let waist = MeasureNow::new("waist", "cm", points.clone(), Some(84.0), date(2026, 12, 27)).unwrap();
         assert_eq!((waist.since_last, waist.moves_toward_target(-2.0)), (Some(-2.0), Some(true)));
         assert_eq!(waist.moves_toward_target(1.0), Some(false));
+        assert_eq!([90.0, 84.0, 83.0].map(|value| waist.left_to_target(value)), [6.0, 0.0, 0.0].map(Some));
         let free = MeasureNow::new("waist", "cm", points, None, date(2026, 12, 27)).unwrap();
         assert_eq!(free.moves_toward_target(-2.0), None);
+        assert_eq!(free.left_to_target(90.0), None);
+    }
+
+    #[test]
+    fn a_goal_above_the_value_is_reached_by_growing() {
+        let points = vec![(date(2026, 12, 1), 34.0), (date(2026, 12, 20), 35.0)];
+        let arm = MeasureNow::new("arm", "cm", points, Some(38.0), date(2026, 12, 27)).unwrap();
+        assert_eq!(
+            [34.0, 35.0, 38.0, 39.0].map(|value| arm.left_to_target(value)),
+            [4.0, 3.0, 0.0, 0.0].map(Some)
+        );
+        assert_eq!(arm.moves_toward_target(1.0), Some(true));
     }
 }

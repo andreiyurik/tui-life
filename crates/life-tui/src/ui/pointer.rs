@@ -166,7 +166,7 @@ impl Ui {
             }
             Hit::TasksView(_) | Hit::Side(_) | Hit::AddTo(_) => {}
             Hit::AddHere | Hit::NewSection | Hit::Rules(_) => {}
-            Hit::OnHabit(..) | Hit::Habits | Hit::Library(_) => {}
+            Hit::OnHabit(..) | Hit::Habits | Hit::Library(_) | Hit::Ask(_) => {}
             Hit::HabitMonth(by) => self.browse_habit(*by),
             Hit::Today if is_on_timeline => {}
             Hit::Timer => self.show_timer(),
@@ -319,6 +319,7 @@ impl Ui {
             Hit::Statistics(period, day) => self.open_statistics(period, day),
             Hit::FocusTime => self.show_look(FocusView::FocusTime),
             Hit::ShowOnGoals(id) => self.show_on_goals(id),
+            Hit::Ask(typed) => self.ask_in_place(typed),
             Hit::OnHabit(what, id) => self.do_on_habit(&id, what),
             Hit::Row(RowId::Shelf(shelf)) => self.turn_shelf(shelf),
             Hit::Row(id) if self.holds_a_task() => self.offer_to_switch(&id),

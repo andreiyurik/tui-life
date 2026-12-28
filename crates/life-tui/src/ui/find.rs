@@ -429,6 +429,7 @@ impl Ui {
                 self.go(Page::Tasks);
                 self.choose_shelf();
             }
+            Doing::MeasureAll => self.measure_all(),
             Doing::Attach => self.open_attach(),
             Doing::Obsidian => self.open_obsidian(),
             Doing::Manager => self.choose_manager(),

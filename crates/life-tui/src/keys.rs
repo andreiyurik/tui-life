@@ -77,6 +77,7 @@ pub enum Act {
     Drop,
     ClearLeftovers,
     Rate,
+    Target,
     OpenLink,
     OpenFolder,
     Undo,
@@ -126,7 +127,8 @@ pub enum Where {
     OnCalendar,
     NotOnCalendar,
     NotOnTasks,
-    NotOnLibrary,
+    BesidePanes,
+    OnHealth,
     OnReview,
     OnProjects,
     OnLibrary,
@@ -151,11 +153,14 @@ impl Where {
             Self::OnCalendar => page == Page::Calendar,
             Self::NotOnCalendar => page != Page::Calendar,
             Self::NotOnTasks => page != Page::Tasks,
-            Self::NotOnLibrary => page != Page::Library,
+            Self::BesidePanes => !matches!(page, Page::Library | Page::Health),
+            Self::OnHealth => page == Page::Health,
             Self::OnReview => page == Page::Review,
             Self::OnProjects => page == Page::Projects,
             Self::OnLibrary => page == Page::Library,
-            Self::Elsewhere => !matches!(page, Page::Tasks | Page::Calendar | Page::Review | Page::Projects),
+            Self::Elsewhere => {
+                !matches!(page, Page::Tasks | Page::Calendar | Page::Health | Page::Review | Page::Projects)
+            }
             Self::WithHabits => matches!(page, Page::Cockpit | Page::Journal | Page::Goals),
         }
     }
@@ -211,6 +216,10 @@ const fn on_library(act: Act, shown: &'static str, does: &'static str) -> Shortc
     told(Where::OnLibrary, shortcut(act, &[], shown, does))
 }
 
+const fn on_health(act: Act, shown: &'static str, does: &'static str) -> Shortcut {
+    told(Where::OnHealth, shortcut(act, &[], shown, does))
+}
+
 const fn in_focus(act: Act, shown: &'static str, does: &'static str) -> Shortcut {
     told(Where::InFocus, shortcut(act, &[], shown, does))
 }
@@ -256,6 +265,10 @@ pub const SHORTCUTS: &[Shortcut] = &[
     on_library(Act::AddList, "o", "add to this shelf"),
     on_library(Act::PickUp, "w", "why, or what to remember"),
     on_library(Act::NoDay, "<", "back to now, to want"),
+    on_health(Act::Right, "h l", "the place beside, history"),
+    on_health(Act::AddList, "o", "measure all, one by one"),
+    told(Where::OnHealth, shortcut(Act::Target, &["shift+t"], "T", "set a target")),
+    on_health(Act::NextView, "v", "today in the Calendar"),
     shortcut(Act::NextPage, &["shift+l"], "H L", "previous and next page"),
     hidden(Act::PreviousPage, &["shift+h"]),
     told(Where::NotOnCalendar, shortcut(Act::Down, &["j", "down"], "j k", "down and up")),
@@ -264,7 +277,7 @@ pub const SHORTCUTS: &[Shortcut] = &[
     told(Where::OnTasks, shortcut(Act::NextGroup, &["}"], "{ }", "previous and next group")),
     on_calendar(Act::NextGroup, "{ }", "previous and next thing"),
     hidden(Act::PreviousGroup, &["{"]),
-    told(Where::NotOnLibrary, shortcut(Act::Right, &["l", "right"], "h l", "column, panel or day")),
+    told(Where::BesidePanes, shortcut(Act::Right, &["l", "right"], "h l", "column, panel or day")),
     on_library(Act::Right, "h l", "the thing beside"),
     hidden(Act::Left, &["h", "left"]),
     outside(shortcut(Act::NextPane, &["tab"], "Tab", "next panel")),

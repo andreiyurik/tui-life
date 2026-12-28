@@ -71,9 +71,8 @@ pub fn needs(goals: &[GoalNow], health: &Health, money: &Money, review: &Review,
         let text = "Look back at the week, 5 minutes".to_owned();
         needs.push(Need::new(NeedType::Review, review.week.to_string(), text));
     }
-    if let Some(due) = health.tape_due.filter(|due| *due <= today) {
-        let days = days_between(due, today) + crate::health::TAPE_INTERVAL_DAYS;
-        let names: Vec<&str> = health.tape.iter().map(|measure| measure.name.as_str()).collect();
+    let names = health.tape_to_measure(today);
+    if let Some(days) = health.days_since_tape(today).filter(|_| !names.is_empty()) {
         let text = format!("Measure {}, last {} ago", tape_places(&names), counted(days, "day"));
         needs.push(Need::new(NeedType::Tape, names.first().copied().unwrap_or_default(), text));
     }

@@ -32,6 +32,7 @@ use tempfile::TempDir;
 mod countdowns;
 mod find;
 mod habits;
+mod health;
 mod library;
 mod obvious;
 mod projects;
@@ -39,6 +40,10 @@ mod saving;
 mod statistics;
 
 const TODAY: Date = date(2026, 12, 27);
+
+thread_local! {
+    static PALETTE: Cell<Palette> = Cell::new(Palette::default());
+}
 
 fn long_ago() -> Timestamp {
     "2026-12-01T08:00:00Z".parse().unwrap()
@@ -93,7 +98,7 @@ impl Stage {
         let (shown, links, sent) = (clock.clone(), opened.clone(), notified.clone());
         let options = Options {
             clock: Box::new(move || shown.get().to_zoned(TimeZone::UTC).unwrap()),
-            palette: Box::new(Palette::default),
+            palette: Box::new(|| PALETTE.get()),
             open_link: Box::new(move |link| {
                 links.borrow_mut().push(link.to_owned());
                 Ok(())
@@ -318,7 +323,7 @@ fn an_empty_app_says_how_to_start_on_every_page() {
     assert!(stage.shows("Press a to add the first thing") && stage.shows("Start here"));
     for (page, hint) in [
         (Page::Goals, "goal Learn Spanish"),
-        (Page::Health, "weight 82.4"),
+        (Page::Health, "Press Space and type your weight"),
         (Page::Money, "balance bank 1200 usd"),
         (Page::Library, "book Dune"),
         (Page::Review, "What went well?"),
@@ -443,6 +448,16 @@ fn every_hotkey_does_the_same_on_a_russian_layout() {
         (Page::Cockpit, "", ">", "Ю"),
         (Page::Cockpit, "jjjj", "t", "е"),
         (Page::Cockpit, "", "C", "С"),
+        (Page::Health, "", "k", "л"),
+        (Page::Health, "k", "j", "о"),
+        (Page::Health, "", "l", "д"),
+        (Page::Health, "l", "h", "р"),
+        (Page::Health, "l", "gg", "пп"),
+        (Page::Health, "", "o", "щ"),
+        (Page::Health, "", "T", "Е"),
+        (Page::Health, "", "dd", "вв"),
+        (Page::Health, "", "i", "ш"),
+        (Page::Health, "k ", "38.5\t", "38ю5\t"),
         (Page::Library, "G", "r", "к"),
         (Page::Library, "", "j", "о"),
         (Page::Library, "j", "k", "л"),
@@ -1051,8 +1066,10 @@ fn tape_measures_are_asked_one_after_another() {
     let tape = stage.saved().needs.into_iter().find(|need| need.text.starts_with("Measure")).unwrap();
     stage.select(RowId::Need(tape.need_type, tape.about));
     stage.press(&["space"]);
-    for (name, value) in [("waist ", "89"), ("neck ", "38.5"), ("chest ", "102")] {
-        assert_eq!(stage.ui.capture_text(), name);
+    assert_eq!(stage.page(), Page::Health);
+    for (name, value) in [("Neck", "38.5"), ("Chest", "102"), ("Waist", "89")] {
+        assert_eq!(stage.selected_title(), name);
+        assert!(stage.ui.is_typing());
         stage.enter(value);
     }
     assert!(!stage.ui.is_typing());

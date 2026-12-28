@@ -716,7 +716,7 @@ fn noun(id: &RowId) -> &'static str {
         RowId::Shelf(_) => "folded line",
         RowId::Need(..) => "what needs attention",
         RowId::Goal(_) => "goal",
-        RowId::Measure(_) => "measure",
+        RowId::Measure(_) | RowId::MeasureDay(..) => "measure",
         RowId::Account(_) => "account",
         RowId::Bill(_) => "bill",
         RowId::Budget(_) => "budget",
@@ -734,6 +734,7 @@ fn noun(id: &RowId) -> &'static str {
 fn reference(id: &RowId) -> String {
     match id {
         RowId::List(Filter::List(own) | Filter::Own(own)) => format!(", ref {own}"),
+        RowId::MeasureDay(name, day) => format!(", ref {name}/{day}"),
         RowId::HabitDay(habit, day) => format!(", ref {habit}, day {day}"),
         RowId::Calendar
         | RowId::Shelf(_)

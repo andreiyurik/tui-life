@@ -1,3 +1,4 @@
+use crate::body::{Asks, HealthPage, Place as BodyPlace, Typed};
 use crate::bookcase::{LibraryPage, OnLibrary, Thought};
 use crate::calendar::{CalendarPage, Draft, Way};
 use crate::canvas::{Area, Canvas, Ink};
@@ -53,6 +54,7 @@ pub enum RowId {
     Need(NeedType, String),
     Goal(String),
     Measure(String),
+    MeasureDay(String, Date),
     Account(String),
     Bill(String),
     Budget(String),
@@ -141,6 +143,7 @@ pub enum Hit {
     FocusTime,
     ShowOnGoals(RowId),
     Library(OnLibrary),
+    Ask(Typed),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -182,6 +185,7 @@ pub struct Screen {
     pub habits: HabitsPart,
     pub projects: ProjectsPage,
     pub library: LibraryPage,
+    pub health: HealthPage,
     pub squares: Squares,
     pub writing: Option<(Detail, i32)>,
     pub writing_hint: Option<Message>,
@@ -208,6 +212,7 @@ impl Screen {
             habits: HabitsPart::default(),
             projects: ProjectsPage::default(),
             library: LibraryPage::default(),
+            health: HealthPage::default(),
             squares: Squares::default(),
             data,
             page,
@@ -327,7 +332,7 @@ impl Screen {
     }
 
     pub fn panes(&self) -> Vec<Vec<RowId>> {
-        let Snapshot { today, journal, health, money, library, review, needs, countdowns, .. } = &self.data;
+        let Snapshot { today, journal, money, library, review, needs, countdowns, .. } = &self.data;
         let entries = |entries: &[Entry]| -> Vec<RowId> {
             let with_subtasks = entries.iter().flat_map(|entry| std::iter::once(entry).chain(nested(entry)));
             with_subtasks.map(|entry| RowId::Entry(entry.reference.clone())).collect()
@@ -385,8 +390,8 @@ impl Screen {
             }
             Page::Goals => vec![goals(), habits_and_resting(), self.habit_days(), every_countdown()],
             Page::Health => {
-                let measures = health.weight.iter().chain(&health.body_fat).chain(&health.tape);
-                vec![measures.map(|measure| RowId::Measure(measure.name.clone())).collect()]
+                let places = BodyPlace::ALL.map(|place| RowId::Measure(place.name().to_owned()));
+                vec![places.to_vec(), self.days_measured()]
             }
             Page::Money => vec![
                 money.accounts.iter().map(|account| RowId::Account(account.name.clone())).collect(),
@@ -408,6 +413,17 @@ impl Screen {
         };
         panes.retain(|pane| !pane.is_empty());
         panes
+    }
+
+    fn days_measured(&self) -> Vec<RowId> {
+        let place = self.chosen_place();
+        let measure = self.measured(place).filter(|_| !self.is_worked_out(place));
+        let days = measure.into_iter().flat_map(|measure| &measure.points);
+        days.map(|(day, _)| RowId::MeasureDay(place.name().to_owned(), *day)).collect()
+    }
+
+    pub fn is_on_health(&self) -> bool {
+        self.page == Page::Health && !self.is_focused
     }
 
     pub fn rows(&self) -> Vec<RowId> {
@@ -545,6 +561,9 @@ impl Screen {
         if self.is_on_statistics() {
             return rows.first().cloned();
         }
+        if self.is_on_health() {
+            return Some(RowId::Measure(BodyPlace::Weight.name().to_owned()));
+        }
         if !self.is_focused && !matches!(self.page, Page::Cockpit | Page::Journal) {
             return rows.first().cloned();
         }
@@ -666,7 +685,15 @@ impl Screen {
                 .find(|need| need.need_type == *need_type && need.about == *about)
                 .map(|need| need.text.clone()),
             RowId::Goal(reference) => self.goal(reference).map(|goal| goal.title.clone()),
-            RowId::Measure(name) | RowId::Budget(name) => Some(named(name)),
+            RowId::Measure(name) => {
+                let place = BodyPlace::named(name).map(|place| place.title().to_owned());
+                Some(place.unwrap_or_else(|| named(name)))
+            }
+            RowId::MeasureDay(name, day) => {
+                let title = self.title_of(&RowId::Measure(name.clone()));
+                Some(format!("{title} on {}", day.strftime("%-d %B %Y")))
+            }
+            RowId::Budget(name) => Some(named(name)),
             RowId::Account(name) => {
                 let mut accounts = self.data.money.accounts.iter();
                 accounts.find(|account| account.name == *name).map(|account| account.title.clone())
@@ -717,6 +744,7 @@ impl Screen {
                 _ => "new value",
             },
             RowId::Measure(_) => "new value",
+            RowId::MeasureDay(..) => "correct",
             RowId::Account(_) => "new balance",
             RowId::Bill(_) => "paid",
             RowId::Budget(_) | RowId::Transaction(_) | RowId::Session(_) => "edit",
@@ -745,6 +773,10 @@ impl Screen {
             Act::Toggle => Some(self.space_does()),
             Act::Shorter if is_habit => Some("take one back"),
             Act::NoDay => self.one_step_back(),
+            Act::Target if self.is_on_health() => Some("set a target"),
+            Act::Edit if matches!(selected, Some(RowId::Measure(_))) => Some("correct the last value"),
+            Act::Drop if matches!(selected, Some(RowId::Measure(_))) => Some("drop the last value"),
+            Act::Drop if matches!(selected, Some(RowId::MeasureDay(..))) => Some("drop this value"),
             Act::Fill => Some("fill the whole day"),
             Act::Drop if is_habit => Some("pause, archive or remove"),
             Act::Drop if countdown.is_some() => Some("archive or remove"),
@@ -1143,6 +1175,9 @@ impl Screen {
             hints.extend([("u", "undo"), ("Esc", "back")]);
             return hints;
         }
+        if self.is_on_health() {
+            return self.hints_on_health();
+        }
         if self.is_on_library() && self.selected().is_none() {
             let mut hints = vec![("?", "all keys"), ("a", "add"), ("c", "ask")];
             hints.extend(self.can_undo.then_some(("u", "undo")));
@@ -1191,6 +1226,48 @@ impl Screen {
             hints.push(("v", "calendar"));
         }
         hints
+    }
+
+    fn hints_on_health(&self) -> Vec<(&'static str, &'static str)> {
+        if let Some(typed) = self.health.typed {
+            let next = match typed.asks {
+                Asks::Target => "save, next target",
+                Asks::Height | Asks::Sex => "save, next question",
+                Asks::Value => "save, next place",
+            };
+            return vec![("Enter", "save"), ("Tab", next), ("Esc", "leave")];
+        }
+        let mut hints = vec![("?", "all keys"), ("a", "add"), ("Space", self.space_does())];
+        if matches!(self.selected(), Some(RowId::MeasureDay(..))) {
+            hints.extend([("j k", "day"), ("h", "back"), ("dd", "drop"), ("u", "undo"), ("c", "ask")]);
+            return hints;
+        }
+        let is_measured = self.measured(self.chosen_place()).is_some();
+        if self.is_tape_due() {
+            hints.push(("o", "measure all"));
+        }
+        hints.push(("hjkl", "move"));
+        if is_measured {
+            hints.push(("T", "target"));
+        }
+        if is_measured && !self.is_worked_out(self.chosen_place()) {
+            hints.extend([("i", "correct"), ("dd", "drop the last")]);
+        }
+        hints.push(("u", "undo"));
+        if !self.is_tape_due() {
+            hints.push(("o", "measure all"));
+        }
+        hints.push(("c", "ask"));
+        hints
+    }
+
+    fn told_while_measuring(&self) -> Option<&'static str> {
+        let typed = self.health.typed.filter(|_| self.is_on_health())?;
+        Some(match typed.asks {
+            Asks::Value => typed.place.how_to_measure(),
+            Asks::Target => "Empty takes the target away",
+            Asks::Height | Asks::Sex => "Body fat is worked out from height, sex, waist and neck",
+        })
     }
 
     fn hints_on_item(&self, reference: &str) -> Vec<(&'static str, &'static str)> {
@@ -1262,10 +1339,17 @@ impl Screen {
             end = canvas.right(end, area.y, &self.pending_keys, Ink::new(palette.accent).bold()) - 2;
         }
         let room = end - area.x;
+        let is_measuring = self.is_on_health() && self.health.typed.is_some();
         let reminding = self.reminding.as_ref().filter(|reminding| !reminding.is_open);
         if let Some(hint) = self.writing_hint.as_ref().filter(|hint| hint.is_problem || reminding.is_none()) {
             let color = if hint.is_problem { palette.warn } else { palette.muted };
-            canvas.text(area.x, area.y, &canvas.fit(&hint.text, room), Ink::new(color));
+            let x = canvas.text(area.x, area.y, &canvas.fit(&hint.text, room), Ink::new(color)) + 3;
+            let leave = Area::new(x, area.y, canvas.width_of("Esc leave"), 1);
+            if is_measuring && leave.right() <= end {
+                let x = canvas.text(x, area.y, "Esc", Ink::new(palette.bright));
+                canvas.text(x + 1, area.y, "leave", Ink::new(palette.muted));
+                self.mark(leave, Hit::Key(Act::Close));
+            }
             return;
         }
         if let Some(text) = self.carrying_told() {
@@ -1298,12 +1382,12 @@ impl Screen {
             canvas.text(area.x, area.y, &canvas.fit(&text, room), Ink::new(palette.accent));
             return;
         }
-        if let Some(reminding) = reminding {
+        if let Some(reminding) = reminding.filter(|_| !is_measuring) {
             let text = format!("♪ {}: {}", reminding.title, reminding.when);
             canvas.text(area.x, area.y, &canvas.fit(&text, room), Ink::new(palette.accent).bold());
             return;
         }
-        if let Some(message) = &self.message {
+        if let Some(message) = self.message.as_ref().filter(|_| !is_measuring) {
             let color = if message.is_problem { palette.warn } else { palette.good };
             let (said, keys) = message.text.split_at(said_before_keys(&message.text));
             let keys = canvas.fit(keys, room - canvas.width_of(said).min(SHORTEST_SAID));
@@ -1337,6 +1421,9 @@ impl Screen {
                 canvas.press(Area::new(x - 1, area.y, end_of_hint - x + 1, 1), act);
             }
             x = end_of_hint + 3;
+        }
+        if let Some(told) = self.told_while_measuring().filter(|told| x + canvas.width_of(told) <= end) {
+            canvas.text(x, area.y, told, Ink::new(palette.accent));
         }
     }
 

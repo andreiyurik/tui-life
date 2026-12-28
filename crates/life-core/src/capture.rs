@@ -966,7 +966,7 @@ fn expense(line: &Line<'_>, context: Context<'_>) -> Option<Capture> {
         let is_clear = is_marked
             || context.known.was_used_for_money(&text.join(" "))
             || (!names_a_part && (context.is_about_money() || is_a_price));
-        is_clear && !task::carries_a_plan(line, context)
+        is_clear && !task::carries_a_plan(line, context, is_a_price)
     };
     let (text, amount, currency) = match words.as_slice() {
         [text @ .., amount, code] if !text.is_empty() && is_known_currency(code) => {
@@ -1477,8 +1477,23 @@ mod tests {
         ] {
             assert_eq!(read(input).0, CaptureKind::Task, "{input}");
         }
-        let (kind, fields) = read("Coffee 4.50 @2026-12-26");
-        assert_eq!((kind, text(&fields, "day")), (CaptureKind::Expense, "2026-12-26"));
+        for (input, day) in [
+            ("Coffee 4.50 @2026-12-26", "2026-12-26"),
+            ("coffee 4.50 today", "2026-12-27"),
+            ("coffee 4.50 @today", "2026-12-27"),
+        ] {
+            let (kind, fields) = read(input);
+            assert_eq!((kind, text(&fields, "day")), (CaptureKind::Expense, day), "{input}");
+            assert_eq!(
+                (text(&fields, "text").to_lowercase().as_str(), text(&fields, "amount")),
+                ("coffee", "4.50")
+            );
+        }
+        for input in
+            ["Read chapter 4 today", "Call 3 people today", "! Coffee 4.50 today", "Oleg 31.12 today"]
+        {
+            assert_eq!(read(input).0, CaptureKind::Task, "{input}");
+        }
     }
 
     #[test]

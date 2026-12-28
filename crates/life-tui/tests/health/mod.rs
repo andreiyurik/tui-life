@@ -1,0 +1,438 @@
+use super::*;
+use life_core::health::MeasureNow;
+use life_tui::body::{Asks, Place, Typed};
+use life_tui::theme::Rgb;
+
+const WINDOWS: [(u16, u16); 3] = [(80, 24), (130, 40), (200, 55)];
+const ODD_WINDOWS: [(u16, u16); 8] =
+    [(40, 12), (100, 9), (118, 30), (300, 80), (30, 14), (80, 18), (62, 40), (24, 8)];
+
+fn row(place: Place) -> RowId {
+    RowId::Measure(place.name().to_owned())
+}
+
+fn ask(place: Place, asks: Asks) -> Hit {
+    Hit::Ask(Typed { place, asks })
+}
+
+fn measured(name: &str, day: Date, value: f64) -> Change {
+    let unit = Place::named(name).unwrap().usual_unit();
+    Change::set(
+        "measure",
+        format!("{name}/{day}"),
+        fields! { "name": name, "day": day, "value": value, "unit": unit },
+    )
+}
+
+fn wanted(name: &str, value: f64) -> Change {
+    let unit = Place::named(name).unwrap().usual_unit();
+    Change::set("target", name, fields! { "name": name, "value": value, "unit": unit })
+}
+
+fn ago(days: i64) -> Date {
+    TODAY.saturating_sub(days.days())
+}
+
+fn years_of_values() -> Vec<Change> {
+    let weights = (0..157).map(|week| measured("weight", ago(week * 7), 78.4 + week as f64 / 10.0));
+    let tape = (0..78).flat_map(|round| {
+        [("waist", 85.0), ("neck", 38.0), ("hips", 98.0)]
+            .map(|(name, from)| measured(name, ago(round * 14), from + round as f64 / 5.0))
+    });
+    weights.chain(tape).chain([wanted("weight", 78.0)]).collect()
+}
+
+impl Stage {
+    fn with_body(size: (u16, u16), changes: Vec<Change>) -> Self {
+        let folder = TempDir::new().unwrap();
+        let mut store = Store::open(folder.path(), "desktop").unwrap().with_clock(long_ago);
+        if !changes.is_empty() {
+            store.commit(Author::Me, changes).unwrap();
+        }
+        Self::with(folder, store, size, Page::Health, false)
+    }
+
+    fn typed(&self) -> Option<Typed> {
+        self.ui.screen().with(|screen| screen.health.typed)
+    }
+
+    fn measure_of(&self, place: Place) -> Option<MeasureNow> {
+        self.saved().health.measure(place.name()).cloned()
+    }
+
+    fn value_of(&self, place: Place) -> Option<f64> {
+        self.measure_of(place).map(|measure| measure.value)
+    }
+
+    fn target_of(&self, place: Place) -> Option<f64> {
+        self.measure_of(place)?.target
+    }
+}
+
+#[test]
+fn a_click_on_a_label_or_on_the_body_selects_and_a_second_one_opens_the_field() {
+    for size in WINDOWS {
+        for place in Place::ALL {
+            let stage = Stage::new(size.0, size.1, Page::Health, true);
+            let before = stage.saved();
+            let other = if place == Place::Neck { Place::Waist } else { Place::Neck };
+            stage.select(row(other));
+            let spots: Vec<(u16, u16)> = (0..size.1)
+                .flat_map(|y| (0..size.0).map(move |x| (x, y)))
+                .filter(|(x, y)| {
+                    let hit = stage.ui.screen().with(|screen| screen.hit(i32::from(*x), i32::from(*y)));
+                    hit == Some(Hit::Row(row(place)))
+                })
+                .collect();
+            for (x, y) in [spots[0], spots[spots.len() / 2], spots[spots.len() - 1]] {
+                stage.select(row(other));
+                stage.app.click(x, y);
+                stage.settle();
+                assert_eq!((stage.selected(), stage.typed()), (row(place), None), "{size:?} {place:?}");
+                stage.app.click(x, y);
+                stage.settle();
+                assert_eq!(stage.typed(), Some(Typed { place, asks: Asks::Value }), "{size:?} {place:?}");
+                stage.press(&["escape"]);
+                assert!(!stage.ui.is_typing());
+            }
+            assert_eq!(stage.saved(), before);
+        }
+    }
+}
+
+#[test]
+fn enter_saves_and_tab_saves_and_goes_to_the_next_place() {
+    for size in WINDOWS.into_iter().chain([(40, 12)]) {
+        let stage = Stage::with_body(size, Vec::new());
+        stage.select(row(Place::Neck));
+        stage.press(&["space"]);
+        stage.app.type_text("38,5");
+        stage.press(&["tab"]);
+        stage.app.type_text("103");
+        stage.press(&["tab"]);
+        stage.press(&["tab"]);
+        assert_eq!(stage.typed().map(|typed| typed.place), Some(Place::Waist));
+        stage.press(&["shift+tab"]);
+        stage.enter("34");
+        assert!(!stage.ui.is_typing() && stage.shows("Saved: Arm 34 cm"), "{}", stage.app.text());
+        let values = [Place::Neck, Place::Chest, Place::Arm, Place::Waist].map(|place| stage.value_of(place));
+        assert_eq!(values, [Some(38.5), Some(103.0), Some(34.0), None]);
+        stage.press(&["u"]);
+        assert_eq!(stage.value_of(Place::Arm), None);
+        assert_eq!(stage.selected(), row(Place::Arm));
+    }
+}
+
+#[test]
+fn a_wrong_number_stays_in_the_field_with_the_reason_and_esc_leaves_everything_as_it_was() {
+    let stage = Stage::demo(Page::Health);
+    let before = stage.saved();
+    for (typed, reason) in [
+        ("abc", "abc is not a value in kg. Type a number, like"),
+        ("8", "8 kg is hard to believe. Type a number from"),
+        ("8l", "8l is not a value in kg"),
+    ] {
+        stage.press(&["space"]);
+        for key in ["enter", "tab"] {
+            stage.press(&["ctrl+u"]);
+            stage.app.type_text(typed);
+            stage.press(&[key]);
+            assert!(stage.shows(reason) && stage.shows(typed), "{key}\n{}", stage.app.text());
+            assert_eq!(stage.typed().map(|typed| typed.place), Some(Place::Weight));
+        }
+        stage.press(&["backspace"]);
+        assert!(!stage.shows(reason) && stage.shows("Enter save"));
+        stage.press(&["escape"]);
+        assert!(!stage.ui.is_typing());
+    }
+    stage.press(&["space", "enter"]);
+    assert!(!stage.ui.is_typing());
+    assert_eq!(stage.saved(), before);
+}
+
+#[test]
+fn a_click_elsewhere_saves_the_number_and_a_wrong_one_keeps_the_field() {
+    let stage = Stage::demo(Page::Health);
+    stage.click(&Hit::Row(row(Place::Waist)));
+    stage.press(&["space"]);
+    stage.app.type_text("89.5");
+    stage.click(&Hit::Row(row(Place::Neck)));
+    assert_eq!((stage.value_of(Place::Waist), stage.selected()), (Some(89.5), row(Place::Neck)));
+    assert!(!stage.ui.is_typing());
+    stage.press(&["space"]);
+    stage.app.type_text("abc");
+    stage.click(&Hit::Row(row(Place::Waist)));
+    assert!(stage.ui.is_typing() && stage.shows("abc is not a value in cm"));
+    assert_eq!(stage.selected(), row(Place::Neck));
+    stage.click(&Hit::Key(Act::Close));
+    assert!(!stage.ui.is_typing());
+}
+
+#[test]
+fn the_hints_under_an_open_field_are_buttons() {
+    let stage = Stage::demo(Page::Health);
+    stage.select(row(Place::Neck));
+    stage.press(&["space"]);
+    stage.app.type_text("38");
+    stage.click(&Hit::Key(Act::NextPane));
+    assert_eq!(stage.typed().map(|typed| typed.place), Some(Place::Chest));
+    stage.app.type_text("101");
+    stage.click(&Hit::Key(Act::Open));
+    assert_eq!((stage.value_of(Place::Neck), stage.value_of(Place::Chest)), (Some(38.0), Some(101.0)));
+    stage.press(&["space"]);
+    stage.app.type_text("90");
+    stage.click(&Hit::Key(Act::Close));
+    assert!(!stage.ui.is_typing());
+    assert_eq!(stage.value_of(Place::Chest), Some(101.0));
+}
+
+#[test]
+fn measure_all_asks_the_places_that_are_measured_and_tells_the_next_day() {
+    for by_click in [false, true] {
+        let stage = Stage::demo(Page::Health);
+        assert!(stage.shows("▲ Tape, 15 days ago") && stage.shows("measure all"), "{}", stage.app.text());
+        if by_click {
+            let (x, y) = stage.place_of(&Hit::Key(Act::AddList));
+            assert!(y < 10);
+            stage.app.click(x, y);
+            stage.settle();
+        } else {
+            stage.press(&["o"]);
+        }
+        for (name, value) in [("Neck", "38"), ("Chest", ""), ("Waist", "90")] {
+            assert_eq!(stage.selected_title(), name);
+            stage.enter(value);
+        }
+        assert!(!stage.ui.is_typing());
+        assert!(stage.shows("Measured neck and waist"), "{}", stage.app.text());
+        assert!(stage.shows("▲ Tape"), "the chest is still older");
+        stage.press(&["o"]);
+        assert_eq!(stage.selected_title(), "Chest");
+        stage.enter("102");
+        assert!(stage.shows("Measured chest. Next on 10 January"), "{}", stage.app.text());
+        assert!(!stage.shows("▲ Tape") && stage.shows("Tape in 14 days"));
+    }
+    let stage = Stage::with_body((80, 24), Vec::new());
+    stage.press(&["o"]);
+    let tape = [Place::Neck, Place::Chest, Place::Arm, Place::Waist, Place::Hips, Place::Thigh];
+    for place in tape {
+        assert_eq!(stage.selected(), row(place));
+        stage.enter(if place == Place::Waist { "" } else { "50" });
+    }
+    assert!(!stage.ui.is_typing());
+    assert_eq!(tape.map(|place| stage.value_of(place).is_some()), [true, true, true, false, true, true]);
+}
+
+#[test]
+fn a_target_is_set_changed_and_taken_away_in_its_place() {
+    for size in WINDOWS {
+        let stage =
+            Stage::with_body(size, vec![measured("chest", ago(14), 100.0), measured("chest", TODAY, 102.0)]);
+        stage.select(row(Place::Chest));
+        assert!(stage.shows("+ target"));
+        stage.click(&ask(Place::Chest, Asks::Target));
+        stage.enter("106");
+        assert_eq!(stage.target_of(Place::Chest), Some(106.0));
+        assert!(stage.shows("4 cm to go to 106"), "{size:?}\n{}", stage.app.text());
+        stage.press(&["T"]);
+        stage.enter("104");
+        assert_eq!(stage.target_of(Place::Chest), Some(104.0));
+        stage.press(&["T", "backspace", "enter"]);
+        assert_eq!(stage.target_of(Place::Chest), None);
+        assert!(stage.shows("No target for Chest"));
+        stage.press(&["u"]);
+        assert_eq!((stage.target_of(Place::Chest), stage.selected()), (Some(104.0), row(Place::Chest)));
+    }
+    let stage = Stage::with_body((130, 40), Vec::new());
+    stage.press(&["T"]);
+    assert!(!stage.ui.is_typing() && stage.shows("Weight has no value yet. Press Space"));
+}
+
+#[test]
+fn a_passed_target_is_told_as_passed() {
+    let stage = Stage::with_body(
+        (130, 40),
+        vec![measured("weight", ago(7), 80.0), measured("weight", TODAY, 77.0), wanted("weight", 78.0)],
+    );
+    assert!(stage.shows("1 kg past your target 78"), "{}", stage.app.text());
+    assert!(!stage.shows("at this pace"));
+}
+
+#[test]
+fn days_of_the_history_are_chosen_corrected_dropped_and_brought_back() {
+    let stage = Stage::demo(Page::Health);
+    stage.select(row(Place::Waist));
+    stage.press(&["tab"]);
+    let RowId::MeasureDay(name, last) = stage.selected() else { panic!("{:?}", stage.selected()) };
+    assert_eq!(name, "waist");
+    stage.press(&["k"]);
+    let chosen = stage.selected();
+    assert!(chosen != RowId::MeasureDay(name.clone(), last));
+    let points = stage.measure_of(Place::Waist).unwrap().points.len();
+    stage.press(&["d", "d"]);
+    assert_eq!(stage.measure_of(Place::Waist).unwrap().points.len(), points - 1);
+    stage.press(&["u"]);
+    assert_eq!(stage.measure_of(Place::Waist).unwrap().points.len(), points);
+    assert_eq!(stage.selected(), chosen);
+    stage.press(&["space"]);
+    assert!(stage.ui.is_typing());
+    stage.press(&["escape", "h"]);
+    assert_eq!(stage.selected(), row(Place::Waist));
+    stage.click(&Hit::Row(chosen.clone()));
+    assert_eq!(stage.selected(), chosen);
+    stage.press(&["d", "d"]);
+    stage.select(row(Place::Waist));
+    stage.press(&["d", "d", "u"]);
+    assert_eq!(stage.selected(), row(Place::Waist));
+}
+
+#[test]
+fn three_years_of_values_keep_the_latest_and_real_older_ones() {
+    for size in WINDOWS {
+        let stage = Stage::with_body(size, years_of_values());
+        let days = stage.ui.screen().with(|screen| screen.health.shown_days.borrow().clone());
+        let points = stage.measure_of(Place::Weight).unwrap().points;
+        assert!(days.len() > 8 && days.len() < 60, "{size:?} {}", days.len());
+        assert!(days.is_sorted() && days.last() == Some(&TODAY));
+        assert!(days.first().is_some_and(|day| *day < ago(600)), "{size:?}\n{}", stage.app.text());
+        assert!(days.iter().all(|day| points.iter().any(|(known, _)| known == day)));
+        assert!(
+            stage.shows("above, the last of each") || stage.shows("by "),
+            "{size:?}\n{}",
+            stage.app.text()
+        );
+        stage.press(&["tab"]);
+        for day in days.iter().rev() {
+            assert_eq!(stage.selected(), RowId::MeasureDay("weight".to_owned(), *day));
+            stage.press(&["k"]);
+        }
+        stage.press(&["g", "g"]);
+        assert_eq!(stage.selected(), RowId::MeasureDay("weight".to_owned(), days[0]));
+    }
+}
+
+#[test]
+fn height_and_sex_are_asked_where_body_fat_stands() {
+    let stage =
+        Stage::with_body((130, 40), vec![measured("waist", TODAY, 90.0), measured("neck", TODAY, 38.0)]);
+    stage.select(row(Place::BodyFat));
+    assert!(stage.shows("Life works it out from your height, sex, waist"), "{}", stage.app.text());
+    stage.press(&["space"]);
+    assert_eq!(stage.typed(), Some(Typed { place: Place::BodyFat, asks: Asks::Height }));
+    stage.enter("18");
+    assert!(stage.shows("18 cm is hard to believe"));
+    stage.press(&["ctrl+u"]);
+    stage.enter("180");
+    assert_eq!(stage.typed(), Some(Typed { place: Place::BodyFat, asks: Asks::Sex }));
+    stage.enter("x");
+    assert!(stage.shows("Type m for male or f for female"));
+    stage.press(&["ctrl+u"]);
+    stage.enter("ь");
+    assert!(!stage.ui.is_typing());
+    assert!(stage.value_of(Place::BodyFat).is_some_and(|value| value > 10.0 && value < 35.0));
+    assert!(stage.shows("Worked out from the tape, about 3 points"), "{}", stage.app.text());
+    let stage = Stage::with_body((80, 24), Vec::new());
+    stage.click(&ask(Place::BodyFat, Asks::Sex));
+    stage.enter("f");
+    assert!(!stage.saved().health.body_fat_needs.iter().any(|need| need.starts_with("sex")));
+}
+
+#[test]
+fn empty_data_shows_the_body_and_a_way_to_add_every_place() {
+    for size in WINDOWS {
+        let stage = Stage::with_body(size, Vec::new());
+        assert_eq!(stage.app.text().matches("+ add").count(), Place::ALL.len(), "{size:?}");
+        assert!(stage.shows("Press Space and type your"));
+        for place in Place::ALL {
+            stage.click(&ask(place, Asks::Value));
+            assert_eq!(stage.typed(), Some(Typed { place, asks: Asks::Value }));
+            stage.press(&["escape"]);
+        }
+    }
+}
+
+#[test]
+fn a_measure_is_found_and_the_page_opens_on_it() {
+    let stage = Stage::demo(Page::Cockpit);
+    for (typed, place) in [("waist", Place::Waist), ("thigh", Place::Thigh)] {
+        stage.press(&["/"]);
+        stage.enter(typed);
+        assert_eq!((stage.page(), stage.selected()), (Page::Health, row(place)));
+    }
+}
+
+#[test]
+fn nothing_is_painted_or_clickable_outside_the_page_at_odd_sizes() {
+    for changes in [years_of_values(), Vec::new()] {
+        let stage = Stage::with_body((130, 40), changes);
+        for (width, height) in ODD_WINDOWS.into_iter().chain(WINDOWS) {
+            stage.app.resize(width, height);
+            for place in Place::ALL {
+                for keys in [&[][..], &["tab"], &["T"], &["space"]] {
+                    stage.select(row(place));
+                    stage.press(keys);
+                    let text = stage.app.text();
+                    let lines: Vec<&str> = text.lines().collect();
+                    let told = format!("{width}x{height} {place:?} {keys:?}\n{text}");
+                    assert_eq!(lines.len(), usize::from(height), "{told}");
+                    let above_footer = lines[usize::from(height) - 2];
+                    assert!(above_footer.trim().is_empty(), "{told}");
+                    for y in [0, height - 2, height - 1] {
+                        for x in 0..width {
+                            let hit = stage.ui.screen().with(|screen| screen.hit(i32::from(x), i32::from(y)));
+                            assert!(!matches!(hit, Some(Hit::Row(_) | Hit::Ask(_))), "{told}");
+                        }
+                    }
+                    if stage.ui.is_typing() {
+                        stage.press(&["escape"]);
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn every_text_is_readable_on_what_is_painted_behind_it_in_both_themes() {
+    let light = "accent = \"#1e66f5\"\nbackground = \"#eff1f5\"\nforeground = \"#4c4f69\"\nred = \"#d20f39\"\n\
+        yellow = \"#df8e1d\"\ngreen = \"#40a02b\"\nblue = \"#04a5e5\"\nmuted = \"#8c8fa1\"";
+    let rgb = |color: opentui::prelude::Color| Rgb(color.r, color.g, color.b);
+    for palette in [Palette::default(), Palette::from_colors(light).unwrap()] {
+        PALETTE.set(palette);
+        for size in WINDOWS {
+            for changes in [years_of_values(), Vec::new()] {
+                let stage = Stage::with_body(size, changes);
+                for place in Place::ALL {
+                    for keys in [&[][..], &["tab"], &["space", "5"]] {
+                        stage.select(row(place));
+                        stage.press(keys);
+                        let frame = stage.app.render();
+                        for (y, x) in (3..u32::from(size.1) - 1)
+                            .flat_map(|y| (0..u32::from(size.0)).map(move |x| (y, x)))
+                        {
+                            let cell = frame.cell(x, y).unwrap();
+                            if cell.symbol.chars().any(char::is_alphanumeric) {
+                                let contrast = rgb(cell.fg).contrast(rgb(cell.bg));
+                                let told = format!("{size:?} {place:?} {keys:?} {x} {y} {}", cell.symbol);
+                                assert!(contrast >= 4.4, "{told} {contrast}\n{}", stage.app.text());
+                            }
+                        }
+                        if stage.ui.is_typing() {
+                            stage.press(&["escape"]);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    PALETTE.set(Palette::default());
+}
+
+#[test]
+fn an_idle_body_does_not_repaint() {
+    let stage = Stage::demo(Page::Health);
+    assert_eq!(stage.app.idle(Duration::from_secs(20)).frames, 0);
+    stage.press(&["k", "space"]);
+    let frames = stage.app.idle(Duration::from_secs(5)).frames;
+    assert!(frames <= 12, "{frames}");
+}
