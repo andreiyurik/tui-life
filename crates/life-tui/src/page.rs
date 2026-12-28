@@ -10,10 +10,11 @@ pub enum Page {
     Money,
     Library,
     Review,
+    Projects,
 }
 
 impl Page {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::Cockpit,
         Self::Tasks,
         Self::Calendar,
@@ -23,6 +24,7 @@ impl Page {
         Self::Money,
         Self::Library,
         Self::Review,
+        Self::Projects,
     ];
 
     pub fn name(self) -> &'static str {
@@ -36,6 +38,7 @@ impl Page {
             Self::Money => "Money",
             Self::Library => "Library",
             Self::Review => "Review",
+            Self::Projects => "Projects",
         }
     }
 
@@ -43,8 +46,8 @@ impl Page {
         Self::ALL.into_iter().find(|page| page.name().eq_ignore_ascii_case(name))
     }
 
-    pub fn number(self) -> usize {
-        self as usize + 1
+    pub fn key(self) -> &'static str {
+        ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"][self as usize]
     }
 
     pub fn beside(self, by: isize) -> Self {
@@ -57,6 +60,7 @@ impl Page {
             Self::Goals => "goal ",
             Self::Health => "weight ",
             Self::Library => "book ",
+            Self::Projects => "project ",
             Self::Cockpit | Self::Tasks | Self::Calendar | Self::Journal | Self::Money | Self::Review => "",
         }
     }
@@ -68,9 +72,9 @@ mod tests {
 
     #[test]
     fn pages_are_numbered_in_order_and_go_around() {
-        assert_eq!(Page::ALL.map(Page::number), [1, 2, 3, 4, 5, 6, 7, 8, 9]);
-        assert_eq!(Page::Cockpit.beside(-1), Page::Review);
-        assert_eq!(Page::Review.beside(1), Page::Cockpit);
+        assert_eq!(Page::ALL.map(Page::key).concat(), "1234567890");
+        assert_eq!(Page::Cockpit.beside(-1), Page::Projects);
+        assert_eq!(Page::Projects.beside(1), Page::Cockpit);
         assert_eq!(Page::named("money"), Some(Page::Money));
     }
 }

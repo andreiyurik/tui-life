@@ -414,6 +414,9 @@ impl Ui {
                 self.go(Page::Tasks);
                 self.choose_shelf();
             }
+            Doing::Attach => self.open_attach(),
+            Doing::Obsidian => self.open_obsidian(),
+            Doing::Manager => self.choose_manager(),
             Doing::Act(act) => self.perform(act),
             Doing::Page(page) => self.go(page),
             Doing::Statistics => self.open_statistics(Period::Week, self.today()),
@@ -608,7 +611,7 @@ impl Ui {
         is_there
     }
 
-    fn show_filter(&self, filter: &Filter) -> bool {
+    pub(super) fn show_filter(&self, filter: &Filter) -> bool {
         self.go(Page::Tasks);
         self.0.screen.update(|screen| {
             screen.tasks.uncover(filter, &screen.data);

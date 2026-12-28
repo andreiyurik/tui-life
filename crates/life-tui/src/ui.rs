@@ -10,6 +10,7 @@ mod lanes;
 mod lists;
 mod matrix;
 mod pointer;
+mod projects;
 mod remind;
 mod sheet;
 mod suggest;
@@ -21,6 +22,7 @@ mod writing;
 use crate::form::{Context, Form};
 use crate::keys::{SHORTCUTS, on_us_layout};
 use crate::lanes::takes_new;
+use crate::outside::Outside;
 use crate::page::Page;
 use crate::pixels::Squares;
 use crate::screen::{Message, RowId, Screen};
@@ -46,6 +48,7 @@ use life_core::{Author, Change, Fields, Snapshot, Store, fields};
 use lists::Naming;
 use opentui::keymap::{Binding, Disposer, Keymap, Layer, addons};
 use opentui::prelude::*;
+use projects::Files;
 use sheet::Overlay;
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
@@ -82,6 +85,7 @@ pub struct Options {
     pub views: Views,
     pub keeper: Keeper,
     pub squares: Squares,
+    pub outside: Outside,
     pub is_demo: bool,
     pub assistant: Assistant,
 }
@@ -121,6 +125,7 @@ struct Inner {
     chooser: Chooser,
     finder: Finder,
     writer: Writer,
+    files: Files,
     typing: RefCell<Typing>,
     form: RefCell<Option<Rc<Form>>>,
     overlay: Overlay,
@@ -154,6 +159,7 @@ impl Ui {
         let mut screen = Screen::new(data, now, palette, options.page, views, options.is_demo);
         screen.issue_count = store.issues().len();
         screen.squares = options.squares;
+        screen.projects.home = options.outside.home.clone();
         let screen = Custom::new(app, screen).absolute().size(Length::percent(100.0), Length::percent(100.0));
         let capture = CapturePanel {
             panel: View::new(app).absolute().padding_x(CAPTURE_PADDING as u32).padding_y(1).visible(false),
@@ -183,6 +189,7 @@ impl Ui {
             chooser,
             finder,
             writer,
+            files: Files::default(),
             typing: RefCell::new(Typing::Nothing),
             form: RefCell::new(None),
             overlay,
@@ -214,6 +221,7 @@ impl Ui {
         ui.watch_timer();
         ui.notice_reminders();
         ui.show_reminder();
+        ui.look_at_files();
         ui
     }
 
@@ -322,7 +330,12 @@ impl Ui {
             }
         });
         let ui = self.clone();
-        app.on_terminal_focus(move |_, is_here| ui.0.is_away.set(!is_here));
+        app.on_terminal_focus(move |_, is_here| {
+            ui.0.is_away.set(!is_here);
+            if is_here {
+                ui.look_again();
+            }
+        });
         let ui = self.clone();
         app.on_resize(move |_, _, _| ui.place_windows());
         let ui = self.clone();
@@ -336,6 +349,7 @@ impl Ui {
         self.listen_to_chooser();
         self.listen_to_finder();
         self.listen_to_writer();
+        self.listen_to_files();
     }
 
     pub fn keep_what_is_typed(&self) {
@@ -359,6 +373,7 @@ impl Ui {
     fn select(&self, id: Option<RowId>) {
         if let Some(id) = id {
             self.0.screen.update(|screen| screen.select(id));
+            self.look_at_files();
         }
     }
 
@@ -366,9 +381,11 @@ impl Ui {
         let is_new = self.0.screen.with(|screen| screen.page != page || screen.is_focused);
         if is_new {
             self.0.screen.update(|screen| {
+                screen.projects.grow_stale();
                 screen.open(page);
             });
             self.reveal();
+            self.look_at_files();
         }
     }
 
@@ -416,6 +433,7 @@ impl Ui {
         self.place_writer();
         self.forget_answered_reminders();
         self.renew_finder();
+        self.look_at_files();
     }
 
     fn refresh(&self) {
@@ -438,6 +456,7 @@ impl Ui {
         }
         self.watch_timer();
         self.show_reminder();
+        self.look_at_files();
     }
 
     fn apply_palette(&self, palette: Palette) {
@@ -518,6 +537,8 @@ impl Ui {
                 Self::target_of_new(screen)
             } else if screen.is_on_calendar() {
                 screen.target_on_calendar()
+            } else if let Some(project) = screen.project().filter(|_| screen.is_on_projects()) {
+                Target { list: Some(project.list.clone()), ..Target::default() }
             } else {
                 Target { day: Some(planned), ..Target::default() }
             };
@@ -592,6 +613,7 @@ impl Ui {
                 RowId::Calendar if screen.is_on_timeline() => {
                     Some(screen.place_in_words(page.timeline.when()))
                 }
+                _ if screen.is_on_projects() => screen.project().map(|project| project.title.clone()),
                 _ if screen.is_on_tasks() && page.has_lanes() => {
                     let key = page.chosen_group().filter(|key| takes_new(key))?;
                     Some(key.title(&screen.data.tasks, screen.data.today.day))
@@ -677,6 +699,10 @@ impl Ui {
         let mut new =
             capture.changes.iter().zip(&references).filter_map(|(change, new)| row_for(change, new));
         let chosen = if capture.count > 1 { new.next() } else { new.next_back() };
+        let chosen = chosen.map(|id| match id {
+            RowId::List(Filter::List(list)) if self.is_on_projects() => RowId::Project(list),
+            id => id,
+        });
         if let Some(RowId::Entry(task)) = chosen.as_ref().filter(|id| !self.shows(id)) {
             self.unfold(task);
         }
@@ -935,6 +961,7 @@ fn row_for(change: &Change, reference: &str) -> Option<RowId> {
         "transaction" => RowId::Transaction(reference),
         "item" => RowId::Item(reference),
         "list" => RowId::List(Filter::List(reference)),
+        "attachment" => RowId::Project(fields.get("list")?.as_str()?.to_owned()),
         "filter" => RowId::List(Filter::Own(reference)),
         "account" | "target" => RowId::Account(reference),
         "balance" => RowId::Account(fields.get("account")?.as_str()?.to_owned()),

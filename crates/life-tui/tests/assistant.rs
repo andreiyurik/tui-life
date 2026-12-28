@@ -11,6 +11,7 @@ use life_core::views::Views;
 use life_core::{Author, Store, demo};
 use life_tui::chat::width_in;
 use life_tui::keys::Act;
+use life_tui::outside::Outside;
 use life_tui::page::Page;
 use life_tui::pixels::Squares;
 use life_tui::screen::RowId;
@@ -156,6 +157,7 @@ impl Stage {
             views: Views::in_folder(folder.path().join("state")),
             keeper: Keeper::in_folder(folder.path().join("state")),
             squares: Squares::default(),
+            outside: Outside::untouched(folder.path().join("home")),
             page: Page::Cockpit,
             is_demo: true,
             assistant: Assistant {

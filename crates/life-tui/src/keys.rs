@@ -77,6 +77,7 @@ pub enum Act {
     ClearLeftovers,
     Rate,
     OpenLink,
+    OpenFolder,
     Undo,
     Redo,
     Find,
@@ -125,6 +126,7 @@ pub enum Where {
     NotOnCalendar,
     NotOnTasks,
     OnReview,
+    OnProjects,
     Elsewhere,
     WithHabits,
     InFocus,
@@ -147,7 +149,8 @@ impl Where {
             Self::NotOnCalendar => page != Page::Calendar,
             Self::NotOnTasks => page != Page::Tasks,
             Self::OnReview => page == Page::Review,
-            Self::Elsewhere => !matches!(page, Page::Tasks | Page::Calendar | Page::Review),
+            Self::OnProjects => page == Page::Projects,
+            Self::Elsewhere => !matches!(page, Page::Tasks | Page::Calendar | Page::Review | Page::Projects),
             Self::WithHabits => matches!(page, Page::Cockpit | Page::Journal | Page::Goals),
         }
     }
@@ -195,6 +198,10 @@ const fn on_other_views(act: Act, shown: &'static str, does: &'static str) -> Sh
     told(Where::OnOtherViews, shortcut(act, &[], shown, does))
 }
 
+const fn on_projects(act: Act, shown: &'static str, does: &'static str) -> Shortcut {
+    told(Where::OnProjects, shortcut(act, &[], shown, does))
+}
+
 const fn in_focus(act: Act, shown: &'static str, does: &'static str) -> Shortcut {
     told(Where::InFocus, shortcut(act, &[], shown, does))
 }
@@ -218,7 +225,7 @@ pub const SHORTCUTS: &[Shortcut] = &[
     in_focus(Act::NextPane, "Tab", "statistics, focus time"),
     in_focus(Act::PreviousPeriod, "[ ] v S", "their period and sorting"),
     in_focus(Act::Settings, "s", "lengths of rounds"),
-    shortcut(Act::Go(Page::Cockpit), &["1"], "1 to 9", "go to a page"),
+    shortcut(Act::Go(Page::Cockpit), &["1"], "1 to 0", "go to a page"),
     hidden(Act::Go(Page::Tasks), &["2"]),
     hidden(Act::Go(Page::Calendar), &["3"]),
     hidden(Act::Go(Page::Journal), &["4"]),
@@ -227,6 +234,12 @@ pub const SHORTCUTS: &[Shortcut] = &[
     hidden(Act::Go(Page::Money), &["7"]),
     hidden(Act::Go(Page::Library), &["8"]),
     hidden(Act::Go(Page::Review), &["9"]),
+    on_projects(Act::Open, "Enter", "open, or into the project"),
+    on_projects(Act::Longer, "+", "attach a folder or a file"),
+    told(Where::OnProjects, shortcut(Act::OpenFolder, &["y"], "y", "its folder in a file manager")),
+    on_projects(Act::AddList, "o", "open Obsidian"),
+    on_projects(Act::ShowInList, "gl", "its tasks in Tasks"),
+    on_projects(Act::Arrange, "S", "choose the file manager"),
     shortcut(Act::NextPage, &["shift+l"], "H L", "previous and next page"),
     hidden(Act::PreviousPage, &["shift+h"]),
     told(Where::NotOnCalendar, shortcut(Act::Down, &["j", "down"], "j k", "down and up")),

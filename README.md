@@ -29,6 +29,7 @@ An empty Life starts with a few questions: your main goal, a habit, your body, y
 | `7` | Money | Net worth, accounts, budgets, bills and transactions |
 | `8` | Library | Books, films and articles |
 | `9` | Review | The week in numbers and three questions |
+| `0` | Projects | Your projects with their tasks and their files: tables, photos, documents, the newest first |
 
 `f` shows only one task and times the work on it. `a` adds anything: `Call Anna tomorrow`, `weight 82.4`, `coffee 4 usd #food`, `book Dune`. While you type, Life suggests commands, days, accounts, categories, goals and past expenses: `Tab` takes the first one, `Down` and `Up` pick another, and `Tab` on an empty line lists every command. A command typed on the Russian layout by mistake, such as `цушпре 82`, is offered as `weight 82`. `Space` does the main action for the selected line, `i` edits it, `u` undoes the last change. Hotkeys follow the position of the key, so they work the same on a Russian layout.
 
@@ -160,6 +161,30 @@ Tasks are bars from their first to their last day. A repeating task shows its ne
 | `P` | Shows and hides "To plan", the tasks without a day |
 
 Drag a bar to move it, or one of its ends to change the first or the last day. Drag over an empty place to add a task with exactly those days. Drag a task from "To plan" onto a day, or back to take its day away.
+
+## Projects and their files
+
+A project is a list of tasks with folders and files attached to it, so the board, the calendar and the timer work for it as they are. `0` opens the page: your projects at the left, the selected one in the middle with its tasks, folders and files by type, and what is selected or changed last at the right.
+
+Files stay where they are. Life keeps only the path, and never moves, changes or deletes a file.
+
+| Key | What it does |
+| --- | --- |
+| `+` | Attaches a folder or a file. Type a part of its name, or a path such as `~/Doc`; `Tab` goes into a folder. `Enter` attaches, a second `Enter` takes it off, and the window stays for the next one until `Esc` |
+| `Enter` or `l` | Goes into the project, opens a file in its program, opens a folder in the file manager |
+| `h` | Back to the projects |
+| `y` | Opens the folder of what is selected in the file manager |
+| `o` | Opens the note of the project in Obsidian, or your vault when the project has no note |
+| `S` | Chooses the file manager |
+| `gl` | Opens the list of the project on the Tasks page |
+| `a` | Adds a project, or a task when you stand in one |
+| `i`, `p`, `dd` | Renames a project, gives it a color, archives or deletes it. On an attached folder or file `dd` takes it off, and the files stay |
+
+`project Blog ~/Documents/blog` in the line makes a project with its folder at once, and does the same for a list you already have. A project may have several folders and single files.
+
+The file manager is the one your system uses for folders, until you choose another with `S` or in the settings (`s`). A manager that runs in the terminal, such as tfm, Yazi, ranger, nnn or lf, takes the place of Life until you close it. The choice belongs to this computer, and the attached paths to your data: a folder that is not on this computer is shown as missing.
+
+The page reads the names, sizes and dates of the files when you open it and when you come back to the window. Hidden files, `node_modules`, `target` and similar folders are left out.
 
 ## Repeating
 
@@ -368,7 +393,7 @@ Keys are kept in the password storage of the computer through `secret-tool`, nev
 
 - Small things are saved at once and shown in the chat: tasks, notes, measurements, books, an amount of a habit, a new countdown, moving or finishing a task. `u` on the page undoes them.
 - Money, goals, a changed habit, deletions, rewritten text and any reminder for a habit wait for you: `Enter` saves, `Esc` refuses, and a typed answer such as `it was 13.50` asks for a better version.
-- The agent has only Life's own tools. It cannot run commands, open files or browse.
+- The agent has only Life's own tools. It cannot run commands, open files or browse. Of a project it sees the attached paths, not the files in them.
 
 `Enter` sends, `Alt+Enter` starts a new line, `PageUp` and `PageDown` scroll, `Ctrl+C` stops the answer, `Esc` goes back to the page and a second `Esc` closes the chat.
 
@@ -405,6 +430,7 @@ life show timeline 2027-01
 life show calendar mon..fri
 life show focus "last week"
 life show statistics month
+life show projects
 life show habits
 life show countdowns
 life add "coffee 4 usd #food"
@@ -414,7 +440,7 @@ life ledger > life.journal
 life guide
 ```
 
-`life show tasks` prints the tasks of one list: `today`, `tomorrow`, `next`, `inbox`, `all`, `done`, `~work`, `#calls` or the name of a filter. `life find` looks for words in everything and prints each match with its kind and ref. `life show board ~work by priority` prints the columns of a board, `life show matrix` the four fields with their rules, and `life show timeline` the tasks from their first to their last day, for the days you name. `life show calendar` prints some days with their things, how long they take and the free time between 7:00 and 21:00: `2026-12-28..2027-01-03`, `mon..fri`, `tomorrow`, `next` or `2027-01`. `life show focus` prints the focused time of `today`, `week`, `month`, `year` or `"last week"` by list, tag and task. `life show statistics` prints what the statistics show for the same periods, and `life show habits` the amounts of every day. `life due --notify` sends a desktop notification only when something is due: a bill, a deadline, the weekly review, a tape measurement or old account balances. `life remind` waits for reminders and sends each one on time; `life remind --once` sends what is due now and ends. `life ledger` exports the money as an hledger journal. `life guide` prints the instructions for an LLM assistant, and `life apply` lets it write many changes at once, all or nothing.
+`life show tasks` prints the tasks of one list: `today`, `tomorrow`, `next`, `inbox`, `all`, `done`, `~work`, `#calls` or the name of a filter. `life find` looks for words in everything and prints each match with its kind and ref. `life show board ~work by priority` prints the columns of a board, `life show matrix` the four fields with their rules, and `life show timeline` the tasks from their first to their last day, for the days you name. `life show calendar` prints some days with their things, how long they take and the free time between 7:00 and 21:00: `2026-12-28..2027-01-03`, `mon..fri`, `tomorrow`, `next` or `2027-01`. `life show focus` prints the focused time of `today`, `week`, `month`, `year` or `"last week"` by list, tag and task. `life show statistics` prints what the statistics show for the same periods, `life show habits` the amounts of every day, and `life show projects` each project with its open tasks and attached paths. `life due --notify` sends a desktop notification only when something is due: a bill, a deadline, the weekly review, a tape measurement or old account balances. `life remind` waits for reminders and sends each one on time; `life remind --once` sends what is due now and ends. `life ledger` exports the money as an hledger journal. `life guide` prints the instructions for an LLM assistant, and `life apply` lets it write many changes at once, all or nothing.
 
 ## Parts
 
@@ -449,9 +475,11 @@ A countdown is a `countdown` record: `day`, or `02-29` without a year, `type` (`
 
 A changed field of the matrix is a `matrix` record, such as `"place": "important", "priorities": ["high"], "date": "later than 7 days"`. What it leaves out follows the usual rule, and all devices share it.
 
+An attached folder or file is an `attachment` record with its `list` and `path`. A path in your home folder starts with `~`, so it fits another computer with the same folders.
+
 A filter is a `filter` record, such as `"title": "Work this week", "lists": ["work"], "dates": ["late", "next 7 days"]`. A task fits when it fits every part, and a part that is left out does not matter. All devices share your filters.
 
-The view of each list, how it is grouped, sorted and folded, what the Calendar shows, which smart lists stand beside your tasks and what you opened lately from the search window, is kept on this computer in `~/.local/state/life/views.json`. Which reminders were already shown is kept on this computer in `~/.local/state/life/reminders.json`, and what the timer runs now in `~/.local/state/life/focus.json`. All three are outside the data.
+The view of each list, how it is grouped, sorted and folded, what the Calendar shows, which smart lists stand beside your tasks, the file manager and what you opened lately from the search window, is kept on this computer in `~/.local/state/life/views.json`. Which reminders were already shown is kept on this computer in `~/.local/state/life/reminders.json`, and what the timer runs now in `~/.local/state/life/focus.json`. All three are outside the data.
 
 ## Test
 

@@ -1,6 +1,7 @@
 use crate::capture::clock_time;
 use crate::countdown::{Anchor, Shown};
 use crate::event::Fields;
+use crate::files::is_a_path;
 use crate::matrix::{LEVELS, Near, QUARTERS};
 use crate::money::parse_amount;
 use crate::own_filter::{Conditions, TAGS_MATCH, When};
@@ -30,6 +31,7 @@ pub enum FieldType {
     Reminders,
     Moment,
     Rank,
+    Path,
     Number,
     Positive,
     Money,
@@ -115,6 +117,11 @@ pub const KINDS: &[Kind] = &[
             may("color", FieldType::OneOf(LIST_COLORS)),
             may("order", FieldType::Rank),
         ],
+    },
+    Kind {
+        name: "attachment",
+        about: "A folder or a file on the computer that belongs to a list, which makes that list a project. Only the path is kept: the files stay where they are and nothing in Life moves, changes or removes them. Its ref is list/path, like blog/~/Documents/blog",
+        fields: &[must("list", FieldType::RefTo("list")), must("path", FieldType::Path)],
     },
     Kind {
         name: "filter",
@@ -365,6 +372,7 @@ pub fn fixed_reference(kind: &str, fields: &Fields) -> Option<String> {
         "rate" => Some(format!("{}/{}/{}", text("currency")?, text("to")?, text("day")?)),
         "target" | "account" | "setting" => text("name").map(str::to_owned),
         "budget" => text("category").map(str::to_owned),
+        "attachment" => Some(format!("{}/{}", text("list")?, text("path")?)),
         "matrix" => text("place").map(str::to_owned),
         "review" => text("week").map(str::to_owned),
         _ => None,
@@ -690,6 +698,7 @@ pub fn accepts(field_type: FieldType, value: &Value) -> bool {
         FieldType::Shown => text.is_some_and(|text| Shown::parse(text).is_some()),
         FieldType::Moment => text.is_some_and(|text| moment_from_text(text).is_some()),
         FieldType::Rank => text.is_some_and(is_rank),
+        FieldType::Path => text.is_some_and(|text| is_line(text) && is_a_path(text)),
         FieldType::Slug => text.is_some_and(is_slug),
         FieldType::Day => text.is_some_and(|text| text.len() == 10 && text.parse::<Date>().is_ok()),
         FieldType::Month => {
@@ -717,6 +726,7 @@ pub fn describe(field_type: FieldType) -> String {
     match field_type {
         FieldType::Text => "one line of text".into(),
         FieldType::LongText => "text with one or more lines".into(),
+        FieldType::Path => "a path like ~/Documents/blog or /data/photos".into(),
         FieldType::Names => "a list of names like [\"To do\", \"Waiting\"]".into(),
         FieldType::Slugs => "a list of short names like [\"home\", \"deep-work\"]".into(),
         FieldType::Minutes => format!("whole minutes from 1 to {MOST_MINUTES}"),

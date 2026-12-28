@@ -18,6 +18,7 @@ use task::{list, task_or_event};
 mod countdown;
 mod focus;
 mod habit;
+mod project;
 mod task;
 
 pub use countdown::day_of_countdown;
@@ -32,6 +33,7 @@ pub enum CaptureKind {
     Event,
     Note,
     List,
+    Project,
     Measure,
     Target,
     Book,
@@ -59,6 +61,7 @@ impl CaptureKind {
             Self::Event => "event",
             Self::Note => "note",
             Self::List => "list",
+            Self::Project => "project",
             Self::Measure => "measurement",
             Self::Target => "target",
             Self::Book => "book",
@@ -150,6 +153,7 @@ pub const RECIPES: &[Recipe] = &[
     recipe("anniversary", "anniversary Together 2021-10-20", "countdown", None),
     recipe("since", "since Quit smoking 2026-02-20", "countdown", None),
     recipe("list", "list Work: To do, Waiting", "list", Some("list")),
+    recipe("project", "project Blog ~/Documents/blog", "project", None),
     recipe("", "coffee 4 usd #food", "expense", None),
     recipe("", "+2500 usd salary", "income", None),
     recipe("balance", "balance mono 12000 uah", "account", Some("account")),
@@ -170,6 +174,7 @@ pub fn recipe_for(input: &str) -> Option<&'static Recipe> {
 
 const COMMANDS: &[&str] = &[
     "list",
+    "project",
     "goal",
     "habit",
     "target",
@@ -568,6 +573,9 @@ pub fn parse_several<'a>(
 
 fn parse_in(input: &str, context: Context<'_>) -> Option<Capture> {
     let Context { today, planned, .. } = context;
+    if let Some(project) = project::with_a_place(input, context) {
+        return Some(project);
+    }
     let input = input.split_whitespace().collect::<Vec<_>>().join(" ");
     if input.is_empty() {
         return None;
@@ -612,6 +620,7 @@ fn command(line: &Line<'_>, context: Context<'_>) -> Option<Capture> {
     let (word, rest) = line.words.split_first()?;
     match word.to_lowercase().as_str() {
         "list" => list(rest, context),
+        "project" => project::project(line, context),
         "goal" => goal(rest, line, context),
         "habit" => habit::habit(rest, context),
         "did" => habit::did(rest, line, context),

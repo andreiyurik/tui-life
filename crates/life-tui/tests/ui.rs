@@ -10,6 +10,9 @@ use life_core::timer::Keeper;
 use life_core::views::Views;
 use life_core::{Author, Change, Snapshot, Store, demo, fields};
 use life_tui::keys::{Act, SHORTCUTS};
+use life_tui::managers::{KNOWN, Managers};
+use life_tui::obsidian::Vault;
+use life_tui::outside::Outside;
 use life_tui::page::Page;
 use life_tui::pixels::Squares;
 use life_tui::reminder::Answer;
@@ -18,15 +21,18 @@ use life_tui::theme::Palette;
 use life_tui::ui::{Assistant, Options, Ui};
 use opentui::testing::TestApp;
 use std::cell::{Cell, RefCell};
+use std::num::NonZero;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::thread;
 use std::time::Duration;
 use tempfile::TempDir;
 
 mod countdowns;
 mod find;
 mod habits;
+mod projects;
 mod statistics;
 
 const TODAY: Date = date(2026, 12, 27);
@@ -41,7 +47,24 @@ struct Stage {
     folder: TempDir,
     clock: Rc<Cell<DateTime>>,
     opened: Rc<RefCell<Vec<String>>>,
+    shown: Rc<RefCell<Vec<String>>>,
     notified: Rc<RefCell<Vec<String>>>,
+}
+
+fn outside(home: PathBuf, shown: Rc<RefCell<Vec<String>>>) -> Outside {
+    let vault = home.join("Notes");
+    let is_installed = |program: &str| ["tfm", "yazi", "dolphin"].contains(&program);
+    let installed: Vec<_> = KNOWN.iter().filter(|one| is_installed(one.program)).copied().collect();
+    Outside {
+        managers: Arc::new(move || Managers::of(installed.clone(), "tfm.desktop")),
+        vaults: Box::new(move || vec![Vault::new("main", &vault)]),
+        show: Box::new(move |manager, place| {
+            let words = manager.arguments(place).into_iter().map(|word| word.into_string().unwrap());
+            shown.borrow_mut().push(format!("{} {}", manager.program, words.collect::<Vec<_>>().join(" ")));
+            Ok(())
+        }),
+        ..Outside::untouched(home)
+    }
 }
 
 impl Stage {
@@ -50,6 +73,7 @@ impl Stage {
         let mut store = Store::open(folder.path(), "desktop").unwrap().with_clock(long_ago);
         if fill {
             demo::fill(&mut store, TODAY).unwrap();
+            demo::fill_home(&demo::home(folder.path()), TODAY).unwrap();
         }
         Self::with(folder, store, (width, height), page, fill)
     }
@@ -60,6 +84,9 @@ impl Stage {
         let clock = Rc::new(Cell::new(TODAY.at(12, 40, 0, 0)));
         let opened = Rc::new(RefCell::new(Vec::new()));
         let notified = Rc::new(RefCell::new(Vec::new()));
+        let home = demo::home(folder.path());
+        let shown_folders = Rc::new(RefCell::new(Vec::new()));
+        let outside = outside(home, shown_folders.clone());
         let (shown, links, sent) = (clock.clone(), opened.clone(), notified.clone());
         let options = Options {
             clock: Box::new(move || shown.get().to_zoned(TimeZone::UTC).unwrap()),
@@ -73,6 +100,7 @@ impl Stage {
             views: Views::in_folder(folder.path().join("state")),
             keeper: Keeper::in_folder(folder.path().join("state")),
             squares: Squares::default(),
+            outside,
             page,
             is_demo: fill,
             assistant: Assistant {
@@ -84,7 +112,7 @@ impl Stage {
             },
         };
         let ui = Ui::new(&app, store, options);
-        let stage = Self { app, ui, folder, clock, opened, notified };
+        let stage = Self { app, ui, folder, clock, opened, shown: shown_folders, notified };
         stage.settle();
         if is_new {
             stage.press(&["escape"]);
@@ -240,17 +268,17 @@ fn every_page_paints_at_every_size_with_and_without_data() {
 #[test]
 fn numbers_letters_and_clicks_change_the_page() {
     let stage = Stage::demo(Page::Cockpit);
-    for (number, page) in ["1", "2", "3", "4", "5", "6", "7", "8", "9"].into_iter().zip(Page::ALL) {
+    for (number, page) in ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"].into_iter().zip(Page::ALL) {
         stage.press(&[number]);
         assert_eq!(stage.page(), page);
     }
     stage.press(&["shift+l"]);
     assert_eq!(stage.page(), Page::Cockpit);
     stage.press(&["shift+h"]);
-    assert_eq!(stage.page(), Page::Review);
+    assert_eq!(stage.page(), Page::Projects);
     stage.press(&["escape"]);
     assert_eq!(stage.page(), Page::Cockpit);
-    let column = stage.line_with("L I F E").find("Money").unwrap() as u16;
+    let column = stage.line_with("1 Cockpit").find("Money").unwrap() as u16;
     stage.app.click(column, 1);
     assert_eq!(stage.page(), Page::Money);
 }
@@ -324,7 +352,7 @@ fn focus_moves_on_to_the_next_task_and_ends_with_all_done() {
     stage.press(&["space"]);
     assert!(stage.shows("Nothing is waiting for you"));
     stage.press(&["escape", "escape"]);
-    assert!(stage.shows("L I F E"));
+    assert!(stage.shows("1 Cockpit"));
 }
 
 #[test]
@@ -367,14 +395,21 @@ fn tab_and_h_l_walk_through_the_panels() {
 fn every_hotkey_does_the_same_on_a_russian_layout() {
     let after = |page: Page, before: &str, keys: &str| {
         let stage = Stage::demo(page);
+        stage.wait_for_files();
         stage.app.feed(before.as_bytes());
-        stage.settle();
+        stage.wait_for_files();
         let untouched = stage.app.text();
         stage.app.feed(keys.as_bytes());
-        stage.settle();
+        stage.wait_for_files();
         (untouched, stage.app.text())
     };
-    for (page, before, english, russian) in [
+    let compare = |(page, before, english, russian): &(Page, &str, &str, &str)| {
+        let (untouched, expected) = after(*page, before, english);
+        let (_, shown) = after(*page, before, russian);
+        assert!(expected != untouched, "{english} does nothing");
+        assert!(shown == expected, "{russian} is not {english}\n{shown}\n{expected}");
+    };
+    let every_key = [
         (Page::Cockpit, "", "L", "Д"),
         (Page::Journal, "", "H", "Р"),
         (Page::Cockpit, "", "j", "о"),
@@ -412,6 +447,14 @@ fn every_hotkey_does_the_same_on_a_russian_layout() {
         (Page::Goals, "\t\t\t", "!", "!"),
         (Page::Review, "", "v", "м"),
         (Page::Library, "", "gx", "пч"),
+        (Page::Projects, "", "l", "д"),
+        (Page::Projects, "l", "gl", "пд"),
+        (Page::Projects, "l", "y", "н"),
+        (Page::Projects, "l", "o", "щ"),
+        (Page::Projects, "l", "S", "Ы"),
+        (Page::Projects, "l", "dd", "вв"),
+        (Page::Projects, "", "+", "+"),
+        (Page::Projects, "", "i", "ш"),
         (Page::Cockpit, "aWalk every day\r", "n", "т"),
         (Page::Cockpit, "aWalk every day\rml", "e", "у"),
         (Page::Cockpit, "", "?", ","),
@@ -490,12 +533,13 @@ fn every_hotkey_does_the_same_on_a_russian_layout() {
         (Page::Cockpit, "f\t", "S", "Ы"),
         (Page::Cockpit, "f\t", "dd", "вв"),
         (Page::Cockpit, "f\t", "gd", "пв"),
-    ] {
-        let (untouched, expected) = after(page, before, english);
-        let (_, shown) = after(page, before, russian);
-        assert!(expected != untouched, "{english} does nothing");
-        assert!(shown == expected, "{russian} is not {english}\n{shown}\n{expected}");
-    }
+    ];
+    let at_once = thread::available_parallelism().map_or(4, NonZero::get);
+    thread::scope(|scope| {
+        for share in every_key.chunks(every_key.len().div_ceil(at_once)) {
+            scope.spawn(move || share.iter().for_each(compare));
+        }
+    });
 }
 
 #[test]

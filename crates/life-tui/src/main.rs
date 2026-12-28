@@ -7,6 +7,7 @@ use life_core::remind::{Told, notify_desktop};
 use life_core::timer::Keeper;
 use life_core::views::Views;
 use life_core::{Store, demo};
+use life_tui::outside::{Outside, start_apart};
 use life_tui::page::Page;
 use life_tui::pixels::Squares;
 use life_tui::theme::Palette;
@@ -15,13 +16,13 @@ use opentui::prelude::{App, AppOptions};
 use std::env;
 use std::error::Error;
 use std::io;
-use std::path::PathBuf;
-use std::process::{Command, ExitCode, Stdio};
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitCode};
 use std::sync::Arc;
 use std::thread;
 
 const USAGE: &str =
-    "life-tui [--demo] [--page cockpit|tasks|calendar|journal|goals|health|money|library|review]";
+    "life-tui [--demo] [--page cockpit|tasks|calendar|journal|goals|health|money|library|review|projects]";
 
 struct Arguments {
     is_demo: bool,
@@ -42,14 +43,9 @@ fn arguments() -> Option<Arguments> {
 }
 
 fn open_link(link: &str) -> io::Result<()> {
-    let mut opener = Command::new("xdg-open")
-        .arg(link)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()?;
-    thread::spawn(move || opener.wait());
-    Ok(())
+    let mut opener = Command::new("xdg-open");
+    opener.arg(link);
+    start_apart(opener)
 }
 
 fn notify_in_background(title: &str, text: &str) {
@@ -74,6 +70,12 @@ fn serve_tools() -> Result<(), Box<dyn Error>> {
     Ok(life_agent::server::serve(io::stdin().lock(), io::stdout(), Tools::from_environment()?)?)
 }
 
+fn outside(demo_folder: Option<&Path>) -> Outside {
+    let home = env::home_dir().unwrap_or_default();
+    let config = env::var_os("XDG_CONFIG_HOME").map_or_else(|| home.join(".config"), PathBuf::from);
+    Outside::of_this_computer(demo_folder.map_or(home, demo::home), config)
+}
+
 fn run(arguments: &Arguments) -> Result<(), Box<dyn Error>> {
     let today = Zoned::now().date();
     let demo_folder = arguments.is_demo.then(tempfile::tempdir).transpose()?;
@@ -81,6 +83,7 @@ fn run(arguments: &Arguments) -> Result<(), Box<dyn Error>> {
         Some(folder) => {
             let mut store = Store::open(folder.path(), "demo")?;
             demo::fill(&mut store, today)?;
+            demo::fill_home(&demo::home(folder.path()), today)?;
             store
         }
         None => {
@@ -100,6 +103,7 @@ fn run(arguments: &Arguments) -> Result<(), Box<dyn Error>> {
         views: Views::in_folder(state.clone()),
         keeper: Keeper::in_folder(state),
         squares: Squares::for_terminal(&env::var("TERM").unwrap_or_default()),
+        outside: outside(demo_folder.as_ref().map(tempfile::TempDir::path)),
         is_demo: arguments.is_demo,
         assistant: assistant(state_folder())?,
     };

@@ -30,7 +30,7 @@ impl Stage {
         self.press(&["enter"]);
     }
 
-    fn must_show(&self, texts: &[&str]) {
+    pub fn must_show(&self, texts: &[&str]) {
         for text in texts {
             assert!(self.shows(text), "no {text:?} in\n{}", self.app.text());
         }

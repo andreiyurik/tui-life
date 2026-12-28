@@ -202,6 +202,8 @@ struct Saved {
     beside: BTreeMap<String, Showing>,
     #[serde(default)]
     recent: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    manager: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -289,6 +291,14 @@ impl Views {
 
     pub fn hides_some(&self) -> bool {
         !self.saved.beside.is_empty()
+    }
+
+    pub fn manager(&self) -> Option<&str> {
+        self.saved.manager.as_deref()
+    }
+
+    pub fn choose_manager(&mut self, program: Option<&str>) {
+        self.saved.manager = program.map(str::to_owned);
     }
 
     pub fn recent(&self) -> &[String] {

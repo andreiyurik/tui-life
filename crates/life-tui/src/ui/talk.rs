@@ -365,9 +365,13 @@ impl Ui {
         self.0.screen.with(|screen| {
             let task = screen.selected().and_then(|id| screen.entry_named_by(id));
             let task = task.map(|task| RowId::Entry(task.to_owned()));
-            let selected = task.as_ref().or(screen.selected()).map_or_else(String::new, |id| {
-                format!(" Selected line: {} \"{}\"{}.", noun(id), screen.title_of(id), reference(id))
-            });
+            let is_a_file = matches!(screen.selected(), Some(RowId::File(_) | RowId::MoreFiles(_)));
+            let project = screen.project().filter(|_| is_a_file && screen.is_on_projects());
+            let project = project.map(|project| RowId::Project(project.list.clone()));
+            let selected =
+                task.as_ref().or(project.as_ref()).or(screen.selected()).map_or_else(String::new, |id| {
+                    format!(" Selected line: {} \"{}\"{}.", noun(id), screen.title_of(id), reference(id))
+                });
             let marked = screen.tasks.marked_in_order().join(", ");
             let marked = if marked.is_empty() { marked } else { format!(" Marked tasks: ref {marked}.") };
             let shown_day = &screen.data.journal.day;
@@ -713,6 +717,9 @@ fn noun(id: &RowId) -> &'static str {
         RowId::Session(_) => "focus record",
         RowId::Item(_) => "item",
         RowId::Review(_) => "review",
+        RowId::Project(_) => "project",
+        RowId::Attachment(_) => "attachment",
+        RowId::File(_) | RowId::MoreFiles(_) => "file",
     }
 }
 
@@ -725,6 +732,8 @@ fn reference(id: &RowId) -> String {
         | RowId::List(_)
         | RowId::Folder(_)
         | RowId::Group(_)
+        | RowId::File(_)
+        | RowId::MoreFiles(_)
         | RowId::Detail(_) => String::new(),
         RowId::Need(_, about) if about.is_empty() => String::new(),
         RowId::Need(_, about) => format!(", about {about}"),
@@ -740,7 +749,9 @@ fn reference(id: &RowId) -> String {
         | RowId::Budget(reference)
         | RowId::Transaction(reference)
         | RowId::Session(reference)
-        | RowId::Item(reference) => format!(", ref {reference}"),
+        | RowId::Item(reference)
+        | RowId::Project(reference)
+        | RowId::Attachment(reference) => format!(", ref {reference}"),
     }
 }
 

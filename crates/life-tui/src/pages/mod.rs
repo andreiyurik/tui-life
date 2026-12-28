@@ -6,6 +6,7 @@ pub mod health;
 pub mod journal;
 pub mod library;
 pub mod money;
+pub mod projects;
 pub mod review;
 pub mod small_month;
 pub mod statistics;

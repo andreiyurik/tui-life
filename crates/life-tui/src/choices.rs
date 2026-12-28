@@ -84,6 +84,8 @@ pub enum Pick {
     HabitState(HabitState),
     CountdownState(CountdownState),
     Remove(&'static str),
+    Attach(String),
+    Manager(Option<&'static str>),
     Archive,
     BringBack,
     DropList,
@@ -129,11 +131,15 @@ impl Choice {
 }
 
 pub type Maker = Box<dyn Fn(&str) -> Vec<Choice>>;
+const NOTHING_FOUND: &str = "Nothing with this name";
+const WIDEST: i32 = 200;
 
 pub struct ChoiceList {
     pub palette: Palette,
     choices: Vec<Choice>,
     maker: Option<Maker>,
+    search: Option<Maker>,
+    says_when_empty: &'static str,
     shown: Vec<Choice>,
     has_numbers: bool,
     at: usize,
@@ -141,15 +147,36 @@ pub struct ChoiceList {
 
 impl ChoiceList {
     pub fn new(palette: Palette) -> Self {
-        Self { palette, choices: Vec::new(), maker: None, shown: Vec::new(), has_numbers: false, at: 0 }
+        Self {
+            palette,
+            choices: Vec::new(),
+            maker: None,
+            search: None,
+            says_when_empty: NOTHING_FOUND,
+            shown: Vec::new(),
+            has_numbers: false,
+            at: 0,
+        }
     }
 
     pub fn offer(&mut self, choices: Vec<Choice>, maker: Option<Maker>) {
         self.has_numbers = maker.is_none() && choices.len() <= MOST_NUMBERS;
         self.choices = choices;
         self.maker = maker;
+        self.search = None;
+        self.says_when_empty = NOTHING_FOUND;
         self.narrow("");
         self.at = self.shown.iter().position(|choice| choice.is_current).unwrap_or(0);
+    }
+
+    pub fn search_with(&mut self, search: Maker, says_when_empty: &'static str) {
+        self.has_numbers = false;
+        self.search = Some(search);
+        self.says_when_empty = says_when_empty;
+    }
+
+    pub fn is_searching(&self) -> bool {
+        self.search.is_some()
     }
 
     pub fn stand_on(&mut self, pick: &Pick) {
@@ -161,6 +188,11 @@ impl ChoiceList {
     }
 
     pub fn narrow(&mut self, typed: &str) {
+        if let Some(search) = self.search.as_ref().filter(|_| !typed.trim().is_empty()) {
+            self.shown = search(typed.trim());
+            self.at = 0;
+            return;
+        }
         let typed = typed.trim().to_lowercase();
         let found = |wanted: &str| -> Vec<Choice> {
             let holds = |choice: &&Choice| choice.label.to_lowercase().contains(wanted);
@@ -218,6 +250,9 @@ impl ChoiceList {
         let width = |choice: &Choice| {
             measure(&choice.label) + measure(&choice.aside) + if choice.is_inside { 2 } else { 0 }
         };
+        if self.is_searching() {
+            return WIDEST;
+        }
         self.choices.iter().map(width).max().unwrap_or_default()
     }
 
@@ -242,7 +277,7 @@ impl Component for ChoiceList {
         let area = canvas.area();
         let rows = area.height.max(0) as usize;
         if self.shown.is_empty() {
-            canvas.text(1, 0, "Nothing with this name", Ink::new(palette.muted));
+            canvas.text(1, 0, self.says_when_empty, Ink::new(palette.muted));
         }
         let first = self.first_shown(rows);
         let has_marks = self.shown.iter().any(|choice| choice.mark.is_some());

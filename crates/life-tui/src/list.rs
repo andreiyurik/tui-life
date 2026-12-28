@@ -43,14 +43,25 @@ pub fn height(items: &[Item<'_>]) -> i32 {
 }
 
 pub fn paint(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen, items: &[Item<'_>]) {
+    paint_with_place(canvas, area, screen, items, None);
+}
+
+pub fn paint_with_place(
+    canvas: &mut Canvas<'_, '_>,
+    area: Area,
+    screen: &Screen,
+    items: &[Item<'_>],
+    place: Option<&RowId>,
+) {
     if area.height < 1 {
         return;
     }
+    let is_chosen = |id: &RowId| screen.is_selected(id) || place == Some(id);
     let mut selected_end = 0;
     let mut total = 0;
     for item in items {
         total += item.height();
-        if matches!(item, Item::Row { id, .. } if screen.is_selected(id)) {
+        if matches!(item, Item::Row { id, .. } if is_chosen(id)) {
             selected_end = total;
         }
     }
@@ -75,6 +86,9 @@ pub fn paint(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen, items: &[
                     for row in around.y..around.bottom() {
                         canvas.text(around.x, row, "▎", Ink::new(canvas.palette.accent));
                     }
+                } else if is_chosen(id) {
+                    let palette = canvas.palette;
+                    canvas.fill(around, palette.selection.mix(palette.raised, 0.55));
                 }
                 paint(canvas, line);
                 screen.mark_row(around, id.clone());
@@ -175,7 +189,7 @@ pub fn shelf_item(shelf: Shelf, text: String, is_open: bool) -> Item<'static> {
     })
 }
 
-fn paint_entry(canvas: &mut Canvas<'_, '_>, line: Area, screen: &Screen, entry: &Entry) {
+pub fn paint_entry(canvas: &mut Canvas<'_, '_>, line: Area, screen: &Screen, entry: &Entry) {
     let palette = canvas.palette;
     let sweep = screen.sweep_of(&RowId::Entry(entry.reference.clone()));
     let done = entry.state == EntryState::Done;
@@ -286,7 +300,8 @@ fn facts(palette: Palette, screen: &Screen, entry: &Entry, done: bool) -> Vec<(S
         facts.push((format!("moved {} times", entry.moves), Ink::new(palette.warn)));
     }
     let is_under_its_task = entry.parent.is_some() && !entry.has_date();
-    let place = place(palette, screen, entry).filter(|_| !is_under_its_task);
+    let is_under_its_project = screen.is_on_projects() && entry.parent.is_none();
+    let place = place(palette, screen, entry).filter(|_| !is_under_its_task && !is_under_its_project);
     facts.extend(place.map(|(place, ink)| (place, if done { muted } else { ink })));
     if !entry.tags.is_empty() {
         let tags = entry.tags.iter().map(|tag| format!("#{tag}")).collect::<Vec<_>>().join(" ");

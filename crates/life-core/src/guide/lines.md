@@ -14,6 +14,7 @@
 | `Learn to sail @someday` | task without a date |
 | `Renew the passport @2027-03` | task for a month, it comes back when the month starts |
 | `list Work: To do, Waiting` | list with sections |
+| `project Blog ~/Documents/blog`, `project Garden` | project: a list with a folder or a file that belongs to it. The path stands at the end and may have spaces |
 | `weight 82.4`, `target weight 78` | measurement, target |
 | `goal Spanish 0..500 words @2027-06-01`, `spanish 120` | goal, new value for it |
 | `habit Train 3x, after work` | habit with a cue, 3 times a week |

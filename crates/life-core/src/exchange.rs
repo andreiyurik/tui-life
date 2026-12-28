@@ -21,6 +21,7 @@ use serde_json::{Value, json};
 
 pub const AREAS: &[&str] = &[
     "tasks",
+    "projects",
     "board",
     "matrix",
     "timeline",
@@ -78,6 +79,7 @@ pub fn show(snapshot: &Snapshot, name: &str, which: Option<&str>) -> Result<Valu
 fn area(snapshot: &Snapshot, name: &str) -> Option<Value> {
     Some(match name {
         "tasks" => as_json(&snapshot.tasks),
+        "projects" => as_json(&snapshot.projects),
         "board" => board(snapshot, "all")?,
         "matrix" => matrix(snapshot, "all")?,
         "timeline" => timeline_between(snapshot, snapshot.today.day, DAYS_ON_THE_TIMELINE - 1),

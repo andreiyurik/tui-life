@@ -34,6 +34,7 @@ impl Ui {
             let filter = match screen.selected()? {
                 RowId::List(filter) => filter,
                 RowId::Folder(_) => return None,
+                RowId::Project(list) => return screen.data.tasks.list(list).cloned(),
                 _ => &screen.tasks.which,
             };
             filter.list(&screen.data.tasks).cloned()
@@ -64,7 +65,7 @@ impl Ui {
 
     pub(super) fn rename(&self, id: RowId) {
         let (naming, title) = match id {
-            RowId::List(Filter::List(list)) => {
+            RowId::List(Filter::List(list)) | RowId::Project(list) => {
                 let title = self.list(&list).map(|list| list.title).unwrap_or_default();
                 (Naming::RenamedList(list), title)
             }

@@ -1,6 +1,7 @@
 use crate::event::{Change, Value};
 use crate::fields;
 use crate::money::capitalized;
+use crate::project::detach_all;
 use crate::rank;
 use crate::schema::slug;
 use crate::store::{Record, Store};
@@ -53,7 +54,7 @@ pub fn drop_list(store: &Store, list: &str) -> Vec<Change> {
     let nothing = Value::Null;
     let emptied = fields! { "sections": nothing, "folder": nothing, "color": nothing, "order": nothing };
     let last = [Change::set("list", list, emptied), Change::drop("list", list)];
-    inside.map(cleared).chain(last).collect()
+    inside.map(cleared).chain(detach_all(store, list)).chain(last).collect()
 }
 
 pub fn add_section(list: &List, title: &str) -> Option<Change> {

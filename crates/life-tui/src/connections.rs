@@ -12,7 +12,8 @@ const SERVICES: &[(&str, &str)] =
     &[("OpenAI", USUAL_API), ("OpenRouter", "https://openrouter.ai/api/v1"), ("Another", "")];
 const CAUTION: usize = Agent::ALL.len();
 const FOCUS_TIMER: usize = CAUTION + 1;
-const LAST: usize = FOCUS_TIMER + 1;
+const FILE_MANAGER: usize = FOCUS_TIMER + 1;
+const LAST: usize = FILE_MANAGER + 1;
 const FRAMES: &[&str] = &["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -23,6 +24,7 @@ pub enum Wish {
     GoOn,
     SetupAgain,
     FocusTimer,
+    FileManager,
     RestartChat,
     LookForKey(String),
     ForgetKey(String),
@@ -487,6 +489,7 @@ impl Connections {
                     Wish::RestartChat
                 }
                 FOCUS_TIMER => Wish::FocusTimer,
+                FILE_MANAGER => Wish::FileManager,
                 _ if self.is_part_of_setup => Wish::GoOn,
                 _ => Wish::SetupAgain,
             };
@@ -505,7 +508,7 @@ impl Connections {
 
     fn step(&mut self, by: usize) {
         self.at = (self.at + by) % (LAST + 1);
-        if self.is_part_of_setup && self.at == FOCUS_TIMER {
+        while self.is_part_of_setup && [FOCUS_TIMER, FILE_MANAGER].contains(&self.at) {
             self.at = (self.at + by) % (LAST + 1);
         }
     }
@@ -687,6 +690,13 @@ impl Connections {
                 name: "Focus timer".to_owned(),
                 note: "lengths of rounds and breaks, also s in Focus".to_owned(),
                 is_active: self.at == FOCUS_TIMER,
+                ..Item::default()
+            }));
+            rows.push(Row::Item(Item {
+                index: FILE_MANAGER,
+                name: "File manager".to_owned(),
+                note: "opens the folders of your projects, also S in Projects".to_owned(),
+                is_active: self.at == FILE_MANAGER,
                 ..Item::default()
             }));
         }

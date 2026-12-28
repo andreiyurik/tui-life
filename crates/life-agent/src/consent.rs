@@ -6,6 +6,7 @@ const MOST_SAVED_AT_ONCE: usize = 12;
 const FREE_TO_CREATE: &[&str] = &[
     "entry",
     "list",
+    "attachment",
     "filter",
     "item",
     "measure",

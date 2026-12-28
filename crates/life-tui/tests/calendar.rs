@@ -10,6 +10,7 @@ use life_core::views::{CalendarView, Views};
 use life_core::{Author, Change, Fields, Store, demo, fields};
 use life_tui::details::Detail;
 use life_tui::keys::Act;
+use life_tui::outside::Outside;
 use life_tui::page::Page;
 use life_tui::pixels::Squares;
 use life_tui::screen::{Hit, RowId, Screen};
@@ -60,6 +61,7 @@ impl Stage {
             views: Views::in_folder(state.clone()),
             keeper: Keeper::in_folder(state.clone()),
             squares: Squares::default(),
+            outside: Outside::untouched(folder.path().join("home")),
             page,
             is_demo,
             assistant: Assistant {

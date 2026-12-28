@@ -194,6 +194,17 @@ impl<'c, 'p> Canvas<'c, 'p> {
         if width > 0 { format!("{}…", fitted.trim_end()) } else { String::new() }
     }
 
+    pub fn fit_name(&self, name: &str, width: i32) -> String {
+        const LONGEST_END: usize = 14;
+        if self.width_of(name) <= width {
+            return name.to_owned();
+        }
+        let count = name.chars().count();
+        let kept = (width.max(0) as usize / 3).min(LONGEST_END);
+        let end: String = name.chars().skip(count.saturating_sub(kept)).collect();
+        format!("{}{end}", self.fit(name, width - self.width_of(&end)))
+    }
+
     pub fn bar(&mut self, area: Area, progress: f64, expected: Option<f64>, color: Rgb) {
         let cells = area.width.max(0);
         let halves = (progress.clamp(0.0, 1.0) * f64::from(cells * 2)).round() as i32;

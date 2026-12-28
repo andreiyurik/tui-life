@@ -1,11 +1,16 @@
-use crate::error::Result;
+use crate::error::{Error, Result};
 use crate::event::{Author, Change, Fields};
 use crate::fields;
 use crate::occurrence::occurrence_ref;
+use crate::project::attach;
 use crate::schema::slug;
 use crate::store::Store;
 use jiff::ToSpan;
 use jiff::civil::{Date, Time, Weekday, time};
+use jiff::tz::TimeZone;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 pub fn fill(store: &mut Store, today: Date) -> Result<()> {
     let ago = |days: i64| today.saturating_sub(days.days());
@@ -349,7 +354,51 @@ fn lists() -> Vec<Change> {
             fields! { "lists": ["work"], "dates": ["late", "next 7 days"], "color": "purple" },
         ),
         filter("House, no date", fields! { "folders": ["House"], "dates": ["no date"] }),
+        attach("work", "~/Work/Website"),
+        attach("work", "~/Work/Prices 2027.csv"),
+        attach("home", "~/Home/Kitchen"),
     ]
+}
+
+const PRICES: &str = "Plan,Price,Users\nStart,9,1\nTeam,29,10\nCompany,99,50\n";
+const TEXT: &str = "# Launch page\n\nWho it is for, what it does, and one button.\n";
+const PICTURE: &str = concat!(
+    "<svg xmlns='http://www.w3.org/2000/svg' width='320' height='200'>",
+    "<rect width='320' height='200' fill='#1e66f5'/>",
+    "<circle cx='160' cy='100' r='60' fill='#eff1f5'/></svg>\n"
+);
+const FILES: &[(&str, i64, &str)] = &[
+    ("Work/Prices 2027.csv", 2, PRICES),
+    ("Work/Website/Visitors.csv", 1, "Month,Visitors\nOctober,1240\nNovember,1810\nDecember,2650\n"),
+    ("Work/Website/Competitors v2.csv", 6, PRICES),
+    ("Work/Website/Competitors v1.csv", 19, PRICES),
+    ("Work/Website/texts/Launch page.md", 0, TEXT),
+    ("Work/Website/texts/Questions.md", 4, TEXT),
+    ("Work/Website/photos/Team.svg", 3, PICTURE),
+    ("Work/Website/photos/Office.svg", 12, PICTURE),
+    ("Work/Website/photos/Logo.svg", 40, PICTURE),
+    ("Work/Clients/Offer.md", 9, TEXT),
+    ("Home/Kitchen/Budget.csv", 5, "Thing,Price\nTap,60\nLamp,35\n"),
+    ("Home/Kitchen/Plan.svg", 21, PICTURE),
+];
+
+pub fn home(folder: &Path) -> PathBuf {
+    folder.join("home")
+}
+
+pub fn fill_home(home: &Path, today: Date) -> Result<()> {
+    for (name, days, text) in FILES {
+        let path = home.join(name);
+        let changed = today.saturating_sub(days.days()).at(9, 20, 0, 0).to_zoned(TimeZone::system());
+        let write = || {
+            path.parent().map_or(Ok(()), fs::create_dir_all)?;
+            fs::write(&path, text)?;
+            let changed = changed.map(SystemTime::from).unwrap_or_else(|_| SystemTime::now());
+            fs::File::options().write(true).open(&path)?.set_modified(changed)
+        };
+        write().map_err(Error::io(&path))?;
+    }
+    Ok(())
 }
 
 fn filter(title: &str, more: Fields) -> Change {

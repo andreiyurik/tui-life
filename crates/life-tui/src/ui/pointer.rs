@@ -282,7 +282,7 @@ impl Ui {
             Hit::OnHabit(what, id) => self.do_on_habit(&id, what),
             Hit::Row(RowId::Shelf(shelf)) => self.turn_shelf(shelf),
             Hit::Row(id) if self.holds_a_task() => self.offer_to_switch(&id),
-            Hit::Act(Act::AddList) => self.name_a_list(),
+            Hit::Act(Act::AddList) if !self.is_on_projects() => self.name_a_list(),
             Hit::Act(Act::AddFilter) => self.draft_a_filter(),
             Hit::Act(act) => self.perform(act),
             Hit::Day(day) if self.is_picking() => {

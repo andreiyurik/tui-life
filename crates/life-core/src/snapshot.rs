@@ -7,6 +7,7 @@ use crate::journal::Journal;
 use crate::library::Library;
 use crate::money::{Book, Money};
 use crate::need::{Need, needs};
+use crate::project::Projects;
 use crate::review::{Review, Sources};
 use crate::series;
 use crate::statistics::Finishes;
@@ -22,6 +23,7 @@ pub struct Snapshot {
     pub entries: Vec<Entry>,
     pub today: Today,
     pub tasks: Tasks,
+    pub projects: Projects,
     pub journal: Journal,
     pub calendar: Calendar,
     pub health: Health,
@@ -96,6 +98,7 @@ impl Snapshot {
             needs: needs(&today.goals, &health, &money, &review, day),
             known,
             focus,
+            projects: Projects::of(store, &tasks),
             tasks,
             journal: Journal::with(&entries, journal_day, day),
             calendar: Calendar::of(&entries, &money.bills, &today.goals, &countdowns.active, day),

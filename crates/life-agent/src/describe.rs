@@ -14,7 +14,7 @@ use life_core::tasks::Tasks;
 use life_core::text::length_text;
 use life_core::{Change, Store};
 
-const TITLES: &[&str] = &["text", "title", "name", "category"];
+const TITLES: &[&str] = &["text", "title", "name", "category", "path"];
 const SPEAK_FOR_THEMSELVES: &[&str] =
     &["day", "category", "type", "time", "month", "value", "unit", "minutes", "tags", "repeat"];
 const PLACE_BY_HAND: &str = "order";

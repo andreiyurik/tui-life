@@ -8,6 +8,7 @@ use life_core::capture::RECIPES;
 use life_core::filter::Filter;
 use life_core::find::Searched;
 use life_core::money::capitalized;
+use life_core::project::Project;
 use life_core::today::EntryType;
 use life_core::views::{CalendarView, TasksView};
 
@@ -34,6 +35,9 @@ pub enum Doing {
     Sort(Sorting),
     ChangeFilter,
     Shelves,
+    Attach,
+    Obsidian,
+    Manager,
     New { word: &'static str, form: Option<&'static str> },
 }
 
@@ -122,6 +126,7 @@ fn is_about_the_chosen(act: Act) -> bool {
             | Act::Skip
             | Act::Rate
             | Act::OpenLink
+            | Act::OpenFolder
     )
 }
 
@@ -152,7 +157,7 @@ pub fn works_here(screen: &Screen, act: Act, history: History) -> bool {
         Some(RowId::List(filter)) => matches!(filter, Filter::List(_) | Filter::Own(_)),
         Some(RowId::Folder(name)) => name != ARCHIVED,
         Some(RowId::Group(key)) => matches!(key, GroupKey::Section(Some(_))),
-        Some(RowId::Shelf(_)) => false,
+        Some(RowId::Shelf(_) | RowId::File(_) | RowId::MoreFiles(_)) => false,
         _ => true,
     };
     let is_a_thing = chosen.is_some() && !is_a_place && is_an_own_place;
@@ -184,10 +189,14 @@ pub fn works_here(screen: &Screen, act: Act, history: History) -> bool {
         Act::Star if is_countdown => true,
         Act::Tomorrow | Act::Move | Act::Star | Act::Priority | Act::Tag => entry.is_some(),
         Act::Mark => entry.is_some() && screen.column() == Column::Tasks,
+        Act::OpenFolder => screen.is_on_projects() && screen.project().is_some_and(Project::has_files),
         Act::Drop => is_a_thing && is_written,
-        Act::Edit => is_a_thing && !matches!(chosen, Some(RowId::Need(..))),
+        Act::Edit => is_a_thing && !matches!(chosen, Some(RowId::Need(..) | RowId::Attachment(_))),
         Act::EditAll => {
-            let has_fields = !matches!(chosen, Some(RowId::Need(..) | RowId::Folder(_) | RowId::Group(_)));
+            let has_fields = !matches!(
+                chosen,
+                Some(RowId::Need(..) | RowId::Folder(_) | RowId::Group(_) | RowId::Attachment(_))
+            );
             is_a_thing && has_fields
         }
         Act::Skip => entry.is_some_and(crate::screen::can_be_skipped),
@@ -263,12 +272,11 @@ fn new_things() -> Vec<Command> {
 }
 
 pub fn commands(screen: &Screen, history: History) -> Vec<Command> {
-    const PAGE_KEYS: [&str; Page::ALL.len()] = ["1", "2", "3", "4", "5", "6", "7", "8", "9"];
     let is_here = |page: Page| screen.page == page && !screen.is_focused;
-    let pages =
-        Page::ALL.into_iter().zip(PAGE_KEYS).filter(|(page, _)| !is_here(*page)).map(|(page, key)| {
-            Command::new(page.name(), Doing::Page(page)).about("page").also_found_by("page").with_key(key)
-        });
+    let pages = Page::ALL.into_iter().filter(|page| !is_here(*page)).map(|page| {
+        let command = Command::new(page.name(), Doing::Page(page)).about("page");
+        command.also_found_by("page").with_key(page.key())
+    });
     let which = screen.tasks.which.title(&screen.data.tasks);
     let is_shown = |view: TasksView| screen.is_on_tasks() && screen.tasks.view() == view;
     let views =
@@ -297,15 +305,26 @@ pub fn commands(screen: &Screen, history: History) -> Vec<Command> {
     let shelves = Command::new("Show or hide smart lists", Doing::Shelves)
         .about("Today, Tomorrow, Tags and more")
         .also_found_by("today tomorrow next inbox all done tags beside");
+    let obsidian = Command::new("Open Obsidian", Doing::Obsidian);
+    let obsidian =
+        obsidian.about("your notes, or the note of the project").also_found_by("vault notes knowledge");
+    let attach = screen.project().filter(|_| screen.is_on_projects()).map(|project| {
+        let command = Command::new("Attach a folder or a file", Doing::Attach);
+        command.about(&project.title).also_found_by("add link files").with_key("+")
+    });
+    let manager = Command::new("Choose the file manager", Doing::Manager)
+        .about("it opens the folders of your projects")
+        .also_found_by("files folder tfm yazi dolphin");
     from_keys(screen, history)
         .into_iter()
+        .chain(attach)
         .chain(pages)
         .chain(views)
         .chain(times)
         .chain(statistics)
         .chain([list, filter])
         .chain(change)
-        .chain([shelves])
+        .chain([shelves, obsidian, manager])
         .chain(arrangements(screen))
         .chain(new_things())
         .collect()

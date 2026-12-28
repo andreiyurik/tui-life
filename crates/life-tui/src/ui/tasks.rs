@@ -666,6 +666,8 @@ impl Ui {
             Pick::HabitState(state) => self.put_habit_in_state(state, targets),
             Pick::CountdownState(state) => self.put_countdown_in_state(state, targets),
             Pick::Remove(kind) => self.remove_with_history(kind, targets),
+            Pick::Attach(path) => self.attach_or_take_off(targets, &path),
+            Pick::Manager(program) => self.use_manager(program),
             Pick::Folder(_) | Pick::Color(_) | Pick::Archive | Pick::BringBack | Pick::DropList => {
                 self.change_list(pick, targets);
             }

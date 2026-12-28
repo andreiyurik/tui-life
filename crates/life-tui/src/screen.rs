@@ -9,6 +9,7 @@ use crate::page::Page;
 use crate::pages;
 use crate::panel::card;
 use crate::pixels::Squares;
+use crate::projects::ProjectsPage;
 use crate::reminder::{self, Answer, Reminding};
 use crate::tasks::{Carried, Column, Scroll, Spot, TasksPage};
 use crate::theme::Palette;
@@ -18,6 +19,7 @@ use life_core::Snapshot;
 use life_core::arrange::GroupKey;
 use life_core::capture::RECIPES;
 use life_core::countdown::Countdown;
+use life_core::files::{FileType, name_of};
 use life_core::filter::Filter;
 use life_core::focus::Period;
 use life_core::goal::GoalNow;
@@ -31,6 +33,7 @@ use life_core::views::{CalendarView, TasksView, Views};
 use opentui::prelude::{Component, Painter};
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 
 const ROOM_FOR_STOPS: i32 = 40;
 const FOR_ALL_KEYS: &str = "?";
@@ -59,6 +62,10 @@ pub enum RowId {
     Folder(String),
     Group(GroupKey),
     Detail(Detail),
+    Project(String),
+    Attachment(String),
+    File(PathBuf),
+    MoreFiles(FileType),
 }
 
 #[derive(Clone, Copy)]
@@ -166,6 +173,7 @@ pub struct Screen {
     pub draft: Option<Draft>,
     pub focus: FocusPage,
     pub habits: HabitsPart,
+    pub projects: ProjectsPage,
     pub squares: Squares,
     pub writing: Option<(Detail, i32)>,
     pub writing_hint: Option<Message>,
@@ -188,6 +196,7 @@ impl Screen {
             draft: None,
             focus: FocusPage::new(data.today.day),
             habits: HabitsPart::default(),
+            projects: ProjectsPage::default(),
             squares: Squares::default(),
             data,
             page,
@@ -379,6 +388,7 @@ impl Screen {
                 let earlier = review.earlier.iter().map(|note| RowId::Review(note.week));
                 vec![vec![RowId::Review(review.week)], earlier.collect()]
             }
+            Page::Projects => vec![self.project_rows(), self.rows_of_project()],
         };
         panes.retain(|pane| !pane.is_empty());
         panes
@@ -405,8 +415,15 @@ impl Screen {
         } else if self.is_on_calendar() {
             self.select_on_calendar(id);
         } else {
-            self.chosen.insert(self.place(), id);
+            self.choose_row(id);
         }
+    }
+
+    fn choose_row(&mut self, id: RowId) {
+        if let RowId::Project(list) = &id {
+            self.projects.choose(list);
+        }
+        self.chosen.insert(self.place(), id);
     }
 
     pub fn is_selected(&self, id: &RowId) -> bool {
@@ -465,11 +482,12 @@ impl Screen {
             self.select_in_focus(first);
             return;
         }
-        let place = self.place();
         match self.first_open() {
-            Some(id) => self.chosen.insert(place, id),
-            None => self.chosen.remove(&place),
-        };
+            Some(id) => self.choose_row(id),
+            None => {
+                self.chosen.remove(&self.place());
+            }
+        }
     }
 
     pub fn replace_data(&mut self, data: Snapshot) {
@@ -490,6 +508,10 @@ impl Screen {
         let place = self.selected().and_then(|selected| before.iter().position(|row| row == selected));
         self.data = data;
         self.habits.month.take_if(|month| *month > self.data.today.day);
+        self.stand_near(place);
+    }
+
+    pub fn stand_near(&mut self, place: Option<usize>) {
         let rows = self.rows();
         if self.selected().is_none_or(|id| !rows.contains(id)) {
             match place.and_then(|place| rows.get(place.min(rows.len().saturating_sub(1)))) {
@@ -637,12 +659,21 @@ impl Screen {
                 self.data.focus.session(reference).map(|session| session.name().to_owned())
             }
             RowId::Review(week) => Some(format!("Week of {}", week.strftime("%-d %B"))),
+            RowId::Project(list) => self.data.projects.get(list).map(|project| project.title.clone()),
+            RowId::Attachment(reference) => self.attachment(reference).map(|held| held.path.clone()),
+            RowId::File(path) => Some(name_of(path)),
+            RowId::MoreFiles(file_type) => Some(file_type.title().to_owned()),
         };
         found.unwrap_or_default()
     }
 
     pub fn space_does(&self) -> &'static str {
         let Some(id) = self.selected() else { return "done" };
+        if self.is_on_projects()
+            && let Some(does) = self.space_does_on_projects(id)
+        {
+            return does;
+        }
         match id {
             RowId::Habit(_) | RowId::HabitDay(..) => self.space_does_on_habit(id),
             RowId::Countdown(_) if self.is_on_goals() => "edit",
@@ -676,8 +707,8 @@ impl Screen {
                 _ => "edit",
             },
             RowId::Review(_) => "write",
-            RowId::List(_) => "open",
-            RowId::Folder(_) | RowId::Group(_) => "fold",
+            RowId::List(_) | RowId::Project(_) | RowId::Attachment(_) | RowId::File(_) => "open",
+            RowId::Folder(_) | RowId::Group(_) | RowId::MoreFiles(_) => "fold",
             RowId::Detail(Detail::Title | Detail::Subtask(_)) => "done",
             RowId::Detail(_) => "change",
         }
@@ -696,6 +727,10 @@ impl Screen {
             Act::Fill => Some("fill the whole day"),
             Act::Drop if is_habit => Some("pause, archive or remove"),
             Act::Drop if countdown.is_some() => Some("archive or remove"),
+            Act::Drop if matches!(selected, Some(RowId::Project(_))) => Some("archive or delete the list"),
+            Act::Drop if matches!(selected, Some(RowId::Attachment(_))) => {
+                Some("take it off, the files stay")
+            }
             Act::Star => {
                 countdown.map(|one| if one.pinned { "no longer pinned" } else { "pin in the Cockpit" })
             }
@@ -800,8 +835,8 @@ impl Screen {
     }
 
     fn paint_header(&self, canvas: &mut Canvas<'_, '_>, area: Area) {
-        const ROOM_FOR_NAMES: i32 = 97;
-        const ROOM_FOR_TITLE: i32 = 107;
+        const ROOM_FOR_NAMES: i32 = 109;
+        const ROOM_FOR_TITLE: i32 = 132;
         let palette = canvas.palette;
         let sign = self.focus.sign(self.rhythm());
         let room = area.width - sign.as_ref().map_or(0, |sign| canvas.width_of(sign) + 4);
@@ -813,11 +848,10 @@ impl Screen {
         for page in Page::ALL {
             let start = x;
             let is_here = page == self.page;
-            let number = page.number().to_string();
             x = canvas.text(
                 x,
                 area.y,
-                &number,
+                page.key(),
                 Ink::new(if is_here { palette.accent } else { palette.muted }),
             );
             if shows_names || is_here {
@@ -1014,6 +1048,9 @@ impl Screen {
         }
         if self.is_on_calendar() {
             return self.hints_on_calendar();
+        }
+        if self.is_on_projects() {
+            return self.hints_on_projects();
         }
         if self.is_on_statistics() && !self.is_on_focus_time() {
             let back = if self.focus.is_from_timer { "timer" } else { "back" };
@@ -1292,6 +1329,7 @@ impl Component for Screen {
                 Page::Money => pages::money::paint(&mut canvas, body, self),
                 Page::Library => pages::library::paint(&mut canvas, body, self),
                 Page::Review => pages::review::paint(&mut canvas, body, self),
+                Page::Projects => pages::projects::paint(&mut canvas, body, self),
             }
         }
         self.paint_footer(&mut canvas, Area::new(side + 1, area.height - 1, content.width - 2, 1));

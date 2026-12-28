@@ -37,6 +37,9 @@ impl Ui {
         if self.is_focused() && self.act_on_focus(act) {
             return;
         }
+        if self.is_on_projects() && self.act_on_projects(act) {
+            return;
+        }
         if self.act_on_habits(act) {
             return;
         }
@@ -106,7 +109,9 @@ impl Ui {
                 self.say("That key works in Tasks and in the Calendar. Press 2 or 3")
             }
             Act::Mark | Act::FoldAll => self.say("That key works on the Tasks page. Press 2 to open it"),
-            Act::StopTimer | Act::TakeBreak => self.say("That key works in Focus. Press f to open it"),
+            Act::StopTimer => self.go(Page::Projects),
+            Act::OpenFolder => self.say("That key works on the Projects page. Press 0 to open it"),
+            Act::TakeBreak => self.say("That key works in Focus. Press f to open it"),
             Act::PickUp if self.is_on_tasks() => self.say("Choose a task first, then w carries it"),
             Act::Longer | Act::Shorter | Act::PickUp | Act::NoDay | Act::ToPlan if !self.is_on_tasks() => {
                 self.say("That key works in the Calendar. Press 3 to open it");
@@ -130,7 +135,7 @@ impl Ui {
         rows
     }
 
-    fn page(&self) -> Page {
+    pub(super) fn page(&self) -> Page {
         self.0.screen.with(|screen| screen.page)
     }
 
@@ -232,6 +237,9 @@ impl Ui {
             RowId::Item(reference) => self.advance_item(&reference),
             RowId::Budget(_) | RowId::Transaction(_) | RowId::Session(_) | RowId::Review(_) => self.edit(),
             RowId::List(_) | RowId::Folder(_) | RowId::Group(_) | RowId::Detail(_) => {}
+            RowId::Project(_) | RowId::Attachment(_) | RowId::File(_) | RowId::MoreFiles(_) => {
+                self.open_on_projects(&id);
+            }
         }
     }
 
@@ -510,6 +518,10 @@ impl Ui {
                 return;
             }
             RowId::List(_) | RowId::Folder(_) | RowId::Group(_) | RowId::Detail(_) => return,
+            RowId::Project(_) | RowId::Attachment(_) | RowId::File(_) | RowId::MoreFiles(_) => {
+                self.let_go_on_projects(&id);
+                return;
+            }
             RowId::Habit(_) | RowId::HabitDay(..) | RowId::Countdown(_) => {
                 self.act_on_habits(Act::Drop);
                 return;
@@ -650,7 +662,10 @@ impl Ui {
             }
             RowId::Need(need_type, about) => self.take_care(need_type, about),
             RowId::Calendar => self.open_capture(Typing::New, ""),
+            RowId::Project(list) => self.open_form("list", Some(list)),
+            RowId::Attachment(_) | RowId::File(_) => self.say("Life never changes files. Enter opens it"),
             RowId::List(_) | RowId::Folder(_) | RowId::Group(_) | RowId::Detail(_) | RowId::Shelf(_) => {}
+            RowId::MoreFiles(_) => {}
         }
     }
 }

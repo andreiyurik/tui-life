@@ -7,6 +7,7 @@ use std::cell::RefCell;
 
 const LEAST_WIDTH: i32 = 38;
 const MOST_WIDTH: i32 = 64;
+const MOST_WIDTH_OF_A_SEARCH: i32 = 84;
 const PADDING: i32 = 2;
 const ROWS_AROUND: i32 = 7;
 const MOST_ROWS: i32 = 14;
@@ -50,6 +51,22 @@ impl Chooser {
         self.list.update(|list| list.palette = palette);
     }
 
+    pub fn search_with(&self, search: Maker, says_when_empty: &'static str) {
+        self.list.update(|list| list.search_with(search, says_when_empty));
+    }
+
+    pub fn is_searching(&self) -> bool {
+        self.list.with(ChoiceList::is_searching)
+    }
+
+    pub fn typed(&self) -> String {
+        self.input.value()
+    }
+
+    pub fn picked(&self) -> Option<Pick> {
+        self.list.with(ChoiceList::picked)
+    }
+
     fn rows(&self) -> i32 {
         self.list.with(|list| list.len().max(1) as i32)
     }
@@ -66,15 +83,7 @@ impl Ui {
             }
         });
         let ui = self.clone();
-        chooser.input.on_change(move |_, text| {
-            ui.0.chooser.list.update(|list| {
-                list.narrow(text);
-                if !text.trim().is_empty() {
-                    list.offer_new(text);
-                }
-            });
-            ui.place_chooser();
-        });
+        chooser.input.on_change(move |_, text| ui.narrow_choices(text));
         let ui = self.clone();
         chooser.list.on_mouse(move |cx, event| {
             let list = &ui.0.chooser.list;
@@ -93,6 +102,21 @@ impl Ui {
             }
             cx.stop_propagation();
         });
+    }
+
+    fn narrow_choices(&self, text: &str) {
+        self.0.chooser.list.update(|list| {
+            list.narrow(text);
+            if !text.trim().is_empty() {
+                list.offer_new(text);
+            }
+        });
+        self.place_chooser();
+    }
+
+    pub(super) fn type_in_chooser(&self, text: &str) {
+        self.0.chooser.input.set_value(text);
+        self.narrow_choices(text);
     }
 
     pub(super) fn choose(
@@ -154,8 +178,9 @@ impl Ui {
         let (width, height) = (i32::from(self.0.app.size().0), i32::from(self.0.app.size().1));
         let measure = |text: &str| self.width_of(text);
         let widest = chooser.list.with(|list| list.widest(measure)).max(measure(&chooser.title.text()));
+        let most = if chooser.is_searching() { MOST_WIDTH_OF_A_SEARCH } else { MOST_WIDTH };
         let told = measure(&chooser.hint.text()) + 2 * PADDING;
-        let own = (widest + ROOM_BESIDE_LABELS).max(told).clamp(LEAST_WIDTH, MOST_WIDTH);
+        let own = (widest + ROOM_BESIDE_LABELS).max(told).clamp(LEAST_WIDTH, most);
         let own = own.min(width - 2).max(1);
         let rows = chooser.rows().min(MOST_ROWS).min(height - ROWS_AROUND - 1).max(1);
         let tall = rows + ROWS_AROUND;
@@ -201,6 +226,7 @@ impl Ui {
             () if on_us_layout(key).matches("ctrl+k") => self.open_finder(),
             () if numbered.is_some() => self.finish_choice(numbered),
             () if key.matches("return") => self.finish_choice(list.with(ChoiceList::picked)),
+            () if key.matches("tab") && self.go_into_place() => {}
             () if key.matches("down") || key.matches("ctrl+n") || key.matches("tab") => {
                 list.update(|list| list.step(1));
             }

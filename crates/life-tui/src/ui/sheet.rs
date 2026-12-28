@@ -291,6 +291,10 @@ impl Ui {
                 self.close_sheet();
                 self.choose_rhythm(None);
             }
+            Wish::FileManager => {
+                self.close_sheet();
+                self.choose_manager();
+            }
             Wish::RestartChat => {
                 self.end_trial();
                 self.start_again();
