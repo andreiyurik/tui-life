@@ -7,6 +7,7 @@ pub mod chips;
 pub mod choices;
 pub mod commands;
 pub mod connections;
+pub mod days;
 pub mod details;
 pub mod finder;
 pub mod focus;

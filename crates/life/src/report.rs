@@ -1,9 +1,27 @@
-use life_core::Snapshot;
+use jiff::civil::Date;
 use life_core::capture::trimmed;
+use life_core::lifetime::{HOW_TO_START, Plan};
 use life_core::remind::reminders_told;
 use life_core::text::length_text;
 use life_core::today::{Entry, EntryState, EntryType};
+use life_core::{Snapshot, Store};
 use std::fmt::Write;
+
+pub fn lifetime(store: &Store, today: Date) -> String {
+    let plan = Plan::of(store);
+    let Some(life) = plan.lifetime(today) else { return HOW_TO_START.to_owned() };
+    format!(
+        "Day {} of {}, {:.1}% lived\n{} days left until {}, {} of them free\n{} weeks and {} summers left",
+        life.day_number,
+        life.total_days,
+        life.lived() * 100.0,
+        life.days_left,
+        life.end,
+        life.free_days_left(),
+        life.days_left / 7,
+        life.summers_left(),
+    )
+}
 
 pub fn markdown(snapshot: &Snapshot) -> String {
     let today = &snapshot.today;

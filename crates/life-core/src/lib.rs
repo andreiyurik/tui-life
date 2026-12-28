@@ -21,6 +21,7 @@ pub mod journal;
 pub mod layout;
 pub mod ledger;
 pub mod library;
+pub mod lifetime;
 pub mod lists;
 pub mod location;
 pub mod matrix;

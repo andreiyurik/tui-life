@@ -1,6 +1,7 @@
 use jiff::ToSpan;
 use life_core::remind::moment_text;
 use life_core::{Author, Change, Store, fields};
+use serde_json::{Value, json};
 use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
@@ -446,4 +447,38 @@ fn a_saved_filter_is_made_on_the_command_line_and_shown_by_its_name() {
     let refused = run(&["set", "--llm", "filter", "new", "title=Everything"]);
     assert!(!refused.status.success());
     assert!(String::from_utf8_lossy(&refused.stderr).contains("filter"), "{refused:?}");
+}
+
+#[test]
+fn a_status_bar_gets_the_days_only_when_the_birth_date_is_known() {
+    let folder = TempDir::new().unwrap();
+    let status =
+        || -> Value { serde_json::from_slice(&life(folder.path(), &["--json", "status"]).stdout).unwrap() };
+    assert_eq!((&status()["ok"], &status()["error"]), (&json!(false), &json!("no-birth-date")));
+    assert!(text(&life(folder.path(), &["status"])).contains("born 1990-05-31"));
+    assert!(life(folder.path(), &["add", "born 1990-01-01", "Call Anna"]).status.success());
+    assert!(life(folder.path(), &["set", "setting", "new", "name=life-work", "value=8h"]).status.success());
+    let status = status();
+    assert_eq!((&status["ok"], &status["schema"]), (&json!(true), &json!(1)));
+    let time = &status["time"];
+    assert_eq!(
+        (&time["end"], &time["plan_age"], &time["total_days"]),
+        (&json!("2070-01-01"), &json!(80), &json!(29_220))
+    );
+    let parts: Vec<&str> = time["split"].as_object().unwrap().keys().map(String::as_str).collect();
+    assert_eq!(parts, ["sleep", "work", "routine", "free"]);
+    assert_eq!(time["split"]["free"]["hours_per_day"], json!(4.0));
+    let week: Vec<u64> = status["week"].as_array().unwrap().iter().map(|day| day.as_u64().unwrap()).collect();
+    assert_eq!((week.len(), week.iter().sum::<u64>()), (7, 2));
+    assert_eq!(status["last_change"], status["date"]);
+    assert!(text(&life(folder.path(), &["status"])).contains("of them free"));
+}
+
+#[test]
+fn a_wrong_birth_date_is_refused() {
+    let folder = TempDir::new().unwrap();
+    for value in ["name=born value=soon", "name=life-years value=900", "name=life-sleep value=30h"] {
+        let words: Vec<&str> = ["set", "setting", "new"].into_iter().chain(value.split(' ')).collect();
+        assert!(!life(folder.path(), &words).status.success(), "{value}");
+    }
 }

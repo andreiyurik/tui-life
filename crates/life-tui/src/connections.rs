@@ -13,7 +13,8 @@ const SERVICES: &[(&str, &str)] =
 const CAUTION: usize = Agent::ALL.len();
 const FOCUS_TIMER: usize = CAUTION + 1;
 const FILE_MANAGER: usize = FOCUS_TIMER + 1;
-const LAST: usize = FILE_MANAGER + 1;
+const DAYS: usize = FILE_MANAGER + 1;
+const LAST: usize = DAYS + 1;
 const FRAMES: &[&str] = &["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -25,6 +26,7 @@ pub enum Wish {
     SetupAgain,
     FocusTimer,
     FileManager,
+    Days,
     RestartChat,
     LookForKey(String),
     ForgetKey(String),
@@ -490,6 +492,7 @@ impl Connections {
                 }
                 FOCUS_TIMER => Wish::FocusTimer,
                 FILE_MANAGER => Wish::FileManager,
+                DAYS => Wish::Days,
                 _ if self.is_part_of_setup => Wish::GoOn,
                 _ => Wish::SetupAgain,
             };
@@ -508,7 +511,7 @@ impl Connections {
 
     fn step(&mut self, by: usize) {
         self.at = (self.at + by) % (LAST + 1);
-        while self.is_part_of_setup && [FOCUS_TIMER, FILE_MANAGER].contains(&self.at) {
+        while self.is_part_of_setup && [FOCUS_TIMER, FILE_MANAGER, DAYS].contains(&self.at) {
             self.at = (self.at + by) % (LAST + 1);
         }
     }
@@ -697,6 +700,13 @@ impl Connections {
                 name: "File manager".to_owned(),
                 note: "opens the folders of your projects, also S in Projects".to_owned(),
                 is_active: self.at == FILE_MANAGER,
+                ..Item::default()
+            }));
+            rows.push(Row::Item(Item {
+                index: DAYS,
+                name: "Days of your life".to_owned(),
+                note: "your birth date and an average day, for life status and a bar".to_owned(),
+                is_active: self.at == DAYS,
                 ..Item::default()
             }));
         }

@@ -5,6 +5,7 @@ use crate::matrix::Quarter;
 use crate::occurrence::{Spelled, series_and_day, spelled_out};
 use crate::schema;
 use jiff::Timestamp;
+use jiff::civil::Date;
 use jiff::tz::TimeZone;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -119,6 +120,20 @@ impl Store {
 
     pub fn event_count(&self) -> usize {
         self.events.len()
+    }
+
+    pub fn saved_by_day(&self) -> BTreeMap<Date, usize> {
+        let zone = TimeZone::system();
+        let kept =
+            self.events.values().filter(|event| !event.is_undo() && !self.undone.contains(event.undo_key()));
+        let batches: BTreeSet<&Stamp> = kept.map(Event::undo_key).collect();
+        let mut days = BTreeMap::new();
+        for stamp in batches {
+            if let Ok(at) = Timestamp::from_millisecond(stamp.millis) {
+                *days.entry(at.to_zoned(zone.clone()).date()).or_default() += 1;
+            }
+        }
+        days
     }
 
     pub fn records(&self, kind: &str) -> impl Iterator<Item = &Record> {

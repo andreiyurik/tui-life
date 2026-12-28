@@ -8,6 +8,7 @@ use life_core::action::as_meant;
 use life_core::capture;
 use life_core::exchange::{self, HELP_GUIDE, LINES_GUIDE};
 use life_core::ledger::hledger_journal;
+use life_core::lifetime;
 use life_core::location::Location;
 use life_core::money::Book;
 use life_core::remind::notify_desktop;
@@ -94,6 +95,14 @@ fn run(command: Command, author: Author, wants_json: bool) -> Result<ExitCode, B
                 print_json(&exchange::today(&snapshot))?;
             } else {
                 print!("{}", report::markdown(&snapshot));
+            }
+        }
+        Command::Status => {
+            let snapshot = Snapshot::of(&store, day, day);
+            if wants_json {
+                print_json(&lifetime::status(&store, &snapshot, day))?;
+            } else {
+                println!("{}", report::lifetime(&store, day));
             }
         }
         Command::Show { area, which } => {

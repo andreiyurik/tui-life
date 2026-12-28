@@ -1,4 +1,5 @@
 use crate::canvas::{Area, Canvas, Ink};
+use crate::days::DaysPart;
 use crate::details::Detail;
 use crate::focus::RhythmPart;
 use crate::keys::Act;
@@ -81,6 +82,8 @@ pub enum Pick {
     Keep(Kept),
     Rhythm(RhythmPart),
     RhythmValue(RhythmPart, String),
+    Days(DaysPart),
+    DaysValue(DaysPart, String),
     HabitState(HabitState),
     CountdownState(CountdownState),
     Remove(&'static str),

@@ -21,6 +21,7 @@ life show habits [period]         every habit and its days in a period, with amo
 life show statistics [period]     tasks finished, on time or late, by list, tag and priority, compared with
                                   the time before, habits kept and focused time; periods as for focus
 life find <words> [--json]        look everywhere: tasks, notes, events, lists, goals, books, money, reviews
+life status [--json]              the days of your life and the free ones left, also for a bar widget
 life due [--notify]               rare things that wait for you, also as a desktop notification
 life remind [--once]              stay and send each reminder as a desktop notification, or look once
 life remind --service             print a systemd user service that does this while Life is closed
@@ -48,6 +49,7 @@ pub enum Command {
     Interface(Vec<String>),
     Add(Vec<String>),
     Today,
+    Status,
     Show { area: String, which: Option<String> },
     Find(String),
     Due { notify: bool },
@@ -91,6 +93,7 @@ pub fn parse(mut words: Vec<String>) -> Result<Arguments, String> {
     let command = match (name.as_str(), rest.len()) {
         ("add", 1..) => Command::Add(rest),
         ("today", 0) => Command::Today,
+        ("status", 0) => Command::Status,
         ("show", 1) => Command::Show { area: rest.remove(0), which: None },
         ("show", 2..) if AREAS_WITH_A_CHOICE.contains(&rest[0].as_str()) => {
             let which = rest.split_off(1).join(" ");

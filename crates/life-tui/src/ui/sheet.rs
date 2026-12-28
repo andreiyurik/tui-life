@@ -295,6 +295,10 @@ impl Ui {
                 self.close_sheet();
                 self.choose_manager();
             }
+            Wish::Days => {
+                self.close_sheet();
+                self.choose_days(None);
+            }
             Wish::RestartChat => {
                 self.end_trial();
                 self.start_again();

@@ -2,6 +2,7 @@ use crate::capture::clock_time;
 use crate::countdown::{Anchor, Shown};
 use crate::event::Fields;
 use crate::files::is_a_path;
+use crate::lifetime;
 use crate::matrix::{LEVELS, Near, QUARTERS};
 use crate::money::parse_amount;
 use crate::own_filter::{Conditions, TAGS_MATCH, When};
@@ -72,8 +73,20 @@ pub const ACCOUNT_TYPES: &[&str] = &["bank", "cash", "card", "savings", "investm
 
 pub const LIST_COLORS: &[&str] = &["red", "orange", "yellow", "green", "teal", "blue", "purple", "pink"];
 pub const PRIORITIES: &[&str] = &["high", "medium", "low"];
-pub const SETTINGS: &[&str] =
-    &["currency", "sex", "focus-round", "focus-break", "focus-long-break", "focus-rounds", "focus-next"];
+pub const SETTINGS: &[&str] = &[
+    "currency",
+    "sex",
+    "focus-round",
+    "focus-break",
+    "focus-long-break",
+    "focus-rounds",
+    "focus-next",
+    "born",
+    "life-years",
+    "life-sleep",
+    "life-work",
+    "life-chores",
+];
 pub const MOST_ROUNDS: u32 = 12;
 pub const MOST_MINUTES: u32 = 24 * 60;
 pub const MOST_DAYS_LONG: i64 = 366;
@@ -315,7 +328,7 @@ pub const KINDS: &[Kind] = &[
     },
     Kind {
         name: "setting",
-        about: "currency is the main one, such as USD; sex is male or female and is used for body fat; the focus timer uses focus-round, focus-break and focus-long-break, which are lengths like 25m, focus-rounds, the rounds before the long break, and focus-next, by-hand or by-itself, for how the next round or break starts",
+        about: "currency is the main one, such as USD; sex is male or female and is used for body fat; the focus timer uses focus-round, focus-break and focus-long-break, which are lengths like 25m, focus-rounds, the rounds before the long break, and focus-next, by-hand or by-itself, for how the next round or break starts; born is the birth date and life-years how many years to plan for, and life-sleep, life-work and life-chores are lengths like 8h of an average day: they count the days left and the free ones among them",
         fields: &[must("name", FieldType::OneOf(SETTINGS)), must("value", FieldType::Text)],
     },
     Kind {
@@ -458,6 +471,24 @@ fn rule_problems(kind: &str, fields: &Fields) -> Vec<String> {
             }
             Some("sex") => {
                 require(matches!(text("value"), Some("male" | "female")), "sex must be male or female");
+            }
+            Some(lifetime::BORN) => {
+                let is_a_day = text("value").is_some_and(|value| value.parse::<Date>().is_ok());
+                require(is_a_day, "born must be a birth date like 1990-05-31");
+            }
+            Some(lifetime::YEARS) => {
+                let years = text("value").and_then(|value| value.parse::<i16>().ok());
+                require(
+                    years.is_some_and(|years| (1..=lifetime::MOST_YEARS).contains(&years)),
+                    "life-years must be a number from 1 to 120",
+                );
+            }
+            Some(lifetime::SLEEP | lifetime::WORK | lifetime::CHORES) => {
+                let length = text("value").and_then(minutes_from_text);
+                require(
+                    length.is_some_and(|length| length <= MOST_MINUTES),
+                    "a part of the day must be a length like 8h or 7h30m",
+                );
             }
             Some("focus-rounds") => {
                 let rounds = text("value").and_then(|value| value.parse::<u32>().ok());

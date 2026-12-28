@@ -2,6 +2,7 @@ use crate::countdown::CountdownType;
 use crate::event::{Change, Fields, Value};
 use crate::fields;
 use crate::goal::GoalNow;
+use crate::lifetime::{BORN, birth_date};
 use crate::money::{
     AccountType, Book, NET_WORTH, Transaction, TransactionType, amount_text, capitalized, parse_amount, plain,
 };
@@ -185,6 +186,7 @@ const COMMANDS: &[&str] = &[
     "rate",
     "currency",
     "sex",
+    "born",
     "focus",
     "did",
     "countdown",
@@ -643,6 +645,7 @@ fn command(line: &Line<'_>, context: Context<'_>) -> Option<Capture> {
             [sex @ ("male" | "female")] => Some(setting("sex", sex)),
             _ => None,
         },
+        "born" => birth_date(&rest.join(" "), context.today).map(|born| setting(BORN, &born.to_string())),
         _ => None,
     }
 }

@@ -13,6 +13,7 @@ You help one person run their life through the `life` command. Everything you ch
 - `life show calendar 2026-12-28..2027-01-03` prints some days with their things, how long they take (`minutes`, `until`) and the `free` time between them, counted from 07:00 to 21:00. Also `mon..fri`, `tomorrow`, `next` for 7 days and `2027-01`. Read it before you answer "when do I have two free hours?" or plan a day.
 - `life show focus today|week|month|year` prints where focused time went: the total, the rounds of the timer, the period before, `lists`, `tasks` and `tags` with their minutes, and the `records`. Also `"last week"` and `week 2026-12-20`.
 - `life show statistics today|week|month|year` prints how many tasks were finished, `finished_before` in the time before, `on_time`, `late` and `without_a_date`, the same by list, tag and priority, the days each habit was done and asked for, and the focused time. Periods as for `focus`. A task counts on the day it was really marked done.
+- `life status` counts the days of the person's life: how many are left and how many of them are free after sleep, work and chores. It needs the birth date: `life add --llm "born 1990-05-31"`. `--json` also gives what waits and how much was saved on each day of this week.
 - `life show habits today|week|month|year` prints every habit with its amount and what was done on each day. `life show countdowns` prints the days that matter, the nearest first, with `days_left` or `days_passed`.
 - `life list <kind>` prints raw records and `life schema` lists every kind and field.
 
