@@ -234,19 +234,27 @@ pub fn unfinished_goal(input: &str, today: Date, known: &Known) -> Option<Fields
 fn after_a_ready_word<'a>(input: &'a str, context: Context<'_>) -> &'a str {
     const THINGS_ON_ONE_PAGE: [(&str, CaptureKind); 3] =
         [("goal", CaptureKind::Goal), ("habit", CaptureKind::Habit), ("countdown", CaptureKind::Countdown)];
+    const THINGS_ON_OTHER_PAGES: [&str; 4] = ["book", "film", "article", "project"];
     let Some((ready, rest)) = input.split_once(' ') else { return input };
     let ready = ready.to_lowercase();
     let typed = rest.split(' ').next().unwrap_or_default();
     let is_measure = |word: &str| MEASURES.iter().any(|(known, _, _)| *known == word);
+    let kind_of =
+        |word: &str| THINGS_ON_ONE_PAGE.iter().find(|(known, _)| *known == word).map(|(_, kind)| *kind);
+    let read = |text: &str| command(&Line::read(text, context), context).map(|capture| capture.kind);
     if typed == ready && (COMMANDS.contains(&typed) || is_measure(typed)) {
         return rest;
     }
     if is_measure(&ready) && is_measure(typed) {
         return rest;
     }
-    let kind_of =
-        |word: &str| THINGS_ON_ONE_PAGE.iter().find(|(known, _)| *known == word).map(|(_, kind)| *kind);
-    let read = |text: &str| command(&Line::read(text, context), context).map(|capture| capture.kind);
+    if is_measure(&ready) && kind_of(typed).is_some() {
+        let is_a_number = |word: &str| parse_amount(word).is_some();
+        return if rest.split(' ').nth(1).is_some_and(is_a_number) { input } else { rest };
+    }
+    if THINGS_ON_OTHER_PAGES.contains(&ready.as_str()) && typed == "goal" {
+        return if read(rest) == Some(CaptureKind::Goal) { rest } else { input };
+    }
     match (kind_of(&ready), kind_of(typed)) {
         (Some(CaptureKind::Goal), Some(_)) if read(input).is_some() => input,
         (Some(_), Some(kind)) if read(rest) == Some(kind) => rest,
@@ -1758,6 +1766,11 @@ mod tests {
             ("goal habit streak 0..100 days @2027-06-01", CaptureKind::Goal, "habit streak"),
             ("habit goal Spanish 0..500 words @2027-06-01", CaptureKind::Goal, "Spanish"),
             ("habit habit Read 3x", CaptureKind::Habit, "Read"),
+            ("weight goal Spanish 0..500 words @2027-06-01", CaptureKind::Goal, "Spanish"),
+            ("weight habit Read 3x", CaptureKind::Habit, "Read"),
+            ("book goal Spanish 0..500 words @2027-06-01", CaptureKind::Goal, "Spanish"),
+            ("project goal Spanish 0..500 words @2027-06-01", CaptureKind::Goal, "Spanish"),
+            ("book goal setting for teams", CaptureKind::Book, "goal setting for teams"),
             ("countdown countdown Trip @05-12", CaptureKind::Countdown, "Trip"),
             ("project project Blog", CaptureKind::Project, "Blog"),
         ] {
@@ -1783,6 +1796,7 @@ mod tests {
             fields! { "title": "Run", "measure": "run", "start": 0.0, "target": 10.0, "unit": "km" }
         );
         assert_eq!(text(&of("goal goal Learn to swim"), "title"), "Learn to swim");
+        assert_eq!(text(&of("weight goal Learn to swim"), "title"), "Learn to swim");
         assert_eq!(text(&of("goal Выучить испанский 0..10"), "title"), "Выучить испанский");
         assert_eq!(text(&of("goal weight 78"), "measure"), "weight");
         assert_eq!(of("goal 0..10 km @2027-06-01").get("due"), Some(&json!("2027-06-01")));

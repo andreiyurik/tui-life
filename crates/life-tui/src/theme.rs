@@ -175,6 +175,27 @@ impl Palette {
         }
     }
 
+    pub fn on_paper(self, paper: Rgb) -> Self {
+        let ink = |color: Rgb, ratio: f32| color.legible_on(paper, ratio);
+        let vivid = |color: Rgb| ink(color, 4.5);
+        let text = ink(self.text, 7.0);
+        Self {
+            base: paper,
+            raised: paper,
+            selection: paper.mix(self.accent, 0.24),
+            text,
+            bright: ink(self.bright, 9.0),
+            muted: vivid(self.muted),
+            faint: paper.mix(text, 0.24),
+            accent: vivid(self.accent),
+            good: vivid(self.good),
+            warn: vivid(self.warn),
+            cool: vivid(self.cool),
+            alarm: vivid(self.alarm),
+            lists: self.lists.map(vivid),
+        }
+    }
+
     pub fn is_dark(&self) -> bool {
         self.base.luminance() < self.text.luminance()
     }

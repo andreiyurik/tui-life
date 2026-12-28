@@ -1,6 +1,6 @@
 use crate::canvas::{Area, Canvas, Ink};
 use crate::keys::Act;
-use crate::panel::{PANEL_FRAME, card, panel};
+use crate::panel::card;
 use crate::screen::{Hit, RowId, Screen};
 use crate::theme::Rgb;
 use jiff::ToSpan;
@@ -15,8 +15,6 @@ const WIDEST_CELL: i32 = 9;
 const PICKER_CELL: i32 = 6;
 const PICKER_FRAME: i32 = 9;
 pub const STRIP_HEIGHT: i32 = 3;
-pub const PANEL_HEIGHT: i32 = PANEL_FRAME + 1 + WEEKS + 1;
-pub const TALL_PANEL_HEIGHT: i32 = PANEL_HEIGHT + WEEKS + 1;
 
 #[derive(Clone, Copy)]
 struct Shown {
@@ -116,14 +114,18 @@ fn paint_marks(canvas: &mut Canvas<'_, '_>, area: Area, day: Date, screen: &Scre
 }
 
 fn paint_small_day(canvas: &mut Canvas<'_, '_>, cell: Area, day: Date, screen: &Screen, shown: Shown) {
-    if let Some(color) = cell_color(canvas, day, screen, shown.chosen) {
+    let color = cell_color(canvas, day, screen, shown.chosen);
+    if let Some(color) = color {
         canvas.fill(cell, color);
     }
+    let before = canvas.legible_on(None);
+    canvas.legible_on(color.or(before));
     let ink = number_ink(canvas, day, screen, is_same_month(day, shown.month));
     canvas.text(cell.x + 1, cell.y, &format!("{:>2}", day.day()), ink);
     if cell.height > 1 {
         paint_marks(canvas, Area::new(cell.x + 1, cell.y + 1, cell.width - 1, 1), day, screen);
     }
+    canvas.legible_on(before);
     screen.mark(cell, Hit::Day(day));
 }
 
@@ -209,17 +211,18 @@ pub fn paint_day_in_words(canvas: &mut Canvas<'_, '_>, area: Area, day: Date, pl
     canvas.text(x, area.y, &words, Ink::new(palette.muted));
 }
 
-pub fn paint_panel(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
+pub fn paint_month(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen, is_tall: bool) -> i32 {
+    let palette = canvas.palette;
     let shown = Shown { month: screen.shown_month(), chosen: screen.data.journal.day };
+    let (rows, gap) = if is_tall { (2, 1) } else { (1, 0) };
+    let grid = Area::new(area.x - 1, area.y + 1 + gap, area.width + 1, 1 + WEEKS * rows);
+    let last = Area::new(area.x, grid.bottom() + gap, area.width, 1);
     let is_active = screen.is_pane_active(|id| *id == RowId::Calendar);
-    let inner = panel(canvas, area, &title(shown.month), "", is_active);
-    if inner.height < 2 {
-        return;
-    }
-    paint_controls(canvas, inner.right(), area.y + 1, screen, shown);
-    let left = inner.x - 1;
-    paint_grid(canvas, Area::new(left, inner.y, inner.right() - left, inner.height - 1), screen, shown);
-    let last = Area::new(inner.x, inner.bottom() - 1, inner.width, 1);
+    let ink = Ink::new(if is_active { palette.accent } else { palette.bright }).bold();
+    let after = canvas.text(area.x, area.y, &shown.month.strftime("%B").to_string(), ink) + 1;
+    canvas.text(after, area.y, &shown.month.strftime("%Y").to_string(), Ink::new(palette.muted));
+    paint_controls(canvas, area.right(), area.y, screen, shown);
+    paint_grid(canvas, grid, screen, shown);
     match screen.hovered_day {
         Some(day) if screen.drag.is_none() => {
             let plans: Vec<&Plan> = screen.data.calendar.on(day).iter().collect();
@@ -227,7 +230,8 @@ pub fn paint_panel(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
         }
         _ => paint_legend(canvas, last, screen),
     }
-    screen.mark(area, Hit::Calendar);
+    screen.mark(Area::new(grid.x, area.y, grid.width, last.bottom() - area.y), Hit::Calendar);
+    last.bottom()
 }
 
 pub fn paint_strip(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {

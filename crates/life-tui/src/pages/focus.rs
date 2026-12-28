@@ -1,11 +1,12 @@
 use crate::bigtext;
 use crate::canvas::{Area, Canvas, Ink};
 use crate::chips::{self, Chip, chip};
-use crate::focus::{Stage, progress_told};
+use crate::focus::{Stage, progress_lines};
 use crate::keys::Act;
 use crate::pages::statistics;
-use crate::pixels::{self, Picture};
-use crate::screen::{DayRow, Hit, RowId, Screen};
+use crate::panel::wrapped;
+use crate::screen::{DayRow, Hit, Screen};
+use crate::sun::{self, Light, Sign, Sun};
 use crate::theme::Rgb;
 use jiff::civil::Time;
 use life_core::text::length_text;
@@ -13,29 +14,29 @@ use life_core::timer::Phase;
 use life_core::today::{EntryState, EntryType};
 
 const PAGE_WIDTH: i32 = 96;
-const NEXT_COUNT: usize = 3;
-const BIG_LINES: usize = 2;
-const LINE_HEIGHT: i32 = bigtext::ROWS as i32 + 1;
 const TOP: i32 = 3;
-const LEAST_HEIGHT_FOR_BIG_LETTERS: i32 = 20;
-const LEAST_HEIGHT_FOR_SQUARES: i32 = 16;
-const LEAST_HEIGHT_FOR_BLOCKS: i32 = 12;
+const MARGIN: i32 = 3;
+const LEAST_HEIGHT_FOR_BIG_DIGITS: i32 = 12;
+const LEAST_ROWS_ABOVE_THE_WORDS: i32 = 20;
+const LEAST_WORDS_BESIDE: i32 = 26;
+const MOST_WORDS_BESIDE: i32 = 50;
 const BESIDE: i32 = 4;
-const LONGEST_LINE: i32 = 52;
+const COLUMN_HEIGHT: i32 = 14;
+const MOST_TITLE_LINES: usize = 3;
+const MOST_ASIDE_LINES: usize = 4;
+const SOON: i64 = 180;
+const SECONDS_A_TURN: i64 = 3600;
 const NO_TASK: &str = "No task";
+const STAR: &str = "★ ";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Part {
-    Label,
-    Picture,
     Time,
-    Progress,
-    Marks,
     Title,
     Aside,
-    Day,
+    Marks,
+    Event,
     Chips,
-    Next,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -71,131 +72,214 @@ fn height_of(blocks: &[Block]) -> i32 {
     gaps + blocks.iter().map(|block| block.height).sum::<i32>()
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Place {
+    Above(i32),
+    Beside(i32),
+    Nowhere,
+}
+
+fn even(rows: i32) -> i32 {
+    rows.min(sun::MOST_ROWS) / 2 * 2
+}
+
+fn place_of_sun(width: i32, room: i32, words: i32) -> Place {
+    let above = even((room - words - 1).min(width / 2));
+    let beside = even(room.min((width - BESIDE - LEAST_WORDS_BESIDE) / 2));
+    match () {
+        () if above >= LEAST_ROWS_ABOVE_THE_WORDS => Place::Above(above),
+        () if beside.max(above) < sun::LEAST_ROWS => Place::Nowhere,
+        () if beside >= above => Place::Beside(beside),
+        () => Place::Above(above),
+    }
+}
+
+struct Words {
+    title: Vec<String>,
+    aside: Vec<String>,
+    event: Option<String>,
+    chips: Vec<Vec<(i32, Chip)>>,
+    chip_step: i32,
+    is_centered: bool,
+}
+
+impl Words {
+    fn within(canvas: &Canvas<'_, '_>, screen: &Screen, width: i32, is_centered: bool) -> Self {
+        let stage = screen.focus.stage();
+        let mut title = wrapped(canvas, &title(screen, stage), width);
+        if title.len() > MOST_TITLE_LINES {
+            let rest = title.split_off(MOST_TITLE_LINES - 1).join(" ");
+            title.push(canvas.fit(&rest, width));
+        }
+        let asides = asides(screen, stage);
+        let in_one_line = asides.join(", ");
+        let mut aside = match canvas.width_of(&in_one_line) <= width {
+            true if in_one_line.is_empty() => Vec::new(),
+            true => vec![in_one_line],
+            false => asides.iter().flat_map(|aside| wrapped(canvas, aside, width)).collect(),
+        };
+        aside.truncate(MOST_ASIDE_LINES);
+        let chips = chips::placed(canvas, chips_of(screen, stage), width);
+        let event = next_event(screen).filter(|event| canvas.width_of(event) <= width);
+        Self { title, aside, event, chips, chip_step: 1, is_centered }
+    }
+
+    fn blocks(&self, time: i32) -> Vec<Block> {
+        let chips = (self.chips.len() as i32 - 1) * self.chip_step + 1;
+        let event = i32::from(self.event.is_some() && !self.is_centered);
+        vec![
+            block(Part::Time, time, 0, 10),
+            block(Part::Title, self.title.len() as i32, i32::from(time > 0), 9),
+            block(Part::Aside, self.aside.len() as i32, 0, 5),
+            block(Part::Marks, 1, 1, 6),
+            block(Part::Event, event, 1, 2),
+            block(Part::Chips, chips, if self.is_centered { 1 } else { 2 }, 8),
+        ]
+    }
+
+    fn height(&self) -> i32 {
+        let blocks: Vec<Block> = self.blocks(0).into_iter().filter(|block| block.height > 0).collect();
+        height_of(&blocks)
+    }
+
+    fn write(&self, canvas: &mut Canvas<'_, '_>, area: Area, y: i32, text: &str, ink: Ink) -> i32 {
+        let text = canvas.fit(text, area.width);
+        let free = if self.is_centered { (area.width - canvas.width_of(&text)) / 2 } else { 0 };
+        canvas.hint(area.x + free, y, &text, ink);
+        area.x + free
+    }
+
+    fn paint(&self, canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen, blocks: &[Block]) {
+        let stage = screen.focus.stage();
+        let palette = canvas.palette;
+        let mut y = area.y;
+        for (index, Block { part, height, gap, .. }) in blocks.iter().enumerate() {
+            y += if index == 0 { 0 } else { *gap };
+            match part {
+                Part::Time => paint_time(canvas, Area::new(area.x, y, area.width, *height), screen, stage),
+                Part::Title => {
+                    let ink = Ink::new(title_color(canvas, screen, stage)).bold();
+                    for (row, line) in (y..).zip(&self.title) {
+                        let start = self.write(canvas, area, row, line, ink);
+                        if line.starts_with(STAR) {
+                            canvas.text(start, row, STAR.trim_end(), Ink::new(palette.accent).bold());
+                        }
+                        screen.mark(Area::new(start, row, canvas.width_of(line), 1), Hit::Act(Act::Focus));
+                    }
+                }
+                Part::Aside => {
+                    for (row, line) in (y..).zip(&self.aside) {
+                        self.write(canvas, area, row, line, Ink::new(palette.muted).italic());
+                    }
+                }
+                Part::Marks => paint_marks(canvas, Area::new(area.x, y, area.width, 1), screen, self),
+                Part::Event => {
+                    if let Some(event) = &self.event {
+                        self.write(canvas, area, y, event, Ink::new(palette.cool));
+                    }
+                }
+                Part::Chips => {
+                    for (row, line) in self.chips.iter().enumerate() {
+                        let free = area.width - chips::width_of(canvas, line);
+                        let start = area.x + if self.is_centered { free / 2 } else { 0 };
+                        for (x, chip) in line {
+                            chip.paint(canvas, start + x, y + row as i32 * self.chip_step, screen);
+                        }
+                    }
+                }
+            }
+            y += height;
+        }
+    }
+}
+
 pub fn paint(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
     if screen.is_on_statistics() {
         statistics::paint(canvas, area, screen);
         return;
     }
-    let width = (area.width - 6).min(PAGE_WIDTH);
-    let page = Area::new((area.width - width) / 2, area.y, width, area.height);
-    paint_top(canvas, page, screen);
+    let width = area.width - 2 * MARGIN;
+    let page_width = width.min(PAGE_WIDTH);
+    let page = Area::new((area.width - page_width) / 2, area.y, page_width, area.height);
     let stage = screen.focus.stage();
-    let is_at_rest = stage == Stage::Rest;
-    let next = next_rows(screen);
-    let title = title(screen);
-    let chips = chips::placed(canvas, chips_of(screen, stage), page.width);
     let time = screen.focus.time_text(screen.rhythm());
-    let face = face_of(area, &time);
-    let big = bigtext::wrap(&title, page.width as usize, BIG_LINES)
-        .filter(|_| is_at_rest && area.height >= LEAST_HEIGHT_FOR_BIG_LETTERS);
-    let title_height = big.as_ref().map_or(1, |lines| lines.len() as i32 * LINE_HEIGHT - 1);
-    let aside = aside(screen, stage);
-    let has_aside = i32::from(aside.is_some());
-    let next_height = next.len() as i32;
-    let blocks = if is_at_rest {
-        vec![
-            block(Part::Label, 1, 0, 6),
-            block(Part::Title, title_height, 1, 10),
-            block(Part::Aside, has_aside, 1, 7),
-            block(Part::Day, i32::from(day_progress(screen).is_some()), 1, 4),
-            block(Part::Marks, 1, 1, 8),
-            block(Part::Chips, chips.len() as i32, 1, 9),
-            block(Part::Next, next_height, 1, 5),
-        ]
-    } else {
-        let has_line = i32::from(line_of(screen).is_some());
-        let has_marks = i32::from(!screen.focus.is_stopwatch());
-        vec![
-            block(Part::Label, 1, 0, 6),
-            block(Part::Picture, pixels::PICTURE_ROWS, 1, 2),
-            block(Part::Time, face.height(), 1, 10),
-            block(Part::Progress, has_line, 1, 7),
-            block(Part::Marks, has_marks, 1, 5),
-            block(Part::Title, 1, 1, 9),
-            block(Part::Aside, has_aside, 0, 4),
-            block(Part::Chips, chips.len() as i32, 1, 8),
-            block(Part::Next, next_height, 1, 1),
-        ]
-    };
-    let is_tight = area.height < LEAST_HEIGHT_FOR_BLOCKS;
-    let top = if is_tight { 2 } else { TOP };
-    let blocks = fitting(&blocks, page.bottom() - top);
-    let height = height_of(&blocks);
-    let mut y = (page.y + (page.height - height) / 2).max(top);
-    let has_picture = blocks.iter().any(|block| block.part == Part::Picture);
-    for (index, Block { part, height, gap, .. }) in blocks.into_iter().enumerate() {
-        y += if index == 0 { 0 } else { gap };
-        let place = Area::new(page.x, y, page.width, height);
-        let palette = canvas.palette;
-        match part {
-            Part::Label => {
-                let color = color_of(canvas, stage);
-                canvas.centered(place, y, &spaced(&label(screen, stage)), Ink::new(color).bold());
-            }
-            Part::Picture => {
-                let x = place.x + (place.width - pixels::picture_width()) / 2;
-                let is_odd = is_odd_second(screen);
-                pixels::paint_picture(canvas, (x, y), picture_of(screen, stage), is_odd, screen.squares);
-            }
-            Part::Time => paint_time(canvas, place, screen, (stage, face, &time), has_picture),
-            Part::Progress => {
-                if let Some(share) = line_of(screen) {
-                    let width = LONGEST_LINE.min(place.width);
-                    let line = Area::new(place.x + (place.width - width) / 2, y, width, 1);
-                    canvas.bar(line, share, None, color_of(canvas, stage));
-                }
-            }
-            Part::Marks => paint_marks(canvas, place, screen, stage),
-            Part::Title => {
-                paint_title(canvas, place, screen, &title, big.clone());
-                if !is_at_rest {
-                    screen.mark(place, Hit::Act(Act::Focus));
-                } else if let Some(id) = screen.selected() {
-                    screen.mark_row(place, id.clone());
-                }
-            }
-            Part::Aside => {
-                let aside = aside.as_deref().unwrap_or_default();
-                let ink = Ink::new(palette.muted).italic();
-                if matches!(screen.selected_day_row(), Some(DayRow::Leftover(_))) {
-                    canvas.hint_centered(place, y, aside, ink);
-                } else {
-                    canvas.centered(place, y, aside, ink);
-                }
-            }
-            Part::Day => {
-                let width = 40.min(place.width);
-                let line = Area::new(place.x + (place.width - width) / 2, y, width, 1);
-                canvas.bar(line, day_progress(screen).unwrap_or_default(), None, palette.good);
-            }
-            Part::Chips => {
-                for (row, line) in chips.iter().enumerate() {
-                    let start = place.x + (place.width - chips::width_of(canvas, line)) / 2;
-                    for (x, chip) in line {
-                        chip.paint(canvas, start + x, y + row as i32, screen);
-                    }
-                }
-            }
-            Part::Next => {
-                for (row, (id, title)) in (y..).zip(&next) {
-                    canvas.centered(place, row, title, Ink::new(palette.muted));
-                    screen.mark_row(Area::new(place.x, row, place.width, 1), id.clone());
-                }
-            }
+    let sun = sun_of(screen, stage, &time);
+    let room = area.bottom() - TOP;
+    let words = Words::within(canvas, screen, page.width, true);
+    match place_of_sun(width, room, words.height()) {
+        Place::Above(rows) => {
+            paint_top(canvas, page, screen);
+            let y = TOP + (room - rows - 1 - words.height()) / 2;
+            paint_sun(canvas, (area.width / 2 - rows, y), rows, &sun, screen);
+            let below = Area::new(page.x, y + rows + 1, page.width, words.height());
+            words.paint(canvas, below, screen, &fitting(&words.blocks(0), below.height));
         }
-        y += height;
+        Place::Beside(rows) => {
+            let beside = (width - 2 * rows - BESIDE).min(MOST_WORDS_BESIDE);
+            let whole = 2 * rows + BESIDE + beside;
+            let x = (area.width - whole) / 2;
+            paint_top(canvas, Area::new(x, area.y, whole, area.height), screen);
+            let y = TOP + (room - rows) / 2;
+            paint_sun(canvas, (x, y), rows, &sun, screen);
+            let down = ((rows - COLUMN_HEIGHT) / 2).max(0);
+            let column = Area::new(x + 2 * rows + BESIDE, y + down, beside, area.bottom() - y - down);
+            let mut words = Words::within(canvas, screen, beside, false);
+            words.chip_step = 2;
+            if words.height() > column.height {
+                words.chip_step = 1;
+            }
+            words.paint(canvas, column, screen, &fitting(&words.blocks(0), column.height));
+        }
+        Place::Nowhere => {
+            paint_top(canvas, page, screen);
+            let has_big_digits = area.height >= LEAST_HEIGHT_FOR_BIG_DIGITS
+                && bigtext::width(&time).is_some_and(|width| width as i32 <= page.width);
+            let time = if has_big_digits { bigtext::ROWS as i32 } else { 1 };
+            let top = if area.height < LEAST_HEIGHT_FOR_BIG_DIGITS { 2 } else { TOP };
+            let blocks = fitting(&words.blocks(time), area.bottom() - top);
+            let height = height_of(&blocks);
+            let y = top + (area.bottom() - top - height) / 2;
+            words.paint(canvas, Area::new(page.x, y, page.width, height), screen, &blocks);
+        }
     }
-    if y < area.bottom() - 2
-        && let Some(event) = next_event(screen)
-    {
-        canvas.centered(page, area.bottom() - 2, &event, Ink::new(canvas.palette.cool));
+}
+
+fn paint_sun(canvas: &mut Canvas<'_, '_>, (x, y): (i32, i32), rows: i32, sun: &Sun<'_>, screen: &Screen) {
+    for row in sun.paint(canvas, x, y, rows) {
+        screen.mark(row, Hit::Sun);
+    }
+}
+
+fn sun_of<'a>(screen: &Screen, stage: Stage, time: &'a str) -> Sun<'a> {
+    let is_stopwatch = screen.focus.is_stopwatch();
+    let level = match screen.focus.run() {
+        None => f32::from(u8::from(!is_stopwatch)),
+        Some(run) => match run.share_passed(screen.focus.at) {
+            Some(share) => 1.0 - share as f32,
+            None => {
+                let passed = run.passed(screen.focus.at).as_secs();
+                (passed % SECONDS_A_TURN) as f32 / SECONDS_A_TURN as f32
+            }
+        },
+    };
+    let is_paused = matches!(stage, Stage::Paused | Stage::BreakPaused | Stage::Waiting);
+    Sun {
+        level,
+        light: if stage.is_break() { Light::Cool } else { Light::Warm },
+        is_dimmed: is_paused || stage == Stage::Unsure,
+        sign: match () {
+            () if is_paused => Some(Sign::Paused),
+            () if is_stopwatch => Some(Sign::Rising),
+            () => None,
+        },
+        time,
     }
 }
 
 fn paint_top(canvas: &mut Canvas<'_, '_>, page: Area, screen: &Screen) {
     let palette = canvas.palette;
     let clock = screen.now.strftime("%H:%M").to_string();
-    let mut end = canvas.right(page.right(), 1, &clock, Ink::new(palette.muted)) - 3;
+    let mut end = canvas.right(page.right(), 1, &clock, Ink::new(palette.bright).bold()) - 3;
     let is_stopwatch = screen.focus.timer.is_stopwatch;
     let other = if is_stopwatch { "rounds" } else { "stopwatch" };
     let mut links = vec![("s", "lengths", Act::Settings)];
@@ -220,137 +304,86 @@ fn paint_top(canvas: &mut Canvas<'_, '_>, page: Area, screen: &Screen) {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Face {
-    Squares,
-    Blocks,
-    Plain,
-}
-
-impl Face {
-    fn height(self) -> i32 {
-        match self {
-            Self::Squares => pixels::DIGIT_ROWS,
-            Self::Blocks => bigtext::ROWS as i32,
-            Self::Plain => 1,
-        }
-    }
-}
-
-fn face_of(area: Area, time: &str) -> Face {
-    let blocks = bigtext::width(time).map_or(i32::MAX, |width| width as i32);
-    match () {
-        () if area.height >= LEAST_HEIGHT_FOR_SQUARES && pixels::width_of(time) <= area.width - 6 => {
-            Face::Squares
-        }
-        () if area.height >= LEAST_HEIGHT_FOR_BLOCKS && blocks <= area.width - 2 => Face::Blocks,
-        () => Face::Plain,
-    }
-}
-
 fn color_of(canvas: &Canvas<'_, '_>, stage: Stage) -> Rgb {
     let palette = canvas.palette;
     match stage {
         Stage::Paused | Stage::BreakPaused | Stage::Waiting | Stage::Unsure => palette.muted,
         Stage::Break | Stage::BreakOver => palette.cool,
-        Stage::Rest | Stage::Work | Stage::RoundOver => palette.accent,
+        Stage::Rest | Stage::Work | Stage::RoundOver => palette.warn,
     }
 }
 
-fn is_odd_second(screen: &Screen) -> bool {
-    let passed = screen.focus.run().map(|run| run.passed(screen.focus.at).as_secs());
-    passed.is_some_and(|seconds| seconds % 2 == 1)
-}
-
-fn picture_of(screen: &Screen, stage: Stage) -> Picture {
-    let run = screen.focus.run();
-    match run.map(|run| run.phase) {
-        Some(Phase::Break) => Picture::Cup,
-        Some(Phase::LongBreak) => Picture::Evening,
-        _ => {
-            let passed = run.and_then(|run| run.share_passed(screen.focus.at)).unwrap_or_default();
-            Picture::Candle { left: 1.0 - passed, is_lit: stage == Stage::Work }
-        }
-    }
-}
-
-fn paint_time(
-    canvas: &mut Canvas<'_, '_>,
-    place: Area,
-    screen: &Screen,
-    (stage, face, time): (Stage, Face, &str),
-    has_picture: bool,
-) {
+fn title_color(canvas: &Canvas<'_, '_>, screen: &Screen, stage: Stage) -> Rgb {
     let palette = canvas.palette;
-    let color = match stage {
-        Stage::Paused | Stage::BreakPaused | Stage::Waiting | Stage::Unsure => palette.muted,
-        Stage::RoundOver => palette.accent,
-        Stage::BreakOver => palette.cool,
-        Stage::Rest | Stage::Work | Stage::Break => palette.bright,
-    };
-    match face {
-        Face::Squares => {
-            let width = pixels::width_of(time);
-            let beside = pixels::SMALL_PICTURE_COLUMNS + BESIDE;
-            let has_room = !has_picture && width + beside <= place.width;
-            let whole = if has_room { width + beside } else { width };
-            let mut x = place.x + (place.width - whole) / 2;
-            if has_room {
-                let down = place.y + pixels::DIGIT_ROWS - pixels::SMALL_PICTURE_ROWS;
-                let picture = picture_of(screen, stage);
-                pixels::paint_small_picture(canvas, (x, down), picture, is_odd_second(screen));
-                x += beside;
-            }
-            pixels::paint_digits(canvas, x, place.y, time, color, screen.squares);
-        }
-        Face::Blocks => {
-            for (row, line) in bigtext::render(time).iter().flatten().enumerate() {
-                let x = place.x + (place.width - line.chars().count() as i32) / 2;
-                canvas.gradient(x, place.y + row as i32, line, color, color);
+    match stage {
+        Stage::RoundOver | Stage::BreakOver => return color_of(canvas, stage),
+        Stage::Rest | Stage::Work | Stage::Paused => {}
+        _ => return palette.bright,
+    }
+    let is_finished = screen.selected_day_row().is_some_and(|row| !row.is_open())
+        || (stage == Stage::Rest && all_done(screen));
+    let sweep = screen.selected().and_then(|id| screen.sweep_of(id)).unwrap_or(1.0);
+    if is_finished { palette.bright.mix(palette.good, sweep) } else { palette.bright }
+}
+
+fn paint_time(canvas: &mut Canvas<'_, '_>, place: Area, screen: &Screen, stage: Stage) {
+    let time = screen.focus.time_text(screen.rhythm());
+    let color = color_of(canvas, stage);
+    let lines = bigtext::render(&time).filter(|_| place.height > 1);
+    let width = lines.as_ref().map_or(canvas.width_of(&time), |lines| lines[0].chars().count() as i32);
+    let x = place.x + (place.width - width) / 2;
+    match lines {
+        Some(lines) => {
+            for (row, line) in (place.y..).zip(&lines) {
+                canvas.gradient(x, row, line, color, color);
             }
         }
-        Face::Plain => canvas.centered(place, place.y, time, Ink::new(color).bold()),
+        None => canvas.centered(place, place.y, &time, Ink::new(color).bold()),
     }
-    screen.mark(place, Hit::Act(Act::Open));
+    screen.mark(Area::new(x, place.y, width, place.height), Hit::Sun);
 }
 
-fn line_of(screen: &Screen) -> Option<f64> {
-    if let Some(share) = screen.focus.run()?.share_passed(screen.focus.at) {
-        return Some(share);
-    }
-    let progress = screen.progress_of(screen.focus.chosen.as_ref()?);
-    progress.planned.map(|planned| f64::from(progress.done) / f64::from(planned.max(1)))
-}
-
-fn paint_marks(canvas: &mut Canvas<'_, '_>, place: Area, screen: &Screen, stage: Stage) {
-    let palette = canvas.palette;
+fn told_beside_marks(screen: &Screen, stage: Stage) -> String {
     let (rhythm, timer, at) = (screen.rhythm(), &screen.focus.timer, screen.focus.at);
-    let beside = match screen.focus.run() {
-        None if timer.is_stopwatch => "A stopwatch, it counts up".to_owned(),
-        None => format!("{} round", length_text(timer.next_round(rhythm))),
-        Some(run) => match run.ends_at(at).filter(|_| !stage.is_over()) {
-            Some(end) => screen.focus.offset.to_datetime(end).strftime("until %H:%M").to_string(),
-            None => String::new(),
-        },
-    };
-    let is_stopwatch = screen.focus.is_stopwatch();
-    let count = if is_stopwatch { 0 } else { rhythm.rounds as i32 };
-    let done = timer.rounds_done(at) as i32 + i32::from(stage == Stage::RoundOver);
-    let marks = (count * 2 - 1).max(0);
-    let gap = if beside.is_empty() || marks == 0 { 0 } else { 3 };
-    let mut x = place.x + (place.width - marks - gap - canvas.width_of(&beside)) / 2;
-    for index in 0..count {
-        let is_now = index == done && matches!(stage, Stage::Work | Stage::Paused | Stage::Waiting);
-        let (mark, color) = match () {
-            () if index < done => ("●", palette.accent),
-            () if is_now => ("○", palette.accent),
-            () => ("○", palette.muted),
-        };
-        canvas.text(x, place.y, mark, Ink::new(color));
-        x += 2;
+    match (stage, screen.focus.run()) {
+        (Stage::Paused | Stage::BreakPaused, _) => "paused".to_owned(),
+        (Stage::RoundOver | Stage::BreakOver | Stage::Unsure, _) => String::new(),
+        _ if screen.focus.is_stopwatch() => "stopwatch, counts up".to_owned(),
+        (_, None) => format!("{} round", length_text(timer.next_round(rhythm))),
+        (_, Some(run)) => run.ends_at(at).map_or_else(String::new, |end| {
+            screen.focus.offset.to_datetime(end).strftime("until %H:%M").to_string()
+        }),
     }
-    x += if marks == 0 { 0 } else { gap - 1 };
-    canvas.text(x, place.y, &beside, Ink::new(palette.muted));
+}
+
+fn paint_marks(canvas: &mut Canvas<'_, '_>, place: Area, screen: &Screen, words: &Words) {
+    const GAP: i32 = 3;
+    let palette = canvas.palette;
+    let stage = screen.focus.stage();
+    let is_stopwatch = screen.focus.is_stopwatch();
+    let count = if is_stopwatch { 0 } else { screen.rhythm().rounds as i32 };
+    let done = screen.focus.timer.rounds_done(screen.focus.at) as i32 + i32::from(stage == Stage::RoundOver);
+    let light = if stage.is_break() { palette.cool } else { palette.warn };
+    let told = told_beside_marks(screen, stage);
+    let marks = (count * 2 - 1).max(0);
+    let with_told = marks + canvas.width_of(&told) + if marks == 0 || told.is_empty() { 0 } else { GAP };
+    let event = words.event.as_deref().filter(|_| words.is_centered);
+    let event = event.filter(|event| with_told + GAP + canvas.width_of(event) <= place.width);
+    let whole = with_told + event.map_or(0, |event| GAP + canvas.width_of(event));
+    let mut x = place.x + if words.is_centered { (place.width - whole) / 2 } else { 0 };
+    for index in 0..count.min((place.width + 1) / 2) {
+        let is_now = index == done && matches!(stage, Stage::Work | Stage::Paused | Stage::Waiting);
+        let mark = if index < done { "●" } else { "○" };
+        let color = if index < done || is_now { light } else { palette.muted };
+        canvas.text(x + index * 2, place.y, mark, Ink::new(color));
+    }
+    x += if marks == 0 { 0 } else { marks + GAP };
+    let ink = if told == "paused" { Ink::new(palette.bright).bold() } else { Ink::new(palette.muted) };
+    let told = canvas.fit(&told, place.right() - x);
+    x = canvas.text(x, place.y, &told, ink) + if told.is_empty() { 0 } else { GAP };
+    if let Some(event) = event {
+        canvas.text(x, place.y, event, Ink::new(palette.cool));
+    }
 }
 
 fn chips_of(screen: &Screen, stage: Stage) -> Vec<Chip> {
@@ -399,85 +432,72 @@ fn chips_of(screen: &Screen, stage: Stage) -> Vec<Chip> {
     chips
 }
 
-fn spaced(text: &str) -> String {
-    text.to_uppercase().chars().map(String::from).collect::<Vec<_>>().join(" ")
-}
-
 fn all_done(screen: &Screen) -> bool {
     !screen.rows().is_empty()
         && screen.sweep.is_none()
         && !screen.rows().iter().any(|id| screen.day_row(id).is_some_and(|row| row.is_open()))
 }
 
-fn title(screen: &Screen) -> String {
-    if screen.focus.stage().holds_its_task() {
-        return screen.focus.task_title.clone().unwrap_or_else(|| NO_TASK.to_owned());
-    }
-    match screen.selected_day_row() {
-        None if screen.focus.is_without_a_task => NO_TASK.to_owned(),
-        _ if all_done(screen) => "All done".to_owned(),
-        Some(row) => row.title().to_owned(),
-        None => "A free day".to_owned(),
-    }
-}
-
-fn label(screen: &Screen, stage: Stage) -> String {
+fn title(screen: &Screen, stage: Stage) -> String {
     let is_long = screen.focus.run().is_some_and(|run| run.phase == Phase::LongBreak);
     match stage {
-        Stage::Rest => label_at_rest(screen),
-        Stage::Work if screen.focus.is_stopwatch() => "stopwatch",
-        Stage::Work => "focus",
-        Stage::Paused => "paused",
-        Stage::RoundOver => "the round is over",
-        Stage::Waiting => "done, what is next?",
-        Stage::Unsure => "how long was it?",
-        Stage::Break if is_long => "long break",
-        Stage::Break => "break",
-        Stage::BreakPaused => "break, paused",
-        Stage::BreakOver => "the break is over",
-    }
-    .to_owned()
-}
-
-fn label_at_rest(screen: &Screen) -> &'static str {
-    match screen.selected_day_row() {
-        None if screen.focus.is_without_a_task => "focus",
-        _ if all_done(screen) => "today",
-        Some(DayRow::Entry(entry)) if entry.state == EntryState::Done => "done",
-        Some(DayRow::Entry(entry)) if entry.entry_type == EntryType::Event => "event",
-        Some(DayRow::Entry(entry)) if entry.entry_type == EntryType::Note => "note",
-        Some(DayRow::Entry(entry)) if entry.top => "most important",
-        Some(DayRow::Entry(_)) => "now",
-        Some(DayRow::Leftover(_)) => "left from earlier",
-        Some(DayRow::Habit(habit)) if habit.done_today => "habit done",
-        Some(DayRow::Habit(_)) => "habit",
-        None => "today",
+        Stage::Break | Stage::BreakPaused if is_long => "Long break".to_owned(),
+        Stage::Break | Stage::BreakPaused => "Break".to_owned(),
+        Stage::BreakOver => "The break is over".to_owned(),
+        Stage::RoundOver => "The round is over".to_owned(),
+        Stage::Waiting => "Done, what is next?".to_owned(),
+        Stage::Unsure => "How long was it?".to_owned(),
+        Stage::Work | Stage::Paused => {
+            starred(screen, screen.focus.task_title.clone().unwrap_or_else(|| NO_TASK.to_owned()))
+        }
+        Stage::Rest => match screen.selected_day_row() {
+            None if screen.focus.is_without_a_task => NO_TASK.to_owned(),
+            _ if all_done(screen) => "All done".to_owned(),
+            Some(row) => starred(screen, row.title().to_owned()),
+            None => "A free day".to_owned(),
+        },
     }
 }
 
-fn aside(screen: &Screen, stage: Stage) -> Option<String> {
-    if stage.is_break() {
-        return screen.focus.chosen.as_ref().map(|_| "Rest your eyes. This one is next".to_owned());
-    }
-    let progress = progress_told(screen.progress_of(screen.selected()?), screen.rhythm());
-    if stage != Stage::Rest {
-        return progress;
-    }
-    match (progress, about(screen)) {
-        (Some(progress), Some(about)) => Some(format!("{about}, {progress}")),
-        (progress, about) => progress.or(about),
+fn starred(screen: &Screen, title: String) -> String {
+    let is_main = matches!(screen.selected_day_row(), Some(DayRow::Entry(entry)) if entry.top);
+    if is_main { format!("{STAR}{title}") } else { title }
+}
+
+fn asides(screen: &Screen, stage: Stage) -> Vec<String> {
+    let chosen = || screen.focus.chosen.as_ref().map(|id| screen.title_of(id));
+    let with_progress = |first: Option<String>| -> Vec<String> {
+        let progress = screen.selected().map(|id| progress_lines(screen.progress_of(id), screen.rhythm()));
+        first.into_iter().chain(progress.into_iter().flatten()).collect()
+    };
+    match stage {
+        Stage::Break | Stage::BreakPaused | Stage::BreakOver => {
+            chosen().map(|title| format!("then {title}")).into_iter().collect()
+        }
+        Stage::Waiting => with_progress(chosen()),
+        Stage::RoundOver | Stage::Unsure => with_progress(screen.focus.task_title.clone()),
+        Stage::Work | Stage::Paused => with_progress(about(screen)),
+        Stage::Rest if all_done(screen) => {
+            vec!["Nothing is waiting for you. Enjoy the rest of the day".to_owned()]
+        }
+        Stage::Rest if matches!(screen.selected_day_row(), Some(DayRow::Leftover(_))) => {
+            let mut told = with_progress(Some("left from earlier".to_owned()));
+            told.push("t today, > tomorrow, dd let it go".to_owned());
+            told
+        }
+        Stage::Rest => with_progress(about(screen)),
     }
 }
 
 fn about(screen: &Screen) -> Option<String> {
     match screen.selected_day_row()? {
-        _ if all_done(screen) => Some("Nothing is waiting for you. Enjoy the evening.".to_owned()),
+        DayRow::Entry(entry) if entry.state == EntryState::Done => Some("done".to_owned()),
         DayRow::Entry(entry) => match (&entry.time, &entry.goal) {
             (Some(time), _) => Some(format!("at {time}")),
-            (None, Some(goal)) => screen.data.today.goal_title(goal).map(|title| format!("for \"{title}\"")),
+            (None, Some(goal)) => screen.data.today.goal_title(goal).map(|title| format!("for {title}")),
             (None, None) => None,
         },
-        DayRow::Leftover(_) => Some("press t for today, > for tomorrow, dd to let it go".to_owned()),
+        DayRow::Leftover(_) => None,
         DayRow::Habit(habit) => {
             let cue = habit.cue.as_ref().map(|cue| format!("{}, ", cue.to_lowercase())).unwrap_or_default();
             let today = habit.progress_on(screen.data.today.day).map(|amount| format!("{amount} today, "));
@@ -485,56 +505,6 @@ fn about(screen: &Screen) -> Option<String> {
             Some(format!("{cue}{today}{} of {} this week", habit.done_this_week, habit.per_week))
         }
     }
-}
-
-fn paint_title(
-    canvas: &mut Canvas<'_, '_>,
-    area: Area,
-    screen: &Screen,
-    title: &str,
-    big: Option<Vec<String>>,
-) {
-    let palette = canvas.palette;
-    let finished = match screen.selected_day_row() {
-        Some(row) => !row.is_open() || all_done(screen),
-        None => false,
-    };
-    let sweep = screen.selected().and_then(|id| screen.sweep_of(id)).unwrap_or(1.0);
-    let (from, to) = if finished {
-        (palette.good, palette.bright.mix(palette.good, sweep))
-    } else {
-        (palette.bright, palette.accent.mix(palette.bright, 0.25))
-    };
-    let Some(lines) = big else {
-        let ink = if title == NO_TASK { Ink::new(palette.muted) } else { Ink::new(from).bold() };
-        canvas.centered(area, area.y, title, ink);
-        return;
-    };
-    for (index, line) in lines.iter().enumerate() {
-        let Some(rows) = bigtext::render(line) else { continue };
-        let x = area.x + (area.width - rows[0].chars().count() as i32) / 2;
-        for (row, text) in rows.iter().enumerate() {
-            canvas.gradient(x, area.y + index as i32 * LINE_HEIGHT + row as i32, text, from, to);
-        }
-    }
-}
-
-fn day_progress(screen: &Screen) -> Option<f64> {
-    let (done, total) = screen.data.today.tasks_done_and_total();
-    (total > 0).then(|| done as f64 / total as f64)
-}
-
-fn next_rows(screen: &Screen) -> Vec<(RowId, String)> {
-    let rows = screen.rows();
-    let start = screen.selected().and_then(|id| rows.iter().position(|row| row == id)).map_or(0, |at| at + 1);
-    rows.into_iter()
-        .skip(start)
-        .filter_map(|id| {
-            let row = screen.day_row(&id)?;
-            row.is_open().then(|| row.title().to_owned()).map(|title| (id, title))
-        })
-        .take(NEXT_COUNT)
-        .collect()
 }
 
 fn next_event(screen: &Screen) -> Option<String> {
@@ -545,6 +515,9 @@ fn next_event(screen: &Screen) -> Option<String> {
     screen.data.today.entries.iter().filter(is_open_event).find_map(|entry| {
         let time = entry.time.as_deref()?.parse::<Time>().ok().filter(|time| *time > now)?;
         let minutes = now.until(time).ok()?.total(jiff::Unit::Minute).ok()?.ceil() as i64;
+        if minutes > SOON {
+            return None;
+        }
         let wait = match (minutes / 60, minutes % 60) {
             (0, minutes) => format!("{minutes} min"),
             (hours, 0) => format!("{hours} h"),
@@ -561,17 +534,29 @@ mod tests {
     #[test]
     fn the_least_important_parts_leave_first_and_the_rest_keeps_its_order() {
         let blocks = [
-            block(Part::Label, 1, 0, 6),
-            block(Part::Picture, 9, 1, 2),
-            block(Part::Time, 7, 1, 10),
-            block(Part::Aside, 0, 0, 4),
+            block(Part::Time, 3, 0, 10),
             block(Part::Title, 1, 1, 9),
+            block(Part::Aside, 0, 0, 5),
+            block(Part::Marks, 1, 1, 6),
+            block(Part::Chips, 2, 1, 8),
         ];
         let parts = |room| fitting(&blocks, room).iter().map(|block| block.part).collect::<Vec<_>>();
-        assert_eq!(parts(21), [Part::Label, Part::Picture, Part::Time, Part::Title]);
-        assert_eq!(parts(20), [Part::Label, Part::Time, Part::Title]);
-        assert_eq!(parts(9), [Part::Time, Part::Title]);
+        assert_eq!(parts(10), [Part::Time, Part::Title, Part::Marks, Part::Chips]);
+        assert_eq!(parts(9), [Part::Time, Part::Title, Part::Chips]);
+        assert_eq!(parts(5), [Part::Time, Part::Title]);
         assert_eq!(parts(3), [Part::Time]);
-        assert_eq!(height_of(&fitting(&blocks, 21)), 21);
+        assert_eq!(height_of(&fitting(&blocks, 10)), 10);
+    }
+
+    #[test]
+    fn the_sun_stands_above_the_words_in_a_large_window_and_beside_them_in_a_small_one() {
+        let place = |width: i32, height: i32| place_of_sun(width - 2 * MARGIN, height - 2 - TOP, 6);
+        assert_eq!(place(130, 40), Place::Above(28));
+        assert_eq!(place(200, 55), Place::Above(42));
+        assert_eq!(place(300, 80), Place::Above(44));
+        assert_eq!(place(80, 24), Place::Beside(18));
+        assert_eq!(place(118, 30), Place::Beside(24));
+        assert_eq!(place(40, 60), Place::Above(16));
+        assert_eq!(place(40, 12), Place::Nowhere);
     }
 }

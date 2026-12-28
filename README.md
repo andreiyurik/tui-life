@@ -23,7 +23,7 @@ An empty Life starts with a few questions: your main goal, a habit, your body, y
 | `1` | Cockpit | A dial of your day with what is left of it, the one thing today, a small dial per area, and what needs you |
 | `2` | Tasks | Your lists, their tasks as a list, a board, a matrix or a timeline, and everything about the selected task |
 | `3` | Calendar | Your time in blocks: a day, 3 days, a week, a month, a year, or a list of what comes |
-| `4` | Journal | One day, a small month and what comes later. `v` opens the day in the Calendar |
+| `4` | Journal | An open notebook: the day on the left page, a small month and what comes later on the right. `v` opens the day in the Calendar |
 | `5` | Goals | A path to every goal: where you are, where today is, the weeks that are left and the next steps. Below it your habits with a month to fill in, and the days that matter |
 | `6` | Health | Your measurements on a figure that stands on a scale: a click on a place opens it, and each has its way to the target |
 | `7` | Money | The month as a river: what comes in, where it goes, what stays. Below it accounts, payments and entries |
@@ -367,7 +367,7 @@ They stand under your habits on the Goals page, the nearest first. The Cockpit s
 
 ## Focus and the timer
 
-`f` on a task or a habit opens Focus with that one, and `Enter` starts a round of 25 minutes. The time left stands in the header of every page, and a click on it brings you back. `Esc` leaves Focus, and the time goes on.
+`f` on a task or a habit opens Focus with that one, and `Enter` starts a round of 25 minutes. The time is a sun: it sinks as the round goes by, stands dimmed on a pause, turns cool for a break and rises with a stopwatch. A click on it starts, pauses and goes on like `Enter`, and the wheel over it gives 5 minutes more or less. The time left stands in the header of every page, and a click on it brings you back. `Esc` leaves Focus, and the time goes on.
 
 | Key | What it does |
 | --- | --- |
@@ -452,7 +452,13 @@ Books, films and articles stand on shelves: books to read, films to watch, finis
 | `3 more ›`, `‹ 12`, or the wheel over a shelf | Shows the other piles |
 | `Finished 20 ↓` in a small window | Shows the shelf that does not fit |
 
-## The small month in the Journal
+## The Journal
+
+The left page is the day: its entries, what is left from earlier and your habits. The right page has the small month and Later: the nearest first, with the number of the rest. The number at the bottom is the day of the year. A click on an empty line adds something to this day, and `h` `l` turn the days. The red ribbon marks today: it hangs lower on every other day, and a click on it, or `Esc`, brings you back.
+
+A small window shows one page with the week in its head and the habits in a line at the bottom. The rest follows below the entries: scroll, or click `Later ↓`.
+
+### The small month
 
 Each day shows what waits there: `○` event, `•` task, `▲` payment or goal deadline, `◆` a day that matters, `×` done. Click a day to open it, click it again to add something, drag a task onto a day to move it. Point at a day to read what is planned.
 

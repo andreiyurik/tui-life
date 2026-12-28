@@ -1,3 +1,5 @@
+use crate::sun::{Dots, dots_of};
+
 pub const ROWS: usize = 3;
 const PIXEL_ROWS: usize = 5;
 
@@ -64,16 +66,16 @@ const GLYPHS: &[(char, &str)] = &[
     ('Ґ', "..#/###/#../#../#.."),
     ('Д', "..##./.#.#./.#.#./.#.#./#####/#...#"),
     ('Е', "###/#../##./#../###"),
-    ('Ё', "#.#/#../##./#../###"),
+    ('Ё', "###/#../##./#../###"),
     ('Є', ".##/#../##./#../.##"),
     ('Ж', "#.#.#/#.#.#/.###./#.#.#/#.#.#"),
     ('З', "##./..#/.#./..#/##."),
     ('И', "#..#/#..#/#.##/##.#/#..#"),
     ('І', "#/#/#/#/#"),
-    ('Ї', "#.#/.../.#./.#./.#."),
-    ('Й', "#.#.#/#...#/#..##/#.#.#/##..#"),
+    ('Ї', ".#./.#./.#./.#./.#."),
+    ('Й', "#..#/#..#/#.##/##.#/#..#"),
     ('К', "#.#/#.#/##./#.#/#.#"),
-    ('Л', ".##/#.#/#.#/#.#/#.#"),
+    ('Л', "..##/.#.#/.#.#/.#.#/#..#"),
     ('М', "#...#/##.##/#.#.#/#...#/#...#"),
     ('Н', "#.#/#.#/###/#.#/#.#"),
     ('О', ".#./#.#/#.#/#.#/.#."),
@@ -105,6 +107,27 @@ const GLYPHS: &[(char, &str)] = &[
     ('№', "#..#.###/##.#.#.#/#.##.###/#..#..../#..#.###"),
 ];
 
+const SIGNS_ABOVE: &[(char, &str)] = &[('Ё', "#.#"), ('Ї', "#.#"), ('Й', ".##.")];
+
+fn sign_above(character: char) -> Option<&'static str> {
+    let upper = character.to_uppercase().next()?;
+    SIGNS_ABOVE.iter().find(|(known, _)| *known == upper).map(|(_, shape)| *shape)
+}
+
+pub fn row_above(text: &str) -> Option<String> {
+    text.chars().find_map(sign_above)?;
+    let mut row = String::new();
+    for (index, character) in text.chars().enumerate() {
+        if index > 0 {
+            row.push(' ');
+        }
+        let columns = glyph(character)?.split('/').next().map_or(0, str::len);
+        let sign = sign_above(character).unwrap_or_default();
+        row.extend((0..columns).map(|at| if sign.as_bytes().get(at) == Some(&b'#') { '▀' } else { ' ' }));
+    }
+    Some(row)
+}
+
 fn glyph(character: char) -> Option<&'static str> {
     let upper = character.to_uppercase().next()?;
     GLYPHS.iter().find(|(known, _)| *known == upper).map(|(_, shape)| *shape)
@@ -116,6 +139,10 @@ pub fn width(text: &str) -> Option<usize> {
         total += glyph(character)?.split('/').next().map_or(0, str::len) + 1;
     }
     Some(total.saturating_sub(1))
+}
+
+pub fn dots(text: &str) -> Dots {
+    dots_of(&text.chars().filter_map(glyph).collect::<Vec<_>>())
 }
 
 pub fn render(text: &str) -> Option<[String; ROWS]> {
@@ -183,9 +210,17 @@ mod tests {
         assert!(render(&every).is_some());
         for (at, one) in ALPHABET.chars().enumerate() {
             for other in ALPHABET.chars().skip(at + 1) {
-                assert_ne!(glyph(one), glyph(other), "{one} {other}");
+                assert_ne!((glyph(one), sign_above(one)), (glyph(other), sign_above(other)), "{one} {other}");
             }
         }
+    }
+
+    #[test]
+    fn dots_and_breves_stand_in_the_row_above_whole_letters() {
+        assert_eq!(row_above("Елка"), None);
+        assert_eq!(row_above("еёй").as_deref(), Some("    ▀ ▀  ▀▀ "));
+        assert_eq!(row_above("Ёж").unwrap().chars().count(), width("Ёж").unwrap());
+        assert_eq!((glyph('Ё'), glyph('Й')), (glyph('Е'), glyph('И')));
     }
 
     #[test]

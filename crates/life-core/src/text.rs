@@ -27,6 +27,11 @@ pub fn short_length(minutes: u32) -> String {
     }
 }
 
+pub fn with_capital(text: &str) -> String {
+    let mut letters = text.chars();
+    letters.next().map_or_else(String::new, |first| first.to_uppercase().chain(letters).collect())
+}
+
 pub fn signed(value: f64) -> String {
     let text = trimmed((value * 10.0).round() / 10.0);
     if value > 0.0 && text != "0" { format!("+{text}") } else { text }

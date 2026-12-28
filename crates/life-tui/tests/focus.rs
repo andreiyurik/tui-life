@@ -304,7 +304,7 @@ fn a_round_that_is_over_is_told_once_and_counts_on_until_the_break() {
     stage.pass(4);
     assert_eq!((stage.sign().as_str(), stage.notified.borrow().len()), ("● +04:00", 1));
     stage.click(&Hit::Timer);
-    stage.must_show(&["T H E   R O U N D   I S   O V E R", "break of 5 min", "go on"]);
+    stage.must_show(&["The round is over", "Write the report", "break of 5 min", "go on"]);
     stage.press(&["enter"]);
     assert_eq!(stage.told(), ["12:40 29m Write the report round"]);
     assert_eq!((stage.moment(), stage.time().as_str()), (Moment::Break, "05:00"));
@@ -350,7 +350,7 @@ fn finishing_the_task_saves_its_time_and_one_undo_takes_back_both() {
     stage.press(&["space"]);
     assert_eq!((stage.state_of(REPORT), stage.told().len()), (EntryState::Done, 1));
     assert_eq!(stage.moment(), Moment::Waiting);
-    stage.must_show(&["D O N E ,   W H A T   I S   N E X T ?", "Answer the letter", "12 min of focus saved"]);
+    stage.must_show(&["Done, what is next?", "Answer the letter", "12 min of focus saved"]);
     stage.press(&["enter"]);
     stage.pass(13);
     assert_eq!(stage.moment(), Moment::RoundOver);
@@ -475,7 +475,7 @@ fn a_stopwatch_left_alone_asks_how_much_to_keep() {
         let stage = Stage::new();
         stage.focus_on(REPORT);
         stage.press(&["v", "enter"]);
-        stage.must_show(&["S T O P W A T C H"]);
+        stage.must_show(&["stopwatch, counts up"]);
         stage.pass(6);
         assert_eq!(stage.time(), "06:00");
         stage.sleep(60);
@@ -691,6 +691,112 @@ fn every_moment_paints_at_every_size() {
             stage.ui.perform(Act::Close);
         }
     }
+}
+
+type Color = (u8, u8, u8);
+
+impl Stage {
+    fn colors_of_the_sun(&self) -> Vec<(u16, Vec<Color>)> {
+        let (width, height) = self.app.size();
+        let frame = self.app.render();
+        let is_sun = |x: u16, y: u16| {
+            self.ui.screen().with(|screen| screen.hit(i32::from(x), i32::from(y))) == Some(Hit::Sun)
+        };
+        let rows = (0..height).map(|y| {
+            let background = |x: u16| {
+                let color = frame.cell(u32::from(x), u32::from(y)).unwrap().bg;
+                (color.r, color.g, color.b)
+            };
+            let row = (0..width).filter(|x| is_sun(*x, y)).map(background).collect::<Vec<_>>();
+            (y, row)
+        });
+        rows.filter(|(_, row)| !row.is_empty()).collect()
+    }
+
+    fn lit_rows(&self) -> Vec<u16> {
+        let base = Palette::default().base;
+        let is_lit = |color: &Color| {
+            let far = |one: u8, other: u8| i32::from(one.abs_diff(other));
+            far(color.0, base.0) + far(color.1, base.1) + far(color.2, base.2) > 150
+        };
+        let rows = self.colors_of_the_sun().into_iter();
+        rows.filter(|(_, row)| row.iter().filter(|color| is_lit(color)).count() * 2 > row.len())
+            .map(|(y, _)| y)
+            .collect()
+    }
+
+    fn middle_of_the_sun(&self) -> (u16, u16) {
+        let (width, height) = self.app.size();
+        let is_sun = |(x, y): &(u16, u16)| {
+            self.ui.screen().with(|screen| screen.hit(i32::from(*x), i32::from(*y))) == Some(Hit::Sun)
+        };
+        let places: Vec<(u16, u16)> =
+            (0..height).flat_map(|y| (0..width).map(move |x| (x, y))).filter(is_sun).collect();
+        places[places.len() / 2]
+    }
+}
+
+#[test]
+fn the_sun_sinks_with_a_round_and_rises_with_a_stopwatch() {
+    for size in [USUAL, SMALL] {
+        let stage = Stage::with(three_things(), size);
+        stage.focus_on(REPORT);
+        let whole = stage.lit_rows();
+        assert_eq!(whole.len(), if size == USUAL { 28 } else { 18 });
+        stage.press(&["enter"]);
+        stage.pass(10);
+        let later = stage.lit_rows();
+        assert!(later.len() < whole.len() * 7 / 10 && later.last() == whole.last(), "{later:?}");
+        stage.pass(10);
+        assert!(stage.lit_rows().len() < later.len());
+        stage.pass(6);
+        assert!(stage.lit_rows().is_empty());
+        stage.press(&["0", "v"]);
+        assert!(stage.lit_rows().is_empty());
+        stage.press(&["enter"]);
+        stage.pass(20);
+        let risen = stage.lit_rows();
+        assert!((whole.len() / 4..=whole.len() / 2).contains(&risen.len()), "{risen:?}");
+        assert_eq!(risen.last(), whole.last());
+    }
+}
+
+#[test]
+fn a_click_on_the_sun_starts_and_pauses_and_the_wheel_moves_the_end() {
+    let stage = Stage::new();
+    stage.focus_on(LETTER);
+    let (x, y) = stage.middle_of_the_sun();
+    stage.app.scroll(x, y, false);
+    stage.settle();
+    assert_eq!(stage.time(), "30:00");
+    stage.app.scroll(x, y, true);
+    stage.settle();
+    assert_eq!(stage.time(), "25:00");
+    stage.app.click(x, y);
+    stage.settle();
+    assert_eq!(stage.moment(), Moment::Work);
+    stage.app.click(x, y);
+    stage.settle();
+    assert_eq!(stage.moment(), Moment::Paused);
+    stage.must_show(&["paused", "go on"]);
+    stage.click(&Hit::Act(Act::Focus));
+    stage.must_show(&["What are you working on?"]);
+}
+
+#[test]
+fn the_page_says_what_the_task_is_for_and_what_comes_next() {
+    let stage = Stage::demo(SMALL);
+    stage.ui.screen().update(|screen| screen.select(RowId::Entry("pricing-page".to_owned())));
+    stage.press(&["f"]);
+    stage.must_show(&["★ Finish the pricing page", "for Launch the product", "2 rounds to go"]);
+    assert!(!stage.shows("…"), "{}", stage.app.text());
+    let long = "Write to everyone who answered the first letter and ask what they would pay for it";
+    let mut things = three_things();
+    let day = fields! { "type": "task", "text": long, "day": TODAY, "state": "open" };
+    things.push(Change::set("entry", "long", day));
+    let stage = Stage::with(things, SMALL);
+    stage.focus_on("long");
+    stage.must_show(&["Write to everyone who answered", "would pay for it"]);
 }
 
 impl Stage {

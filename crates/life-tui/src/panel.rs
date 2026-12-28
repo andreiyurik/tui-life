@@ -46,6 +46,9 @@ pub fn big_number(canvas: &mut Canvas<'_, '_>, x: i32, y: i32, text: &str, from:
     let Some(rows) = crate::bigtext::render(text) else {
         return canvas.text(x, y + 1, text, Ink::new(from).bold());
     };
+    if let Some(above) = crate::bigtext::row_above(text) {
+        canvas.gradient(x, y - 1, &above, from, to);
+    }
     for (index, row) in rows.iter().enumerate() {
         canvas.gradient(x, y + index as i32, row, from, to);
     }

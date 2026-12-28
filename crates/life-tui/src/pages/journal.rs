@@ -1,94 +1,291 @@
-use super::small_month::{PANEL_HEIGHT, STRIP_HEIGHT, TALL_PANEL_HEIGHT, paint_panel, paint_strip};
-use super::{TWO_COLUMNS_FROM, side_by_side, stacked};
+use super::small_month::{STRIP_HEIGHT, paint_month, paint_strip};
 use crate::canvas::{Area, Canvas, Ink};
-use crate::list::{self, Item};
-use crate::panel::{big_number, panel};
-use crate::screen::{RowId, Screen};
+use crate::habits::OnHabit;
+use crate::list::{self, Item, ListPlace, mark_today};
+use crate::notebook::{Notebook, Sheet, paint_ribbon};
+use crate::panel::big_number;
+use crate::screen::{Hit, RowId, Screen};
 use jiff::civil::Date;
 use life_core::calendar::{Plan, PlanKind};
 use life_core::series::days_between;
-use life_core::today::{Entry, EntryState, EntryType};
+use life_core::today::{Entry, EntryState, EntryType, HabitToday};
 
-const PROGRESS_WIDTH: i32 = 20;
-const DATE_HEIGHT: i32 = 5;
+const TWO_PAGES_FROM: i32 = 108;
+const LEAST_HEIGHT_FOR_TWO_PAGES: i32 = 15;
+const LEAST_HEIGHT_FOR_A_BIG_DATE: i32 = 12;
 const LEAST_HEIGHT_FOR_STRIP: i32 = 14;
-const ROWS_KEPT_FOR_LATER: i32 = 14;
+const LEAST_HEIGHT_FOR_STRIP_BELOW: i32 = 18;
+const LEAST_HEIGHT_FOR_HABITS: i32 = 17;
+const LEAST_HEIGHT_FOR_TALL_WEEKS: i32 = 28;
+const WIDTH_FOR_STRIP_BESIDE: i32 = 62;
+const STRIP_WIDTH: i32 = 28;
+const STRIP_FROM: i32 = 35;
+const MOST_TASKS_AS_MARKS: usize = 12;
+const PROGRESS_WIDTH: i32 = 12;
+const DAY_COLUMN: i32 = 12;
+const LEAST_ROWS_FOR_LATER: i32 = 4;
+const DAYS_WITH_A_CLEAR_YEAR: i64 = 300;
+const BETWEEN_HABITS: i32 = 3;
+const NOTHING_TODAY: &str = "Nothing planned yet. Press a to add the first thing.";
+const NOTHING_ON_THIS_DAY: &str = "Nothing on this day. Press a to add.";
+const SHORT_NOTHING: &str = "Press a to add the first thing";
 
 pub fn paint(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
-    if area.width < TWO_COLUMNS_FROM {
-        paint_day(canvas, area, screen, false);
-        return;
-    }
-    let [left, right] = side_by_side(area, [62, 38]);
-    paint_day(canvas, left, screen, true);
-    let has_room = right.height >= TALL_PANEL_HEIGHT + ROWS_KEPT_FOR_LATER;
-    let height = if has_room { TALL_PANEL_HEIGHT } else { PANEL_HEIGHT };
-    let [calendar, later] = stacked(right, [height, right.height]);
-    paint_panel(canvas, calendar, screen);
-    paint_later(canvas, later, screen);
-}
-
-fn paint_day(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen, has_side: bool) {
-    let page = Area::new(area.x + 3, area.y + 1, area.width - 6, area.height - 1);
-    paint_date(canvas, page, screen);
-    let today = &screen.data.today;
-    let journal = &screen.data.journal;
-    let mut items = if screen.is_on_today() {
-        let empty = "Nothing planned yet. Press a to add the first thing.";
-        let mut items = list::entry_items(screen, &today.entries, empty);
-        items.extend(due_items(screen));
-        items.extend(list::leftover_items(screen));
-        if !today.habits.is_empty() {
-            items.push(Item::Gap);
-            items.extend(list::habit_items(screen));
+    let has_two_pages = area.width >= TWO_PAGES_FROM && area.height >= LEAST_HEIGHT_FOR_TWO_PAGES;
+    let book = if has_two_pages { Notebook::with_two_pages(area) } else { Notebook::with_one_page(area) };
+    book.paint(canvas, |canvas| {
+        let list_top = paint_day(canvas, book, screen);
+        if let Some(sheet) = book.ahead {
+            paint_ahead(canvas, sheet, screen);
         }
-        items
-    } else {
-        let mut items = list::entry_items(screen, &journal.entries, "Nothing on this day. Press a to add.");
-        items.extend(due_items(screen));
-        items
-    };
-    if !has_side && !journal.later.is_empty() {
-        items.extend([Item::Gap, Item::Heading("Later".to_owned())]);
-        items.extend(later_items(screen));
-    }
-    let mut top = page.y + DATE_HEIGHT;
-    if !has_side && page.height >= LEAST_HEIGHT_FOR_STRIP {
-        paint_strip(canvas, Area::new(page.x, top - 1, page.width, STRIP_HEIGHT), screen);
-        top += STRIP_HEIGHT;
-    }
-    let list = Area::new(page.x, top, page.width, page.bottom() - top);
-    list::paint(canvas, list, screen, &items);
+        if list_top - area.y > 3 {
+            let rows = if screen.is_on_today() { 3 } else { list_top - 1 - area.y };
+            let ribbon = book.ribbon(rows);
+            paint_ribbon(canvas, ribbon);
+            screen.mark(ribbon, Hit::Today);
+        }
+    });
 }
 
-fn paint_date(canvas: &mut Canvas<'_, '_>, page: Area, screen: &Screen) {
+struct Contents<'a> {
+    items: Vec<Item<'a>>,
+    sections: Vec<(&'static str, i32)>,
+}
+
+impl<'a> Contents<'a> {
+    fn begin(&mut self, name: &'static str) {
+        self.sections.push((name, list::height(&self.items)));
+    }
+
+    fn of(screen: &'a Screen, width: i32, has_side: bool) -> Self {
+        let (today, journal) = (&screen.data.today, &screen.data.journal);
+        let is_on_today = screen.is_on_today();
+        let (entries, empty) = if is_on_today {
+            (&today.entries, NOTHING_TODAY)
+        } else {
+            (&journal.entries, NOTHING_ON_THIS_DAY)
+        };
+        let empty = if width < empty.len() as i32 { SHORT_NOTHING } else { empty };
+        let mut contents = Self { items: list::entry_items(screen, entries, empty), sections: Vec::new() };
+        contents.items.extend(due_items(screen));
+        if is_on_today && !today.leftovers.is_empty() {
+            contents.begin("Left from earlier");
+            contents.items.extend(list::leftover_items(screen));
+        }
+        if is_on_today && !today.habits.is_empty() {
+            contents.begin("Habits");
+            contents.items.push(Item::Gap);
+            contents.items.extend(list::habit_heading(screen));
+            contents.items.extend(list::habit_items(screen));
+        }
+        if !has_side && !screen.later().is_empty() {
+            contents.begin("Later");
+            contents.items.extend([Item::Gap, Item::Heading("Later".to_owned())]);
+            contents.items.extend(later_items(screen));
+        }
+        contents
+    }
+
+    fn below(&self, last_row: i32) -> Vec<&'static str> {
+        self.sections.iter().filter(|(_, start)| *start >= last_row).map(|(name, _)| *name).collect()
+    }
+}
+
+fn paint_day(canvas: &mut Canvas<'_, '_>, book: Notebook, screen: &Screen) -> i32 {
+    let page = book.day.text();
+    let has_side = book.ahead.is_some();
+    let has_big_date = page.height >= LEAST_HEIGHT_FOR_A_BIG_DATE;
+    let is_strip_beside = page.width >= WIDTH_FOR_STRIP_BESIDE;
+    let least = if is_strip_beside { LEAST_HEIGHT_FOR_STRIP } else { LEAST_HEIGHT_FOR_STRIP_BELOW };
+    let has_strip = !has_side && page.height >= least;
+    let mut top = page.y;
+    if has_big_date {
+        let room = if has_strip && is_strip_beside { STRIP_FROM - 1 } else { page.width - 2 };
+        paint_date(canvas, Area::new(page.x, page.y + 1, room, 3), screen);
+        top = page.y + if has_side { 6 } else { 5 };
+        if has_strip && is_strip_beside {
+            paint_strip(
+                canvas,
+                Area::new(page.x + STRIP_FROM, page.y + 1, STRIP_WIDTH, STRIP_HEIGHT),
+                screen,
+            );
+        } else if has_strip {
+            paint_strip(canvas, Area::new(page.x, top, page.width, STRIP_HEIGHT), screen);
+            top += STRIP_HEIGHT + 1;
+        }
+    } else {
+        paint_date_in_a_line(canvas, Area::new(page.x, page.y, page.width, 1), screen);
+        top += 1;
+    }
+    let has_number = page.height >= LEAST_HEIGHT_FOR_STRIP;
+    let has_habits = !has_side
+        && page.height >= LEAST_HEIGHT_FOR_HABITS
+        && screen.is_on_today()
+        && !screen.data.today.habits.is_empty();
+    let number = page.bottom() - 2;
+    let bottom = match (has_number, has_habits) {
+        (true, true) => number - 2,
+        (true, false) => number - 1,
+        _ => page.bottom(),
+    };
+    let list = Area::new(page.x, top, page.width, bottom - top);
+    let contents = Contents::of(screen, page.width, has_side);
+    list::paint(canvas, list, screen, &contents.items);
+    let used = list::height(&contents.items);
+    if used < list.height {
+        let free = Area::new(list.x, list.y + used, list.width, list.height - used);
+        screen.mark(free, Hit::AddHere);
+    }
+    if has_habits {
+        paint_habit_line(canvas, Area::new(page.x, number - 1, page.width, 1), screen);
+    }
+    if has_number {
+        let day = screen.data.journal.day;
+        let told = format!("{} of {}", day.day_of_year(), day.days_in_year());
+        let after = canvas.text(page.x, number, &told, Ink::new(canvas.palette.muted)) + 2;
+        paint_what_is_below(
+            canvas,
+            Area::new(after, number, page.right() - after, 1),
+            screen,
+            list,
+            &contents,
+            has_habits,
+        );
+    }
+    top
+}
+
+fn paint_what_is_below(
+    canvas: &mut Canvas<'_, '_>,
+    place: Area,
+    screen: &Screen,
+    list: Area,
+    contents: &Contents<'_>,
+    has_habit_line: bool,
+) {
+    let own = ListPlace::of(list, screen);
+    let offset = screen.scrolled(own).map_or(0, |scrolled| scrolled.offset());
+    let mut names = contents.below(offset + list.height);
+    if has_habit_line {
+        names.retain(|name| *name != "Habits");
+    }
+    while !names.is_empty() {
+        let text = format!("{} ↓", names.join(", "));
+        if canvas.width_of(&text) <= place.width {
+            let start = canvas.right(place.right(), place.y, &text, Ink::new(canvas.palette.muted));
+            let page = (list.height - 2).max(1);
+            screen.mark(Area::new(start, place.y, place.right() - start, 1), Hit::Turn(own, page));
+            return;
+        }
+        names.pop();
+    }
+}
+
+fn paint_date(canvas: &mut Canvas<'_, '_>, place: Area, screen: &Screen) {
     let palette = canvas.palette;
     let day = screen.data.journal.day;
     let color = if screen.is_on_today() { palette.accent } else { palette.cool };
     let number = day.day().to_string();
-    let x = big_number(canvas, page.x, page.y, &number, color, color.mix(palette.bright, 0.35)) + 3;
-    canvas.text(x, page.y, &day.strftime("%A").to_string(), Ink::new(palette.bright).bold());
+    let x = big_number(canvas, place.x, place.y, &number, color, color.mix(palette.bright, 0.35)) + 3;
+    let ink = Ink::new(palette.bright).bold();
+    let after = canvas.text(x, place.y, &day.strftime("%A").to_string(), ink) + 2;
+    let distance = distance(screen);
+    if after + canvas.width_of(&distance) <= place.right() {
+        canvas.text(after, place.y, &distance, Ink::new(palette.muted));
+    }
     let month = format!("{}, week {}", day.strftime("%B %Y"), day.iso_week_date().week());
-    let month = canvas.fit(&month, page.right() - x);
-    canvas.text(x, page.y + 1, &month, Ink::new(palette.muted));
-    let distance = match days_between(screen.data.today.day, day) {
+    let month = canvas.fit(&month, place.right() - x);
+    canvas.text(x, place.y + 1, &month, Ink::new(palette.muted));
+    paint_progress(canvas, Area::new(x, place.y + 2, place.right() - x, 1), screen);
+}
+
+fn paint_date_in_a_line(canvas: &mut Canvas<'_, '_>, place: Area, screen: &Screen) {
+    let palette = canvas.palette;
+    let day = screen.data.journal.day;
+    let name = day.strftime("%A %-d %B").to_string();
+    let color = if screen.is_on_today() { palette.accent } else { palette.cool };
+    let after = canvas.text(place.x, place.y, &canvas.fit(&name, place.width), Ink::new(color).bold()) + 2;
+    let distance = distance(screen);
+    if after + canvas.width_of(&distance) <= place.right() {
+        canvas.right(place.right(), place.y, &distance, Ink::new(palette.muted));
+    }
+}
+
+fn distance(screen: &Screen) -> String {
+    match days_between(screen.data.today.day, screen.data.journal.day) {
         0 => String::new(),
         1 => "tomorrow".to_owned(),
         -1 => "yesterday".to_owned(),
         days @ 1.. => format!("in {days} days"),
         days => format!("{} days ago", -days),
-    };
-    canvas.right(page.right(), page.y, &distance, Ink::new(palette.muted));
+    }
+}
+
+fn paint_progress(canvas: &mut Canvas<'_, '_>, place: Area, screen: &Screen) {
+    let palette = canvas.palette;
     let is_planned = |entry: &&Entry| entry.entry_type == EntryType::Task && !entry.expected;
-    let tasks = screen.data.journal.entries.iter().filter(is_planned);
-    let (done, total) = tasks.fold((0, 0), |(done, total), entry| {
-        (done + usize::from(entry.state == EntryState::Done), total + 1)
-    });
-    if total > 0 {
-        let width = PROGRESS_WIDTH.min(page.right() - x - 14);
-        canvas.bar(Area::new(x, page.y + 2, width, 1), done as f64 / total as f64, None, palette.good);
-        let label = format!("{done} of {total} done");
-        canvas.text(x + width.max(0) + 2, page.y + 2, &label, Ink::new(palette.muted));
+    let tasks: Vec<&Entry> = screen.data.journal.entries.iter().filter(is_planned).collect();
+    let done = tasks.iter().filter(|entry| entry.state == EntryState::Done).count();
+    if tasks.is_empty() {
+        return;
+    }
+    let label = format!("{done} of {} done", tasks.len());
+    let x = canvas.text(place.x, place.y, &label, Ink::new(palette.muted)) + 2;
+    let room = place.right() - x;
+    if tasks.len() <= MOST_TASKS_AS_MARKS && tasks.len() as i32 * 2 - 1 <= room {
+        for at in 0..tasks.len() {
+            let (mark, color) = if at < done { ("×", palette.good) } else { ("•", palette.muted) };
+            canvas.text(x + at as i32 * 2, place.y, mark, Ink::new(color));
+        }
+    } else if room >= PROGRESS_WIDTH {
+        let share = done as f64 / tasks.len() as f64;
+        canvas.bar(Area::new(x, place.y, PROGRESS_WIDTH, 1), share, None, palette.good);
+    }
+}
+
+fn short_name(habit: &HabitToday) -> &str {
+    habit.title.split_whitespace().next().unwrap_or(&habit.title)
+}
+
+fn paint_habit_line(canvas: &mut Canvas<'_, '_>, place: Area, screen: &Screen) {
+    let palette = canvas.palette;
+    let habits = &screen.data.today.habits;
+    let start = canvas.text(place.x, place.y, "Habits", Ink::new(palette.muted)) + 2;
+    let whole: Vec<String> = habits.iter().map(|habit| habit.title.clone()).collect();
+    let short: Vec<String> = habits.iter().map(|habit| short_name(habit).to_owned()).collect();
+    let taken = |canvas: &Canvas<'_, '_>, names: &[String]| {
+        names.iter().map(|name| canvas.width_of(name) + 2 + BETWEEN_HABITS).sum::<i32>() - BETWEEN_HABITS
+    };
+    let names = if start + taken(canvas, &whole) <= place.right() { whole } else { short };
+    let mut x = start;
+    for (at, (habit, name)) in habits.iter().zip(&names).enumerate() {
+        let left = habits.len() - at;
+        let more = if left > 1 { BETWEEN_HABITS + 1 + left.to_string().len() as i32 } else { 0 };
+        if x + 2 + canvas.width_of(name) + more > place.right() {
+            let end = canvas.text(x, place.y, &format!("+{left}"), Ink::new(palette.muted));
+            screen.mark_row(Area::new(x, place.y, end - x, 1), RowId::Habit(habit.reference.clone()));
+            return;
+        }
+        let (mark, color) = mark_today(habit, palette);
+        canvas.text(x, place.y, mark, Ink::new(color));
+        let ink = Ink::new(if habit.done_today { palette.muted } else { palette.text });
+        let end = canvas.text(x + 2, place.y, name, ink);
+        let id = RowId::Habit(habit.reference.clone());
+        screen.mark(Area::new(x, place.y, 2, 1), Hit::OnHabit(OnHabit::Press, id.clone()));
+        screen.mark_row(Area::new(x + 2, place.y, end - x - 2, 1), id);
+        x = end + BETWEEN_HABITS;
+    }
+}
+
+fn paint_ahead(canvas: &mut Canvas<'_, '_>, sheet: Sheet, screen: &Screen) {
+    let page = sheet.text();
+    let is_tall = page.height >= LEAST_HEIGHT_FOR_TALL_WEEKS;
+    let month = Area::new(page.x, page.y + 1, page.width, page.height - 2);
+    let end = paint_month(canvas, month, screen, is_tall);
+    let y = end + if is_tall { 2 } else { 1 };
+    let later = Area::new(page.x, y, page.width, page.bottom() - 1 - y);
+    if later.height >= LEAST_ROWS_FOR_LATER {
+        paint_later(canvas, later, screen, is_tall);
     }
 }
 
@@ -132,11 +329,35 @@ pub fn due_row(plan: &Plan) -> RowId {
     }
 }
 
+fn paint_later_entry(canvas: &mut Canvas<'_, '_>, line: Area, screen: &Screen, entry: &Entry) {
+    let palette = canvas.palette;
+    let (mark, color) = match (entry.entry_type, entry.priority) {
+        (EntryType::Event, _) => ("○", palette.cool),
+        (_, Some(priority)) => ("!", palette.of_priority(priority)),
+        _ => ("•", palette.bright),
+    };
+    canvas.text(line.x, line.y, mark, Ink::new(color));
+    let mut x = line.x + 3;
+    if let Some(time) = &entry.time {
+        x = canvas.text(x, line.y, time, Ink::new(palette.cool)) + 2;
+    }
+    let mut end = line.right();
+    if let Some((place, ink)) = list::place(palette, screen, entry)
+        && x + canvas.width_of(&entry.text) + canvas.width_of(&place) + 2 <= end
+    {
+        end = canvas.right(end, line.y, &place, ink) - 2;
+    }
+    let repeats = if entry.comes_from_a_series() { list::REPEATS } else { "" };
+    let room = end - x - if repeats.is_empty() { 0 } else { 3 };
+    let x = canvas.text(x, line.y, &canvas.fit(&entry.text, room), Ink::new(palette.text));
+    canvas.text(x + 2, line.y, repeats, Ink::new(palette.muted));
+}
+
 fn later_items(screen: &Screen) -> Vec<Item<'_>> {
     let today = screen.data.today.day;
     let mut items = Vec::new();
     let mut last_heading = String::new();
-    for entry in &screen.data.journal.later {
+    for entry in screen.later() {
         let heading = later_heading(entry, today);
         if heading != last_heading {
             if !items.is_empty() {
@@ -146,30 +367,44 @@ fn later_items(screen: &Screen) -> Vec<Item<'_>> {
             last_heading = heading;
         }
         items.push(Item::row(RowId::Entry(entry.reference.clone()), move |canvas, line| {
-            let palette = canvas.palette;
-            let (mark, color) = match (entry.entry_type, entry.priority) {
-                (EntryType::Event, _) => ("○", palette.cool),
-                (_, Some(priority)) => ("!", palette.of_priority(priority)),
-                _ => ("•", palette.bright),
-            };
-            canvas.text(line.x, line.y, mark, Ink::new(color));
-            let mut x = line.x + 3;
-            if let Some(time) = &entry.time {
-                x = canvas.text(x, line.y, time, Ink::new(palette.cool)) + 2;
-            }
-            let mut end = line.right();
-            if let Some((place, ink)) = list::place(palette, screen, entry)
-                && x + canvas.width_of(&entry.text) + canvas.width_of(&place) + 2 <= end
-            {
-                end = canvas.right(end, line.y, &place, ink) - 2;
-            }
-            let repeats = if entry.comes_from_a_series() { list::REPEATS } else { "" };
-            let room = end - x - if repeats.is_empty() { 0 } else { 3 };
-            let x = canvas.text(x, line.y, &canvas.fit(&entry.text, room), Ink::new(palette.text));
-            canvas.text(x + 2, line.y, repeats, Ink::new(palette.muted));
+            paint_later_entry(canvas, line, screen, entry);
         }));
     }
     items
+}
+
+fn later_rows(screen: &Screen, top: i32) -> Vec<Item<'_>> {
+    let today = screen.data.today.day;
+    let mut last_name = String::new();
+    let mut rows = Vec::new();
+    for entry in screen.later() {
+        let name = short_heading(entry, today);
+        let is_first = name != last_name;
+        last_name.clone_from(&name);
+        rows.push(Item::row(RowId::Entry(entry.reference.clone()), move |canvas, line| {
+            if is_first || line.y == top {
+                canvas.text(line.x, line.y, &name, Ink::new(canvas.palette.muted));
+            }
+            let rest = Area::new(line.x + DAY_COLUMN, line.y, line.width - DAY_COLUMN, 1);
+            paint_later_entry(canvas, rest, screen, entry);
+        }));
+    }
+    rows
+}
+
+fn short_heading(entry: &Entry, today: Date) -> String {
+    match (entry.day, &entry.month) {
+        (Some(day), _) if days_between(today, day) > DAYS_WITH_A_CLEAR_YEAR => {
+            day.strftime("%-d %b %Y").to_string()
+        }
+        (Some(day), _) if days_between(today, day) > 6 => day.strftime("%-d %B").to_string(),
+        (Some(_), _) => later_heading(entry, today),
+        (None, None) => "no date".to_owned(),
+        (None, Some(month)) => Some(month)
+            .and_then(|month| format!("{month}-01").parse::<Date>().ok())
+            .map(|day| day.strftime("in %b %Y").to_string())
+            .unwrap_or_default(),
+    }
 }
 
 fn later_heading(entry: &Entry, today: Date) -> String {
@@ -188,16 +423,27 @@ fn later_heading(entry: &Entry, today: Date) -> String {
     }
 }
 
-pub fn paint_later(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
-    let later = &screen.data.journal.later;
+fn paint_later(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen, has_air: bool) {
+    let palette = canvas.palette;
+    let later = screen.later();
     let is_active = screen.is_pane_active(
         |id| matches!(id, RowId::Entry(reference) if later.iter().any(|entry| entry.reference == *reference)),
     );
-    let inner = panel(canvas, area, "Later", "", is_active);
+    let ink = Ink::new(if is_active { palette.accent } else { palette.bright }).bold();
+    canvas.text(area.x, area.y, "Later", ink);
+    let down = if has_air { 2 } else { 1 };
+    let list = Area::new(area.x, area.y + down, area.width, area.height - down);
     if later.is_empty() {
-        let text = canvas.fit("Press a: Renew the passport @2027-03", inner.width);
-        canvas.hint(inner.x, inner.y, &text, Ink::new(canvas.palette.muted));
+        let text = canvas.fit("Press a: Renew the passport @2027-03", list.width);
+        canvas.hint(list.x, list.y, &text, Ink::new(palette.muted));
         return;
     }
-    list::paint(canvas, inner, screen, &later_items(screen));
+    list::paint(canvas, list, screen, &later_rows(screen, list.y));
+    let own = ListPlace::of(list, screen);
+    let below = screen.scrolled(own).map_or(0, |scrolled| scrolled.rows_below());
+    if below > 0 {
+        let start = canvas.right(area.right(), area.y, &format!("{below} more"), Ink::new(palette.muted));
+        let page = (list.height - 2).max(1);
+        screen.mark(Area::new(start, area.y, area.right() - start, 1), Hit::Turn(own, page));
+    }
 }

@@ -54,6 +54,8 @@ impl Ui {
             MouseEventKind::Drag(MouseButton::Left) => self.drag_over(x, y, hit.as_ref()),
             MouseEventKind::Up(MouseButton::Left) => self.release_on(hit.as_ref()),
             MouseEventKind::Moved => self.hover(hit.as_ref().and_then(day_of)),
+            MouseEventKind::ScrollUp if hit == Some(Hit::Sun) => self.wheel_on_sun(Act::Longer),
+            MouseEventKind::ScrollDown if hit == Some(Hit::Sun) => self.wheel_on_sun(Act::Shorter),
             MouseEventKind::ScrollUp if self.is_over_columns() => self.wheel_column(x, y, -1),
             MouseEventKind::ScrollDown if self.is_over_columns() => self.wheel_column(x, y, 1),
             MouseEventKind::ScrollLeft if self.is_over_columns() => self.wheel_sideways(-1),
@@ -81,6 +83,12 @@ impl Ui {
     pub(super) fn forget_pointer(&self) {
         if self.0.screen.with(|screen| screen.drag.is_none()) {
             self.hover(None);
+        }
+    }
+
+    fn wheel_on_sun(&self, act: Act) {
+        if !self.is_soon_after_a_wheel() {
+            self.perform(act);
         }
     }
 
@@ -171,7 +179,7 @@ impl Ui {
             Hit::HabitMonth(by) => self.browse_habit(*by),
             Hit::Today if is_on_timeline => {}
             Hit::Timer => self.show_timer(),
-            Hit::Statistics(..) | Hit::FocusTime | Hit::ShowOnGoals(_) => {}
+            Hit::Sun | Hit::Statistics(..) | Hit::FocusTime | Hit::ShowOnGoals(_) => {}
             Hit::Row(_) if self.holds_a_task() => {}
             _ if is_over_calendar => {}
             Hit::Key(_) | Hit::Turn(..) | Hit::List(_) => {}
@@ -318,6 +326,7 @@ impl Ui {
             _ if self.is_over_calendar() => self.click_on_calendar(press),
             Hit::Statistics(period, day) if self.is_on_focus_statistics() => self.look_at(period, day),
             Hit::Statistics(period, day) => self.open_statistics(period, day),
+            Hit::Sun => self.perform(Act::Open),
             Hit::FocusTime => self.show_look(FocusView::FocusTime),
             Hit::ShowOnGoals(id) => self.show_on_goals(id),
             Hit::OnGoal(what, goal) => self.do_on_goal(what, &goal),

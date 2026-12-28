@@ -3,7 +3,7 @@ use crate::goals::color_of;
 use crate::habits::{OnHabit, Shelf, mark_of};
 use crate::pages::tasks::day_shown;
 use crate::screen::{Hit, RowId, Screen};
-use crate::theme::Palette;
+use crate::theme::{Palette, Rgb};
 use jiff::ToSpan;
 use jiff::civil::Date;
 use life_core::habit::{Beside, HabitDay, PartOfDay};
@@ -58,6 +58,14 @@ impl Scrolled {
             _ => offset,
         };
         Self { offset: offset.clamp(0, furthest), furthest, selected: selected.cloned(), is_free }
+    }
+
+    pub fn rows_below(&self) -> i32 {
+        self.furthest - self.offset
+    }
+
+    pub fn offset(&self) -> i32 {
+        self.offset
     }
 
     pub fn turn(&mut self, by: i32) {
@@ -225,6 +233,34 @@ pub fn leftover_items(screen: &Screen) -> Vec<Item<'_>> {
         })
     }));
     items
+}
+
+fn habit_days_shown(screen: &Screen, habit: &HabitToday, width: i32) -> usize {
+    match width {
+        _ if screen.is_on_cockpit() && width < ROOM_FOR_DAYS => 0,
+        ROOM_FOR_FACTS.. if screen.is_on_journal() => habit.recent.len(),
+        64.. => habit.recent.len(),
+        _ => 7,
+    }
+}
+
+pub fn habit_heading(screen: &Screen) -> Option<Item<'_>> {
+    let habit = screen.data.today.habits.first()?;
+    Some(Item::block(1, move |canvas, line| {
+        let palette = canvas.palette;
+        canvas.text(line.x, line.y, "Habits", Ink::new(palette.muted));
+        let mut end = line.right() - canvas.width_of(&habit_count(habit)) - 2;
+        for back in 0..habit_days_shown(screen, habit, line.width) {
+            let day = habit.seen_on.saturating_sub((back as i64).days());
+            let letter = &day.strftime("%a").to_string()[..1];
+            let ink = if back == 0 { Ink::new(palette.accent).bold() } else { Ink::new(palette.muted) };
+            end = canvas.right(end, line.y, letter, ink) - 1;
+        }
+    }))
+}
+
+fn habit_count(habit: &HabitToday) -> String {
+    format!("{}/{}", habit.done_this_week, habit.per_week)
 }
 
 pub fn habit_items(screen: &Screen) -> Vec<Item<'_>> {
@@ -489,33 +525,33 @@ fn progress_that_fits(canvas: &Canvas<'_, '_>, habit: &HabitToday, room: i32) ->
     Some(short).filter(|short| fits(short, title.min(LEAST_TITLE)))
 }
 
+pub fn mark_today(habit: &HabitToday, palette: Palette) -> (&'static str, Rgb) {
+    match () {
+        () if habit.done_today => ("■", palette.good),
+        () if habit.on(habit.seen_on).is_partly_done() => ("▣", palette.good),
+        () => ("□", palette.muted),
+    }
+}
+
 fn paint_habit(canvas: &mut Canvas<'_, '_>, line: Area, screen: &Screen, habit: &HabitToday) {
     let palette = canvas.palette;
     let today = habit.on(habit.seen_on);
-    let (mark, ink) = match () {
-        () if habit.done_today => ("■", Ink::new(palette.good)),
-        () if today.is_partly_done() => ("▣", Ink::new(palette.good)),
-        () => ("□", Ink::new(palette.muted)),
-    };
-    canvas.text(line.x, line.y, mark, ink);
+    let (mark, color) = mark_today(habit, palette);
+    canvas.text(line.x, line.y, mark, Ink::new(color));
     let id = RowId::Habit(habit.reference.clone());
     screen.mark(Area::new(line.x - 1, line.y, 3, 1), Hit::OnHabit(OnHabit::Press, id.clone()));
     let strength = format!("{:>3.0}%", habit.strength * 100.0);
-    let count = format!("{}/{}", habit.done_this_week, habit.per_week);
+    let count = habit_count(habit);
     let is_tight = screen.is_on_cockpit() && line.width < ROOM_FOR_DAYS;
     let mut end = line.right();
-    if !is_tight {
+    if !is_tight && !screen.is_on_journal() {
         end = canvas.right(end, line.y, &strength, Ink::new(palette.text)) - 2;
     }
     let has_progress = is_tight && habit.progress_on(habit.seen_on).is_some();
     if !has_progress {
         end = canvas.right(end, line.y, &count, Ink::new(palette.muted)) - 2;
     }
-    let shown = match line.width {
-        _ if is_tight => 0,
-        64.. => habit.recent.len(),
-        _ => 7,
-    };
+    let shown = habit_days_shown(screen, habit, line.width);
     let recent: Vec<HabitDay> = habit.recent_days().collect();
     for (back, day) in recent.iter().rev().take(shown).enumerate() {
         let age = back as f32 / recent.len() as f32;

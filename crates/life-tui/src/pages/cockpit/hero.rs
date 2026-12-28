@@ -21,12 +21,15 @@ const ROWS_OF_CHIPS: i32 = 2;
 const ROOM_FOR_EVERY_CHIP: i32 = 58;
 const LONGEST_BAR: i32 = 40;
 const BIG_ROWS: i32 = 4;
+const ROWS_FREE_ABOVE: i32 = 1;
+const ROWS_FREE_BELOW: i32 = 2;
 
 struct Page<'s> {
     area: Area,
     y: i32,
     is_large: bool,
     rows_below_the_title: i32,
+    is_dense: bool,
     screen: &'s Screen,
 }
 
@@ -42,6 +45,26 @@ impl Page<'_> {
     fn most_big_lines(&self) -> usize {
         let lines = (self.area.height - ROWS_ABOVE_A_TITLE - self.rows_below_the_title) / BIG_ROWS;
         lines.clamp(1, MOST_BIG_LINES_IN_A_TALL_PLACE) as usize
+    }
+
+    fn stretch_for(&mut self, title: &str) {
+        let width = self.area.width as usize;
+        let area = self.area;
+        let stretched = Area::new(
+            area.x,
+            area.y - ROWS_FREE_ABOVE,
+            area.width,
+            area.height + ROWS_FREE_ABOVE + ROWS_FREE_BELOW,
+        );
+        let rows = ROWS_ABOVE_A_TITLE + self.rows_below_the_title - 1;
+        let lines = ((stretched.height - rows) / BIG_ROWS).max(0) as usize;
+        let is_needed = self.is_large && bigtext::wrap(title, width, self.most_big_lines()).is_none();
+        if is_needed && bigtext::wrap(title, width, lines).is_some() {
+            self.area = stretched;
+            self.y = stretched.y;
+            self.rows_below_the_title -= 1;
+            self.is_dense = true;
+        }
     }
 
     fn label(&mut self, canvas: &mut Canvas<'_, '_>, text: &str, aside: &str) {
@@ -237,7 +260,8 @@ pub fn items(screen: &Screen) -> Vec<Item<'_>> {
 }
 
 pub fn paint(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen, is_large: bool) {
-    let mut page = Page { area, y: area.y, is_large, rows_below_the_title: ROWS_OF_CHIPS, screen };
+    let mut page =
+        Page { area, y: area.y, is_large, rows_below_the_title: ROWS_OF_CHIPS, is_dense: false, screen };
     match screen.closing() {
         Some(Closing::Things(count)) => paint_thing_left(canvas, &mut page, count),
         Some(Closing::Choosing) => paint_question(canvas, &mut page),
@@ -258,11 +282,14 @@ fn paint_main(canvas: &mut Canvas<'_, '_>, page: &mut Page<'_>, entry: &Entry) {
     let screen = page.screen;
     let id = RowId::Entry(entry.reference.clone());
     let is_done = entry.state == EntryState::Done;
-    page.label(canvas, if is_done { "The one thing is done" } else { "The one thing today" }, "");
     let goal = entry.goal.as_deref().and_then(|goal| screen.goal(goal));
     let time = screen.progress_on(entry);
     let has_progress = time.planned.is_some() || time.done > 0 || !entry.subtasks.is_empty();
     page.rows_below_the_title += i32::from(goal.is_some()) + if has_progress { 2 } else { 0 };
+    if !is_done {
+        page.stretch_for(&entry.text);
+    }
+    page.label(canvas, if is_done { "The one thing is done" } else { "The one thing today" }, "");
     page.title(canvas, &entry.text, &id, is_done);
     if let Some(goal) = goal {
         page.goal(canvas, goal);
@@ -271,7 +298,7 @@ fn paint_main(canvas: &mut Canvas<'_, '_>, page: &mut Page<'_>, entry: &Entry) {
     let key = |key: &'static str| if is_chosen { key } else { "" };
     let mut chips = Vec::new();
     if !is_done {
-        if page.is_large || page.y + 3 <= page.area.bottom() {
+        if !page.is_dense && (page.is_large || page.y + 3 <= page.area.bottom()) {
             page.gap();
         }
         page.progress(canvas, entry);

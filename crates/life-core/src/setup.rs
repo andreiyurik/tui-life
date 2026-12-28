@@ -3,9 +3,10 @@ use crate::event::Value;
 use crate::fields;
 use crate::health::{WEIGHT, believable_range};
 use crate::lifetime::{BORN, birth_date};
-use crate::money::{capitalized, plain};
+use crate::money::plain;
 use crate::schema::{is_currency, slug};
 use crate::store::{Record, Store};
+use crate::text::with_capital;
 use crate::{Change, Fields, Snapshot};
 use jiff::ToSpan;
 use jiff::civil::Date;
@@ -267,7 +268,7 @@ impl Answers {
         let Capture { summary, when, .. } = &line.capture;
         let day = when.filter(|_| topic == Topic::Bills);
         let day = day.map_or_else(String::new, |day| day.strftime(" %-d %B %Y").to_string());
-        capitalized(&format!("{}{day}", summary.strip_prefix("new ").unwrap_or(summary)))
+        with_capital(&format!("{}{day}", summary.strip_prefix("new ").unwrap_or(summary)))
     }
 
     pub fn add_line(&mut self, topic: Topic, text: &str) -> bool {

@@ -470,7 +470,9 @@ fn a_russian_title_stands_in_large_letters_and_a_strange_sign_leaves_it_plain() 
 #[test]
 fn money_says_of_what_and_warns_when_less_is_left_than_the_month_has() {
     let stage = Stage::new(200, 55, Page::Cockpit, true);
-    assert!(stage.shows("of budgets left"), "{}", stage.app.text());
+    assert!(stage.shows("of budgets") && stage.shows("USD left"), "{}", stage.app.text());
+    let stage = Stage::new(130, 40, Page::Cockpit, true);
+    assert!(stage.shows(" USD") && !stage.shows("of budgets"), "{}", stage.app.text());
     let stage = Stage::new(80, 24, Page::Cockpit, true);
     let line = stage.line_with("Money");
     assert!(line.contains("% left"), "{line}");
@@ -512,4 +514,35 @@ fn a_long_title_in_large_letters_leaves_the_buttons_in_sight() {
             }
         }
     }
+}
+
+#[test]
+fn a_long_russian_title_takes_three_large_lines_and_nothing_below_it_moves() {
+    let short = Stage::with_tasks((130, 40), &["Написать письмо"]);
+    short.press(&["!"]);
+    let long = Stage::with_tasks((130, 40), &["Подготовить документы для сделки"]);
+    long.press(&["!"]);
+    let row_of = |stage: &Stage, text: &str| {
+        stage.app.text().lines().position(|line| line.contains(text)).unwrap_or_else(|| panic!("no {text}"))
+    };
+    for word in ["Подготовить", "документы", "для сделки"] {
+        let rows = life_tui::bigtext::render(word).unwrap();
+        assert!(long.shows(rows[1].trim()), "{word}\n{}", long.app.text());
+    }
+    assert_eq!(row_of(&long, "Tasks  "), row_of(&short, "Tasks  "));
+    assert!(long.shows("f focus") && long.shows("another one"));
+}
+
+#[test]
+fn a_finished_task_is_never_made_the_main_one_and_a_title_is_told_as_typed() {
+    let stage = Stage::with_tasks((130, 40), &["Check the up-to-date list"]);
+    stage.press(&["!"]);
+    assert!(stage.shows("Main task today: Check the up-to-date list"), "{}", stage.app.text());
+    stage.press(&["u"]);
+    let task = stage.entry("Check the up-to-date list");
+    stage.click(&Hit::Box(stage.found("Check the up-to-date list").reference));
+    stage.select(task);
+    stage.press(&["!"]);
+    assert!(stage.shows("It is done already"), "{}", stage.app.text());
+    assert!(!stage.found("Check the up-to-date list").top);
 }

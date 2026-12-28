@@ -144,6 +144,7 @@ pub enum Hit {
     Chip(Detail),
     Drop(Spot),
     Timer,
+    Sun,
     Statistics(Period, Date),
     FocusTime,
     ShowOnGoals(RowId),
@@ -362,7 +363,7 @@ impl Screen {
             });
             with_subtasks.map(|entry| RowId::Entry(entry.reference.clone())).collect()
         };
-        let later = || journal.later.iter().map(|entry| RowId::Entry(entry.reference.clone())).collect();
+        let later = || self.later().iter().map(|entry| RowId::Entry(entry.reference.clone())).collect();
         let leftovers = || today.leftovers.iter().map(|entry| RowId::Leftover(entry.reference.clone()));
         let habits = || today.habits.iter().map(|habit| RowId::Habit(habit.reference.clone())).collect();
         let goals = || today.goals.iter().map(|goal| RowId::Goal(goal.reference.clone())).collect();
@@ -630,6 +631,13 @@ impl Screen {
         rows.iter().find(is_open_task).or_else(|| rows.iter().find(is_open)).or(rows.first()).cloned()
     }
 
+    pub fn later(&self) -> Vec<&Entry> {
+        let journal = &self.data.journal;
+        let is_on_the_day =
+            |entry: &Entry| journal.entries.iter().any(|shown| shown.reference == entry.reference);
+        journal.later.iter().filter(|entry| !is_on_the_day(entry)).collect()
+    }
+
     fn is_on_shown_day(&self, id: &RowId) -> bool {
         match id {
             RowId::Calendar => false,
@@ -895,6 +903,10 @@ impl Screen {
             _ => None,
         };
         hits.iter().filter_map(row).collect()
+    }
+
+    pub fn is_on_journal(&self) -> bool {
+        self.page == Page::Journal && !self.is_focused
     }
 
     pub fn sweep_of(&self, id: &RowId) -> Option<f32> {
@@ -1221,18 +1233,19 @@ impl Screen {
             let is_paused = run.is_paused();
             return vec![
                 ("?", "all keys"),
-                ("Esc", if is_paused { "leave" } else { "leave, the time goes on" }),
                 ("a", "add"),
+                ("Esc", if is_paused { "leave" } else { "leave, the time goes on" }),
                 ("u", "undo"),
                 ("c", "ask"),
             ];
         }
         if self.is_on_timer() {
-            let mut hints = vec![("?", "all keys"), ("j k", "another one"), ("a", "add"), ("c", "ask")];
+            let mut hints =
+                vec![("?", "all keys"), ("a", "add"), ("Esc", "back"), ("j k", "another one"), ("c", "ask")];
             if self.selected().is_some() {
                 hints.extend([(">", "tomorrow"), ("dd", "drop")]);
             }
-            hints.extend([("u", "undo"), ("Esc", "back")]);
+            hints.push(("u", "undo"));
             return hints;
         }
         if self.is_on_health() {

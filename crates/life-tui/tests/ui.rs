@@ -35,6 +35,7 @@ mod find;
 mod goals;
 mod habits;
 mod health;
+mod journal;
 mod library;
 mod money;
 mod obvious;
@@ -914,7 +915,7 @@ fn only_a_task_gets_subtasks() {
 #[test]
 fn a_task_without_a_date_waits_in_the_journal_until_it_is_brought_to_today() {
     let stage = Stage::new(130, 66, Page::Journal, true);
-    assert!(stage.shows("Without a date"));
+    assert!(stage.shows("no date"));
     let tap = stage.saved().tasks.open.into_iter().find(|entry| entry.text == "Fix the kitchen tap").unwrap();
     stage.select(RowId::Entry(tap.reference.clone()));
     stage.press(&["t"]);
@@ -1058,7 +1059,7 @@ fn the_journal_turns_its_pages_and_comes_back() {
 fn a_plan_for_later_can_be_pulled_into_today() {
     let stage = Stage::empty(Page::Journal);
     stage.add("Renew the passport @2027-03");
-    assert!(stage.shows("Some day in March 2027"));
+    assert!(stage.shows("in Mar 2027"));
     stage.press(&["t"]);
     let saved = stage.saved();
     assert_eq!((saved.journal.later.len(), saved.today.entries.len()), (0, 1));
@@ -1723,7 +1724,7 @@ fn a_reminder_is_put_off_with_a_key_or_a_click_and_comes_again() {
     assert!(stage.shows("15:00, now"));
     stage.press(&["2"]);
     assert!(stage.shows("Reminds you again at 15:15: Call Olga"));
-    assert!(stage.line_with("•").contains("♪ 15:15"), "{}", stage.app.text());
+    assert!(stage.line_with("•  15:00").contains("♪ 15:15"), "{}", stage.app.text());
     at(&stage, 15, 14);
     assert!(!stage.shows("♪ Reminder"));
     at(&stage, 15, 15);

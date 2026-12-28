@@ -637,6 +637,10 @@ impl Ui {
             self.say("Only a task can be the main one");
             return;
         }
+        if entry.state == EntryState::Done && !entry.top {
+            self.say("It is done already. Space opens it again, then ! makes it the main one");
+            return;
+        }
         let star = Change::set("entry", &entry.reference, fields! { "top": !entry.top });
         if self.commit(vec![star]).is_some() {
             let said = if entry.top { "No longer the main task" } else { "Main task" };

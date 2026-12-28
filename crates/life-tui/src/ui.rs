@@ -48,11 +48,11 @@ use life_core::calendar::day_to_go;
 use life_core::capture::{self, Capture, CaptureKind, Target, recipe_for, trimmed};
 use life_core::filter::Filter;
 use life_core::focus::Period;
-use life_core::money::capitalized;
 use life_core::remind::{Alert, Told};
 use life_core::repeat::weekday_named;
 use life_core::series::days_between;
 use life_core::text::value_text;
+use life_core::text::with_capital;
 use life_core::timer::Keeper;
 use life_core::today::{Entry, find_entry};
 use life_core::views::Views;
@@ -907,7 +907,7 @@ impl Ui {
             () if capture.kind == CaptureKind::Setting => {
                 format!("Saved: {}. Press u to undo", capture.summary)
             }
-            () if is_the_one_thing(&capture) => format!("{}. Press u to undo", capitalized(&said)),
+            () if is_the_one_thing(&capture) => format!("{}. Press u to undo", with_capital(&said)),
             () => format!("Added {said}"),
         });
     }

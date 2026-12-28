@@ -105,22 +105,62 @@ fn is_line_or_block(character: char) -> bool {
     matches!(character, '\u{2500}'..='\u{259f}' | '\u{2800}'..='\u{28ff}')
 }
 
+pub struct Written {
+    area: Area,
+    cells: Vec<bool>,
+}
+
+impl Written {
+    fn within(area: Area) -> Self {
+        Self { area, cells: vec![false; (area.width.max(0) * area.height.max(0)) as usize] }
+    }
+
+    fn add(&mut self, place: Area) {
+        let area = self.area;
+        for y in place.y.max(area.y)..place.bottom().min(area.bottom()) {
+            for x in place.x.max(area.x)..place.right().min(area.right()) {
+                self.cells[((y - area.y) * area.width + x - area.x) as usize] = true;
+            }
+        }
+    }
+
+    pub fn is_free(&self, x: i32, y: i32) -> bool {
+        let area = self.area;
+        area.contains(x, y) && !self.cells[((y - area.y) * area.width + x - area.x) as usize]
+    }
+}
+
 pub struct Canvas<'c, 'p> {
     painter: &'c mut Painter<'p>,
     pub palette: Palette,
     reveal: f32,
     paper: Option<Rgb>,
     keys: Vec<(Area, Act)>,
+    written: Option<Written>,
 }
 
 impl<'c, 'p> Canvas<'c, 'p> {
     pub fn new(painter: &'c mut Painter<'p>, palette: Palette, reveal: f32) -> Self {
-        Self { painter, palette, reveal, paper: None, keys: Vec::new() }
+        Self { painter, palette, reveal, paper: None, keys: Vec::new(), written: None }
     }
 
     pub fn area(&self) -> Area {
         let (width, height) = self.painter.size();
         Area::new(0, 0, width as i32, height as i32)
+    }
+
+    pub fn watch(&mut self, area: Area) {
+        self.written = Some(Written::within(area));
+    }
+
+    pub fn stop_watching(&mut self) -> Option<Written> {
+        self.written.take()
+    }
+
+    fn write_down(&mut self, place: Area) {
+        if let Some(written) = &mut self.written {
+            written.add(place);
+        }
     }
 
     pub fn width_of(&self, text: &str) -> i32 {
@@ -137,6 +177,7 @@ impl<'c, 'p> Canvas<'c, 'p> {
     }
 
     pub fn fill(&mut self, area: Area, color: Rgb) {
+        self.write_down(area);
         if area.width > 0 && area.height > 0 {
             self.painter.fill(area.x, area.y, area.width as u32, area.height as u32, color.color());
         }
@@ -147,6 +188,7 @@ impl<'c, 'p> Canvas<'c, 'p> {
             self.fill(area, upper);
             return;
         }
+        self.write_down(area);
         let style = Style::new().fg(upper.color()).bg(lower.color());
         for x in area.x..area.right() {
             self.painter.cell(x, area.y, '▀', style);
@@ -154,11 +196,13 @@ impl<'c, 'p> Canvas<'c, 'p> {
     }
 
     pub fn cell(&mut self, x: i32, y: i32, character: char, ink: Rgb, paper: Rgb) {
+        self.write_down(Area::new(x, y, 1, 1));
         let (ink, paper) = (self.revealed(ink, y), self.revealed(paper, y));
         self.painter.cell(x, y, character, Style::new().fg(ink.color()).bg(paper.color()));
     }
 
     pub fn text(&mut self, x: i32, y: i32, text: &str, ink: Ink) -> i32 {
+        self.write_down(Area::new(x, y, self.width_of(text), 1));
         let shown = self.revealed(ink.color, y);
         if text.chars().all(is_line_or_block) {
             let style = Style::new().fg(shown.color()).add(ink.attributes);
@@ -221,6 +265,7 @@ impl<'c, 'p> Canvas<'c, 'p> {
         let last = text.chars().count().saturating_sub(1).max(1) as f32;
         for (index, character) in text.chars().enumerate() {
             if character != ' ' {
+                self.write_down(Area::new(x + index as i32, y, 1, 1));
                 let color = self.revealed(from.mix(to, index as f32 / last), y);
                 self.painter.cell(x + index as i32, y, character, Style::new().fg(color.color()));
             }

@@ -24,8 +24,7 @@ struct Meter {
     page: Page,
     title: &'static str,
     value: String,
-    notes: Vec<String>,
-    more: Vec<String>,
+    notes: Vec<(String, &'static str)>,
     in_a_line: &'static str,
     is_good: Option<bool>,
     good: f32,
@@ -39,8 +38,7 @@ impl Meter {
             page,
             title,
             value: NO_VALUE.to_owned(),
-            notes: vec![note.to_owned()],
-            more: Vec::new(),
+            notes: vec![(note.to_owned(), "")],
             in_a_line: "",
             is_good: None,
             good: 0.0,
@@ -86,6 +84,10 @@ impl Meter {
     }
 }
 
+fn alone<const COUNT: usize>(notes: [String; COUNT]) -> Vec<(String, &'static str)> {
+    notes.into_iter().map(|note| (note, "")).collect()
+}
+
 fn has_need(screen: &Screen, types: &[NeedType]) -> bool {
     screen.data.needs.iter().any(|need| types.contains(&need.need_type))
 }
@@ -99,9 +101,9 @@ fn tasks(screen: &Screen) -> Meter {
     }
     let open = total - done;
     let notes = match (open, late) {
-        (0, 0) => vec!["all done".to_owned()],
-        (_, 0) => vec![format!("{open} to do")],
-        _ => vec![format!("{open} to do, {late} late"), format!("{late} late")],
+        (0, 0) => alone(["all done".to_owned()]),
+        (_, 0) => alone([format!("{open} to do")]),
+        _ => alone([format!("{open} to do, {late} late"), format!("{late} late")]),
     };
     let is_good = Some(late == 0);
     Meter { value: format!("{done}/{total}"), notes, is_good, ..empty }
@@ -120,9 +122,9 @@ fn weight(screen: &Screen) -> Meter {
     let meter = Meter {
         value: trimmed(weight.value),
         notes: match weight.target {
-            _ if is_due => vec!["weigh in".to_owned()],
-            Some(target) => vec![format!("to {}", value_text(target, &weight.unit))],
-            None => vec![weight.unit.clone()],
+            _ if is_due => alone(["weigh in".to_owned()]),
+            Some(target) => alone([format!("to {}", value_text(target, &weight.unit))]),
+            None => alone([weight.unit.clone()]),
         },
         is_good: Some(is_moving && !is_due),
         ..empty
@@ -141,17 +143,21 @@ fn money(screen: &Screen) -> Meter {
         let share = plain(left) / plain(budget);
         let amount = |amount: Decimal| amount_text(amount.round());
         let sum = |amount_left: Decimal| format!("{} {}", amount(amount_left), money.currency);
-        let (notes, more, in_a_line) = if left >= Decimal::ZERO {
-            let notes = vec!["of budgets left".to_owned(), "of budgets".to_owned()];
-            (notes, vec![sum(left), format!("left, {}", sum(left)), "left".to_owned()], "left")
+        let (notes, in_a_line) = if left >= Decimal::ZERO {
+            let notes = vec![
+                (format!("{} left", sum(left)), "of budgets"),
+                (sum(left), "left"),
+                (compact(left), "left"),
+            ];
+            (notes, "left")
         } else {
-            (vec![format!("{} over", sum(-left)), format!("{} over", compact(-left))], Vec::new(), "left")
+            (alone([format!("{} over", sum(-left)), format!("{} over", compact(-left))]), "left")
         };
         let day = screen.data.today.day;
         let days = f64::from(day.days_in_month());
         let is_good = Some(share >= (days - f64::from(day.day()) + 1.0) / days);
         let value = format!("{:.0}%", (share * 100.0).clamp(0.0, 100.0));
-        return Meter { value, notes, more, in_a_line, is_good, ..empty }.filled(share);
+        return Meter { value, notes, in_a_line, is_good, ..empty }.filled(share);
     }
     if money.accounts.is_empty() {
         return empty;
@@ -159,7 +165,7 @@ fn money(screen: &Screen) -> Meter {
     let change = signed_amount(money.month_change);
     Meter {
         value: compact(money.net_worth),
-        notes: vec![format!("{change} {}", money.currency), change],
+        notes: alone([format!("{change} {}", money.currency), change]),
         is_good: Some(!has_need(screen, &[NeedType::Bill, NeedType::Balances, NeedType::Rate])),
         ..empty
     }
@@ -176,7 +182,7 @@ fn goals(screen: &Screen) -> Meter {
     let share = |count: usize| count as f32 / goals.len() as f32;
     Meter {
         value: format!("{on_track}/{}", goals.len()),
-        notes: vec![if behind == 0 { "on track".to_owned() } else { format!("{behind} behind") }],
+        notes: alone([if behind == 0 { "on track".to_owned() } else { format!("{behind} behind") }]),
         is_good: Some(behind == 0),
         good: share(on_track),
         behind: share(behind),
@@ -194,7 +200,7 @@ fn habits(screen: &Screen) -> Meter {
     let done = habits.iter().filter(|habit| habit.done_today).count();
     let meter = Meter {
         value: format!("{:.0}%", strength * 100.0),
-        notes: vec![format!("{done} of {} today", habits.len()), format!("{done}/{} today", habits.len())],
+        notes: alone([format!("{done} of {} today", habits.len()), format!("{done}/{} today", habits.len())]),
         is_good: Some(strength >= 0.5),
         ..empty
     };
@@ -218,15 +224,14 @@ pub fn paint(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
         let x = dial.right() + 1;
         let room = step - COLUMNS - 3;
         canvas.text(x, dial.y + 1, meter.title, Ink::new(palette.muted));
-        let fits = |note: &&String| canvas.width_of(note) <= room;
-        let fitting = meter.notes.iter().position(|note| fits(&note));
-        let note = fitting.map(|at| &meter.notes[at]).or(meter.notes.last());
-        let note = canvas.fit(note.map_or("", String::as_str), room);
-        let after_a_whole_note = usize::from(fitting != Some(0));
-        let more = meter.more.iter().skip(after_a_whole_note).find(fits);
+        let fits =
+            |(note, more): &&(String, &str)| canvas.width_of(note) <= room && canvas.width_of(more) <= room;
+        let chosen = meter.notes.iter().find(fits).or(meter.notes.last());
+        let (note, more) = chosen.map_or(("", ""), |(note, more)| (note.as_str(), *more));
+        let note = canvas.fit(note, room);
         let color = if meter.is_good == Some(false) { palette.warn } else { palette.text };
         canvas.text(x, dial.y + 2, &note, Ink::new(color));
-        canvas.text(x, dial.y + 3, more.map_or("", String::as_str), Ink::new(color));
+        canvas.text(x, dial.y + 3, more, Ink::new(color));
         screen.mark(Area::new(dial.x, dial.y, step - 1, ROWS), meter.hit(screen));
     }
 }

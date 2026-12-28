@@ -1,6 +1,7 @@
 use crate::clock::Stamp;
 use crate::series::{Point, days_between};
 use crate::store::{Record, Store};
+use crate::text::with_capital;
 use jiff::ToSpan;
 use jiff::civil::Date;
 use rust_decimal::Decimal;
@@ -646,9 +647,7 @@ fn bills(store: &Store) -> Vec<Bill> {
 }
 
 pub fn capitalized(text: &str) -> String {
-    let spaced = text.replace('-', " ");
-    let mut characters = spaced.chars();
-    characters.next().map_or(String::new(), |first| first.to_uppercase().chain(characters).collect())
+    with_capital(&text.replace('-', " "))
 }
 
 pub fn parse_amount(text: &str) -> Option<Decimal> {
