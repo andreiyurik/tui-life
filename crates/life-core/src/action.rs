@@ -1,5 +1,6 @@
 use crate::event::{Change, Fields, Value};
 use crate::fields;
+use crate::habit::{fill, undone};
 use crate::hours::{clock_time, minute_in};
 use crate::library::{Item, ItemState};
 use crate::money::Bill;
@@ -339,8 +340,8 @@ fn finish_subtasks(entry: &Entry) -> Vec<Change> {
     open.map(|subtask| Change::set("entry", &subtask.reference, fields! { "state": "done" })).collect()
 }
 
-pub fn check_or_uncheck(habit: &HabitToday, day: Date) -> Change {
-    Change::create("check", fields! { "habit": habit.reference, "day": day, "done": !habit.done_today })
+pub fn check_or_uncheck(store: &Store, habit: &HabitToday, day: Date) -> Vec<Change> {
+    if habit.on(day).is_done() { undone(store, habit, day) } else { fill(habit, day) }
 }
 
 pub fn pay(bill: &Bill, today: Date) -> Vec<Change> {

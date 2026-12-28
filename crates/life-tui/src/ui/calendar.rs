@@ -328,6 +328,9 @@ impl Ui {
                 choice("Focus time", Layer::Focus, "▌", palette.accent),
                 choice(INBOX, Layer::Inbox, "▽", palette.muted),
             ];
+            if !screen.data.countdowns.is_empty() {
+                choices.insert(3, choice("Countdowns", Layer::Countdowns, "◆", palette.accent));
+            }
             let lists = screen.data.tasks.lists.iter().filter(|list| list.is_active());
             choices.extend(lists.map(|list| {
                 choice(&list.title, Layer::List(list.reference.clone()), "●", palette.of_list(list))

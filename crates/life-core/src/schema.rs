@@ -1,4 +1,5 @@
 use crate::capture::clock_time;
+use crate::countdown::{Anchor, Shown};
 use crate::event::Fields;
 use crate::matrix::{LEVELS, Near, QUARTERS};
 use crate::money::parse_amount;
@@ -20,13 +21,17 @@ pub enum FieldType {
     Names,
     Day,
     Month,
+    DayOrMonthAndDay,
+    Shown,
     ClockTime,
+    ClockTimes,
     Minutes,
     Repeat,
     Reminders,
     Moment,
     Rank,
     Number,
+    Positive,
     Money,
     Balance,
     Currency,
@@ -147,19 +152,51 @@ pub const KINDS: &[Kind] = &[
     },
     Kind {
         name: "habit",
-        about: "Something to repeat a number of times a week, tied to a cue",
+        about: "Something to repeat a number of times a week, tied to a cue. per_week is on how many days. With an amount it also has a measure for one day, such as amount 8 and unit glasses: the day is done when its portions add up to it, and portion is what one press adds. When the unit is min or h, focus time spent on the habit counts by itself. paused waits for later, archived is over and keeps its history. remind is only for people who asked to be reminded",
         fields: &[
             must("title", FieldType::Text),
             must("per_week", FieldType::Range(1.0, 7.0)),
             must("since", FieldType::Day),
-            must("state", FieldType::OneOf(&["active", "paused"])),
+            must("state", FieldType::OneOf(&["active", "paused", "archived"])),
+            may("amount", FieldType::Positive),
+            may("unit", FieldType::Text),
+            may("portion", FieldType::Positive),
             may("cue", FieldType::Text),
+            may("part_of_day", FieldType::OneOf(&["morning", "afternoon", "evening"])),
+            may("remind", FieldType::ClockTimes),
+            may("snooze", FieldType::Moment),
             may("goal", FieldType::RefTo("goal")),
+            may("order", FieldType::Rank),
+        ],
+    },
+    Kind {
+        name: "countdown",
+        about: "A day that matters and how far it is: a holiday or a trip (day), a birthday, an anniversary, or since for counting up from a day, such as days without smoking. A birthday and an anniversary come back every year, and so does a day without a year. show says when it appears in the Cockpit: always, on the day, or a number of days before; without it a birthday appears 7 days before and a single day always. Only one is pinned",
+        fields: &[
+            must("title", FieldType::Text),
+            must("day", FieldType::DayOrMonthAndDay),
+            must("type", FieldType::OneOf(&["day", "birthday", "anniversary", "since"])),
+            must("state", FieldType::OneOf(&["active", "archived"])),
+            may("repeat", FieldType::Repeat),
+            may("show", FieldType::Shown),
+            may("pinned", FieldType::Flag),
+            may("remind", FieldType::Reminders),
+            may("snooze", FieldType::Moment),
+        ],
+    },
+    Kind {
+        name: "portion",
+        about: "A part of a habit's amount that was done on a day, such as 1 glass or 12 pages. Portions of a day are added up, so write a new one for more and never add to an old one. of is how much the habit asked for on that day, so that a later change of its amount leaves the past as it was",
+        fields: &[
+            must("habit", FieldType::RefTo("habit")),
+            must("day", FieldType::Day),
+            must("amount", FieldType::Positive),
+            may("of", FieldType::Positive),
         ],
     },
     Kind {
         name: "check",
-        about: "Whether a habit was done on a day; its ref is habit/day",
+        about: "Whether a habit was done on a day; its ref is habit/day. For a habit with an amount, done true means the whole amount",
         fields: &[
             must("habit", FieldType::RefTo("habit")),
             must("day", FieldType::Day),
@@ -438,12 +475,26 @@ fn rule_problems(kind: &str, fields: &Fields) -> Vec<String> {
 
 pub fn unclear_parts(kind: &str, fields: &Fields) -> Vec<String> {
     let has = |name: &str| fields.contains_key(name);
-    if kind != "entry" {
-        return Vec::new();
-    }
     let unclear = |rules: &[(bool, &str)]| -> Vec<String> {
         rules.iter().filter(|(met, _)| !met).map(|(_, problem)| (*problem).to_owned()).collect()
     };
+    if kind == "habit" {
+        return unclear(&[
+            (has("amount") || !has("unit"), "habit.unit needs an \"amount\": how much to do in a day"),
+            (has("amount") || !has("portion"), "habit.portion needs an \"amount\": how much to do in a day"),
+        ]);
+    }
+    if kind == "countdown" {
+        let is_since = fields.get("type").and_then(Value::as_str) == Some("since");
+        let day = fields.get("day").and_then(Value::as_str).unwrap_or_default();
+        return unclear(&[
+            (!is_since || day.len() == 10, "countdown.day of a since needs its year, like 2026-02-20"),
+            (!is_since || !has("repeat"), "countdown.repeat does not go with since, which counts up"),
+        ]);
+    }
+    if kind != "entry" {
+        return Vec::new();
+    }
     let mut found = Vec::new();
     if has("last_day") {
         let day = |name: &str| fields.get(name).and_then(Value::as_str)?.parse::<Date>().ok();
@@ -478,7 +529,11 @@ pub fn coerce(kind_name: &str, fields: &mut Fields) {
         let Some(value) = fields.get_mut(field.name) else { continue };
         let is_number = matches!(
             field.field_type,
-            FieldType::Number | FieldType::Range(..) | FieldType::Flag | FieldType::Minutes
+            FieldType::Number
+                | FieldType::Positive
+                | FieldType::Range(..)
+                | FieldType::Flag
+                | FieldType::Minutes
         );
         if !is_number && value.is_number() {
             *value = Value::String(value.to_string());
@@ -491,6 +546,7 @@ pub fn coerce(kind_name: &str, fields: &mut Fields) {
                 | FieldType::Nearness
                 | FieldType::Dates
                 | FieldType::Minutes
+                | FieldType::ClockTimes
                 | FieldType::Repeat
                 | FieldType::Reminders
                 | FieldType::Moment
@@ -539,7 +595,7 @@ pub fn value_from_text(field_type: FieldType, text: &str) -> Value {
     let number = || text.replace(',', ".").parse::<f64>().ok().filter(|number| number.is_finite());
     match field_type {
         _ if text.is_empty() => Value::Null,
-        FieldType::Number | FieldType::Range(..) => {
+        FieldType::Number | FieldType::Positive | FieldType::Range(..) => {
             number().map_or_else(|| json!(text), |number| json!(number))
         }
         FieldType::Money | FieldType::Balance => {
@@ -569,6 +625,22 @@ pub fn value_from_text(field_type: FieldType, text: &str) -> Value {
             json!(reminders)
         }
         FieldType::ClockTime => json!(clock_time(text).unwrap_or_else(|| text.to_owned())),
+        FieldType::DayOrMonthAndDay => {
+            json!(Anchor::parse(text).map_or(text.to_owned(), |day| day.to_string()))
+        }
+        FieldType::Shown => {
+            json!(Shown::parse_typed(text).map_or(text.to_owned(), |shown| shown.to_string()))
+        }
+        FieldType::ClockTimes => {
+            let mut times: Vec<String> = Vec::new();
+            for typed in names_from_text(text) {
+                let time = clock_time(&typed).unwrap_or(typed);
+                if !times.contains(&time) {
+                    times.push(time);
+                }
+            }
+            json!(times)
+        }
         FieldType::Moment => {
             moment_from_text(text).map_or_else(|| json!(text), |moment| json!(moment_text(moment)))
         }
@@ -613,6 +685,9 @@ pub fn accepts(field_type: FieldType, value: &Value) -> bool {
         }
         FieldType::Repeat => text.is_some_and(|text| Repeat::parse(text).is_some()),
         FieldType::Reminders => all(&|text| Reminder::parse(text).is_some()),
+        FieldType::ClockTimes => all(&is_clock_time),
+        FieldType::DayOrMonthAndDay => text.is_some_and(|text| Anchor::parse(text).is_some()),
+        FieldType::Shown => text.is_some_and(|text| Shown::parse(text).is_some()),
         FieldType::Moment => text.is_some_and(|text| moment_from_text(text).is_some()),
         FieldType::Rank => text.is_some_and(is_rank),
         FieldType::Slug => text.is_some_and(is_slug),
@@ -622,6 +697,7 @@ pub fn accepts(field_type: FieldType, value: &Value) -> bool {
         }
         FieldType::ClockTime => text.is_some_and(is_clock_time),
         FieldType::Number => value.as_f64().is_some_and(f64::is_finite),
+        FieldType::Positive => value.as_f64().is_some_and(|number| number.is_finite() && number > 0.0),
         FieldType::Money => {
             text.and_then(|text| text.parse::<Decimal>().ok()).is_some_and(|amount| amount > Decimal::ZERO)
         }
@@ -652,7 +728,13 @@ pub fn describe(field_type: FieldType) -> String {
         FieldType::Day => "a day like 2026-12-27".into(),
         FieldType::Month => "a month like 2027-01".into(),
         FieldType::ClockTime => "a time like 09:30".into(),
+        FieldType::DayOrMonthAndDay => {
+            "a day like 1996-04-03, or 04-03 (month and day) when the year is not known".into()
+        }
+        FieldType::Shown => "always, on the day, or a number like 7 days before".into(),
+        FieldType::ClockTimes => "a list of times like [\"09:00\", \"18:30\"]".into(),
         FieldType::Number => "a number".into(),
+        FieldType::Positive => "a number above 0".into(),
         FieldType::Money => "an amount in quotes like \"4.50\"".into(),
         FieldType::Balance => "an amount in quotes like \"1200\" or \"-35.20\"".into(),
         FieldType::Currency => "a currency code like USD".into(),

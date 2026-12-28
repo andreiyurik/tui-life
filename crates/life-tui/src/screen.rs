@@ -2,6 +2,7 @@ use crate::calendar::{CalendarPage, Draft, Way};
 use crate::canvas::{Area, Canvas, Ink};
 use crate::details::{self, Detail, Room};
 use crate::focus::{FocusPage, Stage};
+use crate::habits::{HabitsPart, OnHabit, Shelf};
 use crate::keys::{Act, Where, help_lines};
 use crate::list::nested;
 use crate::page::Page;
@@ -16,9 +17,11 @@ use jiff::civil::{Date, DateTime};
 use life_core::Snapshot;
 use life_core::arrange::GroupKey;
 use life_core::capture::RECIPES;
+use life_core::countdown::Countdown;
 use life_core::filter::Filter;
 use life_core::focus::Period;
 use life_core::goal::GoalNow;
+use life_core::habit::{HabitState, PartOfDay};
 use life_core::health::MeasureNow;
 use life_core::library::{Item, ItemState};
 use life_core::money::{Bill, Transaction};
@@ -39,6 +42,9 @@ pub enum RowId {
     Entry(String),
     Leftover(String),
     Habit(String),
+    HabitDay(String, Date),
+    Countdown(String),
+    Shelf(Shelf),
     Need(NeedType, String),
     Goal(String),
     Measure(String),
@@ -111,11 +117,16 @@ pub enum Hit {
     Answer(Answer),
     Column(Column),
     Box(String),
+    OnHabit(OnHabit, RowId),
+    Habits,
+    HabitMonth(i32),
     Fold(String),
     Chip(Detail),
     Drop(Spot),
     Timer,
     Statistics(Period, Date),
+    FocusTime,
+    ShowOnGoals(RowId),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -154,6 +165,7 @@ pub struct Screen {
     pub calendar: CalendarPage,
     pub draft: Option<Draft>,
     pub focus: FocusPage,
+    pub habits: HabitsPart,
     pub squares: Squares,
     pub writing: Option<(Detail, i32)>,
     pub writing_hint: Option<Message>,
@@ -175,6 +187,7 @@ impl Screen {
             calendar: CalendarPage::new(data.today.day),
             draft: None,
             focus: FocusPage::new(data.today.day),
+            habits: HabitsPart::default(),
             squares: Squares::default(),
             data,
             page,
@@ -291,7 +304,7 @@ impl Screen {
     }
 
     pub fn panes(&self) -> Vec<Vec<RowId>> {
-        let Snapshot { today, journal, health, money, library, review, needs, .. } = &self.data;
+        let Snapshot { today, journal, health, money, library, review, needs, countdowns, .. } = &self.data;
         let entries = |entries: &[Entry]| -> Vec<RowId> {
             let with_subtasks = entries.iter().flat_map(|entry| std::iter::once(entry).chain(nested(entry)));
             with_subtasks.map(|entry| RowId::Entry(entry.reference.clone())).collect()
@@ -300,10 +313,28 @@ impl Screen {
         let leftovers = || today.leftovers.iter().map(|entry| RowId::Leftover(entry.reference.clone()));
         let habits = || today.habits.iter().map(|habit| RowId::Habit(habit.reference.clone())).collect();
         let goals = || today.goals.iter().map(|goal| RowId::Goal(goal.reference.clone())).collect();
+        let every_countdown = || {
+            let archived = &countdowns.archived;
+            let shelf = (!archived.is_empty()).then_some(RowId::Shelf(Shelf::Countdowns));
+            let archived = archived.iter().filter(|_| self.habits.is_open(Shelf::Countdowns));
+            let row = |countdown: &Countdown| RowId::Countdown(countdown.reference.clone());
+            countdowns.active.iter().map(row).chain(shelf).chain(archived.map(row)).collect::<Vec<_>>()
+        };
+        let habits_and_resting = || {
+            let shelf = (!today.resting.is_empty()).then_some(RowId::Shelf(Shelf::Habits));
+            let resting = today.resting.iter().filter(|_| self.habits.is_open(Shelf::Habits));
+            let resting = resting.map(|habit| RowId::Habit(habit.reference.clone()));
+            let active: Vec<RowId> = habits();
+            active.into_iter().chain(shelf).chain(resting).collect::<Vec<_>>()
+        };
         let day = || entries(&today.entries).into_iter().chain(leftovers()).collect::<Vec<_>>();
         let dues = || {
             let dues = self.data.calendar.due_on(journal.day).filter(|plan| !plan.expected);
             dues.map(pages::journal::due_row).collect::<Vec<_>>()
+        };
+        let days_that_matter = || {
+            let near = countdowns.on(journal.day);
+            near.map(|(countdown, _)| RowId::Countdown(countdown.reference.clone())).collect::<Vec<_>>()
         };
         if self.is_focused {
             let mut panes = self.panes_in_focus(day(), habits());
@@ -314,19 +345,22 @@ impl Screen {
         let mut panes: Vec<Vec<RowId>> = match self.page {
             Page::Cockpit => {
                 let needs = needs.iter().map(|need| RowId::Need(need.need_type, need.about.clone()));
-                vec![day(), needs.collect(), goals(), habits()]
+                let near = countdowns.shown_today();
+                let near = near.map(|countdown| RowId::Countdown(countdown.reference.clone()));
+                vec![day(), needs.collect(), goals(), habits(), near.collect()]
             }
             Page::Journal if self.is_on_today() => {
                 let mut day = entries(&today.entries);
+                day.extend(days_that_matter());
                 day.extend(dues());
                 day.extend(leftovers());
                 vec![day, habits(), calendar(), later()]
             }
             Page::Journal => {
-                let day = entries(&journal.entries).into_iter().chain(dues()).collect();
-                vec![day, calendar(), later()]
+                let day = entries(&journal.entries).into_iter().chain(days_that_matter()).chain(dues());
+                vec![day.collect(), calendar(), later()]
             }
-            Page::Goals => vec![goals(), habits()],
+            Page::Goals => vec![goals(), habits_and_resting(), self.habit_days(), every_countdown()],
             Page::Health => {
                 let measures = health.weight.iter().chain(&health.body_fat).chain(&health.tape);
                 vec![measures.map(|measure| RowId::Measure(measure.name.clone())).collect()]
@@ -452,8 +486,10 @@ impl Screen {
             self.choose_a_detail();
             return;
         }
-        let place = self.selected().and_then(|selected| self.rows().iter().position(|row| row == selected));
+        let before = self.rows();
+        let place = self.selected().and_then(|selected| before.iter().position(|row| row == selected));
         self.data = data;
+        self.habits.month.take_if(|month| *month > self.data.today.day);
         let rows = self.rows();
         if self.selected().is_none_or(|id| !rows.contains(id)) {
             match place.and_then(|place| rows.get(place.min(rows.len().saturating_sub(1)))) {
@@ -518,7 +554,9 @@ impl Screen {
         match id {
             RowId::Entry(reference) => self.entry(reference).map(DayRow::Entry),
             RowId::Leftover(reference) => self.entry(reference).map(DayRow::Leftover),
-            RowId::Habit(reference) => self.habit(reference).map(DayRow::Habit),
+            RowId::Habit(reference) | RowId::HabitDay(reference, _) => {
+                self.habit(reference).map(DayRow::Habit)
+            }
             RowId::Detail(_) => self.entry(self.entry_named_by(id)?).map(DayRow::Entry),
             _ => None,
         }
@@ -536,7 +574,11 @@ impl Screen {
     }
 
     pub fn habit(&self, reference: &str) -> Option<&HabitToday> {
-        self.data.today.habits.iter().find(|habit| habit.reference == reference)
+        self.data.today.habit(reference)
+    }
+
+    pub fn countdown(&self, reference: &str) -> Option<&Countdown> {
+        self.data.countdowns.get(reference)
     }
 
     pub fn goal(&self, reference: &str) -> Option<&GoalNow> {
@@ -565,9 +607,14 @@ impl Screen {
             RowId::Calendar if self.is_on_calendar() => Some(self.place_in_words(self.chosen_when())),
             RowId::Calendar if self.is_on_timeline() => Some(self.place_in_words(self.tasks.timeline.when())),
             RowId::Calendar => Some(self.data.journal.day.strftime("%A %-d %B %Y").to_string()),
-            RowId::Entry(_) | RowId::Leftover(_) | RowId::Habit(_) | RowId::Detail(_) => {
-                self.day_row(id).map(|row| row.title().to_owned())
-            }
+            RowId::Entry(_)
+            | RowId::Leftover(_)
+            | RowId::Habit(_)
+            | RowId::HabitDay(..)
+            | RowId::Detail(_) => self.day_row(id).map(|row| row.title().to_owned()),
+            RowId::Countdown(reference) => self.countdown(reference).map(|countdown| countdown.title.clone()),
+            RowId::Shelf(Shelf::Habits) => Some("Habits at rest".to_owned()),
+            RowId::Shelf(Shelf::Countdowns) => Some("Archived countdowns".to_owned()),
             RowId::List(filter) => Some(filter.title(&self.data.tasks)),
             RowId::Folder(name) => Some(name.clone()),
             RowId::Group(key) => Some(key.title(&self.data.tasks, self.data.today.day)),
@@ -597,12 +644,22 @@ impl Screen {
     pub fn space_does(&self) -> &'static str {
         let Some(id) = self.selected() else { return "done" };
         match id {
+            RowId::Habit(_) | RowId::HabitDay(..) => self.space_does_on_habit(id),
+            RowId::Countdown(_) if self.is_on_goals() => "edit",
+            RowId::Countdown(_) => "open",
+            RowId::Shelf(shelf) => {
+                if self.habits.is_open(*shelf) {
+                    "hide"
+                } else {
+                    "show"
+                }
+            }
             RowId::Calendar if self.is_on_calendar() => "add here",
             RowId::Calendar => "to the list",
             RowId::Entry(reference) if self.entry(reference).is_some_and(|entry| entry.expected) => {
                 "done on its day"
             }
-            RowId::Entry(_) | RowId::Leftover(_) | RowId::Habit(_) => "done",
+            RowId::Entry(_) | RowId::Leftover(_) => "done",
             RowId::Need(..) => "take care of it",
             RowId::Goal(reference) => match self.goal(reference) {
                 Some(goal) if goal.is_reached() => "reached",
@@ -624,6 +681,72 @@ impl Screen {
             RowId::Detail(Detail::Title | Detail::Subtask(_)) => "done",
             RowId::Detail(_) => "change",
         }
+    }
+
+    pub fn does(&self, act: Act) -> Option<&'static str> {
+        let selected = self.selected();
+        let is_habit = self.selected_habit().is_some();
+        let countdown = match selected {
+            Some(RowId::Countdown(reference)) => self.countdown(reference),
+            _ => None,
+        };
+        match act {
+            Act::Toggle => Some(self.space_does()),
+            Act::Shorter if is_habit => Some("take one back"),
+            Act::Fill => Some("fill the whole day"),
+            Act::Drop if is_habit => Some("pause, archive or remove"),
+            Act::Drop if countdown.is_some() => Some("archive or remove"),
+            Act::Star => {
+                countdown.map(|one| if one.pinned { "no longer pinned" } else { "pin in the Cockpit" })
+            }
+            _ => None,
+        }
+    }
+
+    fn space_does_on_habit(&self, id: &RowId) -> &'static str {
+        let Some((habit, day)) = self.habit_at(id) else { return "done" };
+        let is_counted = habit.daily.as_ref().is_some_and(|daily| !daily.is_done_at_once());
+        match () {
+            () if matches!(id, RowId::Habit(_)) && !habit.is_active() => "go on",
+            () if is_counted => "one more",
+            () if habit.on(day).is_done() => "not done",
+            () => "done",
+        }
+    }
+
+    fn hints_on_habit(&self, id: &RowId) -> Vec<(&'static str, &'static str)> {
+        let habit = self.habit_at(id).map(|(habit, _)| habit);
+        let has_amount = habit.is_some_and(|habit| habit.daily.is_some());
+        let is_resting = habit.is_some_and(|habit| habit.state != HabitState::Active);
+        let mut hints = vec![("?", "all keys"), ("a", "add"), ("Space", self.space_does())];
+        if has_amount && !(is_resting && matches!(id, RowId::Habit(_))) {
+            hints.extend([("-", "one less"), ("X", "all"), ("Enter", "amount")]);
+        }
+        if matches!(id, RowId::HabitDay(..)) {
+            hints.extend([("hjkl", "day"), ("[ ]", "month"), ("Esc", "back"), ("u", "undo")]);
+            return hints;
+        }
+        if self.is_on_goals() {
+            hints.push(("l", "its days"));
+        }
+        if !is_resting {
+            hints.push(("J K", "order"));
+        }
+        hints.extend([("i", "edit"), ("dd", "pause or archive"), ("u", "undo")]);
+        hints
+    }
+
+    pub fn habit_rows(&self) -> Vec<(i32, String)> {
+        let hits = self.hits.borrow();
+        let active = |reference: &String| {
+            let habit = self.habit(reference)?;
+            habit.is_active().then(|| reference.clone())
+        };
+        let row = |(area, hit): &(Area, Hit)| match hit {
+            Hit::Row(RowId::Habit(reference)) => Some((area.y, active(reference)?)),
+            _ => None,
+        };
+        hits.iter().filter_map(row).collect()
     }
 
     pub fn sweep_of(&self, id: &RowId) -> Option<f32> {
@@ -892,6 +1015,19 @@ impl Screen {
         if self.is_on_calendar() {
             return self.hints_on_calendar();
         }
+        if self.is_on_statistics() && !self.is_on_focus_time() {
+            let back = if self.focus.is_from_timer { "timer" } else { "back" };
+            return vec![
+                ("?", "all keys"),
+                ("v", "period"),
+                ("h l", "before, after"),
+                ("S", "lists, tags, priority"),
+                ("t", "now"),
+                ("gd", "a day"),
+                ("Tab", "focus time"),
+                ("Esc", back),
+            ];
+        }
         if self.is_on_statistics() {
             return vec![
                 ("?", "all keys"),
@@ -945,11 +1081,20 @@ impl Screen {
                 hints.push(("v", "calendar"));
                 return hints;
             }
+            Some(id @ (RowId::Habit(_) | RowId::HabitDay(..))) => {
+                let id = id.clone();
+                return self.hints_on_habit(&id);
+            }
+            Some(RowId::Countdown(_)) => {
+                hints.extend([("!", "pin"), ("dd", "archive or remove"), ("u", "undo")]);
+            }
+            Some(RowId::Shelf(_)) => hints.extend([("Tab", "next panel"), ("u", "undo")]),
             Some(RowId::Need(..)) => hints.extend([("Tab", "next panel"), ("u", "undo")]),
             Some(RowId::Item(_)) => {
                 hints.extend([("i", "edit"), ("r", "rate"), ("gx", "open the link"), ("dd", "drop")]);
             }
-            Some(RowId::Review(_)) | None => hints.push(("u", "undo")),
+            Some(RowId::Review(_)) => hints.extend([("v", "statistics"), ("u", "undo")]),
+            None => hints.push(("u", "undo")),
             Some(_) => hints.extend([("i", "edit"), ("dd", "drop"), ("Tab", "next panel"), ("u", "undo")]),
         }
         if self.page == Page::Journal && !self.is_focused {
@@ -1011,6 +1156,20 @@ impl Screen {
             return;
         }
         if let Some(text) = self.draft_told() {
+            canvas.text(area.x, area.y, &canvas.fit(&text, room), Ink::new(palette.accent));
+            return;
+        }
+        if let Some(moving) = &self.habits.moving {
+            let text = match &moving.spot {
+                Some((target, _)) => {
+                    let part = self.habit(target).and_then(|habit| habit.part_of_day);
+                    let own = self.habit(&moving.reference).and_then(|habit| habit.part_of_day);
+                    let title = PartOfDay::title(part).to_lowercase();
+                    let place = if part == own { "here".to_owned() } else { format!("to {title}") };
+                    format!("Move {place}: {}", moving.title)
+                }
+                None => format!("Drop it above or below another habit: {}", moving.title),
+            };
             canvas.text(area.x, area.y, &canvas.fit(&text, room), Ink::new(palette.accent));
             return;
         }

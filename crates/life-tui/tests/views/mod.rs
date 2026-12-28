@@ -312,16 +312,17 @@ fn a_list_without_sections_gets_columns_from_its_board() {
 fn finished_cards_are_a_column_that_comes_and_goes() {
     let stage = at_work();
     stage.press(&["v"]);
-    stage.must_show("5 done");
+    stage.must_show("11 done");
     assert!(!stage.rows().iter().any(|row| row.starts_with("v Done")));
     stage.press(&["l"]);
     stage.must_show("z show done");
     stage.press(&["z"]);
     stage.must_show("z hide done");
-    assert_eq!(stage.lane("Done").len(), 5);
+    assert_eq!(stage.lane("Done").len(), 11);
     let done = Hit::Row(RowId::Group(GroupKey::Finished));
     stage.drag(&stage.task("Send the invoice to Acme"), &done);
     assert_eq!(stage.field("Send the invoice to Acme", "state"), "done");
+    stage.choose("Send the invoice to Acme");
     stage.drag(&stage.task("Send the invoice to Acme"), &Hit::Row(section("Website")));
     assert_eq!(
         (

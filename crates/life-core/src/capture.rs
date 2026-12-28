@@ -1,3 +1,4 @@
+use crate::countdown::CountdownType;
 use crate::event::{Change, Fields, Value};
 use crate::fields;
 use crate::goal::GoalNow;
@@ -14,11 +15,15 @@ use rust_decimal::Decimal;
 use std::collections::BTreeMap;
 use task::{list, task_or_event};
 
+mod countdown;
 mod focus;
+mod habit;
 mod task;
 
+pub use countdown::day_of_countdown;
 pub use focus::KnownThing;
 pub(crate) use focus::time_and_length_at_start;
+pub use habit::KnownHabit;
 pub(crate) use task::clock_time;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -34,6 +39,8 @@ pub enum CaptureKind {
     Article,
     Goal,
     Habit,
+    Progress,
+    Countdown,
     Expense,
     Income,
     Transfer,
@@ -59,6 +66,8 @@ impl CaptureKind {
             Self::Article => "article",
             Self::Goal => "goal",
             Self::Habit => "habit",
+            Self::Progress => "progress",
+            Self::Countdown => "countdown",
             Self::Expense => "expense",
             Self::Income => "income",
             Self::Transfer => "transfer",
@@ -134,6 +143,12 @@ pub const RECIPES: &[Recipe] = &[
     recipe("target", "target weight 78", "target", None),
     recipe("goal", "goal Spanish 0..500 words @06-01", "goal", Some("goal")),
     recipe("habit", "habit Train 3x, after work", "habit", Some("habit")),
+    recipe("", "habit Water 8 glasses, in the morning", "habit", None),
+    recipe("did", "did Water 3", "progress", None),
+    recipe("countdown", "countdown Trip to Lisbon @05-12", "countdown", Some("countdown")),
+    recipe("birthday", "birthday Anna 1996-04-03", "countdown", None),
+    recipe("anniversary", "anniversary Together 2021-10-20", "countdown", None),
+    recipe("since", "since Quit smoking 2026-02-20", "countdown", None),
     recipe("list", "list Work: To do, Waiting", "list", Some("list")),
     recipe("", "coffee 4 usd #food", "expense", None),
     recipe("", "+2500 usd salary", "income", None),
@@ -154,8 +169,23 @@ pub fn recipe_for(input: &str) -> Option<&'static Recipe> {
 }
 
 const COMMANDS: &[&str] = &[
-    "list", "goal", "habit", "target", "balance", "transfer", "budget", "bill", "rate", "currency", "sex",
+    "list",
+    "goal",
+    "habit",
+    "target",
+    "balance",
+    "transfer",
+    "budget",
+    "bill",
+    "rate",
+    "currency",
+    "sex",
     "focus",
+    "did",
+    "countdown",
+    "birthday",
+    "anniversary",
+    "since",
 ];
 
 pub(crate) const MEASURES: &[(&str, &str, &str)] = &[
@@ -226,6 +256,7 @@ pub struct Known {
     pub lists: Vec<List>,
     pub tags: BTreeMap<String, usize>,
     pub things: Vec<KnownThing>,
+    pub habits: Vec<KnownHabit>,
     pub(crate) spending: BTreeMap<String, Used>,
     last_account: BTreeMap<String, String>,
 }
@@ -241,6 +272,7 @@ impl Default for Known {
             lists: Vec::new(),
             tags: BTreeMap::new(),
             things: Vec::new(),
+            habits: Vec::new(),
             spending: BTreeMap::new(),
             last_account: BTreeMap::new(),
         }
@@ -581,7 +613,12 @@ fn command(line: &Line<'_>, context: Context<'_>) -> Option<Capture> {
     match word.to_lowercase().as_str() {
         "list" => list(rest, context),
         "goal" => goal(rest, line, context),
-        "habit" => habit(rest, context),
+        "habit" => habit::habit(rest, context),
+        "did" => habit::did(rest, line, context),
+        "countdown" => countdown::countdown(CountdownType::Day, rest, line, context),
+        "birthday" => countdown::countdown(CountdownType::Birthday, rest, line, context),
+        "anniversary" => countdown::countdown(CountdownType::Anniversary, rest, line, context),
+        "since" => countdown::countdown(CountdownType::Since, rest, line, context),
         "target" => target(rest, context),
         "balance" => balance(rest, line, context),
         "transfer" => transfer(rest, line, context),
@@ -645,33 +682,6 @@ fn goal(rest: &[&str], line: &Line<'_>, context: Context<'_>) -> Option<Capture>
     let by = due.strftime("%-d %B %Y");
     let summary = format!("{title}, from {} to {} {unit} by {by}", trimmed(start), trimmed(target));
     Some(Capture::one(CaptureKind::Goal, summary.replace("  ", " "), None, Change::create("goal", fields)))
-}
-
-fn habit(rest: &[&str], context: Context<'_>) -> Option<Capture> {
-    let joined = rest.join(" ");
-    let (left, cue) = joined.split_once(',').map_or((joined.as_str(), ""), |(left, cue)| (left, cue.trim()));
-    let mut per_week = 7;
-    let mut title = Vec::new();
-    for word in left.split_whitespace() {
-        match word.to_lowercase().strip_suffix('x').and_then(|times| times.parse::<u32>().ok()) {
-            Some(times @ 1..=7) => per_week = times,
-            _ if word.eq_ignore_ascii_case("daily") => per_week = 7,
-            _ => title.push(word),
-        }
-    }
-    let title = title.join(" ");
-    if title.is_empty() {
-        return None;
-    }
-    let mut fields = fields! {
-        "title": title, "per_week": per_week, "since": context.today, "state": "active",
-    };
-    let mut summary = format!("{title}, {}", times_a_week(f64::from(per_week)));
-    if !cue.is_empty() {
-        fields.extend(fields! { "cue": cue });
-        summary = format!("{summary}, {cue}");
-    }
-    Some(Capture::one(CaptureKind::Habit, summary, None, Change::create("habit", fields)))
 }
 
 pub fn times_a_week(times: f64) -> String {
@@ -1099,6 +1109,7 @@ pub fn trimmed(value: f64) -> String {
 mod tests {
     use super::*;
     use crate::event::Fields;
+    use crate::habit::DailyAmount;
     use crate::timer::Subject;
     use jiff::civil::date;
     use serde_json::Value;
@@ -1143,6 +1154,11 @@ mod tests {
                 name: "milestones-launch-the-product".to_owned(),
             }],
             spending: BTreeMap::from([("coffee".to_owned(), used)]),
+            habits: vec![KnownHabit {
+                reference: "h1".to_owned(),
+                title: "Water".to_owned(),
+                daily: Some(DailyAmount::new(8.0, "glasses", None)),
+            }],
             ..Known::default()
         }
     }
@@ -1377,6 +1393,109 @@ mod tests {
         assert_eq!((text(&fields, "title"), text(&fields, "cue")), ("Train", "after work"));
         assert_eq!(fields["per_week"], 3);
         assert_eq!(captured("habit Read").1["per_week"], 7);
+    }
+
+    #[test]
+    fn a_habit_takes_an_amount_a_part_of_the_day_and_reminders() {
+        for (line, told) in [
+            ("habit Water 8 glasses, after waking up", "Water, 8 glasses, every day, after waking up"),
+            ("habit Read 20 pages 5x", "Read, 20 pages, 5 times a week"),
+            ("habit Read 20 pages 5 times a week", "Read, 20 pages, 5 times a week"),
+            ("habit Read 20 pages, in bed", "Read, 20 pages, every day, in bed"),
+            ("habit Stretch 10 min, in the morning", "Stretch, 10 min, every day, in the morning"),
+            ("habit 8 glasses of water a day", "Water, 8 glasses, every day"),
+            ("habit Water 2000 ml by 250", "Water, 2 000 ml by 250, every day"),
+            ("habit Run 5km 3x", "Run, 5 km, 3 times a week"),
+            ("habit Write 1h30m daily, evening", "Write, 90 min, every day, in the evening"),
+            ("habit Drink 1,5 l", "Drink, 1.5 l, every day"),
+            ("habit Stretch 3 times", "Stretch, 3 times, every day"),
+            (
+                "habit Pills, in the evening, with food, remind 21:00, 9:00",
+                "Pills, every day, in the evening, with food, reminds at 09:00 and 21:00",
+            ),
+            ("habit Asleep by 23:00", "Asleep by 23:00, every day"),
+            ("habit Practice 3D", "Practice 3D, every day"),
+            ("habit 20 pages", "20 pages, every day"),
+            ("habit Do 5", "Do 5, every day"),
+            ("habit Train 3x,after work", "Train, 3 times a week, after work"),
+        ] {
+            assert_eq!(parse(line, SUNDAY, &Known::default()).unwrap().summary, told, "{line}");
+        }
+        let (_, fields) = captured("habit Water 8 glasses, in the morning, remind 9:00");
+        assert_eq!((&fields["amount"], &fields["unit"]), (&json!(8), &json!("glasses")));
+        assert_eq!((&fields["part_of_day"], &fields["remind"]), (&json!("morning"), &json!(["09:00"])));
+        assert!(!fields.contains_key("portion") && !fields.contains_key("cue"));
+    }
+
+    #[test]
+    fn days_that_matter_are_typed_with_the_word_for_them() {
+        for (line, told) in [
+            (
+                "countdown Trip to Lisbon @05-12",
+                "countdown: Trip to Lisbon in 136 days, Wednesday, 12 May 2027",
+            ),
+            ("countdown Exam tomorrow", "countdown: Exam tomorrow, Monday, 28 December 2026"),
+            (
+                "countdown Payday 01-10 every month remind 1d",
+                "countdown: Payday in 14 days, Sunday, 10 January 2027, reminds 1 day before",
+            ),
+            ("birthday Anna 1996-04-03", "countdown: Anna turns 31 in 97 days, Saturday, 3 April 2027"),
+            ("birthday Anna 3 April 1996", "countdown: Anna turns 31 in 97 days, Saturday, 3 April 2027"),
+            ("birthday Anna @04-03", "countdown: Anna's birthday in 97 days, Saturday, 3 April 2027"),
+            ("birthday Leo feb 29", "countdown: Leo's birthday in 63 days, Sunday, 28 February 2027"),
+            (
+                "anniversary Together 2021-10-20",
+                "countdown: Together, 6 years in 297 days, Wednesday, 20 October 2027",
+            ),
+            (
+                "since Quit smoking 2026-02-20",
+                "countdown: Quit smoking: 310 days, 10 months, since 20 February 2026",
+            ),
+            ("since Moved in 02-20", "countdown: Moved in: 310 days, 10 months, since 20 February 2026"),
+            ("since Quit sugar today", "countdown: Quit sugar: from today, since 27 December 2026"),
+            ("since Quit sugar yesterday", "countdown: Quit sugar: 1 day, since 26 December 2026"),
+            ("birthday present for Anna tomorrow", "task: birthday present for Anna, tomorrow"),
+            ("birthday party @04-03", "task: birthday party, Saturday 3 April 2027"),
+            ("since when is the shop closed", "task: since when is the shop closed, today"),
+            ("countdown to launch", "task: countdown to launch, today"),
+        ] {
+            assert_eq!(parse(line, SUNDAY, &Known::default()).unwrap().told(SUNDAY), told, "{line}");
+        }
+        assert_eq!(text(&captured("birthday Anna @04-03").1, "day"), "04-03");
+        assert_eq!(text(&captured("birthday Anna 1996-04-03").1, "day"), "1996-04-03");
+    }
+
+    #[test]
+    fn progress_on_a_habit_is_typed_with_its_name_and_an_amount() {
+        let habit = |title: &str, daily: Option<DailyAmount>| KnownHabit {
+            reference: title.to_lowercase(),
+            title: title.to_owned(),
+            daily,
+        };
+        let habits = vec![
+            habit("Water", Some(DailyAmount::new(8.0, "glasses", None))),
+            habit("Stretch", Some(DailyAmount::new(30.0, "min", None))),
+            habit("Train", None),
+            habit("Read 20 pages", None),
+        ];
+        let known = Known { habits, ..Known::default() };
+        for (line, told) in [
+            ("did Water 3", "progress: Water, 3 glasses, today"),
+            ("did water", "progress: Water, 1 glass, today"),
+            ("did wat 2 glasses @yesterday", "progress: Water, 2 glasses, Saturday 26 December"),
+            ("did Water all", "progress: Water, all of 8 glasses, today"),
+            ("did Stretch 1h yesterday", "progress: Stretch, 60 min, Saturday 26 December"),
+            ("did Stretch 10 min", "progress: Stretch, 10 min, today"),
+            ("did train @fri", "progress: Train, done, Friday 25 December"),
+            ("did read 20", "progress: Read 20 pages, done, today"),
+            ("did Water 3 @tomorrow", "task: did Water 3, tomorrow"),
+            ("did Laundry", "task: did Laundry, today"),
+        ] {
+            assert_eq!(parse(line, SUNDAY, &known).unwrap().told(SUNDAY), told, "{line}");
+        }
+        let changes = parse("did Water 3", SUNDAY, &known).unwrap().changes;
+        let portion = fields! { "habit": "water", "day": SUNDAY, "amount": 3, "of": 8 };
+        assert_eq!(changes, [Change::create("portion", portion)]);
     }
 
     #[test]

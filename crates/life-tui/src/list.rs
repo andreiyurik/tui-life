@@ -1,6 +1,9 @@
 use crate::canvas::{Area, Canvas, Ink};
-use crate::screen::{RowId, Screen};
+use crate::habits::{OnHabit, Shelf, mark_of};
+use crate::screen::{Hit, RowId, Screen};
 use crate::theme::Palette;
+use jiff::ToSpan;
+use life_core::habit::{Beside, HabitDay, PartOfDay};
 use life_core::series::days_between;
 use life_core::text::short_length;
 use life_core::today::{Entry, EntryState, EntryType, HabitToday};
@@ -8,6 +11,7 @@ use life_core::today::{Entry, EntryState, EntryType, HabitToday};
 const SCROLL_MARGIN: i32 = 2;
 const ROOM_FOR_FACTS: i32 = 48;
 const INDENT: i32 = 3;
+const LEAST_TITLE: i32 = 10;
 
 pub type Paint<'a> = Box<dyn Fn(&mut Canvas<'_, '_>, Area) + 'a>;
 
@@ -129,9 +133,45 @@ pub fn leftover_items(screen: &Screen) -> Vec<Item<'_>> {
     items
 }
 
-pub fn habit_items(screen: &Screen) -> impl Iterator<Item = Item<'_>> {
-    screen.data.today.habits.iter().map(|habit| {
-        Item::row(RowId::Habit(habit.reference.clone()), move |canvas, line| paint_habit(canvas, line, habit))
+pub fn habit_items(screen: &Screen) -> Vec<Item<'_>> {
+    let mut items = Vec::new();
+    for habit in &screen.data.today.habits {
+        if let Some(part) = screen.starts_a_part(habit) {
+            if !items.is_empty() {
+                items.push(Item::Gap);
+            }
+            items.push(Item::Heading(PartOfDay::title(part).to_owned()));
+        }
+        items.push(Item::row(RowId::Habit(habit.reference.clone()), move |canvas, line| {
+            paint_habit(canvas, line, screen, habit);
+        }));
+    }
+    items
+}
+
+pub fn resting_items(screen: &Screen) -> Vec<Item<'_>> {
+    let resting = &screen.data.today.resting;
+    if resting.is_empty() {
+        return Vec::new();
+    }
+    let is_open = screen.habits.is_open(Shelf::Habits);
+    let mut items = vec![Item::Gap, shelf_item(Shelf::Habits, format!("{} at rest", resting.len()), is_open)];
+    let shown = resting.iter().filter(|_| is_open);
+    items.extend(shown.map(|habit| {
+        Item::row(RowId::Habit(habit.reference.clone()), move |canvas, line| {
+            let muted = Ink::new(canvas.palette.muted);
+            let end = canvas.right(line.right(), line.y, habit.state.name(), muted) - 2;
+            canvas.text(line.x + 3, line.y, &canvas.fit(&habit.title, end - line.x - 3), muted);
+        })
+    }));
+    items
+}
+
+pub fn shelf_item(shelf: Shelf, text: String, is_open: bool) -> Item<'static> {
+    Item::row(RowId::Shelf(shelf), move |canvas, line| {
+        let muted = Ink::new(canvas.palette.muted);
+        canvas.text(line.x, line.y, if is_open { "▾" } else { "▸" }, muted);
+        canvas.text(line.x + 3, line.y, &canvas.fit(&text, line.width - 3), muted);
     })
 }
 
@@ -288,27 +328,68 @@ fn paint_leftover(canvas: &mut Canvas<'_, '_>, line: Area, screen: &Screen, entr
     canvas.text(x + 2, line.y, repeats, muted);
 }
 
-pub fn paint_habit(canvas: &mut Canvas<'_, '_>, line: Area, habit: &HabitToday) {
+fn progress_that_fits(canvas: &Canvas<'_, '_>, habit: &HabitToday, room: i32) -> Option<String> {
+    let whole = habit.progress_on(habit.seen_on)?;
+    let short = whole.split_whitespace().next().unwrap_or_default().to_owned();
+    let title = canvas.width_of(&habit.title);
+    let fits = |text: &String, title: i32| title + 2 + canvas.width_of(text) <= room;
+    if fits(&whole, title) {
+        return Some(whole);
+    }
+    Some(short).filter(|short| fits(short, title.min(LEAST_TITLE)))
+}
+
+fn paint_habit(canvas: &mut Canvas<'_, '_>, line: Area, screen: &Screen, habit: &HabitToday) {
     let palette = canvas.palette;
-    let (mark, ink) =
-        if habit.done_today { ("■", Ink::new(palette.good)) } else { ("□", Ink::new(palette.muted)) };
+    let today = habit.on(habit.seen_on);
+    let (mark, ink) = match () {
+        () if habit.done_today => ("■", Ink::new(palette.good)),
+        () if today.is_partly_done() => ("▣", Ink::new(palette.good)),
+        () => ("□", Ink::new(palette.muted)),
+    };
     canvas.text(line.x, line.y, mark, ink);
+    let id = RowId::Habit(habit.reference.clone());
+    screen.mark(Area::new(line.x - 1, line.y, 3, 1), Hit::OnHabit(OnHabit::Press, id.clone()));
     let strength = format!("{:>3.0}%", habit.strength * 100.0);
     let count = format!("{}/{}", habit.done_this_week, habit.per_week);
     let mut end = canvas.right(line.right(), line.y, &strength, Ink::new(palette.text)) - 2;
     end = canvas.right(end, line.y, &count, Ink::new(palette.muted)) - 2;
     let shown = if line.width >= 64 { habit.recent.len() } else { 7 };
-    for (back, done) in habit.recent.iter().rev().take(shown).enumerate() {
-        let age = back as f32 / habit.recent.len() as f32;
-        let color = if *done { palette.good.mix(palette.raised, age * 0.45) } else { palette.faint };
-        end = canvas.right(end, line.y, if *done { "■" } else { "·" }, Ink::new(color)) - 1;
+    let recent: Vec<HabitDay> = habit.recent_days().collect();
+    for (back, day) in recent.iter().rev().take(shown).enumerate() {
+        let age = back as f32 / recent.len() as f32;
+        let color = match () {
+            () if day.is_done() => palette.good.mix(palette.raised, age * 0.45),
+            () if day.is_partly_done() => palette.good.mix(palette.raised, 0.35 + age * 0.3),
+            () => palette.faint,
+        };
+        end = canvas.right(end, line.y, mark_of(*day), Ink::new(color)) - 1;
+        if screen.is_on_goals() {
+            let date = habit.seen_on.saturating_sub((back as i64).days());
+            let day = RowId::HabitDay(habit.reference.clone(), date);
+            screen.mark(Area::new(end, line.y, 2, 1), Hit::Row(day));
+        }
     }
+    let progress = progress_that_fits(canvas, habit, end - line.x - 4);
+    let taken = progress.as_ref().map_or(0, |progress| canvas.width_of(progress) + 2);
     let ink = Ink::new(if habit.done_today { palette.muted } else { palette.text });
-    let x = canvas.text(line.x + 3, line.y, &canvas.fit(&habit.title, end - line.x - 4), ink) + 2;
+    let title = canvas.fit(&habit.title, end - line.x - 4 - taken);
+    let mut x = canvas.text(line.x + 3, line.y, &title, ink) + 2;
+    if let Some(progress) = progress {
+        let color = if today.is_partly_done() { palette.good } else { palette.muted };
+        let after = canvas.text(x, line.y, &progress, Ink::new(color));
+        screen.mark(Area::new(x, line.y, after - x, 1), Hit::OnHabit(OnHabit::Type, id.clone()));
+        x = after + 2;
+    }
     if let Some(cue) = &habit.cue {
         let room = end - x - 1;
         if canvas.width_of(cue) <= room {
             canvas.text(x, line.y, &cue.to_lowercase(), Ink::new(palette.muted).italic());
         }
+    }
+    let spot = screen.habits.moving.as_ref().and_then(|moving| moving.spot.as_ref());
+    if let Some((_, beside)) = spot.filter(|(target, _)| *target == habit.reference) {
+        let sign = if *beside == Beside::Above { "▲" } else { "▼" };
+        canvas.text(line.x - 2, line.y, sign, Ink::new(palette.accent));
     }
 }

@@ -1,45 +1,91 @@
+mod countdown;
+mod habit;
+
+use self::habit::Beside;
 use super::{TWO_COLUMNS_FROM, cockpit, side_by_side, stacked};
 use crate::canvas::{Area, Canvas, Ink};
 use crate::chart::{self, Plot};
+use crate::habits::Shelf;
 use crate::list::{self, Item};
 use crate::panel::{PANEL_FRAME, big_number, fact, panel};
-use crate::screen::{RowId, Screen, counted};
-use jiff::ToSpan;
+use crate::screen::{Hit, RowId, Screen, counted};
 use jiff::civil::Date;
-use life_core::capture::times_a_week;
 use life_core::goal::GoalNow;
 use life_core::series::days_between;
 use life_core::text::{signed, value_text};
-use life_core::today::{EntryState, HabitToday};
+use life_core::today::EntryState;
 
 const FACTS_HEIGHT: i32 = 11;
+const LEAST_GOALS: i32 = 5;
 
 pub fn paint(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
-    let habits = screen.data.today.habits.len().max(1) as i32 + PANEL_FRAME;
+    let shown = screen.selected();
+    let habit = shown.and_then(|id| screen.habit_at(id));
+    let countdown = match shown {
+        Some(RowId::Countdown(reference)) => screen.countdown(reference),
+        _ => None,
+    };
     if area.width < TWO_COLUMNS_FROM {
-        let mut items = cockpit::goal_items(screen, 3);
-        items.push(Item::Gap);
-        items.extend(list::habit_items(screen));
-        let inner = panel(canvas, area, "Goals and habits", "", true);
-        list::paint(canvas, inner, screen, &items);
+        match habit.filter(|_| screen.is_on_a_habit_day()) {
+            Some(shown) => habit::paint(canvas, area, screen, shown, Beside::Nothing),
+            None => paint_in_one_list(canvas, area, screen),
+        }
         return;
     }
     let [left, right] = side_by_side(area, [46, 54]);
-    let [goals, habit_area] = stacked(left, [left.height - habits.min(left.height / 2), left.height]);
-    cockpit::paint_goals(canvas, goals, screen);
-    cockpit::paint_habits(canvas, habit_area, screen);
-    let habit = match screen.selected() {
-        Some(RowId::Habit(reference)) => screen.habit(reference),
-        _ => None,
-    };
-    let goal = match screen.selected() {
+    paint_lists(canvas, left, screen);
+    let goal = match shown {
         Some(RowId::Goal(reference)) => screen.goal(reference),
         _ => screen.data.today.goals.first(),
     };
-    match (habit, goal) {
-        (Some(habit), _) => paint_habit(canvas, right, screen, habit),
-        (None, Some(goal)) => paint_goal(canvas, right, screen, goal),
-        (None, None) => paint_start(canvas, right),
+    match (habit, countdown, goal) {
+        (Some(shown), _, _) => habit::paint(canvas, right, screen, shown, Beside::TheLists),
+        (None, Some(countdown), _) => countdown::paint(canvas, right, screen, countdown),
+        (None, None, Some(goal)) => paint_goal(canvas, right, screen, goal),
+        (None, None, None) => paint_start(canvas, right),
+    }
+}
+
+fn habit_items(screen: &Screen) -> Vec<Item<'_>> {
+    let mut items = list::habit_items(screen);
+    items.extend(list::resting_items(screen));
+    items
+}
+
+fn paint_in_one_list(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
+    let mut items = cockpit::goal_items(screen, 3);
+    items.push(Item::Gap);
+    items.extend(habit_items(screen));
+    let countdowns = countdown::items(screen);
+    if !countdowns.is_empty() {
+        items.extend([Item::Gap, Item::Heading("Countdowns".to_owned())]);
+        items.extend(countdowns);
+    }
+    let inner = panel(canvas, area, "Goals and habits", "", true);
+    list::paint(canvas, inner, screen, &items);
+    screen.mark(area, Hit::Habits);
+}
+
+fn paint_lists(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
+    let habits = habit_items(screen);
+    let countdowns = countdown::items(screen);
+    let habits_height = list::height(&habits).max(1) + PANEL_FRAME;
+    let countdowns_height = if countdowns.is_empty() { 0 } else { list::height(&countdowns) + PANEL_FRAME };
+    let least_for_goals = LEAST_GOALS + PANEL_FRAME;
+    if !countdowns.is_empty() && habits_height + countdowns_height + least_for_goals > area.height {
+        paint_in_one_list(canvas, area, screen);
+        return;
+    }
+    let habits_height = habits_height.min(area.height / 2);
+    let goals = area.height - habits_height - countdowns_height;
+    let [goals, habit_area, countdown_area] = stacked(area, [goals, habits_height, countdowns_height]);
+    cockpit::paint_goals(canvas, goals, screen);
+    cockpit::paint_habit_list(canvas, habit_area, screen, &habits);
+    if !countdowns.is_empty() {
+        let is_active =
+            screen.is_pane_active(|id| matches!(id, RowId::Countdown(_) | RowId::Shelf(Shelf::Countdowns)));
+        let inner = panel(canvas, countdown_area, "Countdowns", "", is_active);
+        list::paint(canvas, inner, screen, &countdowns);
     }
 }
 
@@ -141,51 +187,5 @@ fn paint_goal(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen, goal: &G
         .collect();
     if !open.is_empty() {
         fact(canvas, inner, y, "Next", &open.join(", "));
-    }
-}
-
-fn paint_habit(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen, habit: &HabitToday) {
-    let inner = panel(canvas, area, &habit.title, &times_a_week(habit.per_week), false);
-    let palette = canvas.palette;
-    let share = format!("{:.0}%", habit.strength * 100.0);
-    let after =
-        big_number(canvas, inner.x, inner.y, &share, palette.good, palette.good.mix(palette.bright, 0.4)) + 3;
-    let week = format!("{} of {} in the last 7 days", habit.done_this_week, habit.per_week);
-    canvas.text(after, inner.y, &canvas.fit(&week, inner.right() - after), Ink::new(palette.bright));
-    let note = "One missed day costs little, a missed week costs more";
-    canvas.text(after, inner.y + 1, &canvas.fit(note, inner.right() - after), Ink::new(palette.muted));
-    let map = Area::new(inner.x, inner.y + 4, inner.width, 8);
-    if map.bottom() <= inner.bottom() {
-        paint_year_map(canvas, map, screen.data.today.day, habit);
-    }
-    let mut y = map.bottom() + 1;
-    y = fact(canvas, inner, y, "Cue", habit.cue.as_deref().unwrap_or("Press i: after what do you do it?"));
-    if let Some(goal) = habit.goal.as_deref().and_then(|goal| screen.goal(goal)) {
-        fact(canvas, inner, y, "Goal", &goal.title);
-    }
-}
-
-fn paint_year_map(canvas: &mut Canvas<'_, '_>, area: Area, today: Date, habit: &HabitToday) {
-    const NAMES: i32 = 5;
-    let palette = canvas.palette;
-    for (row, name) in ["Mon", "", "Wed", "", "Fri", "", "Sun"].iter().enumerate() {
-        canvas.text(area.x, area.y + 1 + row as i32, name, Ink::new(palette.muted));
-    }
-    let weeks = i64::from((area.width - NAMES) / 2).min(52);
-    let monday = today.saturating_sub(i64::from(today.weekday().to_monday_zero_offset()).days());
-    let mut free_from = area.x + NAMES;
-    for back in (0..weeks).rev() {
-        let week = monday.saturating_sub((back * 7).days());
-        let x = area.x + NAMES + (weeks - 1 - back) as i32 * 2;
-        let is_new_month = week.day() <= 7;
-        if is_new_month && x >= free_from && x + 3 <= area.right() {
-            let name = week.strftime("%b").to_string();
-            free_from = canvas.text(x, area.y, &name, Ink::new(palette.muted)) + 1;
-        }
-        for (row, day) in week.series(1.day()).take(7).enumerate().filter(|(_, day)| *day <= today) {
-            let (mark, color) =
-                if habit.days.contains(&day) { ("■", palette.good) } else { ("·", palette.faint) };
-            canvas.text(x, area.y + 1 + row as i32, mark, Ink::new(color));
-        }
     }
 }

@@ -203,6 +203,7 @@ pub fn hue(palette: Palette, screen: &Screen, kind: PlanKind, list: Option<&str>
         (Some(list), _) => palette.of_list(list),
         (None, PlanKind::Event) => palette.cool,
         (None, PlanKind::Bill | PlanKind::Deadline) => palette.warn,
+        (None, PlanKind::Countdown) => palette.accent,
         (None, PlanKind::Task) => palette.muted,
     }
 }
@@ -246,6 +247,7 @@ fn title_ink(screen: &Screen, plan: &Plan, color: Rgb) -> Ink {
 fn sign_of(plan: &Plan) -> &'static str {
     match plan.kind {
         PlanKind::Bill | PlanKind::Deadline => "▲ ",
+        PlanKind::Countdown => "◆ ",
         _ if plan.done => "",
         _ if plan.top => "★ ",
         _ if plan.priority.is_some() => "! ",

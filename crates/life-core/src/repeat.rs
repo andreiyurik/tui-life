@@ -182,7 +182,7 @@ impl Words<'_> {
     }
 }
 
-pub(crate) fn weekday_named(word: &str) -> Option<Weekday> {
+pub fn weekday_named(word: &str) -> Option<Weekday> {
     let named = |(_, short, names): &&(Weekday, &str, &[&str])| *short == word || names.contains(&word);
     WEEKDAYS.iter().find(named).map(|(day, _, _)| *day)
 }

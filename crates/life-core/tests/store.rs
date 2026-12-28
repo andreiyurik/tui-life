@@ -242,7 +242,7 @@ fn the_demo_is_valid_and_fills_every_part_of_today() {
     demo::fill(&mut store, TODAY).unwrap();
     let today = Today::of(&store, TODAY);
     assert_eq!(store.issues(), []);
-    assert_eq!((today.goals.len(), today.habits.len(), today.leftovers.len()), (3, 3, 2));
+    assert_eq!((today.goals.len(), today.habits.len(), today.leftovers.len()), (3, 4, 2));
     assert_eq!(today.entries[0].text, "Call with Marta");
     assert_eq!(today.goal_title(today.entries[2].goal.as_deref().unwrap()), Some("Launch the product"));
     assert!(!today.reading.is_empty() && !today.spent.is_empty());

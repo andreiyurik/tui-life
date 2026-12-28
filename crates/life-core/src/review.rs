@@ -109,7 +109,7 @@ impl Review {
                 .iter()
                 .map(|habit| HabitWeek {
                     title: habit.title.clone(),
-                    done: habit.days.iter().filter(|day| in_week(**day)).count(),
+                    done: habit.done_between(week, last_day),
                     per_week: habit.per_week,
                 })
                 .collect(),

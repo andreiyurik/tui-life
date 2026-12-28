@@ -700,7 +700,9 @@ fn noun(id: &RowId) -> &'static str {
         RowId::List(_) => "list",
         RowId::Folder(_) => "folder of lists",
         RowId::Group(_) => "group of tasks",
-        RowId::Habit(_) => "habit",
+        RowId::Habit(_) | RowId::HabitDay(..) => "habit",
+        RowId::Countdown(_) => "countdown",
+        RowId::Shelf(_) => "folded line",
         RowId::Need(..) => "what needs attention",
         RowId::Goal(_) => "goal",
         RowId::Measure(_) => "measure",
@@ -717,15 +719,20 @@ fn noun(id: &RowId) -> &'static str {
 fn reference(id: &RowId) -> String {
     match id {
         RowId::List(Filter::List(own) | Filter::Own(own)) => format!(", ref {own}"),
-        RowId::Calendar | RowId::List(_) | RowId::Folder(_) | RowId::Group(_) | RowId::Detail(_) => {
-            String::new()
-        }
+        RowId::HabitDay(habit, day) => format!(", ref {habit}, day {day}"),
+        RowId::Calendar
+        | RowId::Shelf(_)
+        | RowId::List(_)
+        | RowId::Folder(_)
+        | RowId::Group(_)
+        | RowId::Detail(_) => String::new(),
         RowId::Need(_, about) if about.is_empty() => String::new(),
         RowId::Need(_, about) => format!(", about {about}"),
         RowId::Review(week) => format!(", ref {week}"),
         RowId::Entry(reference)
         | RowId::Leftover(reference)
         | RowId::Habit(reference)
+        | RowId::Countdown(reference)
         | RowId::Goal(reference)
         | RowId::Measure(reference)
         | RowId::Account(reference)

@@ -663,6 +663,9 @@ impl Ui {
             Pick::Rule(quarter, part) => self.choose_part_of_a_rule(quarter, part),
             Pick::RuleValue(quarter, value) => self.change_rule(quarter, value),
             Pick::Scale(scale) => self.show_scale(scale),
+            Pick::HabitState(state) => self.put_habit_in_state(state, targets),
+            Pick::CountdownState(state) => self.put_countdown_in_state(state, targets),
+            Pick::Remove(kind) => self.remove_with_history(kind, targets),
             Pick::Folder(_) | Pick::Color(_) | Pick::Archive | Pick::BringBack | Pick::DropList => {
                 self.change_list(pick, targets);
             }

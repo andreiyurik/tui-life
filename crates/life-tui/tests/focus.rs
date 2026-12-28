@@ -548,7 +548,7 @@ fn a_changed_length_is_only_for_the_next_round() {
 fn statistics_show_a_day_a_week_a_month_and_a_year() {
     let stage = Stage::demo(USUAL);
     let looked_at = || stage.ui.screen().with(|screen: &Screen| (screen.focus.period, screen.focus.day));
-    stage.press(&["f", "tab"]);
+    stage.press(&["f", "tab", "tab"]);
     stage.must_show(&[
         "21 to 27 December",
         "Time per day",
@@ -574,7 +574,7 @@ fn statistics_show_a_day_a_week_a_month_and_a_year() {
     stage.click(&Hit::Statistics(Period::Week, date(2026, 12, 21)));
     stage.click(&Hit::Act(Act::PreviousPeriod));
     stage.must_show(&["14 to 20 December"]);
-    stage.press(&["tab", "tab", "escape"]);
+    stage.press(&["tab", "tab", "tab", "escape"]);
     assert!(stage.is_focused());
     stage.press(&["escape", "escape"]);
     assert!(!stage.is_focused());
@@ -583,7 +583,7 @@ fn statistics_show_a_day_a_week_a_month_and_a_year() {
 #[test]
 fn an_empty_page_of_statistics_says_how_to_begin() {
     let stage = Stage::new();
-    stage.press(&["f", "tab"]);
+    stage.press(&["f", "shift+tab"]);
     stage.must_show(&["Press f on a task and Enter to begin, or a to write down time that has passed"]);
     stage.press(&["a"]);
     stage.enter("45m Write the report");
@@ -596,7 +596,7 @@ fn an_empty_page_of_statistics_says_how_to_begin() {
 #[test]
 fn a_record_is_added_corrected_and_dropped() {
     let stage = Stage::new();
-    stage.press(&["f", "tab", "a"]);
+    stage.press(&["f", "tab", "tab", "a"]);
     stage.enter("45m Write the report");
     let added = stage.sessions().remove(0);
     assert_eq!((added.minutes, added.entry.as_deref(), added.day), (45, Some(REPORT), TODAY));
@@ -678,10 +678,12 @@ fn every_moment_paints_at_every_size() {
             }
             stage.click_timer_or_focus();
             stage.app.render();
-            stage.ui.perform(Act::NextPane);
-            for _ in Period::ALL {
-                stage.ui.perform(Act::NextView);
-                stage.app.render();
+            for _ in 0..2 {
+                stage.ui.perform(Act::NextPane);
+                for _ in Period::ALL {
+                    stage.ui.perform(Act::NextView);
+                    stage.app.render();
+                }
             }
             stage.ui.perform(Act::Close);
             stage.ui.perform(Act::Close);

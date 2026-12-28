@@ -94,6 +94,17 @@ fn paint_date(canvas: &mut Canvas<'_, '_>, page: Area, screen: &Screen) {
 
 fn due_items(screen: &Screen) -> Vec<Item<'_>> {
     let mut items = Vec::new();
+    for (countdown, label) in screen.data.countdowns.on(screen.data.journal.day) {
+        if items.is_empty() {
+            items.push(Item::Gap);
+        }
+        items.push(Item::row(RowId::Countdown(countdown.reference.clone()), move |canvas, line| {
+            let palette = canvas.palette;
+            canvas.text(line.x, line.y, "◆", Ink::new(palette.accent));
+            let text = canvas.fit(&label, line.width - 3);
+            canvas.text(line.x + 3, line.y, &text, Ink::new(palette.bright));
+        }));
+    }
     for plan in screen.data.calendar.due_on(screen.data.journal.day) {
         if items.is_empty() {
             items.push(Item::Gap);

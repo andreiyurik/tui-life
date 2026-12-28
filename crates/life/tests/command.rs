@@ -151,6 +151,17 @@ fn the_guide_only_shows_lines_the_app_understands() {
         ("target weight 78", "target"),
         ("spanish 120", "measurement"),
         ("habit Train 3x, after work", "habit"),
+        ("habit Water 8 glasses, after waking up", "habit"),
+        ("habit Read 20 pages 5x", "habit"),
+        ("habit Stretch 10 min, in the morning", "habit"),
+        ("did Water 3", "progress"),
+        ("did Train", "progress"),
+        ("did Read 12 pages yesterday", "progress"),
+        ("countdown Trip to Lisbon @2099-05-12", "countdown"),
+        ("birthday Anna 1996-04-03", "countdown"),
+        ("birthday Lea 02-29", "countdown"),
+        ("anniversary Together 2021-10-20", "countdown"),
+        ("since Quit smoking 2026-02-20", "countdown"),
         ("coffee 4 usd #food @cash", "expense"),
         ("+2500 usd salary", "income"),
         ("balance bank 1200 usd", "balance"),
@@ -357,6 +368,37 @@ fn focus_time_is_added_and_shown_by_period() {
     }
     let wrong = life(folder.path(), &["show", "focus", "sometimes"]);
     assert!(String::from_utf8_lossy(&wrong.stderr).contains("last week"), "{wrong:?}");
+}
+
+#[test]
+fn habits_countdowns_and_statistics_are_added_and_shown() {
+    let folder = TempDir::new().unwrap();
+    let show = |line: &[&str]| -> serde_json::Value {
+        let shown = life(folder.path(), &[&["show"], line].concat());
+        serde_json::from_slice(&shown.stdout).unwrap_or_else(|_| panic!("{line:?}: {shown:?}"))
+    };
+    let empty = show(&["statistics", "year"]);
+    assert_eq!((&empty["tasks"]["finished"], &empty["habits"]), (&0.into(), &serde_json::json!([])));
+    life(folder.path(), &["add", "habit Water 8 glasses", "Call Anna #calls", "list Work"]);
+    life(folder.path(), &["add", "did Water 3"]);
+    life(folder.path(), &["add", "did water 2"]);
+    life(folder.path(), &["add", "since Quit smoking 2020-02-20"]);
+    let water = show(&["habits", "today"])["active"][0].clone();
+    assert_eq!((&water["amount_today"], &water["done_today"]), (&5.0.into(), &false.into()));
+    let today = text(&life(folder.path(), &["today"]));
+    assert!(today.contains("Water: 5/8 glasses today, 0 of 7 this week"), "{today}");
+    let call: serde_json::Value =
+        serde_json::from_str(&text(&life(folder.path(), &["list", "entry"]))).unwrap();
+    life(folder.path(), &["set", "--llm", "entry", call["ref"].as_str().unwrap(), "state=done"]);
+    for period in [&["today"][..], &["week"], &["month"], &["year"]] {
+        let tasks = show(&[&["statistics"], period].concat())["tasks"].clone();
+        assert_eq!((&tasks["finished"], &tasks["finished_before"]), (&1.into(), &0.into()), "{period:?}");
+        assert_eq!(tasks["tags"][0]["title"], "#calls");
+    }
+    let days = show(&["countdowns"]);
+    assert!(days["active"][0]["days_passed"].as_i64().unwrap() > 2000, "{days}");
+    let wrong = life(folder.path(), &["show", "statistics", "sometimes"]);
+    assert!(String::from_utf8_lossy(&wrong.stderr).contains("unclear period"), "{wrong:?}");
 }
 
 #[test]

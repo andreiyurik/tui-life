@@ -1,8 +1,10 @@
+mod everything;
+
 use super::{side_by_side, stacked};
 use crate::bigtext;
 use crate::canvas::{Area, Canvas, Ink, Mosaic};
 use crate::chart::{self, Column};
-use crate::focus::Split;
+use crate::focus::{FocusView, Split};
 use crate::keys::Act;
 use crate::list::{self, Item};
 use crate::panel::{PANEL_FRAME, big_number, panel, wrapped};
@@ -10,7 +12,7 @@ use crate::pixels::SQUARE;
 use crate::screen::{Hit, RowId, Screen, counted};
 use crate::theme::{Palette, Rgb};
 use jiff::ToSpan;
-use jiff::civil::Date;
+use jiff::civil::{Date, Weekday};
 use life_core::focus::{Period, Session, Share, Statistics};
 use life_core::text::{length_text, short_length};
 
@@ -25,10 +27,18 @@ const TOTAL_OF_A_MONTH: i32 = 6;
 const DAYS_WITH_A_NUMBER: [i32; 7] = [1, 5, 10, 15, 20, 25, 30];
 const HOURS_WITH_A_NUMBER: usize = 6;
 
-pub fn paint(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
+fn page_of(area: Area) -> Area {
     let side = if area.width >= 80 { 3 } else { 1 };
     let width = (area.width - 2 * side).min(PAGE_WIDTH);
-    let page = Area::new((area.width - width) / 2, area.y, width, area.height);
+    Area::new((area.width - width) / 2, area.y, width, area.height)
+}
+
+pub fn paint(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
+    if screen.focus.view == FocusView::Everything {
+        everything::paint(canvas, area, screen);
+        return;
+    }
+    let page = page_of(area);
     let numbers = screen.statistics();
     paint_top(canvas, page, screen, &numbers);
     let is_big = area.height >= LEAST_HEIGHT_FOR_BIG_TOTAL;
@@ -132,7 +142,10 @@ fn paint_top(canvas: &mut Canvas<'_, '_>, page: Area, screen: &Screen, numbers: 
         x = after + 3;
     }
     let sign = screen.focus.sign(screen.rhythm());
-    let name = sign.unwrap_or_else(|| "timer".to_owned());
+    let name = match screen.focus.view {
+        FocusView::Everything => "focus time".to_owned(),
+        _ => sign.unwrap_or_else(|| "timer".to_owned()),
+    };
     let start = page.right() - canvas.width_of(&name) - 4;
     if start >= x {
         let after = canvas.text(start, 1, "Tab", Ink::new(palette.accent));
@@ -141,12 +154,16 @@ fn paint_top(canvas: &mut Canvas<'_, '_>, page: Area, screen: &Screen, numbers: 
     }
 }
 
-fn compared(numbers: &Statistics) -> String {
-    let before = match (numbers.is_compared_by_now, numbers.period) {
+fn before_told(numbers: &Statistics) -> String {
+    match (numbers.is_compared_by_now, numbers.period) {
         (true, Period::Day) => "yesterday by this time".to_owned(),
         (true, period) => format!("last {} by this time", period.name()),
         (false, period) => format!("the {} before", period.name()),
-    };
+    }
+}
+
+fn compared(numbers: &Statistics) -> String {
+    let before = before_told(numbers);
     let (now, then) = (numbers.total.minutes, numbers.before.minutes);
     match now.cmp(&then) {
         _ if then == 0 => format!("Nothing {before}"),
@@ -232,27 +249,61 @@ fn best_day(screen: &Screen, numbers: &Statistics) -> String {
 
 fn paint_days(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen, numbers: &Statistics) {
     let inner = panel(canvas, area, "Time per day", &best_day(screen, numbers), false);
+    paint_columns(canvas, inner, screen, (numbers.period, &numbers.bars), short_length);
+}
+
+fn monday_before(day: Date) -> Date {
+    day.saturating_sub(i64::from(day.weekday().to_monday_zero_offset()).days())
+}
+
+fn joined_in_weeks(days: &[(Date, u32)]) -> Vec<(Date, u32)> {
+    let mut weeks: Vec<(Date, u32)> = Vec::new();
+    for (day, value) in days {
+        match weeks.last_mut().filter(|_| day.weekday() != Weekday::Monday) {
+            Some((_, sum)) => *sum += value,
+            None => weeks.push((*day, *value)),
+        }
+    }
+    weeks
+}
+
+fn paint_columns(
+    canvas: &mut Canvas<'_, '_>,
+    area: Area,
+    screen: &Screen,
+    (period, bars): (Period, &[(Date, u32)]),
+    told: fn(u32) -> String,
+) {
     let palette = canvas.palette;
     let today = screen.data.today.day;
-    let is_week = numbers.period == Period::Week;
-    let columns: Vec<Column> = numbers
-        .bars
+    let is_in_weeks = period == Period::Month && bars.len() as i32 > area.width;
+    let weeks = if is_in_weeks { joined_in_weeks(bars) } else { Vec::new() };
+    let bars = if is_in_weeks { &weeks } else { bars };
+    let (is_now, opens): (fn(Date, Date) -> bool, _) = match period {
+        _ if is_in_weeks => (|day, today| monday_before(day) == monday_before(today), Period::Week),
+        Period::Year => (|month, today| month == today.first_of_month(), Period::Month),
+        _ => (|day, today| day == today, Period::Day),
+    };
+    let group = chart::group_width(area, bars.len());
+    let columns: Vec<Column> = bars
         .iter()
-        .map(|(day, minutes)| {
-            let has_label = is_week || day.day() == 1 || day.day() % 5 == 0;
-            let label = day.strftime(if is_week { "%a" } else { "%-d" }).to_string();
-            Column {
-                value: *minutes,
-                label: if has_label { label } else { String::new() },
-                color: if *day == today { palette.accent } else { palette.accent.mix(palette.raised, 0.25) },
-            }
+        .map(|(day, value)| {
+            let label = match period {
+                Period::Week => day.strftime("%a"),
+                Period::Year if group < 4 => day.strftime("%-m"),
+                Period::Year => day.strftime("%b"),
+                _ => day.strftime("%-d"),
+            };
+            let has_label = period != Period::Month || is_in_weeks || day.day() == 1 || day.day() % 5 == 0;
+            let color =
+                if is_now(*day, today) { palette.accent } else { palette.accent.mix(palette.raised, 0.25) };
+            Column { value: *value, label: if has_label { label.to_string() } else { String::new() }, color }
         })
         .collect();
-    chart::columns(canvas, inner, &columns, Some(short_length));
-    let group = chart::group_width(inner, columns.len());
-    for (index, (day, _)) in (0..).zip(&numbers.bars) {
-        let place = Area::new(inner.x + index * group, inner.y, group, inner.height);
-        screen.mark(place, Hit::Statistics(Period::Day, *day));
+    chart::columns(canvas, area, &columns, Some(told));
+    for (index, (day, _)) in (0..).zip(bars) {
+        let place = Area::new(area.x + index * group, area.y, group, area.height);
+        screen.mark(place, Hit::Statistics(opens, *day));
     }
 }
 

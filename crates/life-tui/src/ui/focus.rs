@@ -175,6 +175,10 @@ impl Ui {
         }
     }
 
+    pub(super) fn finish_in_focus(&self, subject: Subject) {
+        self.step_timer(Step::Finished(subject));
+    }
+
     fn told_saved(&self, outcome: &Outcome) -> Option<String> {
         let Some(piece) = outcome.piece() else {
             return outcome.news.contains(&News::TooShort).then(|| TOO_SHORT.to_owned());
@@ -293,6 +297,7 @@ impl Ui {
         self.0.screen.update(|screen| {
             screen.is_focused = true;
             screen.focus.view = FocusView::Timer;
+            screen.focus.is_from_timer = true;
         });
         self.settle_focus();
         if is_new {
@@ -445,7 +450,8 @@ impl Ui {
             Act::Shorter => self.step_timer(Step::Longer(-STEP_MINUTES)),
             Act::NextView if stage == Stage::Rest => self.turn_stopwatch(),
             Act::NextView => self.say("Stop the timer first, then v changes between rounds and a stopwatch"),
-            Act::NextPane | Act::PreviousPane => self.show_statistics(),
+            Act::NextPane => self.open_statistics(Period::Week, self.today()),
+            Act::PreviousPane => self.show_look(FocusView::FocusTime),
             Act::Focus => self.choose_subject(None),
             Act::Settings => self.choose_rhythm(None),
             Act::Down | Act::Up | Act::First | Act::Last | Act::Left | Act::Right
@@ -468,17 +474,46 @@ impl Ui {
         }
     }
 
-    pub(super) fn show_statistics(&self) {
+    pub(super) fn show_look(&self, look: FocusView) {
         self.0.screen.update(|screen| {
-            screen.focus.view = FocusView::Statistics;
+            if !screen.is_focused {
+                screen.is_focused = true;
+                screen.focus.is_from_timer = false;
+                screen.message = None;
+            }
+            screen.focus.view = look;
             screen.choose_something();
         });
         self.reveal();
     }
 
+    pub(super) fn open_statistics(&self, period: Period, day: Date) {
+        self.show_look(FocusView::Everything);
+        self.look_at(period, day);
+    }
+
+    pub(super) fn leave_statistics(&self) {
+        if self.0.screen.with(|screen| screen.focus.is_from_timer) {
+            self.show_timer();
+        } else {
+            self.leave_focus();
+        }
+    }
+
     fn act_on_statistics(&self, act: Act) -> bool {
+        let has_records = self.0.screen.with(Screen::is_on_focus_time);
         match act {
+            Act::NextPane if !has_records => self.show_look(FocusView::FocusTime),
+            Act::PreviousPane if has_records => self.show_look(FocusView::Everything),
             Act::NextPane | Act::PreviousPane | Act::Focus => self.show_timer(),
+            Act::Arrange if !has_records => {
+                self.0.screen.update(|screen| screen.focus.sorting = screen.focus.sorting.next());
+            }
+            Act::Add if !has_records => return false,
+            Act::Open if !has_records => self.show_look(FocusView::FocusTime),
+            Act::Toggle | Act::Edit | Act::EditAll | Act::Drop | Act::Down | Act::Up if !has_records => {
+                self.say("Nothing to change here. Tab shows the records of your focus time");
+            }
             Act::Left | Act::PreviousPeriod => self.step_statistics(-1),
             Act::Right | Act::NextPeriod => self.step_statistics(1),
             Act::NextView => {

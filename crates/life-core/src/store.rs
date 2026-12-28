@@ -23,7 +23,23 @@ pub struct Record {
     pub created: Stamp,
     pub changed: Stamp,
     pub moves: u32,
+    pub finished: Option<Finished>,
     dropped: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Finished {
+    pub at: Stamp,
+    pub was_planned: Option<String>,
+    pub was_new: bool,
+}
+
+fn is_done(fields: &Fields) -> bool {
+    fields.get("state").and_then(Value::as_str) == Some("done")
+}
+
+fn planned_until(fields: &Fields) -> Option<String> {
+    ["last_day", "day", "month"].iter().find_map(|name| fields.get(*name)?.as_str()).map(str::to_owned)
 }
 
 impl Record {
@@ -313,8 +329,17 @@ impl Store {
             let habit = || title("habit", text("habit")?);
             entry().or_else(habit).or_else(|| text("note").map(str::to_owned))
         };
+        let about_habit = || {
+            let written = self.events.range(subject.clone()..).find_map(|(_, event)| match &event.action {
+                Action::Set { reference: known, fields, .. } if known == reference => fields.get("habit"),
+                _ => None,
+            });
+            let known = || self.once_known(kind, reference)?.fields.get("habit");
+            title("habit", known().or(written)?.as_str()?)
+        };
         let text = match kind {
             "focus" => about_focus().unwrap_or_else(|| "no task".to_owned()),
+            "check" | "portion" => about_habit().unwrap_or_else(|| "a habit".to_owned()),
             "matrix" => {
                 let usual = || Quarter::named(reference).map(|quarter| quarter.usual_title().to_owned());
                 title(kind, reference).or_else(usual).unwrap_or_else(|| reference.to_owned())
@@ -559,11 +584,22 @@ fn fold(events: &BTreeMap<Stamp, Event>, undone: &BTreeSet<Stamp>) -> Records {
                             created: event.id.clone(),
                             changed: event.id.clone(),
                             moves: 0,
+                            finished: None,
                             dropped: false,
                         }
                     });
                 let day_before = record.fields.get("day").cloned();
+                let is_new = record.fields.is_empty();
+                let has_state = kind == "entry" && fields.contains_key("state");
+                let was_done = has_state && is_done(&record.fields);
+                let was_planned = if has_state { planned_until(&record.fields) } else { None };
                 merge(&mut record.fields, fields);
+                if has_state && !is_done(&record.fields) {
+                    record.finished = None;
+                } else if has_state && !(was_done && record.finished.is_some()) {
+                    let was_planned = if is_new { planned_until(&record.fields) } else { was_planned };
+                    record.finished = Some(Finished { at: event.id.clone(), was_planned, was_new: is_new });
+                }
                 if day_before.is_some() && day_before.as_ref() != record.fields.get("day") {
                     record.moves = if record.fields.contains_key("repeat") { 0 } else { record.moves + 1 };
                 }

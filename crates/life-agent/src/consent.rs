@@ -3,8 +3,19 @@ use life_core::occurrence::origin;
 use life_core::{Change, Store};
 
 const MOST_SAVED_AT_ONCE: usize = 12;
-const FREE_TO_CREATE: &[&str] =
-    &["entry", "list", "filter", "item", "measure", "check", "review", "habit", "focus"];
+const FREE_TO_CREATE: &[&str] = &[
+    "entry",
+    "list",
+    "filter",
+    "item",
+    "measure",
+    "check",
+    "portion",
+    "review",
+    "habit",
+    "countdown",
+    "focus",
+];
 const FREE_TO_CHANGE: &[(&str, &[&str])] = &[
     (
         "entry",
@@ -17,9 +28,12 @@ const FREE_TO_CHANGE: &[(&str, &[&str])] = &[
     ("filter", &["color", "order"]),
     ("item", &["state", "rating", "finished"]),
     ("check", &["habit", "day", "done"]),
+    ("habit", &["part_of_day", "order", "snooze"]),
+    ("countdown", &["show", "pinned", "remind", "snooze"]),
     ("focus", &["entry", "habit"]),
 ];
 
+const NEVER_FREE: &[(&str, &str)] = &[("habit", "remind")];
 const FREE_WHILE_EMPTY: &[(&str, &str)] = &[("entry", "details"), ("focus", "note")];
 
 pub fn needs_consent(changes: &[Change], store: &Store) -> bool {
@@ -36,8 +50,10 @@ fn is_small(change: &Change, store: &Store) -> bool {
     let known = change.reference().and_then(|reference| {
         store.record(kind, &reference).or_else(|| store.record(kind, origin(&reference)?))
     });
+    let asks_always =
+        fields.iter().any(|(name, value)| !value.is_null() && NEVER_FREE.contains(&(kind, name.as_str())));
     match known {
-        _ if removes => false,
+        _ if removes || asks_always => false,
         None => FREE_TO_CREATE.contains(&kind.as_str()),
         Some(known) => FREE_TO_CHANGE.iter().find(|(name, _)| name == kind).is_some_and(|(_, free)| {
             let fills = |name| !known.fields.contains_key(name) && FREE_WHILE_EMPTY.contains(&(kind, name));
@@ -119,6 +135,62 @@ mod tests {
         let round = fields! { "name": "focus-round", "value": "50m" };
         assert!(needs_consent(&[Change::create("setting", round)], &home.store));
         assert!(may_undo(["focus"]));
+    }
+
+    #[test]
+    fn progress_of_a_habit_is_free_and_its_reminders_and_its_meaning_are_not() {
+        let mut home = home();
+        let habit = fields! {
+            "title": "Water", "per_week": 7, "since": "2026-12-01", "state": "active",
+            "amount": 8, "unit": "glasses",
+        };
+        assert!(!needs_consent(&[Change::set("habit", "water", habit.clone())], &home.store));
+        let mut reminding = habit.clone();
+        reminding.extend(fields! { "remind": ["09:00"] });
+        assert!(needs_consent(&[Change::create("habit", reminding)], &home.store));
+        let glass = fields! { "habit": "water", "day": "2026-12-27", "amount": 1 };
+        home.store.commit(Author::Me, vec![Change::set("habit", "water", habit)]).unwrap();
+        assert!(!needs_consent(&[Change::create("portion", glass.clone())], &home.store));
+        home.store.commit(Author::Me, vec![Change::set("portion", "one", glass)]).unwrap();
+        for (change, waits) in [
+            (Change::set("habit", "water", fields! { "part_of_day": "morning", "order": "m" }), false),
+            (Change::set("habit", "water", fields! { "amount": 6 }), true),
+            (Change::set("habit", "water", fields! { "state": "archived" }), true),
+            (Change::set("habit", "water", fields! { "remind": ["09:00", "15:00"] }), true),
+            (Change::drop("habit", "water"), true),
+            (Change::set("portion", "one", fields! { "amount": 5 }), true),
+            (Change::drop("portion", "one"), true),
+            (
+                Change::set(
+                    "check",
+                    "water/2026-12-27",
+                    fields! { "habit": "water", "day": "2026-12-27", "done": true },
+                ),
+                false,
+            ),
+        ] {
+            assert_eq!(needs_consent(std::slice::from_ref(&change), &home.store), waits, "{change:?}");
+        }
+        assert!(may_undo(["portion", "check"]));
+    }
+
+    #[test]
+    fn a_new_countdown_is_free_and_another_day_or_name_is_not() {
+        let mut home = home();
+        let set = |fields: Fields| Change::set("countdown", "anna", fields);
+        let new = set(fields! { "title": "Anna", "type": "birthday", "day": "04-03", "state": "active" });
+        assert!(!needs_consent(std::slice::from_ref(&new), &home.store));
+        home.store.commit(Author::Me, vec![new]).unwrap();
+        for (change, waits) in [
+            (set(fields! { "show": "3 days before", "pinned": true, "remind": ["1d"] }), false),
+            (set(fields! { "day": "1996-04-03" }), true),
+            (set(fields! { "title": "Anna K." }), true),
+            (set(fields! { "state": "archived" }), true),
+            (Change::drop("countdown", "anna"), true),
+        ] {
+            assert_eq!(needs_consent(std::slice::from_ref(&change), &home.store), waits, "{change:?}");
+        }
+        assert!(may_undo(["countdown"]));
     }
 
     #[test]

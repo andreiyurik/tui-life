@@ -83,12 +83,6 @@ impl Desk {
     fn told(&self, verb: &str, reverted: &Reverted) -> String {
         let owner = reverted.text.split('/').next().unwrap_or_default();
         let subject = match reverted.kind.as_str() {
-            "check" => self
-                .store
-                .record("habit", owner)
-                .and_then(|habit| habit.fields.get("title")?.as_str())
-                .unwrap_or("a habit")
-                .to_owned(),
             "measure" | "balance" => capitalized(owner),
             "review" => "your week".to_owned(),
             _ => reverted.text.clone(),
@@ -232,7 +226,11 @@ impl Life {
             .find(|known| known.reference == habit)
             .cloned()
             .ok_or_else(|| LifeError::new("This habit is no longer here"))?;
-        desk.save(vec![action::check_or_uncheck(&habit, today)])?;
+        let changes = action::check_or_uncheck(&desk.store, &habit, today);
+        if changes.is_empty() {
+            return Ok(format!("Done with focus time: {}", habit.title));
+        }
+        desk.save(changes)?;
         Ok(format!("{}: {}", if habit.done_today { "Not done today" } else { "Done today" }, habit.title))
     }
 

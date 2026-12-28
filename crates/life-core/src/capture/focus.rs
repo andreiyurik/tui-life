@@ -44,9 +44,7 @@ fn last_named_day(word: &str, today: Date) -> Option<Date> {
     dated_before(&word, today)
 }
 
-pub(super) fn focus(rest: &[&str], line: &Line<'_>, context: Context<'_>) -> Option<Capture> {
-    let (time, minutes, used) = time_and_length_at_start(rest)?;
-    let mut words = rest[used..].to_vec();
+pub(super) fn past_day(line: &Line<'_>, words: &mut Vec<&str>, context: Context<'_>) -> Option<Date> {
     let mut day = match line.day_word.and_then(|word| last_named_day(word, context.today)) {
         Some(day) => day,
         None => line.day.unwrap_or(context.happened()),
@@ -55,9 +53,15 @@ pub(super) fn focus(rest: &[&str], line: &Line<'_>, context: Context<'_>) -> Opt
         words.pop();
         day = context.today.yesterday().ok()?;
     }
-    if day > context.today || line.month.is_some() || line.last_day.is_some() || line.is_undated {
-        return None;
-    }
+    let is_one_past_day =
+        day <= context.today && line.month.is_none() && line.last_day.is_none() && !line.is_undated;
+    is_one_past_day.then_some(day)
+}
+
+pub(super) fn focus(rest: &[&str], line: &Line<'_>, context: Context<'_>) -> Option<Capture> {
+    let (time, minutes, used) = time_and_length_at_start(rest)?;
+    let mut words = rest[used..].to_vec();
+    let day = past_day(line, &mut words, context)?;
     let text = words.join(" ");
     let mut fields = fields! { "day": day, "minutes": minutes };
     if let Some(time) = &time {

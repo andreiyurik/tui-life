@@ -102,6 +102,8 @@ fn is_about_the_chosen(act: Act) -> bool {
         act,
         Act::Toggle
             | Act::Open
+            | Act::Fill
+            | Act::Shorter
             | Act::ShowInList
             | Act::PickUp
             | Act::NoDay
@@ -150,6 +152,7 @@ pub fn works_here(screen: &Screen, act: Act, history: History) -> bool {
         Some(RowId::List(filter)) => matches!(filter, Filter::List(_) | Filter::Own(_)),
         Some(RowId::Folder(name)) => name != ARCHIVED,
         Some(RowId::Group(key)) => matches!(key, GroupKey::Section(Some(_))),
+        Some(RowId::Shelf(_)) => false,
         _ => true,
     };
     let is_a_thing = chosen.is_some() && !is_a_place && is_an_own_place;
@@ -166,7 +169,11 @@ pub fn works_here(screen: &Screen, act: Act, history: History) -> bool {
         Some(RowId::Item(reference)) => screen.item(reference),
         _ => None,
     };
+    let has_amount = screen.selected_habit().is_some_and(|(habit, _)| habit.daily.is_some());
+    let is_countdown = matches!(chosen, Some(RowId::Countdown(_)));
     match act {
+        Act::Shorter | Act::Open | Act::Fill if screen.selected_habit().is_some() => has_amount,
+        Act::Fill => false,
         Act::Go(_) | Act::AddList | Act::AddFilter | Act::StopTimer | Act::TakeBreak => false,
         act if act.is_a_step() => false,
         Act::Toggle | Act::Open => chosen.is_some(),
@@ -174,6 +181,7 @@ pub fn works_here(screen: &Screen, act: Act, history: History) -> bool {
         Act::PickUp => entry.is_some() && screen.column() != Column::Lists,
         Act::NoDay => entry.is_some_and(|entry| entry.day.is_some()),
         Act::Today => entry.is_some() || is_a_place,
+        Act::Star if is_countdown => true,
         Act::Tomorrow | Act::Move | Act::Star | Act::Priority | Act::Tag => entry.is_some(),
         Act::Mark => entry.is_some() && screen.column() == Column::Tasks,
         Act::Drop => is_a_thing && is_written,
@@ -208,7 +216,7 @@ fn from_keys(screen: &Screen, history: History) -> Vec<Command> {
         if !is_new || !screen.is_told(shortcut.told) || !works_here(screen, shortcut.act, history) {
             continue;
         }
-        let does = if shortcut.act == Act::Toggle { screen.space_does() } else { shortcut.does };
+        let does = screen.does(shortcut.act).unwrap_or(shortcut.does);
         let command = Command::new(capitalized(does), doing).with_key(shortcut.shown);
         let is_about_the_chosen = is_about_the_chosen(shortcut.act);
         commands.push(command.about(if is_about_the_chosen { chosen.as_str() } else { "" }));
@@ -275,7 +283,9 @@ pub fn commands(screen: &Screen, history: History) -> Vec<Command> {
         command.about("view of the Calendar").with_key("v")
     });
     let statistics = (!screen.is_on_statistics()).then(|| {
-        Command::new("Statistics", Doing::Statistics).about("your time in focus").also_found_by("focus time")
+        Command::new("Statistics", Doing::Statistics)
+            .about("tasks, habits and focus time")
+            .also_found_by("focus time finished kept")
     });
     let list = Command::new("New list", Doing::Act(Act::AddList)).also_found_by("add").with_key("o");
     let filter = Command::new("New filter", Doing::Act(Act::AddFilter)).also_found_by("add saved search");

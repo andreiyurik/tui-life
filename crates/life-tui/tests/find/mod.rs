@@ -192,6 +192,8 @@ fn every_other_kind_opens_on_its_own_page() {
         ("dinner with parents", Page::Calendar, "Dinner with parents"),
         ("onboarding text", Page::Journal, "The onboarding text is too long, cut it in half"),
         ("train", Page::Goals, "Train"),
+        ("play the flute", Page::Goals, "Play the flute"),
+        ("lisbon", Page::Goals, "Trip to Lisbon"),
         ("weigh 78", Page::Goals, "Weigh 78 kg"),
         ("waist", Page::Health, "Waist"),
         ("hosting", Page::Money, "Hosting"),
@@ -202,11 +204,9 @@ fn every_other_kind_opens_on_its_own_page() {
         stage.open(text);
         assert_eq!((stage.page(), stage.selected_title().as_str()), (page, title), "{text}");
     }
-    for (text, page, shown) in [
-        ("run a marathon", Page::Goals, "Run a marathon"),
-        ("play the flute", Page::Goals, "Play the flute"),
-        ("shop 69", Page::Money, "Shop 69"),
-    ] {
+    for (text, page, shown) in
+        [("run a marathon", Page::Goals, "Run a marathon"), ("shop 69", Page::Money, "Shop 69")]
+    {
         stage.press(&["2"]);
         stage.open(text);
         assert_eq!(stage.page(), page);

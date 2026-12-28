@@ -39,6 +39,7 @@ pub enum Act {
     StopTimer,
     TakeBreak,
     Toggle,
+    Fill,
     Open,
     Add,
     AddList,
@@ -123,7 +124,9 @@ pub enum Where {
     OnCalendar,
     NotOnCalendar,
     NotOnTasks,
+    OnReview,
     Elsewhere,
+    WithHabits,
     InFocus,
     OutsideFocus,
 }
@@ -143,7 +146,9 @@ impl Where {
             Self::OnCalendar => page == Page::Calendar,
             Self::NotOnCalendar => page != Page::Calendar,
             Self::NotOnTasks => page != Page::Tasks,
-            Self::Elsewhere => !matches!(page, Page::Tasks | Page::Calendar),
+            Self::OnReview => page == Page::Review,
+            Self::Elsewhere => !matches!(page, Page::Tasks | Page::Calendar | Page::Review),
+            Self::WithHabits => matches!(page, Page::Cockpit | Page::Journal | Page::Goals),
         }
     }
 }
@@ -178,6 +183,10 @@ const fn on_calendar(act: Act, shown: &'static str, does: &'static str) -> Short
     told(Where::OnCalendar, shortcut(act, &[], shown, does))
 }
 
+const fn with_habits(act: Act, shown: &'static str, does: &'static str) -> Shortcut {
+    told(Where::WithHabits, shortcut(act, &[], shown, does))
+}
+
 const fn on_timeline(act: Act, shown: &'static str, does: &'static str) -> Shortcut {
     told(Where::OnTimeline, shortcut(act, &[], shown, does))
 }
@@ -206,8 +215,8 @@ pub const SHORTCUTS: &[Shortcut] = &[
     in_focus(Act::Longer, "+ -", "5 minutes more or less"),
     in_focus(Act::Focus, "f", "another task or habit"),
     in_focus(Act::NextView, "v", "rounds or a stopwatch"),
-    in_focus(Act::NextPane, "Tab", "statistics and back"),
-    in_focus(Act::PreviousPeriod, "[ ] v", "days in statistics"),
+    in_focus(Act::NextPane, "Tab", "statistics, focus time"),
+    in_focus(Act::PreviousPeriod, "[ ] v S", "their period and sorting"),
     in_focus(Act::Settings, "s", "lengths of rounds"),
     shortcut(Act::Go(Page::Cockpit), &["1"], "1 to 9", "go to a page"),
     hidden(Act::Go(Page::Tasks), &["2"]),
@@ -233,6 +242,7 @@ pub const SHORTCUTS: &[Shortcut] = &[
     shortcut(Act::First, &["gg", "home"], "gg G", "first and last line"),
     hidden(Act::Last, &["shift+g", "end"]),
     told(Where::Elsewhere, shortcut(Act::NextView, &["v"], "v", "this day in the Calendar")),
+    told(Where::OnReview, shortcut(Act::NextView, &[], "v", "statistics of this week")),
     on_calendar(Act::NextView, "v", "next view: week, month"),
     told(Where::OnTasks, shortcut(Act::NextView, &[], "v", "next view: board, matrix")),
     told(Where::Elsewhere, shortcut(Act::PreviousPeriod, &["["], "[ ]", "previous and next month")),
@@ -267,6 +277,11 @@ pub const SHORTCUTS: &[Shortcut] = &[
     shortcut(Act::Chat, &["c"], "c", "talk with your assistant"),
     shortcut(Act::Toggle, &["space", "x"], "Space", "done, open or update"),
     told(Where::OnTasks, shortcut(Act::Open, &["return"], "Enter", "open, or edit in place")),
+    with_next(with_habits(Act::Longer, "+", "one more")),
+    with_next(with_habits(Act::Shorter, "-", "less")),
+    told(Where::WithHabits, shortcut(Act::Fill, &["shift+x"], "X", "all of it")),
+    with_habits(Act::Open, "Enter", "type an amount"),
+    with_habits(Act::MoveDown, "J K", "order habits by hand"),
     with_next(shortcut(Act::Edit, &["i"], "i", "edit")),
     shortcut(Act::EditAll, &["e"], "e", "edit every field"),
     shortcut(Act::Drop, &["dd"], "dd", "drop"),

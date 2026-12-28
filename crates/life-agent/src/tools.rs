@@ -41,14 +41,14 @@ pub const TOOLS: &[Tool] = &[
     },
     Tool {
         name: "show",
-        about: "One area in full, with the numbers Life already worked out: progress, pace, trends, budgets, balances.",
+        about: "One area in full, with the numbers Life already worked out: progress, pace, trends, budgets, balances, and in statistics what was finished, on time or late, and which habits were kept.",
         only_reads: true,
         takes: || {
             object(
                 json!({
                     "area": { "type": "string", "enum": exchange::AREAS },
                     "day": { "type": "string", "description": "Only for journal: the day, like 2026-12-27" },
-                    "which": { "type": "string", "description": "For tasks, to read less: today, tomorrow, next (7 days), inbox, all, done, a list like ~work or a tag like #calls. Tasks come in their groups and in their order. For matrix, one of these lists, to see what is important and what is urgent in it. For board, one of these lists, if needed with its columns: ~work by priority (section, date, priority, list or tag). For timeline, some days. For calendar, some days with their things, how long they take and the free time between them: 2026-12-28..2027-01-03, mon..fri, tomorrow or next (7 days). For focus, how much time went into focused work and into what: today, week, month, year, last week, or week 2026-12-20" },
+                    "which": { "type": "string", "description": "For tasks, to read less: today, tomorrow, next (7 days), inbox, all, done, a list like ~work or a tag like #calls. Tasks come in their groups and in their order. For matrix, one of these lists, to see what is important and what is urgent in it. For board, one of these lists, if needed with its columns: ~work by priority (section, date, priority, list or tag). For timeline, some days. For calendar, some days with their things, how long they take and the free time between them: 2026-12-28..2027-01-03, mon..fri, tomorrow or next (7 days). For focus, how much time went into focused work and into what: today, week, month, year, last week, or week 2026-12-20. For habits and statistics, the same periods as for focus" },
                 }),
                 &["area"],
             )
@@ -56,7 +56,7 @@ pub const TOOLS: &[Tool] = &[
     },
     Tool {
         name: "find",
-        about: "Look everywhere at once by words: tasks open and done, subtasks, notes, events, details, lists, sections, tags, goals, habits, books and films, accounts, bills, transactions and reviews. Gives kind, ref, title, state, place and day, the best first. Use it to turn what the person says into a ref.",
+        about: "Look everywhere at once by words: tasks open and done, subtasks, notes, events, details, lists, sections, tags, goals, habits, countdowns, books and films, accounts, bills, transactions and reviews. Gives kind, ref, title, state, place and day, the best first. Use it to turn what the person says into a ref.",
         only_reads: true,
         takes: || {
             object(
@@ -93,7 +93,7 @@ pub const TOOLS: &[Tool] = &[
     },
     Tool {
         name: "add",
-        about: "Create records from plain lines, such as \"Call Anna tomorrow\", \"weight 82.4\", \"coffee 4 usd #food\" or \"book Dune\". Several lines are one change.",
+        about: "Create records from plain lines, such as \"Call Anna tomorrow\", \"weight 82.4\", \"coffee 4 usd #food\", \"did Water 3\", \"birthday Anna 1996-04-03\" or \"book Dune\". Several lines are one change.",
         only_reads: false,
         takes: || {
             object(

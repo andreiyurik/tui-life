@@ -5,6 +5,7 @@ mod choose;
 mod filters;
 mod find;
 mod focus;
+mod habits;
 mod lanes;
 mod lists;
 mod matrix;
@@ -29,13 +30,15 @@ use choose::Chooser;
 use filters::{Draft, FilterStep};
 use find::Finder;
 use jiff::civil::Date;
-use jiff::{Timestamp, Zoned};
+use jiff::{Timestamp, ToSpan, Zoned};
 use life_core::action;
 use life_core::calendar::day_to_go;
 use life_core::capture::{self, Capture, Target, recipe_for};
 use life_core::filter::Filter;
 use life_core::focus::Period;
 use life_core::remind::{Alert, Told};
+use life_core::repeat::weekday_named;
+use life_core::series::days_between;
 use life_core::timer::Keeper;
 use life_core::today::{Entry, find_entry};
 use life_core::views::Views;
@@ -102,6 +105,7 @@ enum Typing {
     Editing(String),
     Takeaway(String),
     GoToDay,
+    Amount(String, Date),
     Naming(Naming),
     Choosing,
     Writing,
@@ -536,6 +540,7 @@ impl Ui {
         let preview = match &*self.0.typing.borrow() {
             Typing::Editing(_) => "Enter saves the new text, Esc leaves it as it was".to_owned(),
             Typing::GoToDay => self.told_day(text),
+            Typing::Amount(habit, day) => self.told_amount(text, habit, *day),
             Typing::Takeaway(_) => "One thing worth remembering. Enter saves it, Esc skips it".to_owned(),
             Typing::Subtask(parent) => self.told_subtask(text, parent),
             Typing::Naming(naming) => self.told_name(naming),
@@ -563,9 +568,17 @@ impl Ui {
             () if screen.is_on_calendar() => screen.calendar.day,
             () if screen.is_on_timeline() => screen.tasks.timeline.day,
             () if screen.is_on_statistics() => screen.focus.day,
+            () if screen.is_on_goals() => {
+                screen.selected_habit().map_or(screen.data.today.day, |(_, day)| day)
+            }
             () => screen.data.journal.day,
         });
-        day_to_go(text, day, self.today())
+        let to = day_to_go(text, day, self.today())?;
+        Some(if self.is_on_a_habit() { latest_meant(text, to, self.today()) } else { to })
+    }
+
+    fn is_on_a_habit(&self) -> bool {
+        self.0.screen.with(|screen| screen.is_on_goals() && screen.selected_habit().is_some())
     }
 
     fn hint(&self) -> String {
@@ -634,6 +647,7 @@ impl Ui {
                 Some(day) if self.is_on_calendar() => self.go_on_calendar(day),
                 Some(day) if self.is_on_timeline() => self.go_on_timeline(day),
                 Some(day) if self.is_on_focus_statistics() => self.look_at(Period::Day, day),
+                Some(day) if self.is_on_a_habit() => self.choose_habit_day(day),
                 Some(day) => self.open_day(day),
                 None => self.complain(&format!("{text} is not a day. Try fri, 15 or 15 jan")),
             },
@@ -644,6 +658,7 @@ impl Ui {
                     self.open_capture(Typing::Subtask(parent), "");
                 }
             }
+            Typing::Amount(habit, day) => self.log_amount(&text, habit, day),
             Typing::Naming(naming) => self.give_name(naming, &text),
             Typing::New | Typing::TapeRound => self.add(understood, &text, typing == Typing::TapeRound),
             Typing::Nothing | Typing::Choosing | Typing::Writing | Typing::Finding => {}
@@ -875,6 +890,16 @@ fn form_context(screen: &Screen) -> Context<'_> {
     }
 }
 
+fn latest_meant(typed: &str, day: Date, today: Date) -> Date {
+    const FAR_AHEAD: i64 = 31;
+    match () {
+        () if day <= today => day,
+        () if weekday_named(&typed.trim().to_lowercase()).is_some() => day.saturating_sub(1.week()),
+        () if days_between(today, day) > FAR_AHEAD => day.saturating_sub(1.year()),
+        () => day,
+    }
+}
+
 fn in_one_line(text: &str) -> Option<String> {
     let lines: Vec<&str> = text.lines().filter(|line| !line.trim().is_empty()).collect();
     (lines.len() > 1).then(|| lines.join(&format!(" {LINE_MARK} ")))
@@ -901,6 +926,8 @@ fn row_for(change: &Change, reference: &str) -> Option<RowId> {
     Some(match kind.as_str() {
         "entry" => RowId::Entry(reference),
         "habit" => RowId::Habit(reference),
+        "check" | "portion" => RowId::Habit(fields.get("habit")?.as_str()?.to_owned()),
+        "countdown" => RowId::Countdown(reference),
         "focus" => RowId::Session(reference),
         "goal" => RowId::Goal(reference),
         "bill" => RowId::Bill(reference),

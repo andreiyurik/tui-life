@@ -1,5 +1,6 @@
 use crate::goal::{self, GoalNow};
-use crate::habit;
+pub use crate::habit::HabitToday;
+use crate::habit::every_habit;
 use crate::library::{ItemState, Library};
 use crate::money::{Book, TransactionType};
 use crate::occurrence::{Course, series_and_day, settle};
@@ -13,8 +14,6 @@ use jiff::civil::{Date, DateTime, Time};
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize, Serializer};
 use std::collections::{BTreeMap, BTreeSet};
-
-pub const RECENT_DAYS: i64 = 14;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -251,39 +250,6 @@ fn topmost_parent(reference: &str, parents: &BTreeMap<String, Option<String>>) -
     (at != reference).then(|| at.to_owned())
 }
 
-#[derive(Clone, Debug, PartialEq, Deserialize)]
-struct Habit {
-    title: String,
-    per_week: f64,
-    since: Date,
-    state: String,
-    cue: Option<String>,
-    goal: Option<String>,
-}
-
-#[derive(Clone, Debug, PartialEq, Deserialize)]
-struct Check {
-    habit: String,
-    day: Date,
-    done: bool,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize)]
-pub struct HabitToday {
-    #[serde(rename = "ref")]
-    pub reference: String,
-    pub title: String,
-    pub cue: Option<String>,
-    pub per_week: f64,
-    pub done_today: bool,
-    pub done_this_week: usize,
-    pub strength: f64,
-    pub recent: Vec<bool>,
-    pub goal: Option<String>,
-    #[serde(skip)]
-    pub days: BTreeSet<Date>,
-}
-
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Reading {
     pub title: String,
@@ -297,6 +263,8 @@ pub struct Today {
     pub leftovers: Vec<Entry>,
     pub goals: Vec<GoalNow>,
     pub habits: Vec<HabitToday>,
+    #[serde(skip)]
+    pub resting: Vec<HabitToday>,
     pub reading: Vec<Reading>,
     pub spent: Vec<(String, Decimal)>,
 }
@@ -313,12 +281,14 @@ impl Today {
         book: &Book,
         day: Date,
     ) -> Self {
+        let (habits, resting) = every_habit(store, day).into_iter().partition(HabitToday::is_active);
         Self {
             day,
             entries: entries_on(entries, day, day),
             leftovers: leftovers(entries, day),
             goals: goal::active(store, measures, book, day),
-            habits: habits(store, day),
+            habits,
+            resting,
             reading: Library::of(store, day)
                 .in_state(ItemState::Now)
                 .map(|item| Reading { title: item.title.clone(), by: item.by.clone() })
@@ -332,6 +302,10 @@ impl Today {
         tasks.fold((0, 0), |(done, total), entry| {
             (done + usize::from(entry.state == EntryState::Done), total + 1)
         })
+    }
+
+    pub fn habit(&self, reference: &str) -> Option<&HabitToday> {
+        self.habits.iter().chain(&self.resting).find(|habit| habit.reference == reference)
     }
 
     pub fn goal_title(&self, reference: &str) -> Option<&str> {
@@ -376,39 +350,6 @@ pub(crate) fn importance(entry: &Entry) -> (EntryType, bool, bool, &str, u8, &st
     let priority = entry.priority.map_or(u8::MAX, |priority| priority as u8);
     let comes_last = entry.expected && entry.entry_type == EntryType::Task;
     (entry.entry_type, comes_last, !entry.top, event_time, priority, task_time)
-}
-
-fn habits(store: &Store, day: Date) -> Vec<HabitToday> {
-    let mut done: BTreeMap<String, BTreeSet<Date>> = BTreeMap::new();
-    for check in store.records("check").filter_map(Record::read::<Check>).filter(|check| check.done) {
-        done.entry(check.habit).or_default().insert(check.day);
-    }
-    let mut records: Vec<&Record> = store.records("habit").collect();
-    records.sort_by(|left, right| left.created.cmp(&right.created));
-    let none = BTreeSet::new();
-    records
-        .into_iter()
-        .filter_map(|record| Some((record, record.read::<Habit>()?)))
-        .filter(|(_, habit)| habit.state == "active")
-        .map(|(record, habit)| {
-            let days = done.get(&record.reference).unwrap_or(&none);
-            HabitToday {
-                reference: record.reference.clone(),
-                done_today: days.contains(&day),
-                done_this_week: habit::done_in_week_ending(days, day),
-                strength: habit::strength(days, habit.since, day, habit.per_week),
-                recent: (0..RECENT_DAYS)
-                    .rev()
-                    .map(|back| days.contains(&day.saturating_sub(back.days())))
-                    .collect(),
-                title: habit.title,
-                cue: habit.cue,
-                per_week: habit.per_week,
-                goal: habit.goal,
-                days: days.clone(),
-            }
-        })
-        .collect()
 }
 
 fn spent(book: &Book, day: Date) -> Vec<(String, Decimal)> {

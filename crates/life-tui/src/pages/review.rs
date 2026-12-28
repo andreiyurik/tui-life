@@ -2,7 +2,8 @@ use super::{TWO_COLUMNS_FROM, side_by_side, stacked};
 use crate::canvas::{Area, Canvas, Ink};
 use crate::list::{self, Item};
 use crate::panel::{panel, wrapped};
-use crate::screen::{RowId, Screen, counted};
+use crate::screen::{Hit, RowId, Screen, counted};
+use life_core::focus::Period;
 use life_core::money::amount_text;
 use life_core::review::{Review, ReviewNote};
 use life_core::text::{length_text, signed, value_text};
@@ -11,26 +12,27 @@ use std::cmp::Ordering;
 const QUESTIONS: [&str; 3] = ["What went well?", "What will you change?", "What matters next week?"];
 
 pub fn paint(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
-    let review = &screen.data.review;
     if area.width < TWO_COLUMNS_FROM {
         let [week, notes] = stacked(area, [area.height / 2, area.height]);
-        paint_week(canvas, week, review);
+        paint_week(canvas, week, screen);
         paint_notes(canvas, notes, screen);
         return;
     }
     let [left, right] = side_by_side(area, [52, 48]);
-    paint_week(canvas, left, review);
+    paint_week(canvas, left, screen);
     let [notes, earlier] = stacked(right, [right.height * 3 / 5, right.height]);
     paint_notes(canvas, notes, screen);
     paint_earlier(canvas, earlier, screen);
 }
 
-fn paint_week(canvas: &mut Canvas<'_, '_>, area: Area, review: &Review) {
+fn paint_week(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
+    let review = &screen.data.review;
     let is_one_month = review.week.month() == review.last_day.month();
     let first = review.week.strftime(if is_one_month { "%-d" } else { "%-d %B" });
     let title = format!("{first} to {}", review.last_day.strftime("%-d %B %Y"));
     let (done, total) = review.tasks_done_and_total();
-    let inner = panel(canvas, area, &title, &format!("{done} of {total} tasks done"), false);
+    let inner = panel(canvas, area, &title, &format!("{done} of {total} tasks done  v more"), false);
+    screen.mark(area, Hit::Statistics(Period::Week, review.week));
     let palette = canvas.palette;
     let mut y = inner.y;
     let column = inner.width / 7;

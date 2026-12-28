@@ -370,6 +370,7 @@ pub fn row_of_plan(plan: &Plan) -> Option<RowId> {
         PlanKind::Bill if plan.expected => None,
         PlanKind::Bill => Some(RowId::Bill(plan.reference.clone())),
         PlanKind::Deadline => Some(RowId::Goal(plan.reference.clone())),
+        PlanKind::Countdown => Some(RowId::Countdown(plan.reference.clone())),
     }
 }
 

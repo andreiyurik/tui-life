@@ -1,7 +1,8 @@
 use crate::capture::{
-    CURRENCIES, Known, KnownAccount, KnownThing, MEASURES, RECIPES, day_from_text, decimal, several_days,
-    time_and_length_at_start, trimmed,
+    CURRENCIES, Known, KnownAccount, KnownHabit, KnownThing, MEASURES, RECIPES, day_from_text, decimal,
+    several_days, time_and_length_at_start, trimmed,
 };
+use crate::habit::DailyAmount;
 use crate::layout::on_us_layout;
 use crate::repeat::{Repeat, weekday_named};
 use crate::schema::{minutes_from_text, slug};
@@ -112,7 +113,7 @@ pub fn complete(input: &str, today: Date, known: &Known) -> Completion {
     if let Some(completion) = retyped_phrase(input, today, known) {
         return completion;
     }
-    if let Some(completion) = names_after_focus(input, known) {
+    if let Some(completion) = names_after_focus(input, known).or_else(|| names_after_did(input, known)) {
         return completion;
     }
     let start = input.rfind(' ').map_or(0, |space| space + 1);
@@ -162,20 +163,42 @@ fn names_after_focus(input: &str, known: &Known) -> Option<Completion> {
     if typed.contains('@') {
         return None;
     }
-    let intended = on_us_layout(&typed);
-    let begins = |title: &str, typed: &str| {
-        let title = title.to_lowercase();
-        title != typed && (title.starts_with(typed) || title.contains(&format!(" {typed}")))
-    };
     let about = |thing: &KnownThing| match thing.subject {
         Subject::Entry(_) => "open task",
         Subject::Habit(_) => "habit",
     };
+    names_begun(
+        start,
+        &typed,
+        known.things.iter().map(|thing| (thing.title.as_str(), about(thing).to_owned())),
+    )
+}
+
+fn names_after_did(input: &str, known: &Known) -> Option<Completion> {
+    let (first, typed) = input.split_once(' ').filter(|(first, _)| first.eq_ignore_ascii_case("did"))?;
+    if typed.contains('@') {
+        return None;
+    }
+    let about = |habit: &KnownHabit| habit.daily.as_ref().map_or("habit".to_owned(), DailyAmount::told);
+    let names = known.habits.iter().map(|habit| (habit.title.as_str(), about(habit)));
+    names_begun(first.len() + 1, &typed.to_lowercase(), names)
+}
+
+fn names_begun<'a>(
+    start: usize,
+    typed: &str,
+    names: impl Iterator<Item = (&'a str, String)>,
+) -> Option<Completion> {
+    let intended = on_us_layout(typed);
+    let begins = |title: &str, typed: &str| {
+        let title = title.to_lowercase();
+        title != typed && (title.starts_with(typed) || title.contains(&format!(" {typed}")))
+    };
     let mut suggestions: Vec<Suggestion> = Vec::new();
-    for thing in &known.things {
-        let fits = begins(&thing.title, &typed) || begins(&thing.title, &intended);
-        if fits && !suggestions.iter().any(|known| known.text == thing.title) {
-            suggestions.push(suggestion(&thing.title, about(thing)));
+    for (title, about) in names {
+        let fits = begins(title, typed) || begins(title, &intended);
+        if fits && !suggestions.iter().any(|known| known.text == title) {
+            suggestions.push(suggestion(title, about));
         }
     }
     suggestions.truncate(MOST_SHOWN);
@@ -245,9 +268,9 @@ fn choices(before: &[&str], typed: &str, today: Date, known: &Known) -> Choices 
         (Some('!'), _) => Choices::from(0, priorities()),
         (Some('@'), _) if typed.contains("..") => Choices::from(0, last_days(typed, today)),
         (_, "transfer") if has_amount => Choices::from(0, marked_accounts(before, known)),
-        (Some('@'), "focus") => Choices::from(0, days_before(today)),
+        (Some('@'), "focus" | "did" | "since") => Choices::from(0, days_before(today)),
         (_, "focus") if rest.is_empty() => Choices::from(0, LENGTHS.iter().map(told)),
-        (Some('@'), "bill" | "goal") => Choices::from(0, days(today)),
+        (Some('@'), "bill" | "goal" | "countdown") => Choices::from(0, days(today)),
         (Some('@'), _) if has_amount => Choices::from(0, marked_accounts(before, known).chain(days(today))),
         (Some('@'), _) => Choices::from(0, days(today).chain([suggestion("@someday", "without a date")])),
         (_, "target") if rest.is_empty() => Choices::from(0, measures(known)),
@@ -265,7 +288,7 @@ fn choices(before: &[&str], typed: &str, today: Date, known: &Known) -> Choices 
         (_, command) if is_after_amount && !FREE_TEXT.contains(&command) && !is_measure(command, known) => {
             Choices { least: 1, ..currencies(typed, known) }
         }
-        (_, "focus") => Choices::from(LEAST_FOR_LAST_WORD, []),
+        (_, "focus" | "did" | "since" | "birthday" | "anniversary") => Choices::from(LEAST_FOR_LAST_WORD, []),
         (_, command) => {
             let phrases = phrase_starts().filter(|_| is_about_a_task(command));
             Choices::from(LEAST_FOR_LAST_WORD, days(today).take(2).map(without_mark).chain(phrases))
@@ -764,6 +787,27 @@ mod tests {
         let input = "focus 1h 30m boo";
         let line = complete(input, SUNDAY, &known()).apply(input, 0);
         assert_eq!(line.as_deref(), Some("focus 1h 30m Book the dentist "));
+    }
+
+    #[test]
+    fn progress_is_offered_the_names_of_habits_and_days_that_have_passed() {
+        let water = KnownHabit {
+            reference: "h1".to_owned(),
+            title: "Water".to_owned(),
+            daily: Some(DailyAmount::new(8.0, "glasses", None)),
+        };
+        let train = KnownHabit { reference: "h2".to_owned(), title: "Train".to_owned(), daily: None };
+        let mut known = Known::default();
+        known.habits = vec![water, train];
+        let offered = |input: &str| {
+            let completion = complete(input, SUNDAY, &known);
+            completion.suggestions.into_iter().map(|one| (one.text, one.about)).collect::<Vec<_>>()
+        };
+        let pair = |text: &str, about: &str| (text.to_owned(), about.to_owned());
+        assert_eq!(offered("did "), [pair("Water", "8 glasses"), pair("Train", "habit")]);
+        assert_eq!(offered("did wa"), [pair("Water", "8 glasses")]);
+        assert_eq!(offered("did цф"), [pair("Water", "8 glasses")], "typed on the Russian layout");
+        assert_eq!(offered("did Water 3 @y")[0].0, "@yesterday");
     }
 
     #[test]

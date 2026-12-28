@@ -475,7 +475,9 @@ fn about(screen: &Screen) -> Option<String> {
         DayRow::Leftover(_) => Some("press t for today, > for tomorrow, dd to let it go".to_owned()),
         DayRow::Habit(habit) => {
             let cue = habit.cue.as_ref().map(|cue| format!("{}, ", cue.to_lowercase())).unwrap_or_default();
-            Some(format!("{cue}{} of {} this week", habit.done_this_week, habit.per_week))
+            let today = habit.progress_on(screen.data.today.day).map(|amount| format!("{amount} today, "));
+            let today = today.unwrap_or_default();
+            Some(format!("{cue}{today}{} of {} this week", habit.done_this_week, habit.per_week))
         }
     }
 }

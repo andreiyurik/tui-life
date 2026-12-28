@@ -46,6 +46,13 @@ pub fn fill(store: &mut Store, today: Date) -> Result<()> {
             habit("Train", 3, "After work", ago(70), &goals[0]),
             habit("Read 20 pages", 7, "In bed", ago(40), &goals[1]),
             habit("Asleep by 23:00", 7, "When the lamp dims", ago(70), &goals[0]),
+            Change::create(
+                "habit",
+                fields! {
+                    "title": "Water", "amount": 8, "unit": "glasses", "per_week": 7, "since": ago(30),
+                    "goal": goals[0], "state": "active",
+                },
+            ),
         ],
     )?;
     let mut changes = lists();
@@ -60,6 +67,14 @@ pub fn fill(store: &mut Store, today: Date) -> Result<()> {
             }
         }
     }
+    for back in 0..30_i64 {
+        let glasses = if back == 0 { 3 } else { [8, 8, 5, 8, 9, 0, 8][(back % 7) as usize] };
+        changes.extend((0..glasses).map(|_| {
+            let day = ago(back);
+            Change::create("portion", fields! { "habit": habits[3], "day": day, "amount": 1, "of": 8 })
+        }));
+    }
+    changes.extend(countdowns(today));
     let wobble = [0.0, 0.5, -0.3, 0.2, 0.6, -0.1, -0.4, 0.3];
     for (index, back) in (0..=56_i64).step_by(4).enumerate() {
         let trend = 81.1 + back as f64 * 0.062;
@@ -113,6 +128,8 @@ pub fn fill(store: &mut Store, today: Date) -> Result<()> {
             fields! { "list": "home", "tags": ["calls"], "minutes": 10 },
         ),
         Change::set("entry", occurrence_ref(PLANTS, today), plants(today, fields! { "state": "done" })),
+        Change::set("entry", occurrence_ref(PLANTS, ago(4)), plants(ago(3), fields! { "state": "done" })),
+        Change::set("entry", occurrence_ref(PLANTS, ago(8)), plants(ago(7), fields! { "state": "done" })),
         Change::set("entry", PLANTS, plants(ahead(4), fields! { "repeat": "every 4 days" })),
         entry("note", "The onboarding text is too long, cut it in half", today, Fields::new()),
         entry("task", "Send the draft to Olga", ago(5), fields! { "state": "done", "goal": goals[1] }),
@@ -181,6 +198,7 @@ pub fn fill(store: &mut Store, today: Date) -> Result<()> {
         waiting("Oat milk", fields! { "list": "groceries" }),
         waiting("Coffee beans", fields! { "list": "groceries" }),
         waiting("Find a present for Marta", fields! {}),
+        waiting("Give back the borrowed drill", fields! { "state": "done" }),
         Change::create(
             "entry",
             fields! { "type": "task", "text": "Renew the passport", "state": "open", "month": month(ahead(70)) },
@@ -207,7 +225,47 @@ const EARLIER_WORK: [(&str, &str); 3] = [
     ("client-letters", "Letters to clients"),
     ("product-plan", "Product plan"),
 ];
+const EARLIER_TASKS: [(&str, &str, &str); 14] = [
+    ("Send the offer to Acme", "work", "high"),
+    ("Clean the oven", "home", ""),
+    ("Answer the support mails", "work", ""),
+    ("Bread and eggs", "groceries", ""),
+    ("Choose the fonts", "work", "medium"),
+    ("Return the library books", "home", "low"),
+    ("Update the contract", "work", "high"),
+    ("Call the plumber", "home", ""),
+    ("Tidy the desk", "home", ""),
+    ("Sketch the first page", "work", "medium"),
+    ("Pay the parking fine", "home", "high"),
+    ("Order the business cards", "work", ""),
+    ("Wash the car", "home", "low"),
+    ("Collect the parcel", "home", ""),
+];
 const PLANTS: &str = "water-plants";
+
+fn countdowns(today: Date) -> Vec<Change> {
+    let countdown = |title: &str, countdown_type: &str, day: Date, more: Fields| {
+        let mut fields = fields! { "title": title, "type": countdown_type, "day": day, "state": "active" };
+        fields.extend(more);
+        Change::create("countdown", fields)
+    };
+    let born = today.saturating_add(6.days()).saturating_sub(30.years());
+    vec![
+        countdown("Marta", "birthday", born, fields! { "remind": ["1d 18:00"] }),
+        countdown(
+            "Trip to Lisbon",
+            "day",
+            today.saturating_add(40.days()),
+            fields! { "show": "7 days before" },
+        ),
+        countdown(
+            "Without sugar",
+            "since",
+            today.saturating_sub(45.days()),
+            fields! { "show": "on the day" },
+        ),
+    ]
+}
 
 fn focus(today: Date, reading: &str) -> Vec<Change> {
     let round_today = fields! { "day": today, "minutes": 25, "entry": PRICING_PAGE, "round": true };
@@ -216,6 +274,16 @@ fn focus(today: Date, reading: &str) -> Vec<Change> {
         let day = today.saturating_sub(EARLIER_WORK_ENDED.days());
         let done = fields! { "type": "task", "text": text, "day": day, "state": "done", "list": "work" };
         Change::set("entry", reference, done)
+    }));
+    changes.extend(EARLIER_TASKS.iter().enumerate().map(|(at, (text, list, priority))| {
+        let mut done = fields! {
+            "type": "task", "text": text, "day": today.saturating_sub((at as i64 * 3 + 6).days()),
+            "state": "done", "list": list,
+        };
+        if !priority.is_empty() {
+            done.extend(fields! { "priority": priority });
+        }
+        Change::create("entry", done)
     }));
     let mut focused = |back: i64, time: Time, minutes: i64, more: Fields| {
         let day = today.saturating_sub(back.days());

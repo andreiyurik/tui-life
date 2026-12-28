@@ -1,8 +1,10 @@
 use super::Ui;
+use crate::habits::OnHabit;
 use crate::keys::on_us_layout;
 use crate::reminder::{Answer, Reminding};
+use crate::screen::RowId;
 use jiff::Zoned;
-use life_core::remind::{Snooze, alerts, moment_text, notices};
+use life_core::remind::{About, Snooze, alerts, moment_text, notices};
 use life_core::{Change, fields};
 use opentui::input::{KeyCode, KeyEvent};
 use std::time::Duration;
@@ -79,19 +81,27 @@ impl Ui {
     pub(super) fn answer(&self, answer: Answer) {
         let Some(alert) = self.0.reminders.borrow_mut().pop_front() else { return };
         match answer {
-            Answer::Done if alert.can_be_finished() => self.finish_named(&alert.entry.reference),
+            Answer::Done => match &alert.about {
+                About::Entry(entry) if alert.what_finishes_it().is_some() => {
+                    self.finish_named(&entry.reference)
+                }
+                About::Habit(habit) => {
+                    self.do_on_habit(&RowId::Habit(habit.reference.clone()), OnHabit::Press);
+                }
+                About::Entry(_) | About::Countdown(_) => {}
+            },
             Answer::Snooze(snooze) => {
                 let until = snooze.until(&self.now());
                 let snoozed = fields! { "snooze": moment_text(until) };
-                if self.commit(vec![Change::set("entry", &alert.entry.reference, snoozed)]).is_none() {
+                if self.commit(vec![Change::set(alert.kind(), alert.reference(), snoozed)]).is_none() {
                     self.0.reminders.borrow_mut().push_front(alert);
                 } else {
                     let day = if snooze == Snooze::Tomorrow { "tomorrow at " } else { "at " };
                     let time = until.strftime("%H:%M");
-                    self.say(&format!("Reminds you again {day}{time}: {}", alert.entry.text));
+                    self.say(&format!("Reminds you again {day}{time}: {}", alert.title()));
                 }
             }
-            Answer::Done | Answer::Dismiss => {}
+            Answer::Dismiss => {}
             Answer::DismissAll => self.0.reminders.borrow_mut().clear(),
         }
         self.show_reminder();

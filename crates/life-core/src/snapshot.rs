@@ -1,5 +1,6 @@
 use crate::calendar::Calendar;
-use crate::capture::{Known, KnownThing};
+use crate::capture::{Known, KnownHabit, KnownThing};
+use crate::countdown::Countdowns;
 use crate::focus::Focus;
 use crate::health::Health;
 use crate::journal::Journal;
@@ -8,11 +9,13 @@ use crate::money::{Book, Money};
 use crate::need::{Need, needs};
 use crate::review::{Review, Sources};
 use crate::series;
+use crate::statistics::Finishes;
 use crate::store::Store;
 use crate::tasks::Tasks;
 use crate::timer::Subject;
-use crate::today::{Entry, Today, every_entry, find_among};
+use crate::today::{Entry, HabitToday, Today, every_entry, find_among};
 use jiff::civil::Date;
+use jiff::tz::TimeZone;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Snapshot {
@@ -26,6 +29,8 @@ pub struct Snapshot {
     pub library: Library,
     pub review: Review,
     pub focus: Focus,
+    pub finishes: Finishes,
+    pub countdowns: Countdowns,
     pub needs: Vec<Need>,
     pub known: Known,
 }
@@ -44,6 +49,15 @@ fn things(tasks: &Tasks, today: &Today) -> Vec<KnownThing> {
     entries.chain(habits).collect()
 }
 
+fn habits(today: &Today) -> Vec<KnownHabit> {
+    let known = |habit: &HabitToday| KnownHabit {
+        reference: habit.reference.clone(),
+        title: habit.title.clone(),
+        daily: habit.daily.clone(),
+    };
+    today.habits.iter().map(known).collect()
+}
+
 impl Snapshot {
     pub fn of(store: &Store, day: Date, journal_day: Date) -> Self {
         let measures = series::measures(store);
@@ -55,6 +69,8 @@ impl Snapshot {
         let library = Library::of(store, day);
         let tasks = Tasks::of(store, &entries);
         let focus = Focus::of(store, &entries, &tasks);
+        let countdowns = Countdowns::of(store, day);
+        let finishes = Finishes::of(store, &tasks, &TimeZone::system());
         let review = Review::of(
             &Sources {
                 store,
@@ -75,13 +91,16 @@ impl Snapshot {
         known.lists.clone_from(&tasks.lists);
         known.tags.clone_from(&tasks.tags);
         known.things = things(&tasks, &today);
+        known.habits = habits(&today);
         Self {
             needs: needs(&today.goals, &health, &money, &review, day),
             known,
             focus,
             tasks,
             journal: Journal::with(&entries, journal_day, day),
-            calendar: Calendar::of(&entries, &money.bills, &today.goals, day),
+            calendar: Calendar::of(&entries, &money.bills, &today.goals, &countdowns.active, day),
+            finishes,
+            countdowns,
             today,
             health,
             money,

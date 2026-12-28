@@ -37,6 +37,7 @@ pub enum Deed {
     Tomorrow,
     AnotherDay,
     Fields,
+    Pin,
     Drop,
 }
 
@@ -366,6 +367,24 @@ fn searched_as_filter<'a>(text: &str, screen: &'a Screen) -> Option<(Conditions,
 pub fn deeds(what: &What, screen: &Screen) -> Vec<(Deed, &'static str, &'static str)> {
     let open = (Deed::Open, "Open it", "Enter");
     let fields = (Deed::Fields, "Edit every field", "");
+    let last = (Deed::Drop, "Pause, archive or remove it", "");
+    if let What::Habit(reference) = what
+        && let Some(habit) = screen.habit(reference)
+    {
+        let press = match &habit.daily {
+            _ if !habit.is_active() => "Go on",
+            Some(daily) if !daily.is_done_at_once() => "One more",
+            _ if habit.done_today => "Not done",
+            _ => "Done",
+        };
+        return vec![open, (Deed::Finish, press, "Ctrl+D"), fields, last];
+    }
+    if let What::Countdown(reference) = what
+        && let Some(countdown) = screen.countdown(reference)
+    {
+        let pin = if countdown.pinned { "No longer pinned" } else { "Pin in the Cockpit" };
+        return vec![open, (Deed::Pin, pin, ""), fields, (Deed::Drop, "Archive or remove it", "")];
+    }
     let What::Entry(reference) = what else {
         let has_fields = !matches!(
             what,

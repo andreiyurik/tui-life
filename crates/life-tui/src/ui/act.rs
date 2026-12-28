@@ -5,6 +5,7 @@ use crate::screen::{DayRow, RowId, Screen};
 use jiff::ToSpan;
 use jiff::civil::Date;
 use life_core::action;
+use life_core::focus::Period;
 use life_core::library::ItemState;
 use life_core::need::NeedType;
 use life_core::occurrence::occurrence_ref;
@@ -36,6 +37,9 @@ impl Ui {
         if self.is_focused() && self.act_on_focus(act) {
             return;
         }
+        if self.act_on_habits(act) {
+            return;
+        }
         let is_calendar = self.selected() == Some(RowId::Calendar);
         match act {
             Act::Down if is_calendar => self.show_day(self.shown_day().saturating_add(1.week())),
@@ -43,6 +47,10 @@ impl Ui {
             Act::First if is_calendar => self.show_day(self.shown_day().first_of_month()),
             Act::Last if is_calendar => self.show_day(self.shown_day().last_of_month()),
             Act::Today if is_calendar => self.show_day(self.today()),
+            Act::NextView if self.page() == Page::Review => {
+                let week = self.0.screen.with(|screen| screen.data.review.week);
+                self.open_statistics(Period::Week, week);
+            }
             Act::NextView => {
                 let day = if self.is_on_journal() { self.shown_day() } else { self.today() };
                 self.open_calendar(day);
@@ -70,7 +78,7 @@ impl Ui {
             Act::Focus => self.open_focus(),
             Act::Toggle | Act::Open => self.toggle(),
             Act::Add | Act::AddList | Act::AddFilter => {
-                let words = if self.is_focused() { "" } else { self.page().first_words() };
+                let words = if self.is_focused() { "" } else { self.0.screen.with(Screen::first_words) };
                 self.open_capture(Typing::New, words);
             }
             Act::Chat => self.open_chat(),
@@ -93,6 +101,7 @@ impl Ui {
             Act::Help => self.0.screen.update(|screen| screen.help = true),
             Act::Close => self.back(),
             Act::Quit => self.0.app.quit(),
+            Act::Fill => self.say("That key fills the day of a habit. Choose a habit first"),
             Act::MoveDown | Act::MoveUp | Act::Fold | Act::NextGroup | Act::PreviousGroup | Act::Arrange => {
                 self.say("That key works in Tasks and in the Calendar. Press 2 or 3")
             }
@@ -117,7 +126,7 @@ impl Ui {
 
     fn lines(&self) -> Vec<RowId> {
         let mut rows = self.rows();
-        rows.retain(|id| *id != RowId::Calendar);
+        rows.retain(|id| !matches!(id, RowId::Calendar | RowId::HabitDay(..)));
         rows
     }
 
@@ -144,7 +153,7 @@ impl Ui {
         } else if self.0.chat.is_open() {
             self.close_chat();
         } else if self.is_on_focus_statistics() {
-            self.show_timer();
+            self.leave_statistics();
         } else if self.is_focused() {
             self.leave_focus();
         } else if self.page() == Page::Journal && self.0.journal_day.get().is_some() {
@@ -169,7 +178,15 @@ impl Ui {
         let at = self.selected().and_then(|id| panes.iter().position(|pane| pane.contains(&id)));
         let next = at.map_or(0, |at| (at as isize + by).rem_euclid(panes.len() as isize) as usize);
         let open = self.0.screen.with(Screen::first_open).filter(|id| panes[next].contains(id));
-        self.select(open.or_else(|| panes[next].first().cloned()));
+        let whole = match self.selected() {
+            Some(RowId::HabitDay(habit, _)) => Some(RowId::Habit(habit)),
+            _ => None,
+        };
+        let entrance = match panes[next].last() {
+            Some(last @ RowId::HabitDay(..)) => Some(last),
+            _ => panes[next].iter().find(|id| whole.as_ref() == Some(id)).or(panes[next].first()),
+        };
+        self.select(open.or_else(|| entrance.cloned()));
     }
 
     fn sideways(&self, by: i64) {
@@ -203,7 +220,10 @@ impl Ui {
         };
         match id {
             RowId::Calendar => self.enter_day(),
-            RowId::Entry(_) | RowId::Leftover(_) | RowId::Habit(_) => self.finish(id),
+            RowId::Entry(_) | RowId::Leftover(_) => self.finish(id),
+            RowId::Habit(_) | RowId::HabitDay(..) | RowId::Countdown(_) | RowId::Shelf(_) => {
+                self.act_on_habits(Act::Toggle);
+            }
             RowId::Need(need_type, about) => self.take_care(need_type, about),
             RowId::Goal(reference) => self.advance_goal(&reference),
             RowId::Measure(name) => self.open_capture(Typing::New, &format!("{name} ")),
@@ -220,16 +240,14 @@ impl Ui {
         let row = self.0.screen.with(|screen| match screen.day_row(&id)? {
             DayRow::Entry(entry) => {
                 let changes = action::finish_or_reopen(entry, day);
-                Some((changes, entry.state != EntryState::Done, Some(entry.clone())))
+                Some((changes, entry.state != EntryState::Done, entry.clone()))
             }
-            DayRow::Leftover(entry) => Some((action::finish_leftover(entry, day), true, Some(entry.clone()))),
-            DayRow::Habit(habit) => {
-                Some((vec![action::check_or_uncheck(habit, day)], !habit.done_today, None))
-            }
+            DayRow::Leftover(entry) => Some((action::finish_leftover(entry, day), true, entry.clone())),
+            DayRow::Habit(_) => None,
         });
         let Some((changes, done, entry)) = row else { return };
         if changes.is_empty() {
-            let ahead = entry.filter(|entry| action::is_too_early(entry, day)).and_then(|entry| entry.day);
+            let ahead = entry.day.filter(|_| action::is_too_early(&entry, day));
             self.say(&match ahead {
                 Some(day) => format!("Too early: this one comes on {}", day.strftime("%A, %-d %B")),
                 None => "A note has nothing to finish".to_owned(),
@@ -237,23 +255,13 @@ impl Ui {
             return;
         }
         if self.commit(changes).is_some() && done {
-            let id = match (id, entry) {
-                (_, Some(entry)) => {
-                    if entry.is_repeating() {
-                        let after = self.what_comes_after(&entry);
-                        self.say_done(&format!("Done: {}. {after}", entry.text));
-                    } else if self.0.focus_note.borrow().is_some() {
-                        self.say_done(&format!("Done: {}", entry.text));
-                    }
-                    self.finished_row(&entry)
-                }
-                (id, None) => {
-                    if self.0.focus_note.borrow().is_some() {
-                        self.say_done(&format!("Done: {}", self.title_of(&id)));
-                    }
-                    id
-                }
-            };
+            if entry.is_repeating() {
+                let after = self.what_comes_after(&entry);
+                self.say_done(&format!("Done: {}. {after}", entry.text));
+            } else if self.0.focus_note.borrow().is_some() {
+                self.say_done(&format!("Done: {}", entry.text));
+            }
+            let id = self.finished_row(&entry);
             if self.shows(&id) {
                 self.select(Some(id.clone()));
                 self.sweep(id);
@@ -481,9 +489,6 @@ impl Ui {
             RowId::Goal(reference) => {
                 (Change::set("goal", reference, fields! { "state": "dropped" }), "Dropped")
             }
-            RowId::Habit(reference) => {
-                (Change::set("habit", reference, fields! { "state": "paused" }), "Paused")
-            }
             RowId::Bill(reference) => {
                 (Change::set("bill", reference, fields! { "state": "stopped" }), "Stopped")
             }
@@ -505,6 +510,14 @@ impl Ui {
                 return;
             }
             RowId::List(_) | RowId::Folder(_) | RowId::Group(_) | RowId::Detail(_) => return,
+            RowId::Habit(_) | RowId::HabitDay(..) | RowId::Countdown(_) => {
+                self.act_on_habits(Act::Drop);
+                return;
+            }
+            RowId::Shelf(_) => {
+                self.say("Open it with Enter, then choose one of them");
+                return;
+            }
             RowId::Need(..) => {
                 self.say("This goes away once you take care of it. Press Space");
                 return;
@@ -596,7 +609,10 @@ impl Ui {
     pub(super) fn edit_fields_of(&self, id: RowId) {
         match id {
             RowId::Entry(reference) | RowId::Leftover(reference) => self.open_form("entry", Some(reference)),
-            RowId::Habit(reference) => self.open_form("habit", Some(reference)),
+            RowId::Habit(reference) | RowId::HabitDay(reference, _) => {
+                self.open_form("habit", Some(reference));
+            }
+            RowId::Countdown(reference) => self.open_form("countdown", Some(reference)),
             RowId::Goal(reference) => self.open_form("goal", Some(reference)),
             RowId::Bill(reference) => self.open_form("bill", Some(reference)),
             RowId::Transaction(reference) => self.open_form("transaction", Some(reference)),
@@ -634,7 +650,7 @@ impl Ui {
             }
             RowId::Need(need_type, about) => self.take_care(need_type, about),
             RowId::Calendar => self.open_capture(Typing::New, ""),
-            RowId::List(_) | RowId::Folder(_) | RowId::Group(_) | RowId::Detail(_) => {}
+            RowId::List(_) | RowId::Folder(_) | RowId::Group(_) | RowId::Detail(_) | RowId::Shelf(_) => {}
         }
     }
 }

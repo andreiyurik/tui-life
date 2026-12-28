@@ -194,6 +194,18 @@ fn a_habit_is_checked_and_undone_by_its_name() {
 }
 
 #[test]
+fn a_habit_with_an_amount_is_checked_as_a_whole_day_and_keeps_its_portions() {
+    let phone = Phone::with_samples();
+    let water = || phone.panel().home.habits.iter().find(|habit| habit.title == "Water").unwrap().clone();
+    assert_eq!((water().often.as_str(), water().done_today), ("3/8 glasses, every day", false));
+    let press = || phone.life.check_or_uncheck(water().reference, TODAY).unwrap();
+    assert_eq!(press(), "Done today: Water");
+    assert_eq!((water().often.as_str(), water().done_today), ("8/8 glasses, every day", true));
+    assert_eq!(press(), "Not done today: Water");
+    assert_eq!((water().often.as_str(), water().done_today), ("3/8 glasses, every day", false));
+}
+
+#[test]
 fn a_book_changes_its_shelf_there_and_back() {
     let phone = Phone::new();
     phone.add("book Dune by Frank Herbert");

@@ -1,6 +1,7 @@
 use crate::theme::Palette;
 use jiff::civil::Date;
-use life_core::capture::{Known, day_from_text, trimmed};
+use life_core::capture::{Known, day_from_text, day_of_countdown, trimmed};
+use life_core::countdown::CountdownType;
 use life_core::event::json;
 use life_core::focus::Session;
 use life_core::goal::GoalNow;
@@ -53,7 +54,7 @@ fn is_hidden(kind: &str, field: &str, is_new: bool, is_series: bool, is_one_of_m
     match (kind, field) {
         ("entry", "last_day") => is_series || is_one_of_many,
         ("entry", "repeat") => is_one_of_many,
-        ("entry", "snooze") | (_, "order") => true,
+        (_, "snooze" | "order") => true,
         (_, "state" | "begin" | "since" | "added" | "finished" | "week") | ("measure", "name" | "day") => {
             true
         }
@@ -72,7 +73,15 @@ fn label(kind: &str, field: &str) -> String {
         ("goal", "plan") => "If-then plan",
         ("goal", "why") => "Why it matters",
         ("habit", "per_week") => "Times a week",
+        ("habit", "amount") => "Amount a day",
+        ("habit", "unit") => "Counted in",
+        ("habit", "portion") => "One press adds",
         ("habit", "cue") => "After or when",
+        ("habit", "part_of_day") => "Part of the day",
+        ("habit", "remind") => "Remind me at",
+        ("countdown", "repeat") => "Repeats",
+        ("countdown", "show") => "In the Cockpit",
+        ("countdown", "remind") => "Remind me",
         ("bill", "every") => "Repeats every",
         ("bill", "next") => "Next payment",
         ("item", "why") => "Why you want it",
@@ -96,6 +105,17 @@ pub fn help(kind: &str, field: &Field) -> String {
     match (kind, field.name) {
         ("goal", "plan") => "If it is 8:00, I open the editor before the mail".to_owned(),
         ("habit", "cue") => "Something that already happens, like: after coffee".to_owned(),
+        ("habit", "amount") => "Like 8 glasses or 30 min. Empty: done or not".to_owned(),
+        ("habit", "unit") => "What is counted: glasses, pages, min".to_owned(),
+        ("habit", "portion") => "Empty: 1 of a few things, or all at once".to_owned(),
+        ("habit", "part_of_day") => "Empty, morning, afternoon or evening".to_owned(),
+        ("habit", "remind") => "Empty: never. Or 9:00, 18:30".to_owned(),
+        ("countdown", "day") => "2027-05-12, 05-12 or 3 apr 1996".to_owned(),
+        ("countdown", "type") => "day, birthday, anniversary, or since to count up".to_owned(),
+        ("countdown", "repeat") => "Empty: once, a birthday every year".to_owned(),
+        ("countdown", "show") => "always, on the day, or 7 days before".to_owned(),
+        ("countdown", "pinned") => "yes keeps it first in the Cockpit".to_owned(),
+        ("countdown", "remind") => "Empty: never. Or 9:00, 1d 18:00".to_owned(),
         ("review", _) => "One line is enough".to_owned(),
         ("entry", "details") => "Anything worth keeping. ⏎ starts a new line".to_owned(),
         ("entry", "last_day") => "The last day of something longer: fri or 01-09".to_owned(),
@@ -131,6 +151,7 @@ fn defaults(kind: &str, context: &Context<'_>) -> Fields {
         "bill" => fields! { "state": "active", "every": "month", "currency": currency },
         "list" => fields! { "state": "active" },
         "focus" => fields! { "day": today },
+        "countdown" => fields! { "state": "active", "type": "day" },
         "item" => fields! { "state": "want", "type": "book", "added": today },
         _ => Fields::new(),
     }
@@ -335,6 +356,11 @@ impl Form {
                     let today = self.day_typed(context);
                     value_of(line.field, &text, &Context { today, ..*context })
                 }
+                FieldType::DayOrMonthAndDay => {
+                    let countdown_type = self.countdown_type();
+                    day_of_countdown(&text, countdown_type, context.today)
+                        .map_or_else(|| value_of(line.field, &text, context), |day| json!(day.to_string()))
+                }
                 _ => value_of(line.field, &text, context),
             };
             if value.is_null() && self.reference.is_none() {
@@ -345,6 +371,9 @@ impl Form {
         }
         if fields.is_empty() {
             return None;
+        }
+        if self.kind == "habit" {
+            self.split_the_amount(&mut fields);
         }
         if let Some(repeat) = fields.get("repeat").and_then(|repeat| repeat.as_str()).and_then(Repeat::parse)
             && self.is_empty("day")
@@ -373,6 +402,22 @@ impl Form {
         Some(changes)
     }
 
+    fn countdown_type(&self) -> CountdownType {
+        let typed = self.lines.iter().find(|line| line.field.name == "type");
+        let typed = typed.map(|line| line.input.value().trim().to_lowercase()).unwrap_or_default();
+        let named = CountdownType::ALL.into_iter().find(|one| one.name() == typed);
+        named.unwrap_or(CountdownType::Day)
+    }
+
+    fn split_the_amount(&self, fields: &mut Fields) {
+        let written = fields.get("amount").and_then(|amount| amount.as_str()).map(str::to_owned);
+        let Some((amount, unit)) = written.as_deref().and_then(amount_and_unit) else { return };
+        fields.extend(fields! { "amount": amount });
+        if self.is_empty("unit") {
+            fields.extend(fields! { "unit": unit });
+        }
+    }
+
     fn day_typed(&self, context: &Context<'_>) -> Date {
         let line = self.lines.iter().find(|line| line.field.name == "day");
         let day = line.and_then(|line| day_from_text(line.input.value().trim(), context.today));
@@ -391,6 +436,13 @@ impl Form {
     pub fn close(&self) {
         self.panel.detach();
     }
+}
+
+fn amount_and_unit(text: &str) -> Option<(f64, &str)> {
+    let text = text.trim();
+    let end = text.find(|letter: char| !letter.is_ascii_digit() && !matches!(letter, '.' | ','))?;
+    let amount = text[..end].replace(',', ".").parse::<f64>().ok()?;
+    Some((amount, text[end..].trim()))
 }
 
 fn list_of(text: &str, context: &Context<'_>) -> (life_core::event::Value, Option<Change>) {

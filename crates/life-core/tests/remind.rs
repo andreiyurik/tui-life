@@ -50,7 +50,7 @@ impl Home {
     fn passed(&self, now: &Zoned) -> Vec<String> {
         alerts(&self.store, now)
             .iter()
-            .map(|alert| format!("{} {}", alert.entry.text, alert.when(now)))
+            .map(|alert| format!("{} {}", alert.title(), alert.when(now)))
             .collect()
     }
 
@@ -302,8 +302,85 @@ fn a_reminder_nobody_answered_goes_away_once_it_is_settled_elsewhere() {
         let mut home = Home::with(vec![entry("task", "Call", SUNDAY, reminds(more))]);
         let alert = alerts(&home.store, &now).remove(0);
         assert!(alert.still_stands(&home.store, &now));
-        let reference = alert.entry.reference.clone();
+        let reference = alert.reference().to_owned();
         home.store.commit(Author::Me, vec![Change::set("entry", &reference, change)]).unwrap();
         assert!(!alert.still_stands(&home.store, &now));
     }
+}
+
+fn water(more: Fields) -> Change {
+    let mut fields = fields! {
+        "title": "Water", "per_week": 7, "since": SUNDAY, "state": "active", "amount": 2, "unit": "glasses",
+        "remind": ["09:00", "18:00"],
+    };
+    fields.extend(more);
+    Change::set("habit", "water", fields)
+}
+
+fn glass() -> Change {
+    Change::create("portion", fields! { "habit": "water", "day": SUNDAY, "amount": 1, "of": 2 })
+}
+
+#[test]
+fn a_habit_reminds_at_its_times_until_the_amount_of_the_day_is_done() {
+    let mut home = Home::with(vec![water(fields! { "cue": "with food" })]);
+    assert!(home.passed(&sunday(8, 59)).is_empty());
+    assert_eq!(home.passed(&sunday(9, 0)), ["Water Today, 2 glasses, with food"]);
+    let alert = home.new_ones(&sunday(9, 0)).remove(0);
+    assert_eq!(alert.what_finishes_it().as_deref(), Some("+1 glass"));
+    assert!(home.new_ones(&sunday(9, 1)).is_empty());
+    home.store.commit(Author::Me, vec![glass()]).unwrap();
+    assert!(alert.still_stands(&home.store, &sunday(9, 5)));
+    assert_eq!(home.passed(&sunday(18, 0)), ["Water Today, 1/2 glasses, with food"]);
+    home.store.commit(Author::Me, vec![glass()]).unwrap();
+    assert!(home.passed(&sunday(18, 0)).is_empty());
+    assert!(!alert.still_stands(&home.store, &sunday(18, 0)));
+}
+
+#[test]
+fn a_habit_is_quiet_without_times_when_it_rests_and_when_its_week_is_done() {
+    let check = |back: i64| {
+        let day = SUNDAY.saturating_sub(back.days());
+        Change::create("check", fields! { "habit": "water", "day": day, "done": true })
+    };
+    for (more, quiet) in [
+        (fields! {}, false),
+        (fields! { "remind": Vec::<String>::new() }, true),
+        (fields! { "state": "paused" }, true),
+        (fields! { "state": "archived" }, true),
+        (fields! { "per_week": 3 }, false),
+        (fields! { "per_week": 2 }, true),
+    ] {
+        let home = Home::with(vec![water(more.clone()), check(1), check(3)]);
+        assert_eq!(home.passed(&sunday(9, 0)).is_empty(), quiet, "{more:?}");
+    }
+}
+
+#[test]
+fn a_habit_can_be_put_off_for_a_while() {
+    let mut home = Home::with(vec![water(fields! {})]);
+    let alert = home.new_ones(&sunday(9, 0)).remove(0);
+    let until = moment_text(Snooze::Minutes(15).until(&sunday(9, 0)));
+    home.store.commit(Author::Me, vec![Change::set("habit", "water", fields! { "snooze": until })]).unwrap();
+    assert!(!alert.still_stands(&home.store, &sunday(9, 1)));
+    assert!(home.new_ones(&sunday(9, 14)).is_empty());
+    assert_eq!(home.new_ones(&sunday(9, 15)).len(), 1);
+}
+
+#[test]
+fn a_countdown_reminds_before_its_day_every_year() {
+    let anna = fields! {
+        "title": "Anna", "type": "birthday", "day": "1996-12-28", "state": "active",
+        "remind": ["1d 18:00", "09:00"],
+    };
+    let mut home = Home::with(vec![Change::set("countdown", "anna", anna)]);
+    assert!(home.passed(&sunday(17, 59)).is_empty());
+    assert_eq!(home.passed(&sunday(18, 0)), ["Anna turns 30 Tomorrow, Monday, 28 December 2026"]);
+    let monday = at(date(2026, 12, 28).at(9, 0, 0, 0));
+    assert_eq!(home.passed(&monday), ["Anna turns 30 Today, Monday, 28 December 2026"]);
+    let next_year = at(date(2027, 12, 27).at(18, 0, 0, 0));
+    assert_eq!(home.passed(&next_year), ["Anna turns 31 Tomorrow, Tuesday, 28 December 2027"]);
+    let archived = fields! { "state": "archived" };
+    home.store.commit(Author::Me, vec![Change::set("countdown", "anna", archived)]).unwrap();
+    assert!(home.passed(&next_year).is_empty());
 }

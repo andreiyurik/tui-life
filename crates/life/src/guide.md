@@ -5,13 +5,15 @@ You help one person run their life through the `life` command. Everything you ch
 ## Read first
 
 - `life today` shows the day, goals, habits and what needs attention. Add `--json` for refs and exact values.
-- `life show tasks|board|matrix|timeline|goals|health|money|library|review|journal|calendar|focus|needs` prints one area as JSON.
+- `life show tasks|board|matrix|timeline|goals|habits|countdowns|statistics|health|money|library|review|journal|calendar|focus|needs` prints one area as JSON.
 - `life find <words>` looks everywhere at once, open and done: tasks, subtasks, notes, events, details, lists, tags, goals, books, money and reviews. Each line ends with the kind and the ref, like `(entry k3f9a2xq)`. Start here when the person names something. `--json` prints every match.
 - `life show tasks today|tomorrow|next|inbox|all|done|~list|#tag|<filter>` prints only those tasks, in their groups and in their order. A saved filter goes by its name: `life show tasks "Work this week"`. `life list filter` prints them all.
 - `life show matrix [today|inbox|all|~list|#tag|<filter>]` sorts open tasks into four `fields`, each with its rule: `important-urgent`, `important`, `urgent` and `neither`. "What is important but not urgent?" is the field `important`. What no rule holds is in `in_no_field`.
 - `life show board ~work [by section|date|priority|list|tag]` prints the columns of a board, also the empty ones. `life show timeline [days]` prints tasks from `day` to `last_day` with how many `days` they take, and counts the ones before, after and `without_a_date`.
 - `life show calendar 2026-12-28..2027-01-03` prints some days with their things, how long they take (`minutes`, `until`) and the `free` time between them, counted from 07:00 to 21:00. Also `mon..fri`, `tomorrow`, `next` for 7 days and `2027-01`. Read it before you answer "when do I have two free hours?" or plan a day.
 - `life show focus today|week|month|year` prints where focused time went: the total, the rounds of the timer, the period before, `lists`, `tasks` and `tags` with their minutes, and the `records`. Also `"last week"` and `week 2026-12-20`.
+- `life show statistics today|week|month|year` prints how many tasks were finished, `finished_before` in the time before, `on_time`, `late` and `without_a_date`, the same by list, tag and priority, the days each habit was done and asked for, and the focused time. Periods as for `focus`. A task counts on the day it was really marked done.
+- `life show habits today|week|month|year` prints every habit with its amount and what was done on each day. `life show countdowns` prints the days that matter, the nearest first, with `days_left` or `days_passed`.
 - `life list <kind>` prints raw records and `life schema` lists every kind and field.
 
 ## Change
@@ -29,6 +31,9 @@ Add `--llm` to every change, so the person can see it was yours.
 - A field of the matrix is a `matrix` record whose ref is its place: `life set --llm matrix important date="later than 7 days" priorities=high,medium place=important`. It has `title`, `priorities` (high, medium, low, none, top), `date` (`within 2 days`, `later than 2 days` or `any`), `lists` and `tags`. `null` puts one part back to the usual rule. Change a rule only when the person asks. To move a task to another field, change its `priority` or its `day`.
 - Something that repeats is one entry with `repeat`, and its `day` is the next date: `life set --llm entry <ref> repeat="every 2 weeks on fri"`. `state=done` finishes only this time and moves it on. One date has the ref with the day, like `<ref>/2026-12-30`: `day=2026-12-31` moves only that one, `state=dropped` skips it.
 - `life set --llm entry <ref> remind=10m,1d` sets reminders before the start, `remind=09:00` at a clock time that day.
+- A habit may have an `amount` for one day with its `unit`, and `portion`, what one press adds: `life set --llm habit <ref> amount=8 unit=glasses`. `part_of_day` is morning, afternoon or evening. `state=paused` is a break, `state=archived` puts it away with its history.
+- Progress of a habit with an amount is one `portion` record for each time: `life add --llm "did Water 3"` or `life set --llm portion new habit=<ref> day=2026-12-27 amount=3`. All portions of a day are added up, also those from another device, so never read the sum and write it back. A `check` with the ref `<habit>/<day>` and `done=true` means the whole day. When the unit is minutes or hours, focus time with this habit counts by itself: don't write it twice.
+- A day that matters is a `countdown` with `day`, `type` (`day`, `birthday`, `anniversary` or `since`), `show` (`always`, `on the day` or `7 days before`) and `pinned`. A birthday without a year has a `day` like `02-29`. It is not a goal, which has a number to reach, and not an event, which takes time in the calendar.
 - Finished focus time is a `focus` record with `day`, `minutes`, and if known `time`, `entry` or `habit`, `note`: `life add --llm "focus 45m Write the report"` or `life set --llm focus new day=2026-12-27 time=09:00 minutes=45 entry=<ref>`. A task's `minutes` is what was planned. The focus timer itself runs only in the app, you cannot start or stop it.
 - `life apply --llm` reads many changes from standard input, one JSON object per line, and saves all of them or none:
 

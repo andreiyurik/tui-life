@@ -1,6 +1,8 @@
 use jiff::civil::Date;
+use life_core::countdown::Anchor;
 use life_core::event::{Fields, Value};
 use life_core::fields;
+use life_core::habit::one_of;
 use life_core::matrix::{INBOX_NAME, Matrix, Near, Quarter};
 use life_core::money::capitalized;
 use life_core::occurrence::series_and_day;
@@ -102,6 +104,7 @@ fn edit(kind: &str, name: &str, before: Option<&Value>, after: &Value, store: &S
         let among = match kind {
             "list" => "the lists",
             "filter" => "the filters",
+            "habit" => "the habits",
             _ => "its list",
         };
         return format!("another place in {among}");
@@ -119,10 +122,10 @@ fn edit(kind: &str, name: &str, before: Option<&Value>, after: &Value, store: &S
 }
 
 fn noun(kind: &str, fields: &Fields) -> String {
-    let own_type = fields.get("type").and_then(Value::as_str);
-    match (kind, own_type) {
+    match (kind, own_type(fields)) {
         ("entry" | "transaction" | "item", Some(own_type)) => own_type.to_owned(),
         ("account", Some(own_type)) => format!("{own_type} account"),
+        ("countdown", Some(own_type @ ("birthday" | "anniversary"))) => own_type.to_owned(),
         ("focus", _) => "focus time".to_owned(),
         ("matrix", _) => "field of the matrix".to_owned(),
         _ => kind.to_owned(),
@@ -159,12 +162,22 @@ fn with_details(kind: &str, fields: &Fields, store: &Store, is_new: bool) -> Str
             is_new && EXPECTED_AT_FIRST.iter().any(|(name, usual)| *name == field.name && *usual == text);
         let is_said = text == title
             || ["currency", "place", PLACE_BY_HAND].contains(&field.name)
-            || (field.name == "type" && noun(kind, fields).contains(&text));
+            || (field.name == "type" && (noun(kind, fields).contains(&text) || kind == "countdown"))
+            || (field.name == "unit" && kind == "habit");
         if text.is_empty() || is_expected || is_said {
             continue;
         }
         let currency = fields.get("currency").and_then(Value::as_str);
         details.push(match (field.name, currency) {
+            ("amount", _) if kind == "portion" => amount_of_a_habit(fields, &text, store),
+            ("of", _) if kind == "portion" => continue,
+            ("amount", _) if kind == "habit" => {
+                let unit = fields.get("unit").and_then(Value::as_str).unwrap_or_default();
+                format!("{} a day", format!("{text} {unit}").trim_end())
+            }
+            ("day", _) if kind == "countdown" && own_type(fields) == Some("since") => format!("since {text}"),
+            ("pinned", _) if text == "true" => "pinned".to_owned(),
+            ("pinned", _) => continue,
             ("amount", Some(currency)) => format!("{text} {currency}"),
             ("round", _) if text == "true" => "a whole round".to_owned(),
             ("round", _) => continue,
@@ -178,6 +191,19 @@ fn with_details(kind: &str, fields: &Fields, store: &Store, is_new: bool) -> Str
     } else {
         format!("{noun}: {title}, {}", details.join(", "))
     }
+}
+
+fn own_type(fields: &Fields) -> Option<&str> {
+    fields.get("type").and_then(Value::as_str)
+}
+
+fn amount_of_a_habit(fields: &Fields, amount: &str, store: &Store) -> String {
+    let habit =
+        fields.get("habit").and_then(Value::as_str).and_then(|habit| store.once_known("habit", habit));
+    let unit = habit.and_then(|habit| habit.fields.get("unit")?.as_str()).unwrap_or_default();
+    let count = fields.get("amount").and_then(Value::as_f64).unwrap_or_default();
+    let unit = if count == 1.0 { one_of(unit) } else { unit };
+    format!("{amount} {unit}").trim_end().to_owned()
 }
 
 fn field(kind: &str, name: &str) -> Option<&'static Field> {
@@ -220,6 +246,11 @@ fn shown(field: Option<&Field>, value: &Value, store: &Store) -> String {
     };
     match field.map(|field| field.field_type) {
         Some(FieldType::Day) => text.parse().map_or(text, day_text),
+        Some(FieldType::DayOrMonthAndDay) => match (text.parse(), Anchor::parse(&text)) {
+            (Ok(day), _) => day_text(day),
+            (_, Some(anchor)) => anchor.first().strftime("%-d %B").to_string(),
+            _ => text,
+        },
         Some(FieldType::Repeat) => Repeat::parse(&text).map_or(text, |repeat| repeat.told()),
         Some(FieldType::Moment) => moment_from_text(&text)
             .map_or(text, |moment| moment.strftime("until %a %-d %b %H:%M").to_string()),
@@ -394,6 +425,54 @@ mod tests {
             "Field of the matrix Important, not urgent: title Plan it, \
              date not within 7 days → within 1 day, priorities high, top → any"
         );
+    }
+
+    #[test]
+    fn habits_with_amounts_and_countdowns_are_told_in_plain_words() {
+        let (_folder, mut store) = store();
+        let habit = fields! {
+            "title": "Tea", "per_week": 5, "since": "2026-12-27", "state": "active", "amount": 3, "unit": "cups",
+            "part_of_day": "morning", "remind": ["09:00", "15:00"],
+        };
+        let habit = Change::set("habit", "tea", habit);
+        assert_eq!(
+            describe(&habit, &store),
+            "New habit: Tea, per week 5, since Sun 27 Dec 2026, 3 cups a day, part of day morning, remind 09:00, 15:00"
+        );
+        store.commit(Author::Me, vec![habit]).unwrap();
+        let portion = |amount: f64| {
+            Change::create(
+                "portion",
+                fields! { "habit": "tea", "day": "2026-12-27", "amount": amount, "of": 3 },
+            )
+        };
+        let countdown = |kind: &str, title: &str, day: &str, more: Fields| {
+            let mut fields = fields! { "title": title, "type": kind, "day": day, "state": "active" };
+            fields.extend(more);
+            Change::create("countdown", fields)
+        };
+        let pinned = fields! { "pinned": true, "show": "7 days before" };
+        for (change, told) in [
+            (portion(1.0), "New portion: Tea, Sun 27 Dec 2026, 1 cup"),
+            (portion(1.5), "New portion: Tea, Sun 27 Dec 2026, 1.5 cups"),
+            (Change::set("habit", "tea", fields! { "order": "m" }), "Habit Tea: another place in the habits"),
+            (Change::set("habit", "tea", fields! { "amount": 4 }), "Habit Tea: amount 3 → 4"),
+            (
+                countdown("birthday", "Anna", "1996-04-03", Fields::new()),
+                "New birthday: Anna, Wed 3 Apr 1996",
+            ),
+            (countdown("birthday", "Lea", "02-29", Fields::new()), "New birthday: Lea, 29 February"),
+            (
+                countdown("since", "Quit smoking", "2026-02-20", Fields::new()),
+                "New countdown: Quit smoking, since Fri 20 Feb 2026",
+            ),
+            (
+                countdown("day", "Trip to Lisbon", "2027-05-12", pinned),
+                "New countdown: Trip to Lisbon, Wed 12 May 2027, show 7 days before, pinned",
+            ),
+        ] {
+            assert_eq!(describe(&change, &store), told);
+        }
     }
 
     #[test]

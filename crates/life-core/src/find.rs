@@ -1,8 +1,10 @@
 mod typed;
 
 use crate::calendar::day_to_go;
+use crate::countdown::CountdownType;
 use crate::event::Value;
 use crate::filter::Filter;
+use crate::habit::{DailyAmount, HabitState};
 use crate::money::{amount_text, capitalized};
 use crate::series::days_between;
 use crate::snapshot::Snapshot;
@@ -27,6 +29,7 @@ pub enum What {
     Folder(String),
     Goal(String),
     Habit(String),
+    Countdown(String),
     Measure(String),
     Item(String),
     Account(String),
@@ -50,6 +53,7 @@ impl What {
             Self::Folder(_) => "folder",
             Self::Goal(_) => "goal",
             Self::Habit(_) => "habit",
+            Self::Countdown(_) => "countdown",
             Self::Measure(_) => "measure",
             Self::Item(_) => "item",
             Self::Account(_) => "account",
@@ -68,6 +72,7 @@ impl What {
             | Self::Folder(reference)
             | Self::Goal(reference)
             | Self::Habit(reference)
+            | Self::Countdown(reference)
             | Self::Measure(reference)
             | Self::Item(reference)
             | Self::Account(reference)
@@ -315,11 +320,29 @@ fn records_of(store: &Store, snapshot: &Snapshot) -> Vec<Thing> {
                 .on(day_of(record, "due"), today),
         );
     }
-    for record in store.records("habit") {
+    for habit in snapshot.today.habits.iter().chain(&snapshot.today.resting) {
+        let daily = habit.daily.as_ref().map(DailyAmount::told).unwrap_or_default();
         things.push(
-            Thing::new(What::Habit(record.reference.clone()), "habit", title_of(record))
-                .with_body([text_of(record, "cue")])
-                .closed_when(text_of(record, "state") == Some("paused"), "paused"),
+            Thing::new(What::Habit(habit.reference.clone()), "habit", &habit.title)
+                .placed(daily)
+                .with_body([habit.cue.as_deref()])
+                .closed_when(habit.state == HabitState::Paused, "paused")
+                .closed_when(habit.state == HabitState::Archived, "archived"),
+        );
+    }
+    for countdown in snapshot.countdowns.active.iter().chain(&snapshot.countdowns.archived) {
+        let day = countdown.next.unwrap_or(countdown.start());
+        let sort = match countdown.countdown_type {
+            CountdownType::Birthday => "birthday",
+            CountdownType::Anniversary => "anniversary",
+            CountdownType::Day | CountdownType::Since => "countdown",
+        };
+        let passed = countdown.counts_up().then(|| countdown.when());
+        things.push(
+            Thing::new(What::Countdown(countdown.reference.clone()), sort, &countdown.title)
+                .placed(passed.unwrap_or_default())
+                .closed_when(!countdown.is_active(), "archived")
+                .on(Some(day), today),
         );
     }
     let health = &snapshot.health;

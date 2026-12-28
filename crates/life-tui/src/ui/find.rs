@@ -3,6 +3,7 @@ use crate::calendar::Way;
 use crate::commands::{Command, Doing, History, commands};
 use crate::details::Detail;
 use crate::finder::{Deed, FinderList, Finding, Row, Target, deeds, rows_of_deeds};
+use crate::habits::OnHabit;
 use crate::keys::{Act, on_us_layout};
 use crate::page::Page;
 use crate::screen::{RowId, Screen};
@@ -13,6 +14,7 @@ use life_core::action;
 use life_core::arrange::{Arrangement, GroupKey, Grouping};
 use life_core::filter::Filter;
 use life_core::find::{Index, What};
+use life_core::focus::Period;
 use life_core::today::{Entry, EntryState, EntryType};
 use life_core::views::{CalendarView, TasksView};
 use opentui::prelude::*;
@@ -414,12 +416,7 @@ impl Ui {
             }
             Doing::Act(act) => self.perform(act),
             Doing::Page(page) => self.go(page),
-            Doing::Statistics => {
-                if !self.0.screen.with(|screen| screen.is_focused) {
-                    self.open_focus();
-                }
-                self.show_statistics();
-            }
+            Doing::Statistics => self.open_statistics(Period::Week, self.today()),
             Doing::TasksView(view) => {
                 self.go(Page::Tasks);
                 self.show_tasks_view(view);
@@ -438,8 +435,20 @@ impl Ui {
 
     fn do_deed(&self, deed: Deed, what: &What) {
         let What::Entry(reference) = what else {
-            match deed {
-                Deed::Fields => {
+            match (deed, what) {
+                (Deed::Finish, What::Habit(habit)) => {
+                    self.do_on_habit(&RowId::Habit(habit.clone()), OnHabit::Press);
+                    self.return_to_found();
+                }
+                (Deed::Pin, What::Countdown(countdown)) => {
+                    self.pin_countdown(countdown);
+                    self.return_to_found();
+                }
+                (Deed::Drop, _) => {
+                    self.open_found(what);
+                    self.perform(Act::Drop);
+                }
+                (Deed::Fields, _) => {
                     self.leave_everything_open();
                     self.edit_found(what);
                 }
@@ -464,6 +473,7 @@ impl Ui {
                 self.move_one(reference, today.tomorrow().unwrap_or(today), "Moved to tomorrow");
             }
             Deed::Drop => self.drop_named(reference),
+            Deed::Pin => {}
         }
         self.return_to_found();
     }
@@ -494,7 +504,14 @@ impl Ui {
                 true
             }
             What::Goal(_) => self.show_on(Page::Goals, what),
-            What::Habit(_) => self.show_on(Page::Goals, what),
+            What::Habit(reference) => {
+                self.show_on_goals(RowId::Habit(reference.clone()));
+                true
+            }
+            What::Countdown(reference) => {
+                self.show_on_goals(RowId::Countdown(reference.clone()));
+                true
+            }
             What::Measure(_) => self.show_on(Page::Health, what),
             What::Item(_) => self.show_on(Page::Library, what),
             What::Account(_) | What::Bill(_) | What::Budget(_) | What::Transaction(_) => {
@@ -637,6 +654,7 @@ fn row_of(what: &What) -> Option<RowId> {
         What::Folder(name) => RowId::Folder(name.clone()),
         What::Goal(reference) => RowId::Goal(reference.clone()),
         What::Habit(reference) => RowId::Habit(reference.clone()),
+        What::Countdown(reference) => RowId::Countdown(reference.clone()),
         What::Measure(name) => RowId::Measure(name.clone()),
         What::Item(reference) => RowId::Item(reference.clone()),
         What::Account(name) => RowId::Account(name.clone()),

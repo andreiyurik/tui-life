@@ -2,6 +2,7 @@ use super::{THREE_COLUMNS_FROM, TWO_COLUMNS_FROM, side_by_side, stacked};
 use crate::bigtext;
 use crate::canvas::{Area, Canvas, Ink};
 use crate::chart::{self, Plot};
+use crate::habits::Shelf;
 use crate::list::{self, Item};
 use crate::page::Page;
 use crate::panel::{PANEL_FRAME, big_number, card, compact, panel};
@@ -10,6 +11,7 @@ use crate::theme::Rgb;
 use jiff::ToSpan;
 use jiff::civil::Time;
 use life_core::capture::trimmed;
+use life_core::countdown::Countdown;
 use life_core::goal::GoalNow;
 use life_core::need::NeedType;
 use life_core::series::Point;
@@ -23,9 +25,15 @@ const GAUGE_HEIGHT: i32 = 8;
 const NOTHING_PLANNED: &str = "Nothing planned yet. Press a to add the first thing.";
 const NO_VALUE: &str = "–";
 const SPARK_DAYS: i64 = 90;
+const MOST_HABIT_LINES: i32 = 8;
+const GAP_BETWEEN_COUNTDOWNS: i32 = 3;
+const ROOM_FOR_MORE: i32 = 4;
 
 pub fn paint(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
     let mut body = area;
+    if screen.data.countdowns.shown_today().next().is_some() {
+        body = paint_countdowns_below(canvas, body, screen);
+    }
     let mut take = |height: i32| {
         let part = Area::new(body.x, body.y, body.width, height);
         body = Area::new(body.x, body.y + height, body.width, body.height - height);
@@ -69,6 +77,49 @@ pub fn paint(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
     let [trend, budget] = stacked(right, [right.height / 2, right.height]);
     paint_trend(canvas, trend, screen);
     super::money::paint_budget(canvas, budget, screen);
+}
+
+fn paint_countdowns_below(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) -> Area {
+    let palette = canvas.palette;
+    let line = Area::new(area.x + 1, area.bottom() - 1, area.width - 2, 1);
+    let shown: Vec<&Countdown> = screen.data.countdowns.shown_today().collect();
+    let widths: Vec<i32> = shown.iter().map(|countdown| countdown_width(canvas, countdown)).collect();
+    let chosen = shown.iter().position(|one| screen.is_selected(&RowId::Countdown(one.reference.clone())));
+    let first = (0..=chosen.unwrap_or(0))
+        .find(|first| {
+            let gaps = (chosen.unwrap_or(0) - first) as i32 * GAP_BETWEEN_COUNTDOWNS;
+            widths[*first..=chosen.unwrap_or(0)].iter().sum::<i32>() + gaps + ROOM_FOR_MORE <= line.width
+        })
+        .or(chosen)
+        .unwrap_or(0);
+    let mut x = line.x;
+    for (at, countdown) in shown.iter().enumerate().skip(first) {
+        let is_last = at + 1 == shown.len();
+        let room = line.right() - x - if is_last { 0 } else { ROOM_FOR_MORE };
+        if widths[at] > room && at > first {
+            canvas.text(x, line.y, &format!("+{}", shown.len() - at), Ink::new(palette.muted));
+            break;
+        }
+        let id = RowId::Countdown(countdown.reference.clone());
+        let place = Area::new(x - 1, line.y, widths[at].min(room) + 2, 1);
+        if screen.is_selected(&id) {
+            canvas.fill(place, palette.selection);
+        }
+        let sign = if countdown.pinned { "★" } else { "◆" };
+        x = canvas.text(x, line.y, sign, Ink::new(palette.accent)) + 1;
+        let when = countdown.when();
+        let title = canvas.fit(&countdown.label(), room - canvas.width_of(&when) - 3);
+        let title_ink = Ink::new(if countdown.is_today() { palette.bright } else { palette.text });
+        x = canvas.text(x, line.y, &title, title_ink) + 1;
+        let when_ink = Ink::new(if countdown.is_today() { palette.accent } else { palette.muted });
+        x = canvas.text(x, line.y, &when, when_ink) + GAP_BETWEEN_COUNTDOWNS;
+        screen.mark_row(place, id);
+    }
+    Area::new(area.x, area.y, area.width, area.height - 1)
+}
+
+fn countdown_width(canvas: &Canvas<'_, '_>, countdown: &Countdown) -> i32 {
+    canvas.width_of(&countdown.label()) + canvas.width_of(&countdown.when()) + 3
 }
 
 fn hours(time: Time) -> f64 {
@@ -460,12 +511,15 @@ pub fn paint_goals(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
 }
 
 fn habits_height(screen: &Screen) -> i32 {
-    screen.data.today.habits.len().clamp(1, 8) as i32 + PANEL_FRAME
+    list::height(&list::habit_items(screen)).clamp(1, MOST_HABIT_LINES) + PANEL_FRAME
 }
 
-pub fn paint_habits(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
-    let is_active = screen.is_pane_active(|id| matches!(id, RowId::Habit(_)));
-    let items: Vec<Item<'_>> = list::habit_items(screen).collect();
+fn paint_habits(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
+    paint_habit_list(canvas, area, screen, &list::habit_items(screen));
+}
+
+pub fn paint_habit_list(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen, items: &[Item<'_>]) {
+    let is_active = screen.is_pane_active(|id| matches!(id, RowId::Habit(_) | RowId::Shelf(Shelf::Habits)));
     let aside = if items.is_empty() { "" } else { "this week, strength" };
     let inner = panel(canvas, area, "Habits", aside, is_active);
     if items.is_empty() {
@@ -473,7 +527,8 @@ pub fn paint_habits(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
         canvas.text(inner.x, inner.y, &text, Ink::new(canvas.palette.muted));
         return;
     }
-    list::paint(canvas, inner, screen, &items);
+    list::paint(canvas, inner, screen, items);
+    screen.mark(area, Hit::Habits);
 }
 
 fn paint_trend(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {

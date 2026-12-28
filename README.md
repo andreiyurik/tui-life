@@ -24,7 +24,7 @@ An empty Life starts with a few questions: your main goal, a habit, your body, y
 | `2` | Tasks | Your lists, their tasks as a list, a board, a matrix or a timeline, and everything about the selected task |
 | `3` | Calendar | Your time in blocks: a day, 3 days, a week, a month, a year, or a list of what comes |
 | `4` | Journal | One day, a small month and what comes later. `v` opens the day in the Calendar |
-| `5` | Goals | Progress against the pace you need, with a forecast |
+| `5` | Goals | Progress against the pace you need, with a forecast, your habits with a month to fill in, and the days that matter |
 | `6` | Health | Weight, body fat and tape measurements with targets |
 | `7` | Money | Net worth, accounts, budgets, bills and transactions |
 | `8` | Library | Books, films and articles |
@@ -36,7 +36,7 @@ An empty Life starts with a few questions: your main goal, a habit, your body, y
 
 `/` or `Ctrl+K` opens one window over any page. Type a few letters and choose with the arrows:
 
-- **Things**: tasks open and done, subtasks, details, notes, events, lists, sections, folders, filters, tags, goals, habits, books, accounts, bills, payments, reviews. `Enter` goes to the thing itself, wherever it is, also when it is folded, done or archived.
+- **Things**: tasks open and done, subtasks, details, notes, events, lists, sections, folders, filters, tags, goals, habits, countdowns, books, accounts, bills, payments, reviews. `Enter` goes to the thing itself, wherever it is, also when it is folded, done or archived.
 - **Commands**: everything that works at this moment, with its key at the right, and every page, view and setting.
 - **Days**: `12 jan`, `tomorrow` or `next friday` opens that day in the Calendar or the Journal.
 
@@ -188,7 +188,7 @@ The Calendar shows the dates ahead. They can be moved, changed or skipped, and f
 
 ## Reminders
 
-`remind` in the line sets one or several: `Call Olga at 15:00 remind 10m`, `Pay the tax @fri remind 1d, 9:00`. A reminder is a length before the start (`10m`, `2h`, `1d`), `on time`, or a clock time on that day (`9:00`) or a day before (`1d 18:00`). `♪` marks the row.
+`remind` in the line sets one or several: `Call Olga at 15:00 remind 10m`, `Pay the tax @fri remind 1d, 9:00`. A reminder is a length before the start (`10m`, `2h`, `1d`), `on time`, or a clock time on that day (`9:00`) or a day before (`1d 18:00`). `♪` marks the row. Habits take clock times, and days that matter take the same words as tasks.
 
 While Life is open, a small window shows the reminder as soon as you are not typing and no form is open. Until then it waits as one line at the bottom.
 
@@ -244,11 +244,55 @@ A drag moves by the rows you see: 30 minutes in a usual window, 15 in a tall one
 | `Enter` | Opens a thing, or a day in Month and Year. `Esc` goes back |
 | `z` | Opens and folds the night hours |
 | `P` | Shows and hides "To plan" |
-| `S` | Chooses what is shown: lists, finished things, payments, deadlines, focus time |
+| `S` | Chooses what is shown: lists, finished things, payments, deadlines, countdowns, focus time |
 
 `a` adds at the chosen day and time, and the line below says so. What you type wins: `15:00 Call Anna @fri` goes to Friday. `Space`, `m`, `M`, `p`, `#`, `!`, `>`, `n`, `i`, `e` and `dd` work as on the Tasks page. `J J J` is one change, so one `u` takes it back. When something repeats, Life asks whether to move only this one or every one.
 
 "To plan" lists the tasks without a day and those left from earlier. Drag one onto a time or a day, or choose it and press `Enter`: it goes to the chosen time, and the next one goes right after it. Drag a block back there to take its day away. In a small window the list takes the place of the hours until you choose a task.
+
+## Habits
+
+`habit Read` is done or not done on a day. An amount makes it countable: the day is done when the amount is reached.
+
+| Line | What it makes |
+| --- | --- |
+| `habit Water 8 glasses, after waking up` | 8 glasses every day, with a cue |
+| `habit Read 20 pages 5x` | 20 pages on 5 days of the week |
+| `habit Stretch 10 min, in the morning` | 10 minutes, under Morning. `in the afternoon` and `in the evening` too |
+| `habit Water 2000 ml by 250` | One press adds 250 ml |
+| `habit Water 8 glasses remind 9:00 and 15:00` | Reminders at those times. Without this word a habit never reminds you |
+| `did Water 3`, `did Read 12 pages yesterday`, `did Train` | Writes down what you did |
+
+One press adds the usual portion: 1 for a small count such as 8 glasses, and the whole amount for minutes and for more than 12 of something. The field "One press adds" in `e` changes it. `■` is a done day, `▪` a day done in part. The days of the week count only when they are done, and the strength counts a part as a part.
+
+| Key | What it does |
+| --- | --- |
+| `Space`, or a click on the box | Adds one portion. What is done with one press is taken back by the next |
+| `+` `-` | One more, one less |
+| `X` | Fills the whole day |
+| `Enter`, or a click on the amount | Takes an amount: `3` adds, `-1` takes back, `=6` sets the day, `all` fills it |
+| `J` `K`, or dragging | Order by hand, also into another part of the day |
+| `dd` | Pauses, archives or removes. Paused and archived habits keep their history and wait under "at rest" |
+
+On the Goals page `l` or `Tab` goes into the month of the habit: `h` `j` `k` `l` choose a day, `[` `]` a month, `gd` goes to a day you type, and the keys above change the chosen day. A click chooses a day, a second click fills it in. Days to come cannot be filled.
+
+When a habit is counted in minutes or hours, the focus time spent on it counts by itself. A reminder stays quiet when the day is done already.
+
+## Days that matter
+
+A countdown is a day to look forward to, or to count from:
+
+| Line | What it shows |
+| --- | --- |
+| `countdown Trip to Lisbon @05-12` | Trip to Lisbon in 40 days |
+| `birthday Anna 1996-04-03`, `birthday Lea 02-29` | Anna turns 31 in 12 days, Lea's birthday tomorrow. The year may be left out |
+| `anniversary Together 2021-10-20` | Together, 6 years in 12 days |
+| `since Quit smoking 2026-02-20` | Quit smoking 312 days |
+| `countdown Payday @01-25 every month` | The next one of a day that comes back |
+
+They stand under your habits on the Goals page, the nearest first. The Cockpit shows them in one line at the bottom, each when it wants to be seen: always, only on its day, or some days before, 7 for a birthday. `e` changes that, and `!` pins one: it is always there, before the others. On its day it stands in the Calendar and in the Journal too, and `S` in the Calendar hides them. `remind 1d 18:00` in the line reminds you. `dd` archives or removes.
+
+29 February is celebrated on the 28th in a year without it. A day that has passed leaves the Cockpit by itself and stays on the Goals page until you archive it.
 
 ## Focus and the timer
 
@@ -264,7 +308,7 @@ A drag moves by the rows you see: 30 minutes in a usual window, 15 in a tall one
 | `f` | Another task or habit, or none. The time is split between them |
 | `v` | Rounds, or a stopwatch that counts up |
 | `s` | Lengths of rounds and breaks, the rounds before the long break, and whether the next one starts by itself |
-| `Tab` | Statistics and back |
+| `Tab` | Statistics, then the focus time in detail, then back |
 
 The end of a round does not interrupt you: a notification comes, the sign in the header lights up, and the time counts on until you take the break or go on. That extra time belongs to the round. `u` takes back a saved round. Less than 2 minutes is not saved.
 
@@ -272,13 +316,27 @@ A running round survives closing Life. When Life opens again after its end, the 
 
 With a length in the plan, `for 1h30m`, Focus and the details of the task show how much is done: "50 min of 1 h 30 min, 2 rounds to go".
 
-The statistics show a day, a week, a month or a year: the total and the period before, the time per day, the hours you focus most, the time by task, list and tag, and every record. `v` changes the period, `h` `l` go to the one before and after, `S` changes the split, a click on a day opens it. `a` adds a record, `i` corrects it, `dd` drops it. `focus 45m Write the report` adds one from anywhere, and `focus 9:00-9:45 Write the report @yesterday` one with its time.
+The focus time in detail shows the total and the period before, the time per day, the hours you focus most, the time by task, list and tag, and every record. `v` changes the period, `h` `l` go to the one before and after, `S` changes the split, a click on a day opens it. `a` adds a record, `i` corrects it, `dd` drops it. `focus 45m Write the report` adds one from anywhere, and `focus 9:00-9:45 Write the report @yesterday` one with its time.
 
 `S` in the Calendar can show the time in focus as a thin line beside the day, and the Review counts the hours of the week.
 
+## Statistics
+
+`/` and "Statistics", `v` on the Review page, or `Tab` in Focus. One look answers for a day, a week, a month or a year: how many tasks you finished and how many in the period before, how many on time, late or without a date, the same by list, tag and priority, the days your habits were kept, and your focus time.
+
+| Key | What it does |
+| --- | --- |
+| `v` | Day, week, month, year |
+| `h` `l`, `t` | The period before and after, now |
+| `S` | By list, by tag, by priority |
+| `gd`, or a click on a column | Opens a day. A column of a year opens its month |
+| `Tab`, `Enter` | The focus time in detail |
+
+A task is finished on the day you ticked it off, not on the day it was planned for. When it was opened and finished again, the last time counts, and `u` brings back the time before. A repeating task counts once for each date you finished. A task written down as already done counts on its own day. It was on time when it was finished no later than the last day planned for it at that moment. Subtasks belong to their task and are not counted. A running period is compared with the same part of the one before.
+
 ## The small month in the Journal
 
-Each day shows what waits there: `○` event, `•` task, `▲` payment or goal deadline, `×` done. Click a day to open it, click it again to add something, drag a task onto a day to move it. Point at a day to read what is planned.
+Each day shows what waits there: `○` event, `•` task, `▲` payment or goal deadline, `◆` a day that matters, `×` done. Click a day to open it, click it again to add something, drag a task onto a day to move it. Point at a day to read what is planned.
 
 | Key | What it does |
 | --- | --- |
@@ -308,8 +366,8 @@ Keys are kept in the password storage of the computer through `secret-tool`, nev
 
 `c` opens a chat with the assistant beside the page. It knows the page and the selected line, so `Move this to Friday` works.
 
-- Small things are saved at once and shown in the chat: tasks, notes, measurements, books, moving or finishing a task. `u` on the page undoes them.
-- Money, goals, deletions and rewritten text wait for you: `Enter` saves, `Esc` refuses, and a typed answer such as `it was 13.50` asks for a better version.
+- Small things are saved at once and shown in the chat: tasks, notes, measurements, books, an amount of a habit, a new countdown, moving or finishing a task. `u` on the page undoes them.
+- Money, goals, a changed habit, deletions, rewritten text and any reminder for a habit wait for you: `Enter` saves, `Esc` refuses, and a typed answer such as `it was 13.50` asks for a better version.
 - The agent has only Life's own tools. It cannot run commands, open files or browse.
 
 `Enter` sends, `Alt+Enter` starts a new line, `PageUp` and `PageDown` scroll, `Ctrl+C` stops the answer, `Esc` goes back to the page and a second `Esc` closes the chat.
@@ -346,6 +404,9 @@ life show matrix
 life show timeline 2027-01
 life show calendar mon..fri
 life show focus "last week"
+life show statistics month
+life show habits
+life show countdowns
 life add "coffee 4 usd #food"
 life due --notify
 life remind
@@ -353,7 +414,7 @@ life ledger > life.journal
 life guide
 ```
 
-`life show tasks` prints the tasks of one list: `today`, `tomorrow`, `next`, `inbox`, `all`, `done`, `~work`, `#calls` or the name of a filter. `life find` looks for words in everything and prints each match with its kind and ref. `life show board ~work by priority` prints the columns of a board, `life show matrix` the four fields with their rules, and `life show timeline` the tasks from their first to their last day, for the days you name. `life show calendar` prints some days with their things, how long they take and the free time between 7:00 and 21:00: `2026-12-28..2027-01-03`, `mon..fri`, `tomorrow`, `next` or `2027-01`. `life show focus` prints the focused time of `today`, `week`, `month`, `year` or `"last week"` by list, tag and task. `life due --notify` sends a desktop notification only when something is due: a bill, a deadline, the weekly review, a tape measurement or old account balances. `life remind` waits for reminders and sends each one on time; `life remind --once` sends what is due now and ends. `life ledger` exports the money as an hledger journal. `life guide` prints the instructions for an LLM assistant, and `life apply` lets it write many changes at once, all or nothing.
+`life show tasks` prints the tasks of one list: `today`, `tomorrow`, `next`, `inbox`, `all`, `done`, `~work`, `#calls` or the name of a filter. `life find` looks for words in everything and prints each match with its kind and ref. `life show board ~work by priority` prints the columns of a board, `life show matrix` the four fields with their rules, and `life show timeline` the tasks from their first to their last day, for the days you name. `life show calendar` prints some days with their things, how long they take and the free time between 7:00 and 21:00: `2026-12-28..2027-01-03`, `mon..fri`, `tomorrow`, `next` or `2027-01`. `life show focus` prints the focused time of `today`, `week`, `month`, `year` or `"last week"` by list, tag and task. `life show statistics` prints what the statistics show for the same periods, and `life show habits` the amounts of every day. `life due --notify` sends a desktop notification only when something is due: a bill, a deadline, the weekly review, a tape measurement or old account balances. `life remind` waits for reminders and sends each one on time; `life remind --once` sends what is due now and ends. `life ledger` exports the money as an hledger journal. `life guide` prints the instructions for an LLM assistant, and `life apply` lets it write many changes at once, all or nothing.
 
 ## Parts
 
@@ -382,6 +443,10 @@ A repeating task or event is one record with a rule in plain words, such as `"re
 
 Finished focus time is a `focus` record: `day`, `minutes`, the `time` it began, the `entry` or `habit` it was for, and `round` when it was a whole round of the timer. Its name is made of the moment it began and the device, so two windows or a crash never save the same round twice, and two devices never mix theirs up. The lengths are `setting` records: `focus-round`, `focus-break`, `focus-long-break`, `focus-rounds` and `focus-next`.
 
+A habit with an amount has `amount`, `unit` and `portion`. Each press is a `portion` record of its own, such as `"habit": "k3f9a2xq", "day": "2026-12-27", "amount": 1, "of": 8`, and a day is the sum of its portions. Two devices that add to the same day offline lose nothing, one `u` takes back one press, and `of` keeps what was asked for when you change the habit later. A `check` record, `<habit>/<day>`, means the whole day. Focus time is added when the page is read and not stored twice.
+
+A countdown is a `countdown` record: `day`, or `02-29` without a year, `type` (`day`, `birthday`, `anniversary`, `since`), `show` and `pinned`. When a task was finished is not stored: it is read from the event that changed its `state` to `done`.
+
 A changed field of the matrix is a `matrix` record, such as `"place": "important", "priorities": ["high"], "date": "later than 7 days"`. What it leaves out follows the usual rule, and all devices share it.
 
 A filter is a `filter` record, such as `"title": "Work this week", "lists": ["work"], "dates": ["late", "next 7 days"]`. A task fits when it fits every part, and a part that is left out does not matter. All devices share your filters.
@@ -393,10 +458,11 @@ The view of each list, how it is grouped, sorted and folded, what the Calendar s
 ```sh
 cargo test --workspace
 cargo test -p life-core --test areas -- --ignored
+cargo test --release -p life-core --test statistics -- --ignored --nocapture
 cargo clippy --workspace --all-targets
 ```
 
-The ignored test compares account balances with hledger, which has to be installed.
+The first ignored test compares account balances with hledger, which has to be installed. The second measures how long three years of events take.
 
 To try a real agent on sample data without the interface:
 

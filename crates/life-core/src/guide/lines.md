@@ -16,7 +16,10 @@
 | `list Work: To do, Waiting` | list with sections |
 | `weight 82.4`, `target weight 78` | measurement, target |
 | `goal Spanish 0..500 words @2027-06-01`, `spanish 120` | goal, new value for it |
-| `habit Train 3x, after work` | habit with a cue |
+| `habit Train 3x, after work` | habit with a cue, 3 times a week |
+| `habit Water 8 glasses, after waking up`, `habit Read 20 pages 5x`, `habit Stretch 10 min, in the morning` | habit with an amount for one day, and with a part of the day. `by 5` after the amount sets the usual portion |
+| `did Water 3`, `did Train`, `did Read 12 pages yesterday` | progress of a habit you have: some of its amount, or the whole day when no amount is given |
+| `countdown Trip to Lisbon @2099-05-12`, `birthday Anna 1996-04-03`, `anniversary Together 2021-10-20`, `since Quit smoking 2026-02-20` | a day that matters: how long until it, or how long since it. A birthday works without the year: `birthday Lea 02-29` |
 | `coffee 4 usd #food @cash`, `+2500 usd salary` | expense, income |
 | `balance bank 1200 usd`, `transfer 500 @bank @savings` | what an account holds now, transfer |
 | `budget food 400 usd`, `bill Rent 800 usd monthly @01-05`, `rate eur 1.08 usd` | budget, repeating payment, exchange rate |

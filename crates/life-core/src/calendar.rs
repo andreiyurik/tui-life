@@ -1,4 +1,5 @@
 use crate::capture::{day_from_text, several_days};
+use crate::countdown::Countdown;
 use crate::filter::DAYS_AHEAD;
 use crate::goal::GoalNow;
 use crate::layout::on_us_layout;
@@ -35,6 +36,7 @@ const MONTHS: &[&str] = &[
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum PlanKind {
+    Countdown,
     Event,
     Deadline,
     Bill,
@@ -75,7 +77,13 @@ pub struct Calendar {
 }
 
 impl Calendar {
-    pub fn of(entries: &[Entry], bills: &[Bill], goals: &[GoalNow], today: Date) -> Self {
+    pub fn of(
+        entries: &[Entry],
+        bills: &[Bill],
+        goals: &[GoalNow],
+        countdowns: &[Countdown],
+        today: Date,
+    ) -> Self {
         let mut calendar = Self::default();
         let last = today.saturating_add(YEAR_AHEAD.days());
         for entry in entries {
@@ -122,6 +130,12 @@ impl Calendar {
             let first = due(PlanKind::Bill, &bill.reference, text, bill.next);
             for (index, day) in bill.dates().take_while(|day| *day <= last.max(bill.next)).enumerate() {
                 calendar.add(day, Plan { expected: index > 0, first_day: day, ..first.clone() });
+            }
+        }
+        for countdown in countdowns {
+            for day in countdown.dates_between(Date::MIN, last.max(countdown.start())) {
+                let text = countdown.label_on(day);
+                calendar.add(day, due(PlanKind::Countdown, &countdown.reference, text, day));
             }
         }
         for plans in calendar.days.values_mut() {
@@ -176,7 +190,7 @@ fn due(kind: PlanKind, reference: &str, text: String, day: Date) -> Plan {
         done: false,
         expected: false,
         first_day: day,
-        repeats: kind == PlanKind::Bill,
+        repeats: matches!(kind, PlanKind::Bill | PlanKind::Countdown),
     }
 }
 
@@ -258,7 +272,7 @@ fn next_named(name: &str, today: Date) -> Option<Date> {
     }
 }
 
-fn month_named(word: &str) -> Option<i8> {
+pub(crate) fn month_named(word: &str) -> Option<i8> {
     let place = MONTHS.iter().position(|month| word.len() >= 3 && month.starts_with(word))?;
     i8::try_from(place + 1).ok()
 }

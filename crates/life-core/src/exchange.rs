@@ -4,24 +4,41 @@ use crate::event::Fields;
 use crate::filter::Filter;
 use crate::find::{DayTyped, Index, State, Thing, day_told};
 use crate::focus::{Period, Share};
+use crate::habit::{HabitState, HabitToday};
 use crate::hours::{EVENING, LEAST_FREE, MORNING, UNKNOWN_LENGTH, clock, free_on};
 use crate::matrix::Quarter;
 use crate::series::days_between;
 use crate::snapshot::Snapshot;
+use crate::statistics::Statistics;
 use crate::store::{Record, Store};
 use crate::text::length_text;
 use crate::today::Entry;
 use crate::views::TasksView;
-use jiff::ToSpan;
-use jiff::civil::{Date, Time};
+use jiff::civil::{Date, DateTime, Time};
+use jiff::{ToSpan, Zoned};
 use serde::Serialize;
 use serde_json::{Value, json};
 
 pub const AREAS: &[&str] = &[
-    "tasks", "board", "matrix", "timeline", "goals", "health", "money", "library", "review", "journal",
-    "calendar", "focus", "needs",
+    "tasks",
+    "board",
+    "matrix",
+    "timeline",
+    "goals",
+    "habits",
+    "countdowns",
+    "health",
+    "money",
+    "library",
+    "review",
+    "journal",
+    "calendar",
+    "focus",
+    "statistics",
+    "needs",
 ];
-pub const AREAS_WITH_A_CHOICE: &[&str] = &["tasks", "board", "matrix", "timeline", "calendar", "focus"];
+pub const AREAS_WITH_A_CHOICE: &[&str] =
+    &["tasks", "board", "matrix", "timeline", "calendar", "focus", "habits", "statistics"];
 pub const PERIODS: &str =
     "days like 2026-12-28..2027-01-03, mon..fri, tomorrow, next or 2027-01, at most 3 months";
 pub const FOCUS_PERIODS: &str = "today, week, month, year, last week, or week 2026-12-20";
@@ -39,6 +56,10 @@ pub fn show(snapshot: &Snapshot, name: &str, which: Option<&str>) -> Result<Valu
         "calendar" => (calendar(snapshot, which), format!("unclear days \"{which}\": use {PERIODS}")),
         "timeline" => (timeline(snapshot, which), format!("unclear days \"{which}\": use {PERIODS}")),
         "focus" => (focus(snapshot, which), format!("unclear period \"{which}\": use {FOCUS_PERIODS}")),
+        "habits" => (habits(snapshot, which), format!("unclear period \"{which}\": use {FOCUS_PERIODS}")),
+        "statistics" => {
+            (statistics(snapshot, which), format!("unclear period \"{which}\": use {FOCUS_PERIODS}"))
+        }
         "board" => (
             board(snapshot, which),
             format!(
@@ -61,11 +82,18 @@ fn area(snapshot: &Snapshot, name: &str) -> Option<Value> {
         "matrix" => matrix(snapshot, "all")?,
         "timeline" => timeline_between(snapshot, snapshot.today.day, DAYS_ON_THE_TIMELINE - 1),
         "goals" => as_json(&snapshot.today.goals),
+        "habits" => habits(snapshot, "week")?,
+        "countdowns" => as_json(&snapshot.countdowns),
+        "statistics" => statistics(snapshot, "week")?,
         "health" => as_json(&snapshot.health),
         "money" => as_json(&snapshot.money),
         "library" => as_json(&snapshot.library),
         "review" => as_json(&snapshot.review),
-        "journal" => as_json(&snapshot.journal),
+        "journal" => {
+            let mut journal = as_json(&snapshot.journal);
+            journal["days_that_matter"] = days_that_matter(snapshot, snapshot.journal.day);
+            journal
+        }
         "calendar" => as_json(&snapshot.calendar.around(snapshot.today.day)),
         "focus" => focus(snapshot, "week")?,
         "needs" => as_json(&snapshot.needs),
@@ -196,10 +224,13 @@ pub fn calendar(snapshot: &Snapshot, which: &str) -> Option<Value> {
     Some(json!({ "from": first, "to": last, "free_is_counted": counted, "days": days }))
 }
 
-pub fn focus(snapshot: &Snapshot, which: &str) -> Option<Value> {
-    let today = snapshot.today.day;
+fn days_that_matter(snapshot: &Snapshot, day: Date) -> Value {
+    snapshot.countdowns.on(day).map(|(_, label)| json!(label)).collect()
+}
+
+fn period_and_day(which: &str, today: Date) -> Option<(Period, Date)> {
     let words: Vec<&str> = which.split_whitespace().collect();
-    let (period, day) = match words.as_slice() {
+    Some(match words.as_slice() {
         [period] => match Period::read(period) {
             Some(period) => (period, today),
             None => (Period::Day, day_to_go(period, today, today)?),
@@ -210,7 +241,57 @@ pub fn focus(snapshot: &Snapshot, which: &str) -> Option<Value> {
         }
         [period, day] => (Period::read(period)?, day_to_go(day, today, today)?),
         _ => return None,
+    })
+}
+
+pub fn habits(snapshot: &Snapshot, which: &str) -> Option<Value> {
+    let (period, day) = period_and_day(which, snapshot.today.day)?;
+    let (first, last) = (period.first(day), period.last(day));
+    let one = |habit: &HabitToday| {
+        let mut shown = as_json(habit);
+        let days = habit.days.range(first..=last).map(|(day, done)| match &habit.daily {
+            Some(_) => json!({ "day": day, "amount": done.amount, "of": done.of, "done": done.is_done() }),
+            None => json!({ "day": day, "done": done.is_done() }),
+        });
+        shown["days"] = days.collect();
+        shown
     };
+    let resting = |state: HabitState| -> Vec<Value> {
+        snapshot.today.resting.iter().filter(|habit| habit.state == state).map(one).collect()
+    };
+    Some(json!({
+        "days_from": first, "days_to": last,
+        "active": snapshot.today.habits.iter().map(one).collect::<Vec<_>>(),
+        "paused": resting(HabitState::Paused), "archived": resting(HabitState::Archived),
+    }))
+}
+
+pub fn statistics(snapshot: &Snapshot, which: &str) -> Option<Value> {
+    let (period, day) = period_and_day(which, snapshot.today.day)?;
+    let seen = Statistics::of(snapshot, period, day, now_on(snapshot));
+    let mut tasks = as_json(&seen.tasks);
+    let bars = seen.tasks.bars.iter().filter(|(_, count)| *count > 0);
+    tasks["by_day_or_month"] = bars.map(|(from, count)| json!({ "from": from, "finished": count })).collect();
+    let focus = &seen.focus;
+    Some(json!({
+        "period": period, "from": seen.first, "to": seen.last,
+        "tasks": tasks,
+        "habits": seen.habits,
+        "focus": {
+            "minutes": focus.total.minutes, "time": length_text(focus.total.minutes),
+            "rounds": focus.total.rounds, "minutes_before": focus.before.minutes,
+        },
+    }))
+}
+
+fn now_on(snapshot: &Snapshot) -> DateTime {
+    let now = Zoned::now().datetime();
+    if now.date() == snapshot.today.day { now } else { snapshot.today.day.to_datetime(Time::MAX) }
+}
+
+pub fn focus(snapshot: &Snapshot, which: &str) -> Option<Value> {
+    let today = snapshot.today.day;
+    let (period, day) = period_and_day(which, today)?;
     let seen = snapshot.focus.statistics(period, day, today.to_datetime(Time::MAX));
     let told = |minutes: u32| length_text(minutes);
     let shares = |shares: &[Share]| -> Vec<Value> {
@@ -321,6 +402,7 @@ impl Findings {
 pub fn today(snapshot: &Snapshot) -> Value {
     let mut today = as_json(&snapshot.today);
     today["needs"] = as_json(&snapshot.needs);
+    today["countdowns"] = snapshot.countdowns.shown_today().map(as_json).collect();
     today
 }
 

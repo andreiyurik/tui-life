@@ -35,7 +35,7 @@ impl Answer {
 pub struct Reminding {
     pub title: String,
     pub when: String,
-    pub can_be_finished: bool,
+    pub finishes: Option<String>,
     pub others: usize,
     pub is_open: bool,
 }
@@ -43,9 +43,9 @@ pub struct Reminding {
 impl Reminding {
     pub fn of(alert: &Alert, others: usize, is_open: bool, now: &Zoned) -> Self {
         Self {
-            title: alert.entry.text.clone(),
+            title: alert.title(),
             when: alert.when(now),
-            can_be_finished: alert.can_be_finished(),
+            finishes: alert.what_finishes_it(),
             others,
             is_open,
         }
@@ -55,8 +55,8 @@ impl Reminding {
 fn answers(reminding: &Reminding) -> [(&'static str, Vec<Chip>); 2] {
     let answer = |key: &str, name: &str, answer: Answer| chip(key, name, Hit::Answer(answer));
     let mut now = Vec::new();
-    if reminding.can_be_finished {
-        now.push(answer("Space", "done", Answer::Done));
+    if let Some(finishes) = &reminding.finishes {
+        now.push(answer("Space", finishes, Answer::Done));
     }
     now.push(answer("Esc", "dismiss", Answer::Dismiss));
     if reminding.others > 0 {

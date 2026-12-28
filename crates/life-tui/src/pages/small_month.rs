@@ -37,6 +37,7 @@ fn mark(plan: &Plan, day: Date, today: Date, canvas: &Canvas<'_, '_>) -> (&'stat
     let palette = canvas.palette;
     match plan.kind {
         _ if plan.done => ("×", palette.good),
+        PlanKind::Countdown => ("◆", palette.accent),
         PlanKind::Event if day < today || plan.expected => ("○", palette.muted),
         PlanKind::Event => ("○", palette.cool),
         PlanKind::Bill | PlanKind::Deadline if plan.expected => ("▲", palette.muted),
@@ -179,14 +180,17 @@ fn plans_in_words(plans: &[&Plan]) -> String {
     }
 }
 
-fn paint_legend(canvas: &mut Canvas<'_, '_>, area: Area) {
+fn paint_legend(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
     let palette = canvas.palette;
+    let matters = ("◆", palette.accent, "day");
+    let matters = (!screen.data.countdowns.active.is_empty()).then_some(matters);
     let marks = [
         ("○", palette.cool, "event"),
         ("•", palette.bright, "task"),
         ("▲", palette.warn, "due"),
         ("×", palette.good, "done"),
     ];
+    let marks = marks.into_iter().chain(matters);
     let mut x = area.x;
     for (mark, color, name) in marks {
         if x + 2 + name.len() as i32 > area.right() {
@@ -221,7 +225,7 @@ pub fn paint_panel(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
             let plans: Vec<&Plan> = screen.data.calendar.on(day).iter().collect();
             paint_day_in_words(canvas, last, day, &plans);
         }
-        _ => paint_legend(canvas, last),
+        _ => paint_legend(canvas, last, screen),
     }
     screen.mark(area, Hit::Calendar);
 }

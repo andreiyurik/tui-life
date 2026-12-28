@@ -9,7 +9,7 @@ use life_core::money::{TransactionType, amount_text, capitalized, plain};
 use life_core::need::{NeedType, every_text};
 use life_core::series::days_between;
 use life_core::text::{signed, signed_amount, value_text};
-use life_core::today::{Entry, EntryState, EntryType};
+use life_core::today::{Entry, EntryState, EntryType, HabitToday};
 use std::collections::BTreeMap;
 
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
@@ -342,7 +342,7 @@ impl Home {
                     reference: habit.reference.clone(),
                     title: habit.title.clone(),
                     cue: habit.cue.clone(),
-                    often: times_a_week(habit.per_week),
+                    often: often(habit, data.today.day),
                     done_today: habit.done_today,
                     done_this_week: count(habit.done_this_week),
                     times_a_week: habit.per_week.round() as i32,
@@ -355,6 +355,11 @@ impl Home {
             tasks: count(tasks),
         }
     }
+}
+
+fn often(habit: &HabitToday, today: Date) -> String {
+    let times = times_a_week(habit.per_week);
+    habit.progress_on(today).map_or(times.clone(), |progress| format!("{progress}, {times}"))
 }
 
 fn care_for(need_type: NeedType, about: &str, data: &Snapshot) -> Care {

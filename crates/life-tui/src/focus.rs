@@ -14,7 +14,31 @@ const AFTER_THE_SECOND: Duration = Duration::from_millis(2);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FocusView {
     Timer,
-    Statistics,
+    Everything,
+    FocusTime,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Sorting {
+    Lists,
+    Tags,
+    Priorities,
+}
+
+impl Sorting {
+    pub const ALL: [Self; 3] = [Self::Lists, Self::Tags, Self::Priorities];
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Lists => "By list",
+            Self::Tags => "By tag",
+            Self::Priorities => "By priority",
+        }
+    }
+
+    pub fn next(self) -> Self {
+        Self::ALL[(self as usize + 1) % Self::ALL.len()]
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -142,6 +166,8 @@ pub struct FocusPage {
     pub period: Period,
     pub day: Date,
     pub split: Split,
+    pub sorting: Sorting,
+    pub is_from_timer: bool,
 }
 
 impl FocusPage {
@@ -159,6 +185,8 @@ impl FocusPage {
             period: Period::Week,
             day,
             split: Split::Tasks,
+            sorting: Sorting::Lists,
+            is_from_timer: false,
         }
     }
 
@@ -259,7 +287,15 @@ impl Screen {
     }
 
     pub fn is_on_statistics(&self) -> bool {
-        self.is_focused && self.focus.view == FocusView::Statistics
+        self.is_focused && self.focus.view != FocusView::Timer
+    }
+
+    pub fn is_on_focus_time(&self) -> bool {
+        self.is_focused && self.focus.view == FocusView::FocusTime
+    }
+
+    pub fn everything(&self) -> life_core::statistics::Statistics {
+        life_core::statistics::Statistics::of(&self.data, self.focus.period, self.focus.day, self.now)
     }
 
     pub fn rhythm(&self) -> &Rhythm {
@@ -277,14 +313,16 @@ impl Screen {
 
     pub fn selected_in_focus(&self) -> Option<&RowId> {
         match self.focus.view {
-            FocusView::Statistics => self.focus.record.as_ref(),
+            FocusView::Everything => None,
+            FocusView::FocusTime => self.focus.record.as_ref(),
             FocusView::Timer => self.focus.chosen.as_ref(),
         }
     }
 
     pub fn select_in_focus(&mut self, id: Option<RowId>) {
         match self.focus.view {
-            FocusView::Statistics => self.focus.record = id,
+            FocusView::Everything => {}
+            FocusView::FocusTime => self.focus.record = id,
             FocusView::Timer if self.focus.stage().holds_its_task() => {}
             FocusView::Timer => {
                 self.focus.is_without_a_task = false;
@@ -294,10 +332,13 @@ impl Screen {
     }
 
     pub fn panes_in_focus(&self, day: Vec<RowId>, habits: Vec<RowId>) -> Vec<Vec<RowId>> {
-        if self.focus.view == FocusView::Statistics {
-            return vec![
-                self.sessions_shown().map(|session| RowId::Session(session.reference.clone())).collect(),
-            ];
+        match self.focus.view {
+            FocusView::Everything => return Vec::new(),
+            FocusView::FocusTime => {
+                let sessions = self.sessions_shown();
+                return vec![sessions.map(|session| RowId::Session(session.reference.clone())).collect()];
+            }
+            FocusView::Timer => {}
         }
         let guest = self.focus.guest.iter().map(|guest| RowId::Entry(guest.reference.clone()));
         let guest: Vec<RowId> = guest.filter(|guest| !day.contains(guest)).collect();

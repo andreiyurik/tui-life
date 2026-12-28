@@ -1,5 +1,7 @@
 use crate::capture::clock_time;
+use crate::countdown::{Countdown, Countdowns};
 use crate::error::{Error, Result};
+use crate::habit::{DailyAmount, HabitToday, every_habit};
 use crate::location::{locked, replace_file};
 use crate::occurrence::occurrence_ref;
 use crate::schema::{is_clock_time, minutes_from_text};
@@ -187,66 +189,206 @@ impl Snooze {
 }
 
 #[derive(Clone, Debug, PartialEq)]
+pub enum About {
+    Entry(Box<Entry>),
+    Habit(Box<HabitToday>),
+    Countdown(Box<Countdown>),
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub struct Alert {
-    pub entry: Entry,
+    pub about: About,
     pub day: Date,
     pub moment: Timestamp,
 }
 
 impl Alert {
+    pub fn kind(&self) -> &'static str {
+        match self.about {
+            About::Entry(_) => "entry",
+            About::Habit(_) => "habit",
+            About::Countdown(_) => "countdown",
+        }
+    }
+
+    pub fn reference(&self) -> &str {
+        match &self.about {
+            About::Entry(entry) => &entry.reference,
+            About::Habit(habit) => &habit.reference,
+            About::Countdown(countdown) => &countdown.reference,
+        }
+    }
+
+    pub fn title(&self) -> String {
+        match &self.about {
+            About::Entry(entry) => entry.text.clone(),
+            About::Habit(habit) => habit.title.clone(),
+            About::Countdown(countdown) => countdown.label_on(self.day),
+        }
+    }
+
     fn key(&self) -> String {
-        let reference = &self.entry.reference;
-        if self.entry.repeat.is_some() {
-            format!("{} {}", occurrence_ref(reference, self.day), self.moment)
-        } else {
-            format!("{reference} {}", self.moment)
+        match &self.about {
+            About::Entry(entry) if entry.repeat.is_some() => {
+                format!("{} {}", occurrence_ref(&entry.reference, self.day), self.moment)
+            }
+            _ => format!("{} {}", self.reference(), self.moment),
         }
     }
 
     pub fn still_stands(&self, store: &Store, now: &Zoned) -> bool {
-        let entry = find_entry(store, &self.entry.reference, now.date());
-        entry.filter(|entry| entry.state == EntryState::Open).is_some_and(|entry| {
-            let is_planned = entry.day == Some(self.day);
-            let is_ahead = entry.is_repeating() && entry.day.is_some_and(|day| day < self.day);
-            (is_planned || is_ahead) && entry.snooze == self.entry.snooze
-        })
+        match &self.about {
+            About::Entry(told) => {
+                let entry = find_entry(store, &told.reference, now.date());
+                entry.filter(|entry| entry.state == EntryState::Open).is_some_and(|entry| {
+                    let is_planned = entry.day == Some(self.day);
+                    let is_ahead = entry.is_repeating() && entry.day.is_some_and(|day| day < self.day);
+                    (is_planned || is_ahead) && entry.snooze == told.snooze
+                })
+            }
+            About::Habit(told) => every_habit(store, now.date()).iter().any(|habit| {
+                habit.reference == told.reference
+                    && habit.waits_for_today()
+                    && self.day == now.date()
+                    && habit.snooze == told.snooze
+            }),
+            About::Countdown(told) => {
+                let countdowns = Countdowns::of(store, now.date());
+                countdowns.get(&told.reference).is_some_and(|countdown| {
+                    countdown.is_active()
+                        && countdown.next.is_some_and(|next| next <= self.day)
+                        && countdown.snooze == told.snooze
+                })
+            }
+        }
     }
 
-    pub fn can_be_finished(&self) -> bool {
-        self.entry.is_open_task() && self.entry.day == Some(self.day)
+    pub fn what_finishes_it(&self) -> Option<String> {
+        match &self.about {
+            About::Entry(entry) => {
+                (entry.is_open_task() && entry.day == Some(self.day)).then(|| "done".to_owned())
+            }
+            About::Habit(habit) => Some(match &habit.daily {
+                Some(daily) if !daily.is_done_at_once() => format!("+{}", daily.told_part(daily.portion)),
+                _ => "done".to_owned(),
+            }),
+            About::Countdown(_) => None,
+        }
     }
 
     pub fn when(&self, now: &Zoned) -> String {
-        let today = now.date();
-        let day = match self.day {
-            day if day == today => "today".to_owned(),
-            day if day.yesterday().is_ok_and(|before| before == today) => "tomorrow".to_owned(),
-            day if day.tomorrow().is_ok_and(|after| after == today) => "yesterday".to_owned(),
-            day => day.strftime("%A, %-d %B").to_string(),
-        };
-        let start = self.entry.starts_at();
-        let Some(start) =
-            start.and_then(|time| self.day.to_datetime(time).to_zoned(now.time_zone().clone()).ok())
-        else {
-            return crate::money::capitalized(&day);
-        };
-        let clock = start.strftime("%H:%M");
-        let ahead = start.timestamp().as_second().div_euclid(60) - now.timestamp().as_second().div_euclid(60);
-        let length = |minutes: i64| length_text(u32::try_from(minutes).unwrap_or_default());
-        match ahead {
-            0 => format!("{clock}, now"),
-            1..MINUTES_LATE if self.day == today => format!("{clock}, in {}", length(ahead)),
-            ..0 if self.day == today => format!("{clock}, {} ago", length(-ahead)),
-            _ => format!("{} at {clock}", crate::money::capitalized(&day)),
+        match &self.about {
+            About::Entry(entry) => when_planned(entry, self.day, now),
+            About::Habit(habit) => {
+                let progress = habit.progress_on(self.day).filter(|_| habit.on(self.day).amount > 0.0);
+                let asked = progress.or_else(|| habit.daily.as_ref().map(DailyAmount::told));
+                let told = [Some("Today".to_owned()), asked, habit.cue.clone()];
+                told.into_iter().flatten().collect::<Vec<_>>().join(", ")
+            }
+            About::Countdown(countdown) => {
+                format!("{}, {}", crate::money::capitalized(&countdown.when()), countdown.about())
+            }
         }
     }
 }
 
+fn when_planned(entry: &Entry, planned: Date, now: &Zoned) -> String {
+    let today = now.date();
+    let day = match planned {
+        day if day == today => "today".to_owned(),
+        day if day.yesterday().is_ok_and(|before| before == today) => "tomorrow".to_owned(),
+        day if day.tomorrow().is_ok_and(|after| after == today) => "yesterday".to_owned(),
+        day => day.strftime("%A, %-d %B").to_string(),
+    };
+    let start = entry.starts_at();
+    let Some(start) = start.and_then(|time| planned.to_datetime(time).to_zoned(now.time_zone().clone()).ok())
+    else {
+        return crate::money::capitalized(&day);
+    };
+    let clock = start.strftime("%H:%M");
+    let ahead = start.timestamp().as_second().div_euclid(60) - now.timestamp().as_second().div_euclid(60);
+    let length = |minutes: i64| length_text(u32::try_from(minutes).unwrap_or_default());
+    match ahead {
+        0 => format!("{clock}, now"),
+        1..MINUTES_LATE if planned == today => format!("{clock}, in {}", length(ahead)),
+        ..0 if planned == today => format!("{clock}, {} ago", length(-ahead)),
+        _ => format!("{} at {clock}", crate::money::capitalized(&day)),
+    }
+}
+
 pub fn alerts(store: &Store, now: &Zoned) -> Vec<Alert> {
-    let mut alerts: Vec<Alert> =
-        every_entry(store, now.date()).into_iter().filter_map(|entry| alert_of(entry, store, now)).collect();
+    let of_entries =
+        every_entry(store, now.date()).into_iter().filter_map(|entry| alert_of(entry, store, now));
+    let of_the_rest = alerts_of_habits(store, now).into_iter().chain(alerts_of_countdowns(store, now));
+    let mut alerts: Vec<Alert> = of_entries.chain(of_the_rest).collect();
     alerts.sort_by_key(|alert| alert.moment);
     alerts
+}
+
+struct News {
+    now: Timestamp,
+    changed: i64,
+}
+
+impl News {
+    fn about(kind: &str, reference: &str, store: &Store, now: &Zoned) -> Option<Self> {
+        let changed = store.record(kind, reference)?.changed.millis;
+        Some(Self { now: now.timestamp(), changed })
+    }
+
+    fn includes(&self, moment: Timestamp) -> bool {
+        let late = self.now.as_second() - moment.as_second();
+        (0..=MINUTES_LATE * 60).contains(&late) && moment.as_millisecond() > self.changed
+    }
+}
+
+fn asks_to_be_reminded(store: &Store, kind: &str) -> bool {
+    let asks = |name: &str| store.records(kind).any(|record| record.fields.contains_key(name));
+    asks("remind") || asks("snooze")
+}
+
+fn alerts_of_countdowns(store: &Store, now: &Zoned) -> Vec<Alert> {
+    if !asks_to_be_reminded(store, "countdown") {
+        return Vec::new();
+    }
+    let countdowns = Countdowns::of(store, now.date()).active.into_iter();
+    countdowns.filter_map(|countdown| alert_of_countdown(countdown, store, now)).collect()
+}
+
+fn alert_of_countdown(countdown: Countdown, store: &Store, now: &Zoned) -> Option<Alert> {
+    let zone = now.time_zone();
+    let news = News::about("countdown", &countdown.reference, store, now)?;
+    let (from, to) = (now.date(), now.date().saturating_add(1.year()));
+    let days = countdown.dates_between(from, to);
+    let planned = days.iter().flat_map(|day| {
+        let moments = countdown.remind.iter().filter_map(|reminder| reminder.moment(*day, None, zone));
+        moments.map(|moment| (moment, *day)).collect::<Vec<_>>()
+    });
+    let snoozed = countdown.snooze.and_then(|moment| moment.to_zoned(zone.clone()).ok());
+    let snoozed = snoozed.map(|moment| (moment.timestamp(), countdown.next.unwrap_or(moment.date())));
+    let (moment, day) = planned.chain(snoozed).filter(|(moment, _)| news.includes(*moment)).max()?;
+    Some(Alert { about: About::Countdown(Box::new(countdown)), day, moment })
+}
+
+fn alerts_of_habits(store: &Store, now: &Zoned) -> Vec<Alert> {
+    if !asks_to_be_reminded(store, "habit") {
+        return Vec::new();
+    }
+    let habits = every_habit(store, now.date()).into_iter();
+    habits.filter(HabitToday::waits_for_today).filter_map(|habit| alert_of_habit(habit, store, now)).collect()
+}
+
+fn alert_of_habit(habit: HabitToday, store: &Store, now: &Zoned) -> Option<Alert> {
+    let (day, zone) = (now.date(), now.time_zone());
+    let news = News::about("habit", &habit.reference, store, now)?;
+    let at = |time: &String| Some(day.to_datetime(time.parse().ok()?));
+    let snoozed = habit.snooze.filter(|moment| moment.date() == day);
+    let moments = habit.remind.iter().filter_map(at).chain(snoozed);
+    let moment = moments
+        .filter_map(|moment| Some(moment.to_zoned(zone.clone()).ok()?.timestamp()))
+        .filter(|moment| news.includes(*moment))
+        .max()?;
+    Some(Alert { about: About::Habit(Box::new(habit)), day, moment })
 }
 
 fn alert_of(entry: Entry, store: &Store, now: &Zoned) -> Option<Alert> {
@@ -255,7 +397,7 @@ fn alert_of(entry: Entry, store: &Store, now: &Zoned) -> Option<Alert> {
     if is_quiet || entry.state != EntryState::Open || entry.entry_type == EntryType::Note {
         return None;
     }
-    let (zone, passed) = (now.time_zone(), now.timestamp());
+    let zone = now.time_zone();
     let start = entry.starts_at();
     let furthest = entry.remind.iter().map(|reminder| reminder.days_before()).max().unwrap_or_default();
     let (from, to) =
@@ -270,13 +412,9 @@ fn alert_of(entry: Entry, store: &Store, now: &Zoned) -> Option<Alert> {
     });
     let snoozed = entry.snooze.and_then(|moment| moment.to_zoned(zone.clone()).ok());
     let snoozed = snoozed.map(|moment| (moment.timestamp(), current));
-    let changed = store.record("entry", &entry.reference).map(|record| record.changed.millis)?;
-    let is_news = |(moment, _): &(Timestamp, Date)| {
-        let late = passed.as_second() - moment.as_second();
-        (0..=MINUTES_LATE * 60).contains(&late) && moment.as_millisecond() > changed
-    };
-    let (moment, day) = planned.chain(snoozed).filter(is_news).max()?;
-    Some(Alert { entry, day, moment })
+    let news = News::about("entry", &entry.reference, store, now)?;
+    let (moment, day) = planned.chain(snoozed).filter(|(moment, _)| news.includes(*moment)).max()?;
+    Some(Alert { about: About::Entry(Box::new(entry)), day, moment })
 }
 
 fn still_matters(entry: &Entry, day: Date, now: &Zoned) -> bool {
@@ -361,12 +499,11 @@ pub struct Notice {
 
 pub fn notices(alerts: Vec<Alert>, now: &Zoned) -> Vec<Notice> {
     if alerts.len() > MOST_NOTICES_AT_ONCE {
-        let lines = alerts.iter().map(|alert| format!("{}: {}", alert.entry.text, alert.when(now)));
+        let lines = alerts.iter().map(|alert| format!("{}: {}", alert.title(), alert.when(now)));
         let text = lines.collect::<Vec<_>>().join("\n");
         return vec![Notice { title: format!("{} reminders", alerts.len()), text, about: alerts }];
     }
-    let notice =
-        |alert: Alert| Notice { title: alert.entry.text.clone(), text: alert.when(now), about: vec![alert] };
+    let notice = |alert: Alert| Notice { title: alert.title(), text: alert.when(now), about: vec![alert] };
     alerts.into_iter().map(notice).collect()
 }
 

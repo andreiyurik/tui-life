@@ -4,6 +4,8 @@ use crate::focus::RhythmPart;
 use crate::keys::Act;
 use crate::theme::{Palette, Rgb};
 use life_core::arrange::{Grouping, Sorting};
+use life_core::countdown::CountdownState;
+use life_core::habit::HabitState;
 use life_core::layout::on_us_layout;
 use life_core::matrix::{Level, Near, Quarter};
 use life_core::own_filter::{Part, TagsMatch, When};
@@ -79,6 +81,9 @@ pub enum Pick {
     Keep(Kept),
     Rhythm(RhythmPart),
     RhythmValue(RhythmPart, String),
+    HabitState(HabitState),
+    CountdownState(CountdownState),
+    Remove(&'static str),
     Archive,
     BringBack,
     DropList,

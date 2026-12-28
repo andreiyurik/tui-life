@@ -41,15 +41,22 @@ pub fn markdown(snapshot: &Snapshot) -> String {
         "Habits",
         today.habits.iter().map(|habit| {
             let mark = if habit.done_today { "x" } else { " " };
+            let amount = habit.progress_on(today.day).map(|amount| format!("{amount} today, "));
             format!(
-                "- [{mark}] {}: {} of {} this week, strength {:.0}% (ref {})",
+                "- [{mark}] {}: {}{} of {} this week, strength {:.0}% (ref {})",
                 habit.title,
+                amount.unwrap_or_default(),
                 habit.done_this_week,
                 habit.per_week,
                 habit.strength * 100.0,
                 habit.reference
             )
         }),
+    );
+    section(
+        &mut text,
+        "Days that matter",
+        snapshot.countdowns.shown_today().map(|day| format!("- {} (ref {})", day.told, day.reference)),
     );
     section(
         &mut text,

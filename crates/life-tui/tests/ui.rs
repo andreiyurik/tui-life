@@ -24,7 +24,10 @@ use std::sync::Arc;
 use std::time::Duration;
 use tempfile::TempDir;
 
+mod countdowns;
 mod find;
+mod habits;
+mod statistics;
 
 const TODAY: Date = date(2026, 12, 27);
 
@@ -330,7 +333,9 @@ fn vim_sequences_move_and_drop() {
     stage.app.type_text("gg");
     assert_eq!(stage.selected_title(), "Call with Marta");
     stage.app.type_text("G");
-    assert_eq!(stage.selected_title(), "Asleep by 23:00");
+    assert_eq!(stage.selected_title(), "Marta");
+    stage.app.type_text("k");
+    assert!(matches!(stage.selected(), RowId::Habit(_)));
     stage.app.type_text("ggjjjjjj");
     assert_eq!(stage.selected_title(), "Send the invoice to Acme");
     stage.app.type_text("d");
@@ -351,9 +356,11 @@ fn tab_and_h_l_walk_through_the_panels() {
     stage.press(&["tab"]);
     assert!(matches!(stage.selected(), RowId::Habit(_)));
     stage.press(&["tab"]);
+    assert!(matches!(stage.selected(), RowId::Countdown(_)));
+    stage.press(&["tab"]);
     assert_eq!(stage.selected_title(), "Finish the pricing page");
     stage.press(&["h"]);
-    assert!(matches!(stage.selected(), RowId::Habit(_)));
+    assert!(matches!(stage.selected(), RowId::Countdown(_)));
 }
 
 #[test]
@@ -390,6 +397,20 @@ fn every_hotkey_does_the_same_on_a_russian_layout() {
         (Page::Cockpit, "jjjj", "t", "е"),
         (Page::Cockpit, "", "C", "С"),
         (Page::Library, "G", "r", "к"),
+        (Page::Goals, "\tjjj", "X", "Ч"),
+        (Page::Goals, "\tjjj", "+", "+"),
+        (Page::Goals, "\tjjj", "-", "-"),
+        (Page::Goals, "\t", "J", "О"),
+        (Page::Goals, "\tj", "K", "Л"),
+        (Page::Goals, "\tl", "h", "р"),
+        (Page::Goals, "\tl", "k", "л"),
+        (Page::Goals, "\tl", "[", "х"),
+        (Page::Goals, "\tlk", "t", "е"),
+        (Page::Goals, "\tlk", "j", "о"),
+        (Page::Goals, "\tlk", "x", "ч"),
+        (Page::Goals, "\tl", "gg", "пп"),
+        (Page::Goals, "\t\t\t", "!", "!"),
+        (Page::Review, "", "v", "м"),
         (Page::Library, "", "gx", "пч"),
         (Page::Cockpit, "aWalk every day\r", "n", "т"),
         (Page::Cockpit, "aWalk every day\rml", "e", "у"),
@@ -897,7 +918,7 @@ fn the_clock_never_covers_the_page_names() {
 #[test]
 fn a_habit_is_checked_from_the_list() {
     let stage = Stage::demo(Page::Cockpit);
-    stage.press(&["shift+tab", "space"]);
+    stage.press(&["shift+tab", "shift+tab", "space"]);
     assert!(stage.saved().today.habits[0].done_today);
     stage.press(&[">"]);
     assert!(stage.shows("That works on tasks, events and notes"));
@@ -1053,6 +1074,7 @@ fn dropping_works_on_every_page_and_is_always_undone() {
     for (page, id) in [
         (Page::Goals, RowId::Goal(snapshot.today.goals[0].reference.clone())),
         (Page::Goals, RowId::Habit(snapshot.today.habits[0].reference.clone())),
+        (Page::Goals, RowId::Countdown(snapshot.countdowns.active[0].reference.clone())),
         (Page::Health, RowId::Measure("weight".to_owned())),
         (Page::Money, RowId::Account("euro".to_owned())),
         (Page::Money, RowId::Bill(snapshot.money.bills[0].reference.clone())),
@@ -1065,6 +1087,10 @@ fn dropping_works_on_every_page_and_is_always_undone() {
         stage.select(id.clone());
         stage.app.type_text("dd");
         stage.settle();
+        if matches!(id, RowId::Habit(_) | RowId::Countdown(_)) {
+            assert_eq!(stage.saved(), snapshot, "it asks first");
+            stage.press(&["enter"]);
+        }
         assert_ne!(stage.saved(), snapshot, "{id:?}");
         stage.press(&["u"]);
         assert_eq!(stage.saved(), snapshot, "{id:?}");

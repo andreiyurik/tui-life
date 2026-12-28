@@ -1,5 +1,6 @@
 use super::tasks::told;
 use super::{Typing, Ui};
+use crate::focus::FocusView;
 use crate::keys::Act;
 use crate::page::Page;
 use crate::screen::{Drag, Hit, Picker, RowId};
@@ -148,9 +149,11 @@ impl Ui {
             }
             Hit::TasksView(_) | Hit::Side(_) | Hit::AddTo(_) => {}
             Hit::AddHere | Hit::NewSection | Hit::Rules(_) => {}
+            Hit::OnHabit(..) | Hit::Habits => {}
+            Hit::HabitMonth(by) => self.browse_habit(*by),
             Hit::Today if is_on_timeline => {}
             Hit::Timer => self.show_timer(),
-            Hit::Statistics(..) => {}
+            Hit::Statistics(..) | Hit::FocusTime | Hit::ShowOnGoals(_) => {}
             Hit::Row(_) if self.holds_a_task() => {}
             _ if is_over_calendar => {}
             Hit::Act(_) | Hit::Answer(_) | Hit::Box(_) | Hit::Fold(_) | Hit::Chip(_) | Hit::Drop(_) => {}
@@ -195,6 +198,9 @@ impl Ui {
             }
             return;
         }
+        if self.drag_habit(x, y, &press.hit, hit) {
+            return;
+        }
         if self.0.screen.with(|screen| screen.drag.is_none()) {
             let Some(reference) = entry_of(&press.hit) else { return };
             if hit == Some(&press.hit) || (press.x, press.y) == (x, y) || self.is_picking() {
@@ -213,6 +219,9 @@ impl Ui {
     fn release_on(&self, hit: Option<&Hit>) {
         let Some(press) = self.0.press.borrow_mut().take() else { return };
         if (self.is_over_calendar() || self.is_on_timeline()) && self.release_on_calendar() {
+            return;
+        }
+        if self.drop_habit() {
             return;
         }
         let drag = self.0.screen.with(|screen| screen.drag.clone());
@@ -266,7 +275,12 @@ impl Ui {
             Hit::Act(act) if self.is_on_calendar() => self.perform(act),
             Hit::Answer(answer) => self.answer(answer),
             _ if self.is_over_calendar() => self.click_on_calendar(press),
-            Hit::Statistics(period, day) => self.look_at(period, day),
+            Hit::Statistics(period, day) if self.is_on_focus_statistics() => self.look_at(period, day),
+            Hit::Statistics(period, day) => self.open_statistics(period, day),
+            Hit::FocusTime => self.show_look(FocusView::FocusTime),
+            Hit::ShowOnGoals(id) => self.show_on_goals(id),
+            Hit::OnHabit(what, id) => self.do_on_habit(&id, what),
+            Hit::Row(RowId::Shelf(shelf)) => self.turn_shelf(shelf),
             Hit::Row(id) if self.holds_a_task() => self.offer_to_switch(&id),
             Hit::Act(Act::AddList) => self.name_a_list(),
             Hit::Act(Act::AddFilter) => self.draft_a_filter(),

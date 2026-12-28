@@ -7,7 +7,7 @@ pub const USAGE: &str = "\
 life                              open the app (add --demo to try it with sample data)
 life add \"text\" [\"text\" ...]      add tasks, events, notes, weight, books, expenses
 life today [--json]               show today and what needs you
-life show <area>                  goals, health, money, library, review, journal or needs, as JSON
+life show <area>                  goals, countdowns, health, money, library, review, journal or needs, as JSON
 life show tasks [which]           every task, or today, tomorrow, next, inbox, all, done, \"~list\", \"#tag\"
 life show board <list> [by date]  the columns of a board: a list as for tasks, by section, date, priority,
                                   list or tag
@@ -17,6 +17,9 @@ life show calendar [days]         what is planned on some days and the free time
                                   2026-12-28..2027-01-03; without days, the next 60
 life show focus [period]          where focused time went, by list, tag and task: today, week, month, year,
                                   \"last week\" or \"week 2026-12-20\"; without a period, this week
+life show habits [period]         every habit and its days in a period, with amounts; periods as for focus
+life show statistics [period]     tasks finished, on time or late, by list, tag and priority, compared with
+                                  the time before, habits kept and focused time; periods as for focus
 life find <words> [--json]        look everywhere: tasks, notes, events, lists, goals, books, money, reviews
 life due [--notify]               rare things that wait for you, also as a desktop notification
 life remind [--once]              stay and send each reminder as a desktop notification, or look once
@@ -192,6 +195,11 @@ mod tests {
             parsed(&["show", "focus", "last", "week"]).unwrap().command,
             show("focus", Some("last week"))
         );
+        assert_eq!(
+            parsed(&["show", "statistics", "last", "month"]).unwrap().command,
+            show("statistics", Some("last month"))
+        );
+        assert_eq!(parsed(&["show", "habits", "year"]).unwrap().command, show("habits", Some("year")));
         assert!(parsed(&["show", "money", "food"]).is_err());
         assert_eq!(parsed(&["find", "call", "anna"]).unwrap().command, Command::Find("call anna".to_owned()));
     }

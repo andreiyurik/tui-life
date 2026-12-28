@@ -11,6 +11,7 @@ pub mod details;
 pub mod finder;
 pub mod focus;
 pub mod form;
+pub mod habits;
 pub mod keys;
 pub mod lanes;
 pub mod list;

@@ -353,7 +353,7 @@ fn moving_through_the_lists_shows_their_tasks_at_once() {
     assert_eq!(days[0], "v Today, 27 December 3");
     assert!(days.contains(&"v Tomorrow, 28 December 1".to_owned()), "{days:?}");
     stage.press(&["j"]);
-    let inbox = ["v Left from earlier 2", "v Next 7 days 1", "v Later 2", "v Without a date 1", "> Done 4"];
+    let inbox = ["v Left from earlier 2", "v Next 7 days 1", "v Later 2", "v Without a date 1", "> Done 7"];
     let groups = |rows: Vec<String>| -> Vec<String> {
         rows.into_iter().filter(|row| row.starts_with(['v', '>'])).collect()
     };
@@ -361,7 +361,7 @@ fn moving_through_the_lists_shows_their_tasks_at_once() {
     stage.press(&["j", "j", "j"]);
     assert_eq!(groups(stage.rows()), ["v Today 2", "v Tomorrow 1", "v Next 7 days 1"]);
     stage.press(&["j", "j"]);
-    assert_eq!(groups(stage.rows()), ["v Website 3", "v Clients 3", "> Done 5"]);
+    assert_eq!(groups(stage.rows()), ["v Website 3", "v Clients 3", "> Done 11"]);
     stage.press(&["l"]);
     assert_eq!(stage.selected_title(), "Finish the pricing page");
     stage.press(&["enter"]);
@@ -540,14 +540,14 @@ fn pasting_several_lines_adds_them_as_one_change() {
     assert!(stage.ui.is_typing());
     assert_eq!(stage.ui.capture_preview(), "3 tasks: Bread, Butter, Six eggs, in Groceries");
     stage.press(&["enter"]);
-    assert_eq!(stage.rows(), ["Oat milk", "Coffee beans", "Bread", "Butter", "Six eggs"]);
+    assert_eq!(stage.rows(), ["Oat milk", "Coffee beans", "Bread", "Butter", "Six eggs", "> Done 1"]);
     assert_eq!(stage.selected_title(), "Bread");
     stage.press(&["u"]);
-    assert_eq!(stage.rows(), ["Oat milk", "Coffee beans"]);
+    assert_eq!(stage.rows(), ["Oat milk", "Coffee beans", "> Done 1"]);
     stage.press(&["a"]);
     stage.app.paste("Tea\nSugar");
     stage.press(&["enter"]);
-    assert_eq!(stage.rows().len(), 4);
+    assert_eq!(stage.rows().len(), 5);
     stage.choose("Tea");
     stage.press(&["shift+a"]);
     stage.app.paste("green\nblack");
