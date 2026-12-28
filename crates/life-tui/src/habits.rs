@@ -15,6 +15,7 @@ pub enum OnHabit {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Shelf {
+    Goals,
     Habits,
     Countdowns,
 }

@@ -2,10 +2,12 @@ mod act;
 mod calendar;
 mod carry;
 mod choose;
+mod cockpit;
 mod days;
 mod filters;
 mod find;
 mod focus;
+mod goals;
 mod habits;
 mod health;
 mod lanes;
@@ -132,6 +134,7 @@ enum Typing {
     New,
     Value(Asked),
     Subtask(String),
+    Step(String),
     Editing(String),
     Thought(String, Thought),
     GoToDay,
@@ -592,7 +595,7 @@ impl Ui {
     }
 
     fn takes_several(&self) -> bool {
-        matches!(*self.0.typing.borrow(), Typing::New | Typing::Subtask(_))
+        matches!(*self.0.typing.borrow(), Typing::New | Typing::Subtask(_) | Typing::Step(_))
     }
 
     fn understand(&self, text: &str) -> Option<Capture> {
@@ -615,13 +618,17 @@ impl Ui {
                     ..Target::default()
                 }
             };
+            let target = match &*self.0.typing.borrow() {
+                Typing::Step(goal) => screen.target_of_a_step(goal),
+                _ => target,
+            };
             let lines = || text.split(LINE_MARK).map(str::trim).filter(|line| !line.is_empty());
             match &*self.0.typing.borrow() {
                 Typing::Subtask(parent) if text.contains(LINE_MARK) => {
                     capture::parse_subtasks(lines(), parent, today, known)
                 }
                 Typing::Subtask(parent) => capture::parse_subtask(text, parent, today, known),
-                Typing::New if text.contains(LINE_MARK) => {
+                Typing::New | Typing::Step(_) if text.contains(LINE_MARK) => {
                     let target = Target { time: None, minutes: None, order: None, ..target };
                     capture::parse_several(lines(), &target, today, known)
                 }
@@ -727,6 +734,10 @@ impl Ui {
     }
 
     fn hint(&self) -> String {
+        if let Typing::Step(goal) = &*self.0.typing.borrow() {
+            let title = self.title_of(&RowId::Goal(goal.clone()));
+            return format!("The next step to {title}. Try: Call Anna, or Call Anna tomorrow");
+        }
         let is_new = matches!(*self.0.typing.borrow(), Typing::New);
         let place = self.0.screen.with(|screen| {
             let page = &screen.tasks;
@@ -819,7 +830,7 @@ impl Ui {
             }
             Typing::Amount(habit, day) => self.log_amount(&text, habit, day),
             Typing::Naming(naming) => self.give_name(naming, &text),
-            Typing::New => self.add(understood, &text),
+            Typing::New | Typing::Step(_) => self.add(understood, &text),
             Typing::Value(asked) if asked.value_in(&text).is_empty() => {}
             Typing::Value(asked) if understood.is_none() => {
                 self.0.is_unsaved.set(true);

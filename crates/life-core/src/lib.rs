@@ -28,6 +28,7 @@ pub mod matrix;
 pub mod money;
 pub mod need;
 pub mod occurrence;
+pub mod one_thing;
 pub mod own_filter;
 pub mod parcel;
 pub mod project;

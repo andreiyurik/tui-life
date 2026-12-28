@@ -2,6 +2,8 @@ use crate::keys::{Act, keys_in_words};
 use crate::theme::{Palette, Rgb};
 use opentui::prelude::{Attributes, Painter, Style};
 
+const LEGIBLE: f32 = 4.5;
+
 #[derive(Clone, Copy, Debug)]
 pub struct Ink {
     pub color: Rgb,
@@ -107,12 +109,13 @@ pub struct Canvas<'c, 'p> {
     painter: &'c mut Painter<'p>,
     pub palette: Palette,
     reveal: f32,
+    paper: Option<Rgb>,
     keys: Vec<(Area, Act)>,
 }
 
 impl<'c, 'p> Canvas<'c, 'p> {
     pub fn new(painter: &'c mut Painter<'p>, palette: Palette, reveal: f32) -> Self {
-        Self { painter, palette, reveal, keys: Vec::new() }
+        Self { painter, palette, reveal, paper: None, keys: Vec::new() }
     }
 
     pub fn area(&self) -> Area {
@@ -122,6 +125,15 @@ impl<'c, 'p> Canvas<'c, 'p> {
 
     pub fn width_of(&self, text: &str) -> i32 {
         self.painter.text_width(text) as i32
+    }
+
+    pub fn legible_on(&mut self, paper: Option<Rgb>) -> Option<Rgb> {
+        std::mem::replace(&mut self.paper, paper)
+    }
+
+    fn legible(&self, color: Rgb) -> Rgb {
+        let paper = self.paper.filter(|_| color != self.palette.faint);
+        paper.map_or(color, |paper| color.legible_on(paper, LEGIBLE))
     }
 
     pub fn fill(&mut self, area: Area, color: Rgb) {
@@ -155,6 +167,7 @@ impl<'c, 'p> Canvas<'c, 'p> {
             }
             return x + text.chars().count() as i32;
         }
+        let shown = self.revealed(self.legible(ink.color), y);
         self.painter.text(x, y, text, Style::new().fg(shown.color()).add(ink.attributes));
         x + self.width_of(text)
     }
@@ -181,7 +194,9 @@ impl<'c, 'p> Canvas<'c, 'p> {
         let area = Area::new(end - width, y, width, 1);
         let accent = self.palette.accent;
         self.fill(area, accent);
+        let before = self.legible_on(Some(accent));
         self.text(area.x + 1, y, text, Ink::new(self.palette.on(accent)).bold());
+        self.legible_on(before);
         self.press(area, act);
         area.x
     }

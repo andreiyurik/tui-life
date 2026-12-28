@@ -19,6 +19,10 @@ pub(super) fn done_words(title: &str) -> String {
     format!("Done: {title}, u to undo")
 }
 
+fn is_left_over(entry: &Entry, today: Date) -> bool {
+    entry.state == EntryState::Open && entry.final_day().is_some_and(|planned| planned < today)
+}
+
 impl Ui {
     pub fn perform(&self, act: Act) {
         if self.0.screen.with(|screen| screen.help) {
@@ -45,6 +49,9 @@ impl Ui {
             return;
         }
         if self.is_on_projects() && self.act_on_projects(act) {
+            return;
+        }
+        if self.act_on_goals(act) || self.act_on_cockpit(act) {
             return;
         }
         if self.act_on_library(act) || self.act_on_health(act) {
@@ -115,7 +122,9 @@ impl Ui {
             Act::Help => self.0.screen.update(|screen| screen.help = true),
             Act::Close => self.back(),
             Act::Quit => self.0.app.quit(),
+            Act::CloseDay => {}
             Act::Fill => self.say("That key fills the day of a habit. Choose a habit first"),
+            Act::Fold if self.page() == Page::Goals => self.say("Nothing is put away here yet"),
             Act::MoveDown | Act::MoveUp | Act::Fold | Act::NextGroup | Act::PreviousGroup | Act::Arrange => {
                 self.say("That key works in Tasks and in the Calendar. Press 2 or 3")
             }
@@ -144,6 +153,12 @@ impl Ui {
     fn lines(&self) -> Vec<RowId> {
         let mut rows = self.rows();
         rows.retain(|id| !matches!(id, RowId::Calendar | RowId::HabitDay(..)));
+        let is_beside =
+            self.0.screen.with(|screen| screen.is_on_goals() && screen.goals.has_two_columns.get());
+        if is_beside {
+            let is_on_a_step = matches!(self.selected(), Some(RowId::Entry(_)));
+            rows.retain(|id| matches!(id, RowId::Entry(_)) == is_on_a_step);
+        }
         rows
     }
 
@@ -175,7 +190,7 @@ impl Ui {
             self.leave_focus();
         } else if self.page() == Page::Journal && self.0.journal_day.get().is_some() {
             self.show_day(self.today());
-        } else {
+        } else if !self.return_where_from() {
             self.go(Page::Cockpit);
         }
     }
@@ -238,6 +253,7 @@ impl Ui {
         match id {
             RowId::Calendar => self.enter_day(),
             RowId::Entry(_) | RowId::Leftover(_) => self.finish(id),
+            RowId::Candidate(task) => self.choose_the_one(&task),
             RowId::Habit(_) | RowId::HabitDay(..) | RowId::Countdown(_) | RowId::Shelf(_) => {
                 self.act_on_habits(Act::Toggle);
             }
@@ -262,7 +278,9 @@ impl Ui {
 
     fn open_selected(&self) {
         match self.selected() {
-            Some(RowId::Entry(reference) | RowId::Leftover(reference)) => self.open_details(&reference),
+            Some(RowId::Entry(reference) | RowId::Leftover(reference) | RowId::Candidate(reference)) => {
+                self.open_details(&reference);
+            }
             Some(id @ RowId::Goal(_)) if self.page() != Page::Goals => self.show_goal(id),
             Some(RowId::Goal(_) | RowId::Bill(_) | RowId::Item(_)) => self.edit_every_field(),
             _ => self.toggle(),
@@ -279,7 +297,7 @@ impl Ui {
         }
     }
 
-    fn show_goal(&self, id: RowId) {
+    pub(super) fn show_goal(&self, id: RowId) {
         let from = self.standing();
         self.go(Page::Goals);
         self.select(Some(id));
@@ -300,11 +318,11 @@ impl Ui {
         self.remember_where_from(from);
     }
 
-    fn standing(&self) -> Option<(Page, RowId)> {
+    pub(super) fn standing(&self) -> Option<(Page, RowId)> {
         self.0.screen.with(|screen| Some((screen.page, screen.selected()?.clone())))
     }
 
-    fn remember_where_from(&self, from: Option<(Page, RowId)>) {
+    pub(super) fn remember_where_from(&self, from: Option<(Page, RowId)>) {
         *self.0.opened_from.borrow_mut() = from.filter(|(page, _)| *page != self.page());
     }
 
@@ -329,6 +347,9 @@ impl Ui {
     fn finish(&self, id: RowId) {
         let day = self.today();
         let row = self.0.screen.with(|screen| match screen.day_row(&id)? {
+            DayRow::Entry(entry) if screen.is_on_goals() && is_left_over(entry, day) => {
+                Some((action::finish_leftover(entry, day), true, entry.clone()))
+            }
             DayRow::Entry(entry) => {
                 let changes = action::finish_or_reopen(entry, day);
                 Some((changes, entry.state != EntryState::Done, entry.clone()))
@@ -384,8 +405,7 @@ impl Ui {
         let day = self.today();
         let Some(entry) = self.entry_now(reference) else { return };
         let is_done = entry.state == EntryState::Done;
-        let is_left_over = !is_done && entry.final_day().is_some_and(|planned| planned < day);
-        let changes = if is_left_over {
+        let changes = if is_left_over(&entry, day) {
             action::finish_leftover(&entry, day)
         } else {
             action::finish_or_reopen(&entry, day)
@@ -449,12 +469,15 @@ impl Ui {
         }
     }
 
-    fn advance_goal(&self, reference: &str) {
+    pub(super) fn advance_goal(&self, reference: &str) {
         let goal = self.0.screen.with(|screen| screen.goal(reference).cloned());
         let Some(goal) = goal else { return };
-        if goal.is_reached() {
+        let is_closed = self.0.screen.with(|screen| screen.reached(reference).is_some());
+        if is_closed {
+            self.open_goal_again(&goal);
+        } else if goal.is_reached() {
             if self.commit(vec![Change::set("goal", reference, fields! { "state": "reached" })]).is_some() {
-                self.say(&format!("Reached: {}. Well done", goal.title));
+                self.say(&format!("Reached: {}. Well done. Press u to undo", goal.title));
             }
         } else if goal.follows_money {
             self.go(Page::Money);
@@ -528,7 +551,7 @@ impl Ui {
             return;
         }
         let (change, said) = match id {
-            RowId::Entry(reference) | RowId::Leftover(reference) => {
+            RowId::Entry(reference) | RowId::Leftover(reference) | RowId::Candidate(reference) => {
                 (Change::set("entry", reference, fields! { "state": "dropped" }), "Dropped")
             }
             RowId::Goal(reference) => {
@@ -589,7 +612,9 @@ impl Ui {
     }
 
     fn stop_repeating(&self, id: &RowId) -> bool {
-        let (RowId::Entry(reference) | RowId::Leftover(reference)) = id else { return false };
+        let (RowId::Entry(reference) | RowId::Leftover(reference) | RowId::Candidate(reference)) = id else {
+            return false;
+        };
         let Some(series) = self.entry_now(reference).filter(Entry::is_repeating) else { return false };
         let changes = action::stop(&self.0.store.borrow(), &series);
         if self.commit(changes).is_some() {
@@ -678,7 +703,7 @@ impl Ui {
 
     fn edit(&self) {
         match self.selected() {
-            Some(RowId::Entry(reference) | RowId::Leftover(reference)) => {
+            Some(RowId::Entry(reference) | RowId::Leftover(reference) | RowId::Candidate(reference)) => {
                 let title = self.selected().map(|id| self.title_of(&id)).unwrap_or_default();
                 self.open_capture(Typing::Editing(reference), &title);
             }
@@ -695,7 +720,9 @@ impl Ui {
 
     pub(super) fn edit_fields_of(&self, id: RowId) {
         match id {
-            RowId::Entry(reference) | RowId::Leftover(reference) => self.open_form("entry", Some(reference)),
+            RowId::Entry(reference) | RowId::Leftover(reference) | RowId::Candidate(reference) => {
+                self.open_form("entry", Some(reference));
+            }
             RowId::Habit(reference) | RowId::HabitDay(reference, _) => {
                 self.open_form("habit", Some(reference));
             }

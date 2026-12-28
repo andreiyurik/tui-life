@@ -1,4 +1,4 @@
-use crate::goal::{self, GoalNow};
+use crate::goal::{self, GoalNow, Reached};
 pub use crate::habit::HabitToday;
 use crate::habit::every_habit;
 use crate::library::{ItemState, Library};
@@ -262,6 +262,8 @@ pub struct Today {
     pub entries: Vec<Entry>,
     pub leftovers: Vec<Entry>,
     pub goals: Vec<GoalNow>,
+    #[serde(skip)]
+    pub reached: Vec<Reached>,
     pub habits: Vec<HabitToday>,
     #[serde(skip)]
     pub resting: Vec<HabitToday>,
@@ -287,6 +289,7 @@ impl Today {
             entries: entries_on(entries, day, day),
             leftovers: leftovers(entries, day),
             goals: goal::active(store, measures, book, day),
+            reached: goal::reached(store, measures, book, day),
             habits,
             resting,
             reading: Library::of(store, day)

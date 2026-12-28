@@ -292,7 +292,10 @@ impl Ui {
             }
             if is_last && rated.before == Some(rating) {
                 self.reload();
-            } else if !self.give_stars(&item, rating) {
+                self.say(&format!("{}: {}, as before", item.title, in_stars(rating)));
+                return true;
+            }
+            if !self.give_stars(&item, rating) {
                 return true;
             }
         }

@@ -174,6 +174,7 @@ fn the_star_moves_and_one_undo_brings_it_back() {
     assert!(stage.shows("Main task: Book the dentist"));
     stage.press(&["u"]);
     assert_eq!(stars(), [PRICING]);
+    stage.press(&["4"]);
     stage.select(stage.row_called("Compare the three plans"));
     stage.press(&["!"]);
     assert!(stars().is_empty(), "the star of a subtask is the star of its task");
@@ -329,7 +330,8 @@ fn the_wheel_and_the_arrow_scroll_a_list_and_a_click_does_not_move_it() {
     let shows_arrow = |sign: char| stage.app.text().contains(sign);
     assert!(shows_arrow('↓') && !shows_arrow('↑'));
     let selected = stage.selected();
-    let place = stage.place_of(&Hit::Row(selected.clone()));
+    let is_selected = |hit: &Hit| *hit == Hit::Row(selected.clone());
+    let (place, _) = stage.hits().into_iter().rev().find(|(_, hit)| is_selected(hit)).unwrap();
     stage.app.scroll(place.0, place.1, true);
     stage.settle();
     assert!(shows_arrow('↑'), "{}", stage.app.text());
@@ -353,9 +355,9 @@ fn the_wheel_and_the_arrow_scroll_a_list_and_a_click_does_not_move_it() {
 fn a_need_names_its_action_and_one_click_on_the_button_starts_it() {
     let stage = Stage::demo(Page::Cockpit);
     let review = stage.saved().needs.into_iter().find(|need| need.need_type == NeedType::Review).unwrap();
-    assert!(stage.line_with("Look back at the week").contains("write"));
     let row = RowId::Need(review.need_type, review.about);
     stage.click(&Hit::Row(row.clone()));
+    assert!(stage.line_with("Look back at the week").contains("write"));
     assert_eq!((stage.page(), stage.selected(), stage.ui.is_typing()), (Page::Cockpit, row, false));
     let frame = stage.app.text();
     let (y, line) =

@@ -380,7 +380,10 @@ impl Ui {
                 RowId::Countdown(day) => screen.countdown(day).is_some_and(|day| !day.is_active()),
                 _ => false,
             };
-            for (shelf, is_needed) in [(Shelf::Habits, is_resting), (Shelf::Countdowns, is_archived)] {
+            let is_reached = matches!(&id, RowId::Goal(goal) if screen.reached(goal).is_some());
+            for (shelf, is_needed) in
+                [(Shelf::Goals, is_reached), (Shelf::Habits, is_resting), (Shelf::Countdowns, is_archived)]
+            {
                 if is_needed && !screen.habits.is_open(shelf) {
                     screen.habits.turn(shelf);
                 }

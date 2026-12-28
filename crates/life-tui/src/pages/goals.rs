@@ -1,48 +1,72 @@
 mod countdown;
 mod habit;
+mod path;
 
 use self::habit::Beside;
-use super::{TWO_COLUMNS_FROM, cockpit, side_by_side, stacked};
+use super::{TWO_COLUMNS_FROM, side_by_side, stacked};
 use crate::canvas::{Area, Canvas, Ink};
 use crate::chart::{self, Plot};
+use crate::goals::distance_told;
 use crate::habits::Shelf;
-use crate::list::{self, Item};
-use crate::panel::{PANEL_FRAME, big_number, fact, fact_or_hint, panel, told_fact};
+use crate::list::{self, Item, shelf_item};
+use crate::panel::{LABEL, PANEL_FRAME, card, panel, told_fact, wrapped};
+use crate::road::Road;
 use crate::screen::{Hit, RowId, Screen, counted};
 use jiff::civil::Date;
-use life_core::goal::GoalNow;
+use life_core::goal::{GoalNow, Reached};
 use life_core::series::days_between;
-use life_core::text::{signed, value_text};
-use life_core::today::EntryState;
+use life_core::text::value_text;
 
-const FACTS_HEIGHT: i32 = 11;
+const ADD_A_GOAL: &str = "Press a: goal Spanish 0..500 words @06-01";
 const LEAST_GOALS: i32 = 5;
+const LEAST_LIST: i32 = 4;
+const LEAST_FOR_TWO_COLUMNS: i32 = 12;
+const LEAST_FOR_A_HEAD: i32 = 8;
+const SMALL_PATH: i32 = 7;
+const ROOM_FOR_A_BAR: i32 = 50;
+const SIDE: i32 = 3;
+const TALLEST_FIRST_PATH: i32 = 16;
+const FIRST_STEPS: [(&str, &str); 4] = [
+    ("1", "Press a and type what you want to reach, from where to where, and by when."),
+    ("", "goal Learn Spanish 0..500 words @2027-06-01"),
+    ("2", "Press i on the goal to add why it matters and a plan: \"If it is 8:00, I learn 5 words\"."),
+    ("3", "Add a habit that moves it forward: habit Learn words, after coffee"),
+];
 
 pub fn paint(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
+    let before = canvas.legible_on(Some(canvas.palette.raised));
+    paint_page(canvas, area, screen);
+    canvas.legible_on(before);
+}
+
+fn paint_page(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
     let shown = screen.selected();
     let habit = shown.and_then(|id| screen.habit_at(id));
     let countdown = match shown {
         Some(RowId::Countdown(reference)) => screen.countdown(reference),
         _ => None,
     };
-    if area.width < TWO_COLUMNS_FROM {
+    let has_two_columns = area.width >= TWO_COLUMNS_FROM && area.height >= LEAST_FOR_TWO_COLUMNS;
+    screen.goals.has_two_columns.set(has_two_columns);
+    if !has_two_columns {
         match habit.filter(|_| screen.is_on_a_habit_day()) {
             Some(shown) => habit::paint(canvas, area, screen, shown, Beside::Nothing),
+            None if screen.rows().is_empty() => paint_start(canvas, area, screen),
             None => paint_in_one_list(canvas, area, screen),
         }
         return;
     }
+    if screen.rows().is_empty() {
+        paint_start(canvas, area, screen);
+        return;
+    }
     let [left, right] = side_by_side(area, [46, 54]);
     paint_lists(canvas, left, screen);
-    let goal = match shown {
-        Some(RowId::Goal(reference)) => screen.goal(reference),
-        _ => screen.data.today.goals.first(),
-    };
-    match (habit, countdown, goal) {
+    match (habit, countdown, screen.shown_goal()) {
         (Some(shown), _, _) => habit::paint(canvas, right, screen, shown, Beside::TheLists),
         (None, Some(countdown), _) => countdown::paint(canvas, right, screen, countdown),
-        (None, None, Some(goal)) => paint_goal(canvas, right, screen, goal),
-        (None, None, None) => paint_start(canvas, right),
+        (None, None, Some(goal)) => path::paint(canvas, right, screen, goal),
+        (None, None, None) => paint_start(canvas, right, screen),
     }
 }
 
@@ -52,20 +76,154 @@ fn habit_items(screen: &Screen) -> Vec<Item<'_>> {
     items
 }
 
-fn paint_in_one_list(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
-    if screen.rows().is_empty() {
-        paint_start(canvas, area);
+fn reached_items(screen: &Screen) -> Vec<Item<'_>> {
+    let reached = &screen.data.today.reached;
+    if reached.is_empty() {
+        return Vec::new();
+    }
+    let is_open = screen.habits.is_open(Shelf::Goals);
+    let row = |reached: &Reached| {
+        let title = reached.goal.title.clone();
+        let on = reached.on.strftime("%-d %b %Y").to_string();
+        Item::row(RowId::Goal(reached.goal.reference.clone()), move |canvas, line| {
+            let palette = canvas.palette;
+            canvas.text(line.x, line.y, "■", Ink::new(palette.good));
+            let end = canvas.right(line.right(), line.y, &on, Ink::new(palette.muted)) - 2;
+            let title = canvas.fit(&title, end - line.x - 3);
+            canvas.text(line.x + 3, line.y, &title, Ink::new(palette.text));
+        })
+    };
+    let shelf = shelf_item(Shelf::Goals, format!("{} reached", reached.len()), is_open);
+    std::iter::once(shelf).chain(reached.iter().filter(|_| is_open).map(row)).collect()
+}
+
+fn paint_goal_line(canvas: &mut Canvas<'_, '_>, line: Area, screen: &Screen, goal: &GoalNow) {
+    let palette = canvas.palette;
+    let color = path::color_of(palette, goal);
+    let is_shown = screen.shown_goal().is_some_and(|shown| shown.reference == goal.reference);
+    let left = path::time_left_of(screen, goal);
+    let end = canvas.right(line.right(), line.y, &left, Ink::new(palette.muted)) - 2;
+    let has_bar = line.width >= ROOM_FOR_A_BAR;
+    let start = line.x + if has_bar { line.width * 2 / 5 } else { end - line.x };
+    let ink = Ink::new(if is_shown { palette.bright } else { palette.text });
+    let title = canvas.fit(&goal.title, start - 2 - line.x);
+    canvas.text(line.x, line.y, &title, if is_shown { ink.bold() } else { ink });
+    if has_bar {
+        let width = line.right() - "reached 20 Dec 2026".len() as i32 - start;
+        let bar = Area::new(start, line.y, width.min(end - start), 1);
+        canvas.bar(bar, goal.progress, Some(goal.expected), color);
+    }
+}
+
+fn paint_goal(canvas: &mut Canvas<'_, '_>, line: Area, screen: &Screen, goal: &GoalNow) {
+    let palette = canvas.palette;
+    let color = Ink::new(path::color_of(palette, goal));
+    let is_shown = screen.shown_goal().is_some_and(|shown| shown.reference == goal.reference);
+    let muted = Ink::new(palette.muted);
+    let end = canvas.right(line.right(), line.y, &path::time_left_of(screen, goal), muted) - 2;
+    let title = canvas.fit(&goal.title, end - line.x);
+    let ink = Ink::new(palette.bright);
+    canvas.text(line.x, line.y, &title, if is_shown { ink.bold() } else { ink });
+    let distance = distance_told(goal);
+    let mut width = line.width;
+    if line.height < 3 {
+        width = canvas.right(line.right(), line.y + 1, &distance, color) - 2 - line.x;
+    }
+    let bar = Area::new(line.x, line.y + 1, width, 1);
+    canvas.bar(bar, goal.progress, Some(goal.expected), color.color);
+    if line.height >= 3 {
+        let y = line.y + 2;
+        let end = canvas.right(line.right(), y, &distance, color) - 2;
+        let x = canvas.text(line.x, y, &value_text(goal.current, ""), color);
+        let target = format!(" → {}", value_text(goal.target, &goal.unit));
+        canvas.text(x, y, &canvas.fit(&target, end - x), muted);
+    }
+}
+
+fn goal_items(screen: &Screen, height: i32, has_gaps: bool) -> Vec<Item<'_>> {
+    let mut items = Vec::new();
+    for goal in &screen.data.today.goals {
+        if has_gaps && !items.is_empty() {
+            items.push(Item::Gap);
+        }
+        items.push(Item::tall(RowId::Goal(goal.reference.clone()), height, move |canvas, line| {
+            if height == 1 {
+                paint_goal_line(canvas, line, screen, goal);
+            } else {
+                paint_goal(canvas, line, screen, goal);
+            }
+        }));
+    }
+    let reached = reached_items(screen);
+    if !reached.is_empty() && !items.is_empty() && height > 1 {
+        items.push(Item::Gap);
+    }
+    items.extend(reached);
+    items
+}
+
+fn paint_goals(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
+    let is_active = screen.is_pane_active(|id| matches!(id, RowId::Goal(_) | RowId::Shelf(Shelf::Goals)));
+    let aside = if screen.data.today.goals.is_empty() { "" } else { "┃ today" };
+    let inner = panel(canvas, area, "Goals", aside, is_active);
+    let kinds = [(3, true), (2, true), (2, false)].map(|(height, gaps)| goal_items(screen, height, gaps));
+    let items = kinds.into_iter().reduce(
+        |taller, next| {
+            if list::height(&taller) <= inner.height { taller } else { next }
+        },
+    );
+    let items = items.unwrap_or_default();
+    if items.is_empty() {
+        let text = canvas.fit(ADD_A_GOAL, inner.width);
+        canvas.hint(inner.x, inner.y, &text, Ink::new(canvas.palette.muted));
         return;
     }
-    let mut items = cockpit::goal_items(screen, 3);
-    items.push(Item::Gap);
-    items.extend(habit_items(screen));
-    let countdowns = countdown::items(screen);
-    if !countdowns.is_empty() {
-        items.extend([Item::Gap, Item::Heading("Countdowns".to_owned())]);
-        items.extend(countdowns);
+    list::paint(canvas, inner, screen, &items);
+}
+
+fn paint_in_one_list(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
+    let shown = screen.shown_goal();
+    let mut inner = if shown.is_some() {
+        card(canvas, area);
+        Area::new(area.x + SIDE, area.y + 1, area.width - 2 * SIDE, area.height - 2)
+    } else {
+        panel(canvas, area, "Goals and habits", "", true)
+    };
+    if let Some(goal) = shown.filter(|_| inner.height >= LEAST_FOR_A_HEAD) {
+        let mut take = |height: i32| {
+            let part = Area::new(inner.x, inner.y, inner.width, height);
+            inner = Area::new(inner.x, inner.y + height, inner.width, inner.height - height);
+            part
+        };
+        path::paint_head_in_one_line(canvas, take(1), screen, goal);
+        let has_road =
+            area.height - 2 >= SMALL_PATH + 3 + LEAST_LIST && area.width - 2 * SIDE >= Road::LEAST_COLUMNS;
+        if has_road {
+            let tall = area.height - 2 - 3 - LEAST_LIST * 3;
+            path::paint_road(canvas, take(Road::rows_within(tall.max(SMALL_PATH))), screen, Some(goal));
+        }
+        path::paint_outlook_line(canvas, take(1), screen, goal);
+        take(1);
     }
-    let inner = panel(canvas, area, "Goals and habits", "", true);
+    let mut items = goal_items(screen, 1, false);
+    if screen.data.today.goals.is_empty() {
+        items.insert(0, Item::Heading(ADD_A_GOAL.to_owned()));
+    }
+    let sections = [
+        ("Next steps", shown.map(|goal| path::step_items(screen, goal)).unwrap_or_default()),
+        ("Habits", habit_items(screen)),
+        ("Countdowns", countdown::items(screen)),
+    ];
+    for (title, rows) in sections {
+        if rows.is_empty() {
+            continue;
+        }
+        if !items.is_empty() {
+            items.push(Item::Gap);
+        }
+        items.push(Item::Heading(title.to_owned()));
+        items.extend(rows);
+    }
     list::paint(canvas, inner, screen, &items);
     screen.mark(area, Hit::Habits);
 }
@@ -77,14 +235,23 @@ fn paint_lists(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
     let countdowns_height = if countdowns.is_empty() { 0 } else { list::height(&countdowns) + PANEL_FRAME };
     let least_for_goals = LEAST_GOALS + PANEL_FRAME;
     if !countdowns.is_empty() && habits_height + countdowns_height + least_for_goals > area.height {
-        paint_in_one_list(canvas, area, screen);
+        let mut items = goal_items(screen, 2, false);
+        for (title, rows) in [("Habits", habits), ("Countdowns", countdowns)] {
+            if !rows.is_empty() {
+                items.extend([Item::Gap, Item::Heading(title.to_owned())]);
+                items.extend(rows);
+            }
+        }
+        let inner = panel(canvas, area, "Goals and habits", "", !screen.is_on_a_step());
+        list::paint(canvas, inner, screen, &items);
+        screen.mark(area, Hit::Habits);
         return;
     }
     let habits_height = habits_height.min(area.height / 2);
     let goals = area.height - habits_height - countdowns_height;
     let [goals, habit_area, countdown_area] = stacked(area, [goals, habits_height, countdowns_height]);
-    cockpit::paint_goals(canvas, goals, screen);
-    cockpit::paint_habit_list(canvas, habit_area, screen, &habits);
+    paint_goals(canvas, goals, screen);
+    paint_habit_list(canvas, habit_area, screen, &habits);
     if !countdowns.is_empty() {
         let is_active =
             screen.is_pane_active(|id| matches!(id, RowId::Countdown(_) | RowId::Shelf(Shelf::Countdowns)));
@@ -93,17 +260,31 @@ fn paint_lists(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
     }
 }
 
-fn paint_start(canvas: &mut Canvas<'_, '_>, area: Area) {
+fn paint_start(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
     let inner = panel(canvas, area, "Your first goal", "", false);
-    let mut y = inner.y;
-    for (label, text) in [
-        ("1", "Press a and type what you want to reach, from where to where, and by when."),
-        ("", "goal Learn Spanish 0..500 words @2027-06-01"),
-        ("2", "Press i on the goal to add why it matters and a plan: \"If it is 8:00, I learn 5 words\"."),
-        ("3", "Add a habit that moves it forward: habit Learn words, after coffee"),
-    ] {
-        y = told_fact(canvas, inner, y, label, text) + 1;
+    let lines = FIRST_STEPS.iter().map(|(_, text)| wrapped(canvas, text, inner.width - LABEL).len() as i32);
+    let texts: i32 = lines.sum();
+    let gaps = FIRST_STEPS.len() as i32;
+    let gap = i32::from(inner.height >= texts + gaps + SMALL_PATH);
+    let rows = Road::rows_within((inner.height - 1 - texts - gap * gaps).min(TALLEST_FIRST_PATH));
+    path::paint_road(canvas, Area::new(inner.x, inner.y, inner.width, rows), screen, None);
+    let mut y = inner.y + rows + i32::from(rows > 0);
+    for (label, text) in FIRST_STEPS {
+        y = told_fact(canvas, inner, y, label, text) + gap;
     }
+}
+
+fn paint_habit_list(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen, items: &[Item<'_>]) {
+    let is_active = screen.is_pane_active(|id| matches!(id, RowId::Habit(_) | RowId::Shelf(Shelf::Habits)));
+    let aside = if items.is_empty() { "" } else { "this week, strength" };
+    let inner = panel(canvas, area, "Habits", aside, is_active);
+    if items.is_empty() {
+        let text = canvas.fit("Press a: habit Read 20 pages, in bed", inner.width);
+        canvas.hint(inner.x, inner.y, &text, Ink::new(canvas.palette.muted));
+        return;
+    }
+    list::paint(canvas, inner, screen, items);
+    screen.mark(area, Hit::Habits);
 }
 
 pub fn paint_goal_trend(canvas: &mut Canvas<'_, '_>, area: Area, goal: &GoalNow) {
@@ -132,64 +313,5 @@ pub fn forecast(reaches_on: Option<Date>, due: Date) -> String {
             format!("At this pace: {shown}, {} early", counted(early as usize, "day"))
         }
         late => format!("At this pace: {shown}, {} late", counted(-late as usize, "day")),
-    }
-}
-
-fn paint_goal(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen, goal: &GoalNow) {
-    let by = format!("by {}", goal.due.strftime("%-d %B %Y"));
-    let inner = panel(canvas, area, &goal.title, &by, false);
-    let palette = canvas.palette;
-    let color = if goal.on_track() { palette.good } else { palette.warn };
-    let share = format!("{:.0}%", goal.progress * 100.0);
-    let after = big_number(canvas, inner.x, inner.y, &share, color, color.mix(palette.bright, 0.4)) + 3;
-    let now = format!(
-        "{} now, {} to go",
-        value_text(goal.current, &goal.unit),
-        value_text((goal.target - goal.current).abs(), &goal.unit)
-    );
-    canvas.text(after, inner.y, &canvas.fit(&now, inner.right() - after), Ink::new(palette.bright));
-    let expected = format!("{:.0}% is where you should be today", goal.expected * 100.0);
-    canvas.text(after, inner.y + 1, &canvas.fit(&expected, inner.right() - after), Ink::new(palette.muted));
-    let forecast = forecast(goal.reaches_on, goal.due);
-    if !goal.is_reached() && goal.per_week.is_some() {
-        canvas.text(after, inner.y + 2, &canvas.fit(&forecast, inner.right() - after), Ink::new(color));
-    }
-    let chart_height = (inner.height - 4 - FACTS_HEIGHT).clamp(0, 26);
-    if chart_height >= 5 {
-        paint_goal_trend(canvas, Area::new(inner.x, inner.y + 4, inner.width, chart_height), goal);
-    }
-    let mut y = inner.y + 4 + if chart_height >= 5 { chart_height + 1 } else { 0 };
-    let pace = goal.per_week.map_or_else(
-        || format!("You need {} {} a week", signed(goal.needed_per_week), goal.unit),
-        |pace| {
-            let (now, need) = (signed(pace), signed(goal.needed_per_week));
-            format!("{now} {} a week, you need {need}", goal.unit)
-        },
-    );
-    y = fact(canvas, inner, y, "Pace", &pace);
-    y = fact_or_hint(canvas, inner, y, "Why", goal.why.as_deref(), "Press i and write why it matters");
-    y = fact_or_hint(canvas, inner, y, "Plan", goal.plan.as_deref(), "Press i: If it is ..., I will ...");
-    let habits: Vec<String> = screen
-        .data
-        .today
-        .habits
-        .iter()
-        .filter(|habit| habit.goal.as_ref() == Some(&goal.reference))
-        .map(|habit| format!("{} {:.0}%", habit.title, habit.strength * 100.0))
-        .collect();
-    if !habits.is_empty() {
-        y = fact(canvas, inner, y, "Habits", &habits.join(", "));
-    }
-    let open: Vec<&str> = screen
-        .data
-        .today
-        .entries
-        .iter()
-        .chain(&screen.data.journal.later)
-        .filter(|entry| entry.goal.as_ref() == Some(&goal.reference) && entry.state == EntryState::Open)
-        .map(|entry| entry.text.as_str())
-        .collect();
-    if !open.is_empty() {
-        fact(canvas, inner, y, "Next", &open.join(", "));
     }
 }

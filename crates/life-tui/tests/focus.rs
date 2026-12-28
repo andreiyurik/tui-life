@@ -617,7 +617,7 @@ fn a_record_is_added_corrected_and_dropped() {
 #[test]
 fn a_task_tells_how_much_was_planned_and_done() {
     let stage = Stage::demo(USUAL);
-    assert!(stage.line_with("Finish the pricing page").contains("50m/1h30m"));
+    stage.must_show(&["50m of 1h30m"]);
     stage.ui.screen().update(|screen| screen.select(RowId::Entry("pricing-page".to_owned())));
     stage.press(&["f"]);
     stage.must_show(&["50 min of 1 h 30 min, 2 rounds to go"]);

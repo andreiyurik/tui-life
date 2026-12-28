@@ -29,8 +29,10 @@ use std::thread;
 use std::time::Duration;
 use tempfile::TempDir;
 
+mod cockpit;
 mod countdowns;
 mod find;
+mod goals;
 mod habits;
 mod health;
 mod library;
@@ -294,9 +296,16 @@ fn numbers_letters_and_clicks_change_the_page() {
 #[test]
 fn the_cockpit_shows_every_area_at_once() {
     let stage = Stage::demo(Page::Cockpit);
-    for text in
-        ["Day", "Health", "Money", "Goals", "Habits", "Needs you", "Look back at the week", "Weigh 78 kg"]
-    {
+    for text in [
+        "left of today",
+        "Weight",
+        "Money",
+        "Goals",
+        "Habits",
+        "Needs you",
+        "Look back at the week",
+        "Weigh 78 kg",
+    ] {
         assert!(stage.shows(text), "{text}\n{}", stage.app.text());
     }
     assert!(stage.line_with("Finish the pricing page").contains("★"));
@@ -380,8 +389,8 @@ fn vim_sequences_move_and_drop() {
     stage.app.type_text("G");
     assert_eq!(stage.selected_title(), "Marta");
     stage.app.type_text("k");
-    assert!(matches!(stage.selected(), RowId::Habit(_)));
-    stage.app.type_text("ggjjjjjj");
+    assert!(matches!(stage.selected(), RowId::Goal(_)));
+    stage.app.type_text("ggjjj");
     assert_eq!(stage.selected_title(), "Send the invoice to Acme");
     stage.app.type_text("d");
     assert!(stage.line_with("Send the invoice to Acme").contains("!"));
@@ -397,9 +406,9 @@ fn tab_and_h_l_walk_through_the_panels() {
     stage.press(&["tab"]);
     assert!(matches!(stage.selected(), RowId::Need(..)));
     stage.press(&["l"]);
-    assert!(matches!(stage.selected(), RowId::Goal(_)));
-    stage.press(&["tab"]);
     assert!(matches!(stage.selected(), RowId::Habit(_)));
+    stage.press(&["tab"]);
+    assert!(matches!(stage.selected(), RowId::Goal(_)));
     stage.press(&["tab"]);
     assert!(matches!(stage.selected(), RowId::Countdown(_)));
     stage.press(&["tab"]);
@@ -448,6 +457,10 @@ fn every_hotkey_does_the_same_on_a_russian_layout() {
         (Page::Cockpit, "", ">", "Ю"),
         (Page::Cockpit, "jjjj", "t", "е"),
         (Page::Cockpit, "", "C", "С"),
+        (Page::Cockpit, "", "E", "У"),
+        (Page::Cockpit, "E", ">", "Ю"),
+        (Page::Cockpit, "!", "!", "!"),
+        (Page::Cockpit, "!", "i", "ш"),
         (Page::Health, "", "k", "л"),
         (Page::Health, "k", "j", "о"),
         (Page::Health, "", "l", "д"),
@@ -467,19 +480,27 @@ fn every_hotkey_does_the_same_on_a_russian_layout() {
         (Page::Library, "j", "o", "щ"),
         (Page::Library, "", "w", "ц"),
         (Page::Library, "", "r4", "к4"),
-        (Page::Goals, "\tjjj", "X", "Ч"),
-        (Page::Goals, "\tjjj", "+", "+"),
-        (Page::Goals, "\tjjj", "-", "-"),
-        (Page::Goals, "\t", "J", "О"),
-        (Page::Goals, "\tj", "K", "Л"),
-        (Page::Goals, "\tl", "h", "р"),
-        (Page::Goals, "\tl", "k", "л"),
-        (Page::Goals, "\tl", "[", "х"),
-        (Page::Goals, "\tlk", "t", "е"),
-        (Page::Goals, "\tlk", "j", "о"),
-        (Page::Goals, "\tlk", "x", "ч"),
-        (Page::Goals, "\tl", "gg", "пп"),
-        (Page::Goals, "\t\t\t", "!", "!"),
+        (Page::Goals, "", "l", "д"),
+        (Page::Goals, "l", "h", "р"),
+        (Page::Goals, "lj", "!", "!"),
+        (Page::Goals, "lj", "t", "е"),
+        (Page::Goals, "", "ACall Anna\r", "ФCall Anna\r"),
+        (Page::Goals, "l", "oCall Anna\r", "щCall Anna\r"),
+        (Page::Goals, "", "gl", "пд"),
+        (Page::Goals, "l", "gl", "пд"),
+        (Page::Goals, "\t\tjjj", "X", "Ч"),
+        (Page::Goals, "\t\tjjj", "+", "+"),
+        (Page::Goals, "\t\tjjj", "-", "-"),
+        (Page::Goals, "\t\t", "J", "О"),
+        (Page::Goals, "\t\tj", "K", "Л"),
+        (Page::Goals, "\t\tl", "h", "р"),
+        (Page::Goals, "\t\tl", "k", "л"),
+        (Page::Goals, "\t\tl", "[", "х"),
+        (Page::Goals, "\t\tlk", "t", "е"),
+        (Page::Goals, "\t\tlk", "j", "о"),
+        (Page::Goals, "\t\tlk", "x", "ч"),
+        (Page::Goals, "\t\tl", "gg", "пп"),
+        (Page::Goals, "\t\t\t\t", "!", "!"),
         (Page::Review, "", "v", "м"),
         (Page::Library, "", "gx", "пч"),
         (Page::Projects, "", "l", "д"),
@@ -791,11 +812,15 @@ fn a_form_changes_only_what_was_typed_and_can_clear_a_field() {
 
 #[test]
 fn a_row_shows_its_list_length_details_and_subtasks() {
-    for page in [Page::Cockpit, Page::Journal] {
-        let stage = Stage::demo(page);
+    for (width, page) in [(300, Page::Cockpit), (130, Page::Journal)] {
+        let stage = Stage::new(width, 60, page, true);
         let row = stage.line_with("★  Finish the pricing page");
         for part in ["1/3", "1h30m", "≡", "Work"] {
             assert!(row.contains(part), "no {part:?} on {page:?} in {row:?}");
+        }
+        if page == Page::Cockpit {
+            assert!(!stage.shows("Write the headline"));
+            continue;
         }
         let finished = stage.line_with("Write the headline");
         assert!(finished.contains("×  Write the headline") && !finished.contains("Work"), "{finished}");
@@ -997,7 +1022,7 @@ fn the_clock_never_covers_the_page_names() {
 #[test]
 fn a_habit_is_checked_from_the_list() {
     let stage = Stage::demo(Page::Cockpit);
-    stage.press(&["shift+tab", "shift+tab", "space"]);
+    stage.press(&["tab", "tab", "space"]);
     assert!(stage.saved().today.habits[0].done_today);
     stage.press(&[">"]);
     assert!(stage.shows("That works on tasks, events and notes"));

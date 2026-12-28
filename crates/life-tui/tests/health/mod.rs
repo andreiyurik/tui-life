@@ -414,7 +414,7 @@ fn every_text_is_readable_on_what_is_painted_behind_it_in_both_themes() {
                             if cell.symbol.chars().any(char::is_alphanumeric) {
                                 let contrast = rgb(cell.fg).contrast(rgb(cell.bg));
                                 let told = format!("{size:?} {place:?} {keys:?} {x} {y} {}", cell.symbol);
-                                assert!(contrast >= 4.4, "{told} {contrast}\n{}", stage.app.text());
+                                assert!(contrast >= 4.5, "{told} {contrast}\n{}", stage.app.text());
                             }
                         }
                         if stage.ui.is_typing() {

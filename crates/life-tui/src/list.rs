@@ -1,5 +1,6 @@
 use crate::canvas::{Area, Canvas, Ink};
 use crate::habits::{OnHabit, Shelf, mark_of};
+use crate::pages::tasks::day_shown;
 use crate::screen::{Hit, RowId, Screen};
 use crate::theme::Palette;
 use jiff::ToSpan;
@@ -13,6 +14,7 @@ const SCROLL_MARGIN: i32 = 2;
 const ROOM_FOR_FACTS: i32 = 48;
 const INDENT: i32 = 3;
 const LEAST_TITLE: i32 = 10;
+const ROOM_FOR_DAYS: i32 = 40;
 
 pub type Paint<'a> = Box<dyn Fn(&mut Canvas<'_, '_>, Area) + 'a>;
 
@@ -41,10 +43,11 @@ impl Scrolled {
         let is_new = before.is_none();
         let before = before.unwrap_or_default();
         let is_free = before.is_free && before.selected.as_ref() == selected;
+        let margin = SCROLL_MARGIN.min((height - 1).max(0) / 2);
         let offset = before.offset.min(furthest);
         let offset = match chosen.filter(|_| !is_free) {
-            Some((_, end)) if is_new || end > offset + height => end - height + SCROLL_MARGIN,
-            Some((start, _)) if start < offset => start - SCROLL_MARGIN,
+            Some((_, end)) if is_new || end > offset + height => end - height + margin,
+            Some((start, _)) if start < offset => start - margin,
             _ => offset,
         };
         Self { offset: offset.clamp(0, furthest), furthest, selected: selected.cloned(), is_free }
@@ -134,16 +137,25 @@ pub fn paint_with_place(
             }
             Item::Row { id, paint, .. } => {
                 let around = Area::new(line.x - 2, line.y, line.width + 4, line.height);
+                let palette = canvas.palette;
+                let mut paper = None;
                 if screen.is_selected(id) {
+                    paper = Some(palette.selection);
                     canvas.fill(around, canvas.palette.selection);
                     for row in around.y..around.bottom() {
                         canvas.text(around.x, row, "▎", Ink::new(canvas.palette.accent));
                     }
                 } else if is_chosen(id) {
-                    let palette = canvas.palette;
-                    canvas.fill(around, palette.selection.mix(palette.raised, 0.55));
+                    let quiet = palette.selection.mix(palette.raised, 0.55);
+                    canvas.fill(around, quiet);
+                    paper = Some(quiet);
+                }
+                let before = canvas.legible_on(paper);
+                if paper.is_none() {
+                    canvas.legible_on(before);
                 }
                 paint(canvas, line);
+                canvas.legible_on(before);
                 screen.mark_row(around, id.clone());
             }
         }
@@ -162,14 +174,14 @@ pub fn entry_items<'a>(screen: &'a Screen, entries: &'a [Entry], empty: &str) ->
     let mut items = Vec::new();
     let mut last_type = None;
     for entry in entries {
-        if last_type.is_some_and(|last| last != entry.entry_type) {
+        if last_type.is_some_and(|last| last != entry.entry_type) && !screen.is_on_cockpit() {
             items.push(Item::Gap);
         }
         last_type = Some(entry.entry_type);
         items.push(Item::row(RowId::Entry(entry.reference.clone()), move |canvas, line| {
             paint_entry(canvas, line, screen, entry);
         }));
-        items.extend(nested(entry).map(|subtask| {
+        items.extend(nested(entry).filter(|_| !screen.is_on_cockpit()).map(|subtask| {
             Item::row(RowId::Entry(subtask.reference.clone()), move |canvas, line| {
                 paint_subtask(canvas, line, screen, subtask);
             })
@@ -252,9 +264,10 @@ pub fn paint_entry(canvas: &mut Canvas<'_, '_>, line: Area, screen: &Screen, ent
     let palette = canvas.palette;
     let sweep = screen.sweep_of(&RowId::Entry(entry.reference.clone()));
     let done = entry.state == EntryState::Done;
+    let is_over = screen.is_over_already(entry);
     let (mark, mark_ink) = match entry.entry_type {
         _ if done => ("×", Ink::new(palette.good)),
-        EntryType::Event if entry.expected => ("○", Ink::new(palette.muted)),
+        EntryType::Event if entry.expected || is_over => ("○", Ink::new(palette.muted)),
         EntryType::Task if entry.expected => ("•", Ink::new(palette.muted)),
         EntryType::Event => ("○", Ink::new(palette.cool)),
         EntryType::Note => ("–", Ink::new(palette.muted)),
@@ -270,26 +283,40 @@ pub fn paint_entry(canvas: &mut Canvas<'_, '_>, line: Area, screen: &Screen, ent
     }
     let mut x = line.x + INDENT;
     if let Some(time) = &entry.time {
-        let ink = Ink::new(if done || entry.expected { palette.muted } else { palette.cool });
-        x = canvas.text(x, line.y, &time_text(time, entry.ends_at()), ink) + 2;
+        let ink = Ink::new(if done || entry.expected || is_over { palette.muted } else { palette.cool });
+        let end = entry.ends_at().filter(|_| !screen.is_on_goals() && !screen.is_on_cockpit());
+        x = canvas.text(x, line.y, &time_text(time, end), ink) + 2;
     }
     let mut end = line.right();
-    let notes = notes(screen, entry);
-    if line.width >= ROOM_FOR_FACTS {
-        let wanted = x + canvas.width_of(&entry.text) + canvas.width_of(&notes) + 4;
-        let least = wanted.min(line.right() - line.width / 3);
-        for (text, ink) in facts(canvas.palette, screen, entry, done) {
-            let text = canvas.fit(&text, line.width / 3);
+    let has_room = line.width >= ROOM_FOR_FACTS;
+    let notes = if has_room || !screen.is_on_goals() { notes(screen, entry) } else { String::new() };
+    if line.width >= ROOM_FOR_FACTS || screen.is_on_goals() {
+        let title = x + canvas.width_of(&entry.text);
+        let wanted = title + canvas.width_of(&notes) + 4;
+        let least = match screen.is_on_cockpit() {
+            true => (title + 2).min(line.right() - line.width / 3),
+            false => wanted.min(line.right() - line.width / 3),
+        };
+        for (at, (text, ink)) in facts(canvas.palette, screen, entry, done).into_iter().enumerate() {
+            let room = match screen.is_on_cockpit() {
+                true if at == 0 => (end - title - 2).clamp(line.width / 3, line.width * 3 / 5),
+                _ => line.width / 3,
+            };
+            let text = canvas.fit(&text, room);
+            let is_aside = at > 0 && (screen.is_on_goals() || screen.is_on_cockpit());
+            let least = if is_aside { wanted } else { least };
             if end - canvas.width_of(&text) < least {
                 break;
             }
             end = canvas.right(end, line.y, &text, ink) - 2;
         }
     }
+    let is_too_long = |notes: &str| canvas.width_of(&entry.text) + canvas.width_of(notes) + 2 > end - x;
+    let notes = if screen.is_on_cockpit() && is_too_long(&notes) { String::new() } else { notes };
     let room_for_text = end - x - if notes.is_empty() { 0 } else { canvas.width_of(&notes) + 2 };
     let open_ink = match entry.entry_type {
         EntryType::Note => Ink::new(palette.text).italic(),
-        _ if entry.expected => Ink::new(palette.muted),
+        _ if entry.expected || is_over => Ink::new(palette.muted),
         _ if entry.top => Ink::new(palette.bright).bold(),
         _ => Ink::new(palette.text),
     };
@@ -311,7 +338,10 @@ pub fn time_text(start: &str, end: Option<String>) -> String {
 pub const REPEATS: &str = "↻";
 
 fn notes(screen: &Screen, entry: &Entry) -> String {
-    let last = entry.last_day.map(|last| last.strftime("to %a %-d %b").to_string());
+    let last = entry
+        .last_day
+        .filter(|_| !screen.is_on_goals())
+        .map(|last| last.strftime("to %a %-d %b").to_string());
     last.into_iter().chain(every_note(screen, entry)).collect::<Vec<_>>().join("  ")
 }
 
@@ -358,6 +388,11 @@ pub fn place(palette: Palette, screen: &Screen, entry: &Entry) -> Option<(String
 fn facts(palette: Palette, screen: &Screen, entry: &Entry, done: bool) -> Vec<(String, Ink)> {
     let muted = Ink::new(palette.muted);
     let mut facts = Vec::new();
+    if screen.is_on_goals() {
+        facts.push(day_of_step(palette, screen, entry));
+        facts.extend(place(palette, screen, entry));
+        return facts;
+    }
     if entry.moves >= 2 && !done {
         facts.push((format!("moved {} times", entry.moves), Ink::new(palette.warn)));
     }
@@ -370,9 +405,24 @@ fn facts(palette: Palette, screen: &Screen, entry: &Entry, done: bool) -> Vec<(S
         facts.push((tags, muted));
     }
     if let Some(title) = entry.goal.as_deref().and_then(|goal| screen.data.today.goal_title(goal)) {
-        facts.push((title.to_owned(), muted.italic()));
+        if screen.is_on_cockpit() {
+            let ink = if entry.top && !done { Ink::new(palette.good) } else { muted };
+            facts.insert(0, (format!("→ {title}"), ink));
+        } else {
+            facts.push((title.to_owned(), muted.italic()));
+        }
     }
     facts
+}
+
+fn day_of_step(palette: Palette, screen: &Screen, step: &Entry) -> (String, Ink) {
+    let is_today = step.day == Some(screen.data.today.day);
+    match day_shown(step, screen) {
+        None => ("no day".to_owned(), Ink::new(palette.muted)),
+        Some((day, _)) if step.state == EntryState::Done => (day, Ink::new(palette.muted)),
+        Some((day, true)) => (day, Ink::new(palette.warn)),
+        Some((day, _)) => (day, Ink::new(if is_today { palette.accent } else { palette.muted })),
+    }
 }
 
 fn paint_subtask(canvas: &mut Canvas<'_, '_>, line: Area, screen: &Screen, subtask: &Entry) {
@@ -431,9 +481,20 @@ fn paint_habit(canvas: &mut Canvas<'_, '_>, line: Area, screen: &Screen, habit: 
     screen.mark(Area::new(line.x - 1, line.y, 3, 1), Hit::OnHabit(OnHabit::Press, id.clone()));
     let strength = format!("{:>3.0}%", habit.strength * 100.0);
     let count = format!("{}/{}", habit.done_this_week, habit.per_week);
-    let mut end = canvas.right(line.right(), line.y, &strength, Ink::new(palette.text)) - 2;
-    end = canvas.right(end, line.y, &count, Ink::new(palette.muted)) - 2;
-    let shown = if line.width >= 64 { habit.recent.len() } else { 7 };
+    let is_tight = screen.is_on_cockpit() && line.width < ROOM_FOR_DAYS;
+    let mut end = line.right();
+    if !is_tight {
+        end = canvas.right(end, line.y, &strength, Ink::new(palette.text)) - 2;
+    }
+    let has_progress = is_tight && habit.progress_on(habit.seen_on).is_some();
+    if !has_progress {
+        end = canvas.right(end, line.y, &count, Ink::new(palette.muted)) - 2;
+    }
+    let shown = match line.width {
+        _ if is_tight => 0,
+        64.. => habit.recent.len(),
+        _ => 7,
+    };
     let recent: Vec<HabitDay> = habit.recent_days().collect();
     for (back, day) in recent.iter().rev().take(shown).enumerate() {
         let age = back as f32 / recent.len() as f32;

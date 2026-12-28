@@ -514,6 +514,7 @@ pub struct Target {
     pub order: Option<String>,
     pub is_about_money: bool,
     pub is_about_library: bool,
+    pub goal: Option<String>,
 }
 
 #[derive(Clone, Copy)]

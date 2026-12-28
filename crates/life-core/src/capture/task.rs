@@ -294,6 +294,8 @@ pub(super) fn task_or_event(line: &Line<'_>, context: Context<'_>) -> Option<Cap
     if let Some(target) = context.target.filter(|_| context.parent.is_none()) {
         parts.priority = parts.priority.or(target.priority);
         parts.is_top |= target.is_top;
+        let meant = context.known.goals.iter().find(|goal| Some(&goal.reference) == target.goal.as_ref());
+        parts.goal = parts.goal.or(meant);
     }
     let day = line.day.or(parts.day);
     let text = parts.words.join(" ");

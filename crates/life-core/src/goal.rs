@@ -1,6 +1,6 @@
 use crate::money::Book;
 use crate::series::{self, Point, Series, days_between};
-use crate::store::Store;
+use crate::store::{Record, Store};
 use jiff::civil::Date;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -53,15 +53,42 @@ impl GoalNow {
     pub fn is_reached(&self) -> bool {
         self.progress >= 1.0
     }
+
+    fn share_of(&self, value: f64) -> f64 {
+        (value - self.start) / (self.target - self.start)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Reached {
+    pub goal: GoalNow,
+    pub on: Date,
+}
+
+fn in_state<'a>(store: &'a Store, state: &'a str) -> impl Iterator<Item = (&'a Record, GoalRecord)> {
+    let goals = store.records("goal").filter_map(|record| Some((record, record.read::<GoalRecord>()?)));
+    goals.filter(move |(_, goal)| goal.state == state)
+}
+
+pub fn reached(store: &Store, measures: &BTreeMap<String, Series>, book: &Book, today: Date) -> Vec<Reached> {
+    let closed = |(record, goal): (&Record, GoalRecord)| {
+        let mut goal = describe(&record.reference, goal, measures, book, today);
+        let day_of_target = goal.points.iter().find(|(_, value)| goal.share_of(*value) >= 1.0);
+        let on = day_of_target.map(|(day, _)| *day).or(record.changed.day()).unwrap_or(today).min(today);
+        goal.points.retain(|(day, _)| *day <= on);
+        goal.current = goal.points.last().map_or(goal.target, |(_, value)| *value);
+        goal.progress = 1.0;
+        Reached { goal, on }
+    };
+    let mut goals: Vec<Reached> = in_state(store, "reached").map(closed).collect();
+    goals.sort_by(|one, other| other.on.cmp(&one.on).then_with(|| one.goal.title.cmp(&other.goal.title)));
+    goals
 }
 
 pub fn active(store: &Store, measures: &BTreeMap<String, Series>, book: &Book, today: Date) -> Vec<GoalNow> {
-    let mut goals: Vec<GoalNow> = store
-        .records("goal")
-        .filter_map(|record| Some((&record.reference, record.read::<GoalRecord>()?)))
-        .filter(|(_, goal)| goal.state == "active")
-        .map(|(reference, goal)| describe(reference, goal, measures, book, today))
-        .collect();
+    let now =
+        |(record, goal): (&Record, GoalRecord)| describe(&record.reference, goal, measures, book, today);
+    let mut goals: Vec<GoalNow> = in_state(store, "active").map(now).collect();
     goals.sort_by(|left, right| left.due.cmp(&right.due).then_with(|| left.title.cmp(&right.title)));
     goals
 }

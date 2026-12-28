@@ -180,6 +180,24 @@ fn a_digit_right_after_r_gives_that_many_stars_and_one_undo_takes_them_back() {
 }
 
 #[test]
+fn the_same_digit_as_before_changes_nothing_and_promises_no_undo() {
+    let stage = Stage::with_things((130, 40), vec![thing("book", "Dune", "done", TODAY)]);
+    let rating = || stage.thing("Dune").rating;
+    let before = rating();
+    assert_eq!(before, Some(4.0));
+    stage.press(&["r", "4"]);
+    assert_eq!(rating(), before);
+    assert!(stage.shows("as before") && !stage.shows("Press u to undo"), "{}", stage.app.text());
+}
+
+#[test]
+fn a_window_of_twenty_three_lines_shows_two_shelves() {
+    let stage = Stage::with_things((100, 23), whole_library());
+    let shown = stage.ui.screen().with(|screen| screen.bookcase().shown);
+    assert_eq!(shown, 2, "{}", stage.app.text());
+}
+
+#[test]
 fn finishing_asks_for_stars_only_when_the_field_is_closed_and_there_are_none() {
     let of = |rating: Option<u8>| {
         let mut fields = fields! { "type": "book", "title": "Dune", "state": "now", "added": TODAY };
@@ -321,7 +339,7 @@ fn every_letter_on_the_shelves_is_readable_on_what_is_painted_under_it() {
                         let is_letter = cell.symbol.chars().any(|one| one.is_alphanumeric() || one == '★');
                         if is_letter && matches!(hit, Some(Hit::Row(RowId::Item(_)))) {
                             let contrast = rgb(cell.fg).contrast(rgb(cell.bg));
-                            assert!(contrast >= 4.4, "{size:?} {state} {x} {y} {} {contrast}", cell.symbol);
+                            assert!(contrast >= 4.5, "{size:?} {state} {x} {y} {} {contrast}", cell.symbol);
                         }
                     }
                 }
@@ -490,7 +508,7 @@ fn one_thing_nothing_and_odd_titles_look_right() {
     let stage = Stage::with_things((80, 24), vec![thing("article", long, "want", TODAY)]);
     assert!(stage.shows("goal…"), "{}", stage.app.text());
     let stage = Stage::empty(Page::Library);
-    for text in ["add book", "add film", "Your shelf", "film Arrival", "puts it here when you finish it"] {
+    for text in ["add book", "add film", "Your shelf", "film Stalker", "puts it here when you finish it"] {
         assert!(stage.shows(text), "{text}\n{}", stage.app.text());
     }
     stage.press(&["h", "j", "k", "l", "g", "g", "shift+g", "space", "<", "r"]);

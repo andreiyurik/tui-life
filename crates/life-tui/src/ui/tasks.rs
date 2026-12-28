@@ -970,11 +970,13 @@ impl Ui {
     }
 
     pub(super) fn show_in_list_of(&self, task: &str) {
+        let from = self.standing();
         self.go(Page::Tasks);
         self.0.screen.update(|screen| {
             let filter = screen.tasks.home_of(task, &screen.data);
             screen.tasks.go_to(filter, task, &screen.data);
         });
+        self.remember_where_from(from);
     }
 
     pub(super) fn join_group(&self, targets: &[String], key: &GroupKey, order: Option<&[String]>) {

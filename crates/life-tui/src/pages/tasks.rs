@@ -447,6 +447,12 @@ pub fn when_shown(entry: &Entry, screen: &Screen, key: Option<&GroupKey>) -> Opt
     Some((told, is_open && days < 0))
 }
 
+pub fn day_shown(entry: &Entry, screen: &Screen) -> Option<(String, bool)> {
+    let mut brief = entry.clone();
+    (brief.time, brief.minutes) = (None, None);
+    when_shown(&brief, screen, None)
+}
+
 fn shorter_dates(entry: &Entry, screen: &Screen, key: Option<&GroupKey>) -> impl Iterator<Item = String> {
     [entry.time.clone(), None].into_iter().filter_map(move |time| {
         let mut brief = entry.clone();

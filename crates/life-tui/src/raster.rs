@@ -1,7 +1,7 @@
-use super::shape::{Dressed, HEADS_WITH_ROOM, Outline, Tape, Wardrobe};
 use crate::canvas::{Area, Canvas};
-use crate::theme::{Palette, Rgb};
+use crate::theme::Rgb;
 use std::cell::RefCell;
+use std::collections::VecDeque;
 use std::rc::Rc;
 
 const COLUMNS: usize = 8;
@@ -10,6 +10,7 @@ const SAMPLES: f32 = (COLUMNS * LINES) as f32;
 const CALM: f32 = 5.0;
 const NEARLY_NONE: f32 = 0.3;
 const NEARLY_ALL: f32 = 0.7;
+const DRAWINGS_KEPT: usize = 24;
 const HALF_LEFT: u8 = 0b01_0101;
 const HALF_RIGHT: u8 = 0b10_1010;
 
@@ -17,20 +18,6 @@ const HALF_RIGHT: u8 = 0b10_1010;
 pub struct Size {
     pub columns: i32,
     pub rows: i32,
-}
-
-impl Size {
-    pub fn scale(self) -> f32 {
-        scale_of(self.rows)
-    }
-}
-
-pub fn scale_of(rows: i32) -> f32 {
-    (rows as f32 * 2.0 - 0.4) / HEADS_WITH_ROOM
-}
-
-pub fn room_above(scale: f32) -> f32 {
-    if scale < 6.0 { 0.0 } else { 0.05 }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -193,19 +180,29 @@ impl Tile {
     }
 }
 
-pub fn draw(size: Size, palette: Palette, tape: Option<Tape>, is_plain: bool) -> Drawing {
-    let (outline, wardrobe, stamps) = (Outline::default(), Wardrobe::of(palette), Stamp::all(is_plain));
-    let scale = size.scale();
-    let dressed = Dressed { wardrobe: &wardrobe, scale, tape, paper: palette.base };
-    let page = palette.base;
-    let page_square: f32 = [page.0, page.1, page.2].map(|channel| f32::from(channel).powi(2)).iter().sum();
+fn square_of(color: Rgb) -> f32 {
+    [color.0, color.1, color.2].map(|channel| f32::from(channel).powi(2)).iter().sum()
+}
+
+pub fn draw<Line>(
+    size: Size,
+    page: Rgb,
+    is_plain: bool,
+    may_hold: impl Fn(i32, i32) -> bool,
+    line_at: impl Fn(f32) -> Line,
+    color_at: impl Fn(&Line, f32) -> Option<Rgb>,
+) -> Drawing {
+    let stamps = Stamp::all(is_plain);
+    let page_square = square_of(page);
     let mut pieces = Vec::with_capacity((size.columns * size.rows).max(0) as usize);
     for row in 0..size.rows {
-        let slices: [_; LINES] = std::array::from_fn(|line| {
-            let y = (row as f32 + (line as f32 + 0.5) / LINES as f32) * 2.0 / scale - room_above(scale);
-            outline.slice(y)
-        });
+        let lines: [_; LINES] =
+            std::array::from_fn(|line| line_at((row as f32 + (line as f32 + 0.5) / LINES as f32) * 2.0));
         for column in 0..size.columns {
+            if !may_hold(column, row) {
+                pieces.push(None);
+                continue;
+            }
             let mut tile = Tile {
                 corners: Default::default(),
                 left: Default::default(),
@@ -213,21 +210,18 @@ pub fn draw(size: Size, palette: Palette, tape: Option<Tape>, is_plain: bool) ->
                 whole: Sum::default(),
                 squares: 0.0,
             };
-            for (line, slice) in slices.iter().enumerate() {
+            for (at, line) in lines.iter().enumerate() {
                 for dot in 0..COLUMNS {
-                    let x = column as f32 + (dot as f32 + 0.5) / COLUMNS as f32 - size.columns as f32 / 2.0;
-                    let Some(color) = dressed.color_at(slice, x / scale) else {
+                    let x = column as f32 + (dot as f32 + 0.5) / COLUMNS as f32;
+                    let Some(color) = color_at(line, x) else {
                         tile.squares += page_square;
                         continue;
                     };
-                    tile.corners[line / (LINES / 3) * 2 + dot / (COLUMNS / 2)].add(color);
+                    tile.corners[at / (LINES / 3) * 2 + dot / (COLUMNS / 2)].add(color);
                     tile.left[dot].add(color);
-                    tile.lower[line / (LINES / COLUMNS)].add(color);
+                    tile.lower[at / (LINES / COLUMNS)].add(color);
                     tile.whole.add(color);
-                    tile.squares += [color.0, color.1, color.2]
-                        .map(|channel| f32::from(channel).powi(2))
-                        .iter()
-                        .sum::<f32>();
+                    tile.squares += square_of(color);
                 }
             }
             pieces.push(tile.best_piece(&stamps, page));
@@ -236,33 +230,27 @@ pub fn draw(size: Size, palette: Palette, tape: Option<Tape>, is_plain: bool) ->
     Drawing { size, pieces }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Look {
-    size: Size,
-    palette: Palette,
-    is_plain: bool,
+pub struct Gallery<Subject> {
+    drawn: RefCell<VecDeque<(Subject, Rc<Drawing>)>>,
 }
 
-type Drawn = Vec<(Option<Tape>, Rc<Drawing>)>;
-
-#[derive(Default)]
-pub struct Portraits {
-    drawn: RefCell<Option<(Look, Drawn)>>,
+impl<Subject> Default for Gallery<Subject> {
+    fn default() -> Self {
+        Self { drawn: RefCell::default() }
+    }
 }
 
-impl Portraits {
-    pub fn get(&self, size: Size, palette: Palette, tape: Option<Tape>, is_plain: bool) -> Rc<Drawing> {
-        let look = Look { size, palette, is_plain };
-        let mut kept = self.drawn.borrow_mut();
-        if kept.as_ref().is_none_or(|(known, _)| *known != look) {
-            *kept = Some((look, Vec::new()));
-        }
-        let (_, drawn) = kept.get_or_insert_with(|| (look, Vec::new()));
-        if let Some((_, drawing)) = drawn.iter().find(|(known, _)| *known == tape) {
+impl<Subject: PartialEq> Gallery<Subject> {
+    pub fn get(&self, subject: Subject, draw: impl FnOnce(&Subject) -> Drawing) -> Rc<Drawing> {
+        let mut drawn = self.drawn.borrow_mut();
+        if let Some((_, drawing)) = drawn.iter().find(|(known, _)| *known == subject) {
             return drawing.clone();
         }
-        let drawing = Rc::new(draw(size, palette, tape, is_plain));
-        drawn.push((tape, drawing.clone()));
+        let drawing = Rc::new(draw(&subject));
+        if drawn.len() == DRAWINGS_KEPT {
+            drawn.pop_front();
+        }
+        drawn.push_back((subject, drawing.clone()));
         drawing
     }
 }
@@ -270,37 +258,47 @@ impl Portraits {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::body::Place;
 
-    const SMALL: Size = Size { columns: 16, rows: 16 };
+    const PAGE: Rgb = Rgb(20, 20, 30);
 
-    fn tape() -> Option<Tape> {
-        Some(Tape { place: Place::Waist, color: Palette::default().good })
+    fn disc(is_plain: bool) -> Drawing {
+        let is_inside =
+            |y: &f32, x: f32| ((x - 8.0).powi(2) + (y - 8.0).powi(2) < 49.0).then_some(Rgb(200, 90, 40));
+        draw(Size { columns: 16, rows: 8 }, PAGE, is_plain, |_, _| true, |y| y, is_inside)
     }
 
     #[test]
-    fn a_portrait_is_drawn_once_for_a_size_a_palette_and_a_place() {
-        let portraits = Portraits::default();
-        let palette = Palette::default();
-        let first = portraits.get(SMALL, palette, tape(), false);
-        assert!(Rc::ptr_eq(&first, &portraits.get(SMALL, palette, tape(), false)));
-        assert!(!Rc::ptr_eq(&first, &portraits.get(SMALL, palette, None, false)));
-        assert!(Rc::ptr_eq(&first, &portraits.get(SMALL, palette, tape(), false)));
-        let wider = Size { columns: 28, rows: 32 };
-        assert!(!Rc::ptr_eq(&first, &portraits.get(wider, palette, tape(), false)));
+    fn a_drawing_is_made_once_for_a_subject_and_old_ones_are_let_go() {
+        let gallery = Gallery::default();
+        let first = gallery.get(1, |_| disc(false));
+        assert!(Rc::ptr_eq(&first, &gallery.get(1, |_| disc(false))));
+        assert!(!Rc::ptr_eq(&first, &gallery.get(2, |_| disc(false))));
+        for subject in 3..100 {
+            gallery.get(subject, |_| disc(true));
+        }
+        assert_eq!(gallery.drawn.borrow().len(), DRAWINGS_KEPT);
     }
 
     #[test]
     fn plain_terminals_get_only_half_blocks() {
-        let drawing = draw(Size { columns: 28, rows: 32 }, Palette::default(), tape(), true);
-        let used = drawing.pieces.iter().flatten().map(|piece| piece.character);
-        assert!(used.clone().all(|character| " ▌▄".contains(character)));
-        assert!(used.count() > 200);
+        let used = |is_plain| {
+            disc(is_plain).pieces.iter().flatten().map(|piece| piece.character).collect::<String>()
+        };
+        assert!(used(true).chars().all(|character| " ▌▄".contains(character)), "{}", used(true));
+        assert!(used(false).chars().any(|character| !" ▌▄".contains(character)));
     }
 
     #[test]
     fn corners_are_the_sixty_two_signs_of_the_legacy_block() {
         let signs: Vec<char> = (1..=62).map(|bits| Stamp::Corners(bits).character()).collect();
         assert_eq!((signs[0], signs[20], signs[41], signs[61]), ('\u{1fb00}', '▌', '▐', '\u{1fb3b}'));
+    }
+
+    #[test]
+    fn what_is_not_drawn_is_not_covered() {
+        let drawing = disc(false);
+        assert!(
+            drawing.covers(8, 4) && !drawing.covers(0, 0) && !drawing.covers(16, 4) && !drawing.covers(8, -1)
+        );
     }
 }

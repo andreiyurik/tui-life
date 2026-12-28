@@ -706,7 +706,7 @@ fn checked(told: &[String]) -> String {
 fn noun(id: &RowId) -> &'static str {
     match id {
         RowId::Calendar => "day",
-        RowId::Entry(_) | RowId::Leftover(_) | RowId::Detail(_) => "entry",
+        RowId::Entry(_) | RowId::Leftover(_) | RowId::Candidate(_) | RowId::Detail(_) => "entry",
         RowId::List(Filter::Own(_)) => "filter",
         RowId::List(_) => "list",
         RowId::Folder(_) => "folder of lists",
@@ -750,6 +750,7 @@ fn reference(id: &RowId) -> String {
         RowId::Review(week) => format!(", ref {week}"),
         RowId::Entry(reference)
         | RowId::Leftover(reference)
+        | RowId::Candidate(reference)
         | RowId::Habit(reference)
         | RowId::Countdown(reference)
         | RowId::Goal(reference)

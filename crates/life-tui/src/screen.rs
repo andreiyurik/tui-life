@@ -2,8 +2,10 @@ use crate::body::{Asks, HealthPage, Place as BodyPlace, Typed};
 use crate::bookcase::{LibraryPage, OnLibrary, Thought};
 use crate::calendar::{CalendarPage, Draft, Way};
 use crate::canvas::{Area, Canvas, Ink};
+use crate::cockpit::{CockpitPage, OnCockpit};
 use crate::details::{self, Detail, Room};
 use crate::focus::{FocusPage, Stage};
+use crate::goals::{GoalsPage, OnGoal};
 use crate::habits::{HabitsPart, OnHabit, Shelf};
 use crate::keys::{Act, Where, act_of_words, help_lines, keys_shown};
 use crate::list::{ListPlace, Scrolled, nested};
@@ -47,6 +49,7 @@ pub enum RowId {
     Calendar,
     Entry(String),
     Leftover(String),
+    Candidate(String),
     Habit(String),
     HabitDay(String, Date),
     Countdown(String),
@@ -143,6 +146,8 @@ pub enum Hit {
     FocusTime,
     ShowOnGoals(RowId),
     Library(OnLibrary),
+    OnGoal(OnGoal, String),
+    OnCockpit(OnCockpit),
     Ask(Typed),
 }
 
@@ -183,6 +188,8 @@ pub struct Screen {
     pub draft: Option<Draft>,
     pub focus: FocusPage,
     pub habits: HabitsPart,
+    pub goals: GoalsPage,
+    pub cockpit: CockpitPage,
     pub projects: ProjectsPage,
     pub library: LibraryPage,
     pub health: HealthPage,
@@ -210,6 +217,8 @@ impl Screen {
             draft: None,
             focus: FocusPage::new(data.today.day),
             habits: HabitsPart::default(),
+            goals: GoalsPage::default(),
+            cockpit: CockpitPage::default(),
             projects: ProjectsPage::default(),
             library: LibraryPage::default(),
             health: HealthPage::default(),
@@ -256,6 +265,7 @@ impl Screen {
         self.scrolled.borrow_mut().clear();
         self.page = page;
         self.is_focused = false;
+        self.cockpit.is_closing = false;
         self.draft.take_if(|draft| draft.way != Way::Nudged);
         self.choose_something();
     }
@@ -275,7 +285,9 @@ impl Screen {
 
     pub fn day_of_selected(&self) -> Option<Date> {
         match self.selected()? {
-            RowId::Entry(reference) | RowId::Leftover(reference) => self.entry(reference)?.day,
+            RowId::Entry(reference) | RowId::Leftover(reference) | RowId::Candidate(reference) => {
+                self.entry(reference)?.day
+            }
             _ => None,
         }
     }
@@ -319,7 +331,9 @@ impl Screen {
 
     pub fn entry_named_by<'a>(&'a self, id: &'a RowId) -> Option<&'a str> {
         match id {
-            RowId::Entry(reference) | RowId::Leftover(reference) => Some(reference),
+            RowId::Entry(reference) | RowId::Leftover(reference) | RowId::Candidate(reference) => {
+                Some(reference)
+            }
             RowId::Detail(Detail::Subtask(reference)) => Some(reference),
             RowId::Detail(_) => self.shown_task(),
             _ => None,
@@ -334,7 +348,10 @@ impl Screen {
     pub fn panes(&self) -> Vec<Vec<RowId>> {
         let Snapshot { today, journal, money, library, review, needs, countdowns, .. } = &self.data;
         let entries = |entries: &[Entry]| -> Vec<RowId> {
-            let with_subtasks = entries.iter().flat_map(|entry| std::iter::once(entry).chain(nested(entry)));
+            let shows_subtasks = !self.is_on_cockpit();
+            let with_subtasks = entries.iter().flat_map(|entry| {
+                std::iter::once(entry).chain(nested(entry).filter(move |_| shows_subtasks))
+            });
             with_subtasks.map(|entry| RowId::Entry(entry.reference.clone())).collect()
         };
         let later = || journal.later.iter().map(|entry| RowId::Entry(entry.reference.clone())).collect();
@@ -375,7 +392,7 @@ impl Screen {
                 let needs = needs.iter().map(|need| RowId::Need(need.need_type, need.about.clone()));
                 let near = countdowns.shown_today();
                 let near = near.map(|countdown| RowId::Countdown(countdown.reference.clone()));
-                vec![day(), needs.collect(), goals(), habits(), near.collect()]
+                self.panes_in_cockpit(vec![day(), needs.collect(), habits(), goals(), near.collect()])
             }
             Page::Journal if self.is_on_today() => {
                 let mut day = entries(&today.entries);
@@ -388,7 +405,13 @@ impl Screen {
                 let day = entries(&journal.entries).into_iter().chain(days_that_matter()).chain(dues());
                 vec![day.collect(), calendar(), later()]
             }
-            Page::Goals => vec![goals(), habits_and_resting(), self.habit_days(), every_countdown()],
+            Page::Goals => vec![
+                self.goal_rows(),
+                self.step_rows(),
+                habits_and_resting(),
+                self.habit_days(),
+                every_countdown(),
+            ],
             Page::Health => {
                 let places = BodyPlace::ALL.map(|place| RowId::Measure(place.name().to_owned()));
                 vec![places.to_vec(), self.days_measured()]
@@ -452,6 +475,12 @@ impl Screen {
     }
 
     pub fn choose_row(&mut self, id: RowId) {
+        if self.is_on_goals() {
+            self.learn_shown_goal(&id);
+        }
+        if self.cockpit.is_closing && !self.rows().contains(&id) {
+            self.cockpit.is_closing = false;
+        }
         match &id {
             RowId::Project(list) => self.projects.choose(list),
             RowId::Collection(file_type) => self.projects.choose_all(*file_type),
@@ -612,7 +641,7 @@ impl Screen {
 
     pub fn day_row(&self, id: &RowId) -> Option<DayRow<'_>> {
         match id {
-            RowId::Entry(reference) => self.entry(reference).map(DayRow::Entry),
+            RowId::Entry(reference) | RowId::Candidate(reference) => self.entry(reference).map(DayRow::Entry),
             RowId::Leftover(reference) => self.entry(reference).map(DayRow::Leftover),
             RowId::Habit(reference) | RowId::HabitDay(reference, _) => {
                 self.habit(reference).map(DayRow::Habit)
@@ -642,7 +671,8 @@ impl Screen {
     }
 
     pub fn goal(&self, reference: &str) -> Option<&GoalNow> {
-        self.data.today.goals.iter().find(|goal| goal.reference == reference)
+        let open = self.data.today.goals.iter().find(|goal| goal.reference == reference);
+        open.or_else(|| self.reached(reference).map(|reached| &reached.goal))
     }
 
     pub fn bill(&self, reference: &str) -> Option<&Bill> {
@@ -669,10 +699,12 @@ impl Screen {
             RowId::Calendar => Some(self.data.journal.day.strftime("%A %-d %B %Y").to_string()),
             RowId::Entry(_)
             | RowId::Leftover(_)
+            | RowId::Candidate(_)
             | RowId::Habit(_)
             | RowId::HabitDay(..)
             | RowId::Detail(_) => self.day_row(id).map(|row| row.title().to_owned()),
             RowId::Countdown(reference) => self.countdown(reference).map(|countdown| countdown.title.clone()),
+            RowId::Shelf(Shelf::Goals) => Some("Reached goals".to_owned()),
             RowId::Shelf(Shelf::Habits) => Some("Habits at rest".to_owned()),
             RowId::Shelf(Shelf::Countdowns) => Some("Archived countdowns".to_owned()),
             RowId::List(filter) => Some(filter.title(&self.data.tasks)),
@@ -737,7 +769,9 @@ impl Screen {
                 "done on its day"
             }
             RowId::Entry(_) | RowId::Leftover(_) => "done",
+            RowId::Candidate(_) => "choose",
             RowId::Need(need_type, _) => action_of_need(*need_type),
+            RowId::Goal(reference) if self.reached(reference).is_some() => "open again",
             RowId::Goal(reference) => match self.goal(reference) {
                 Some(goal) if goal.is_reached() => "reached",
                 Some(goal) if goal.follows_money => "see the account",
@@ -771,6 +805,10 @@ impl Screen {
         };
         match act {
             Act::Toggle => Some(self.space_does()),
+            Act::AddSubtask if self.is_on_goals() && matches!(selected, Some(RowId::Goal(_))) => {
+                Some("add the next step")
+            }
+            Act::Star if matches!(selected, Some(RowId::Candidate(_))) => Some("make it the main task"),
             Act::Shorter if is_habit => Some("take one back"),
             Act::NoDay => self.one_step_back(),
             Act::Target if self.is_on_health() => Some("set a target"),
@@ -1178,17 +1216,45 @@ impl Screen {
         if self.is_on_health() {
             return self.hints_on_health();
         }
-        if self.is_on_library() && self.selected().is_none() {
+        if (self.is_on_library() || self.is_on_cockpit()) && self.selected().is_none() {
             let mut hints = vec![("?", "all keys"), ("a", "add"), ("c", "ask")];
             hints.extend(self.can_undo.then_some(("u", "undo")));
             return hints;
         }
+        if let Some(closing) = self.closing().filter(|_| self.is_on_cockpit()) {
+            return self.hints_while_closing(closing);
+        }
+        let is_on_the_path = matches!(self.selected(), Some(RowId::Entry(_) | RowId::Goal(_)));
+        if self.is_on_goals() && is_on_the_path {
+            return self.hints_on_the_path();
+        }
         let mut hints = vec![("?", "all keys"), ("a", "add"), ("c", "ask"), ("Space", self.space_does())];
+        if self.is_on_cockpit() && self.can_close_the_day() {
+            hints.push(("E", "close the day"));
+        }
         match self.selected() {
+            Some(RowId::Candidate(_)) => {
+                hints.retain(|(key, _)| *key != "Space");
+                hints.extend([
+                    ("!", "choose"),
+                    ("j k", "another one"),
+                    ("Enter", "open"),
+                    ("Tab", "next panel"),
+                ]);
+                hints.push(("u", "undo"));
+            }
             Some(RowId::Entry(_) | RowId::Leftover(_)) => {
                 let entry = self.selected_entry();
                 if entry.is_some_and(Entry::is_open_task) {
-                    hints.push(("!", if entry.is_some_and(|entry| entry.top) { "not main" } else { "main" }));
+                    let is_main = entry.is_some_and(|entry| entry.top);
+                    hints.push((
+                        "!",
+                        match is_main {
+                            true if self.is_on_cockpit() => "another one",
+                            true => "not main",
+                            false => "main",
+                        },
+                    ));
                 }
                 hints.extend([("Enter", "open"), (">", "tomorrow")]);
                 if entry.is_some_and(can_be_skipped) {

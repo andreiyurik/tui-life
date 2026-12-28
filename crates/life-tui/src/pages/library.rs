@@ -38,7 +38,7 @@ fn paint_start(canvas: &mut Canvas<'_, '_>, area: Area) {
         ("Press a, or click an empty shelf, and type:", palette.text),
         ("", palette.text),
         ("book Dune by Frank Herbert", palette.bright),
-        ("film Arrival", palette.bright),
+        ("film Stalker by Tarkovsky", palette.bright),
         ("article https://doi.org/...", palette.bright),
         ("", palette.text),
         ("Space moves it from want to now to finished, and asks for one thing to remember.", palette.text),

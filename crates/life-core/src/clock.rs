@@ -1,4 +1,6 @@
 use jiff::Timestamp;
+use jiff::civil::Date;
+use jiff::tz::TimeZone;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::fmt;
 use std::str::FromStr;
@@ -11,6 +13,11 @@ pub struct Stamp {
 }
 
 impl Stamp {
+    pub fn day(&self) -> Option<Date> {
+        let at = Timestamp::from_millisecond(self.millis).ok()?;
+        Some(at.to_zoned(TimeZone::system()).date())
+    }
+
     pub fn next(now_millis: i64, latest: Option<&Stamp>, device: &str) -> Self {
         let (millis, count) = match latest {
             Some(latest) if latest.millis >= now_millis => (latest.millis, latest.count + 1),

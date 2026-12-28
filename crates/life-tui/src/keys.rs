@@ -76,6 +76,7 @@ pub enum Act {
     Today,
     Drop,
     ClearLeftovers,
+    CloseDay,
     Rate,
     Target,
     OpenLink,
@@ -132,6 +133,8 @@ pub enum Where {
     OnReview,
     OnProjects,
     OnLibrary,
+    OnGoals,
+    OnCockpit,
     Elsewhere,
     WithHabits,
     InFocus,
@@ -153,11 +156,13 @@ impl Where {
             Self::OnCalendar => page == Page::Calendar,
             Self::NotOnCalendar => page != Page::Calendar,
             Self::NotOnTasks => page != Page::Tasks,
-            Self::BesidePanes => !matches!(page, Page::Library | Page::Health),
+            Self::BesidePanes => !matches!(page, Page::Library | Page::Health | Page::Goals),
             Self::OnHealth => page == Page::Health,
             Self::OnReview => page == Page::Review,
             Self::OnProjects => page == Page::Projects,
             Self::OnLibrary => page == Page::Library,
+            Self::OnGoals => page == Page::Goals,
+            Self::OnCockpit => page == Page::Cockpit,
             Self::Elsewhere => {
                 !matches!(page, Page::Tasks | Page::Calendar | Page::Health | Page::Review | Page::Projects)
             }
@@ -216,6 +221,10 @@ const fn on_library(act: Act, shown: &'static str, does: &'static str) -> Shortc
     told(Where::OnLibrary, shortcut(act, &[], shown, does))
 }
 
+const fn on_goals(act: Act, shown: &'static str, does: &'static str) -> Shortcut {
+    told(Where::OnGoals, shortcut(act, &[], shown, does))
+}
+
 const fn on_health(act: Act, shown: &'static str, does: &'static str) -> Shortcut {
     told(Where::OnHealth, shortcut(act, &[], shown, does))
 }
@@ -265,6 +274,10 @@ pub const SHORTCUTS: &[Shortcut] = &[
     on_library(Act::AddList, "o", "add to this shelf"),
     on_library(Act::PickUp, "w", "why, or what to remember"),
     on_library(Act::NoDay, "<", "back to now, to want"),
+    told(Where::OnCockpit, shortcut(Act::CloseDay, &["shift+e"], "E", "close the day")),
+    on_goals(Act::Right, "h l", "back, its steps or days"),
+    on_goals(Act::AddList, "o", "add the next step"),
+    on_goals(Act::Fold, "z", "show or hide old ones"),
     on_health(Act::Right, "h l", "the place beside, history"),
     on_health(Act::AddList, "o", "measure all, one by one"),
     told(Where::OnHealth, shortcut(Act::Target, &["shift+t"], "T", "set a target")),

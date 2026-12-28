@@ -252,7 +252,7 @@ fn a_small_window_shows_the_month_instead_of_the_lists() {
     assert_eq!(stage.habit("Water").on(ago(1)).amount, before + 1.0);
     stage.click(&Hit::Act(Act::Close));
     assert_eq!(stage.selected(), water);
-    assert!(stage.shows("Weigh 78 kg"));
+    assert!(!stage.shows("December 2026"));
     let row = stage.line_with("Water");
     assert!(row.contains("3/8 glasses"), "{row}");
 }

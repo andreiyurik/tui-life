@@ -20,11 +20,11 @@ An empty Life starts with a few questions: your main goal, a habit, your body, y
 
 | Key | Page | What it shows |
 | --- | --- | --- |
-| `1` | Cockpit | One gauge per area, today, and what needs you |
+| `1` | Cockpit | A dial of your day with what is left of it, the one thing today, a small dial per area, and what needs you |
 | `2` | Tasks | Your lists, their tasks as a list, a board, a matrix or a timeline, and everything about the selected task |
 | `3` | Calendar | Your time in blocks: a day, 3 days, a week, a month, a year, or a list of what comes |
 | `4` | Journal | One day, a small month and what comes later. `v` opens the day in the Calendar |
-| `5` | Goals | Progress against the pace you need, with a forecast, your habits with a month to fill in, and the days that matter |
+| `5` | Goals | A path to every goal: where you are, where today is, the weeks that are left and the next steps. Below it your habits with a month to fill in, and the days that matter |
 | `6` | Health | Your measurements on a figure that stands on a scale: a click on a place opens it, and each has its way to the target |
 | `7` | Money | Net worth, accounts, budgets, bills and transactions |
 | `8` | Library | A bookcase: what you read now stands with its cover to you, what waits and what you finished lies in piles |
@@ -38,6 +38,16 @@ A click selects. A second click, or `Enter`, opens the details, and `Esc` comes 
 `!` chooses the main task of the day. There is one a day, so the star moves, and one `u` brings it back. On a subtask it chooses the whole task. The keys in the last line, and words such as "Press a to add", are buttons. The wheel scrolls any list with an arrow, and a click on the arrow turns a page of it. In "Needs you" every line names what happens next, and the chosen line shows it as a button.
 
 Money needs no currency when it is clear: `coffee 4.50`, or `coffee 4` when you paid for coffee before, is an expense in your usual currency. On the Money page `lunch 12` is one too. A line with a time, `!`, a day, a repeat, a list or a goal is a plan, so without a currency it stays a task or an event. Only "today" with cents is still an expense: `coffee 4.50 today`. `salary 500 usd` is income, because it starts with the word. The line under the field says what it will be before you press `Enter`. A value that is not a number, such as `neck 6j`, is not saved: it stays in the field with the reason. `life add` saves the other lines and names the one it left out.
+
+## The Cockpit
+
+The dial is your day from 6 to 24. What has gone is dark, what is left is lit, events are pieces of it. In the middle stands what is left of today and how much of it is free. A click on an event chooses it, a click anywhere else on the dial opens the Calendar.
+
+Beside it stands the one thing today, with its goal, its time and its buttons. They act on it, also when another line is chosen. When nothing is chosen yet, the Cockpit asks "What is the one thing today?" and offers up to three tasks: planned for today or late first, then steps of a goal that is behind. One click chooses, or `j` `k` and `!`. `!` on the main task offers others.
+
+A small dial opens its page. Money shows how much of this month's budgets is left, or your net worth when there are no budgets. Tasks name their goal with `→`. Subtasks are inside their task: `Enter` opens it.
+
+`E` closes the day. From 18:00, or when nothing is left to do, a button offers it too. The things that are left come one by one: `Space` done, `>` tomorrow, `m` another day, `dd` drop. Then you choose the one thing of tomorrow. `Esc` leaves at any time, and `u` takes back every step.
 
 ## Find anything
 
@@ -289,6 +299,23 @@ A drag moves by the rows you see: 30 minutes in a usual window, 15 in a tall one
 `a` adds at the chosen day and time, and the line below says so. What you type wins: `15:00 Call Anna @fri` goes to Friday. `Space`, `m`, `M`, `p`, `#`, `!`, `>`, `n`, `i`, `e` and `dd` work as on the Tasks page. `J J J` is one change, so one `u` takes it back. When something repeats, Life asks whether to move only this one or every one.
 
 "To plan" lists the tasks without a day and those left from earlier. Drag one onto a time or a day, or choose it and press `Enter`: it goes to the chosen time, and the next one goes right after it. Drag a block back there to take its day away. In a small window the list takes the place of the hours until you choose a task.
+
+## The Goals page
+
+The chosen goal is a path to its flag. The mark is you, the post is today, and a square is a week, or a month when there are many. When you are behind, the way between you and today is dim. The line below says when you arrive at this pace.
+
+Under it stand the next steps, the tasks linked to the goal, and the lists they live in:
+
+| Key | What it does |
+| --- | --- |
+| `l`, `h` | Into the next steps, and back to the goal |
+| `A` on a goal, `o` anywhere here | Adds the next step. It has no day until you give it one |
+| `Space`, `t`, `!` on a step | Done, today, the main task today |
+| `gl` | The list of the step, or of the goal. `Esc` comes back |
+| `Space` on a goal, or a click on your mark | A new value. When the target is there, it calls the goal reached |
+| `z` | Shows the goals you reached, with their dates. `Space` opens one again |
+
+A click on Why, Plan or the date edits the goal, a click on Project opens the list.
 
 ## Habits
 

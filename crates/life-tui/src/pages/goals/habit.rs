@@ -44,7 +44,8 @@ pub fn paint(
         paint_head(canvas, inner, habit);
         y += HEAD_HEIGHT;
     }
-    paint_month(canvas, Area::new(inner.x, y, inner.width, weeks + 2), screen, habit, month);
+    let rows = (weeks + 2).min(inner.bottom() - y);
+    paint_month(canvas, Area::new(inner.x, y, inner.width, rows), screen, habit, month);
     y += weeks + 3;
     if y < inner.bottom() {
         let mut chips = chips(screen, habit, day);
@@ -117,6 +118,9 @@ fn weeks_in(month: Date) -> i32 {
 }
 
 fn paint_month(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen, habit: &HabitToday, month: Date) {
+    if area.height < 3 {
+        return;
+    }
     let palette = canvas.palette;
     let today = habit.seen_on;
     let muted = Ink::new(palette.muted);
@@ -154,7 +158,7 @@ fn paint_month(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen, habit: 
         }
         let number = format!("{:>2}", day.day());
         if day > today {
-            canvas.text(place.x + 1, place.y, &number, Ink::new(palette.faint));
+            canvas.text(place.x + 1, place.y, &number, muted.italic());
             continue;
         }
         let id = RowId::HabitDay(habit.reference.clone(), day);
@@ -162,7 +166,10 @@ fn paint_month(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen, habit: 
             canvas.fill(place, palette.selection);
         }
         let ink = if day == today { Ink::new(palette.accent).bold() } else { muted };
+        let paper = if screen.is_selected(&id) { palette.selection } else { palette.raised };
+        let before = canvas.legible_on(Some(paper));
         canvas.text(place.x + 1, place.y, &number, ink);
+        canvas.legible_on(before);
         let on_day = habit.on(day);
         canvas.text(place.x + 4, place.y, mark_of(on_day), Ink::new(color_of(palette, on_day)));
         screen.mark_row(place, id);

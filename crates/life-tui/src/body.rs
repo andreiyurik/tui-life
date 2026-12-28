@@ -1,13 +1,14 @@
-mod raster;
+mod portrait;
 mod shape;
 
-pub use raster::{Drawing, Portraits, Size};
+pub use portrait::Portraits;
 pub use shape::{Outline, Slice, Tape};
 
 use crate::canvas::Area;
+use crate::raster::Size;
 use jiff::civil::Date;
 use life_core::health::{BODY_FAT, WEIGHT};
-use raster::{room_above, scale_of};
+use portrait::{room_above, scale_of};
 use std::cell::{Cell, RefCell};
 
 const LEAST_ROWS: i32 = 12;
