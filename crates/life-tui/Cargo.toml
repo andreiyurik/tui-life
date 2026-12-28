@@ -8,6 +8,10 @@ publish.workspace = true
 [dependencies]
 life-agent.workspace = true
 life-core.workspace = true
+calamine = "0.41.0"
+csv = "1.4.0"
+encoding_rs = "0.8.44"
+image = { version = "0.25.10", default-features = false, features = ["bmp", "gif", "jpeg", "png", "webp"] }
 jiff.workspace = true
 opentui.workspace = true
 rust_decimal.workspace = true

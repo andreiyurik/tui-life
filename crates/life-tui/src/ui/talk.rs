@@ -361,15 +361,22 @@ impl Ui {
         self.enter(if is_sent { Phase::Thinking } else { Phase::Resting });
     }
 
-    fn whereabouts(&self) -> String {
+    pub fn whereabouts(&self) -> String {
         self.0.screen.with(|screen| {
             let task = screen.selected().and_then(|id| screen.entry_named_by(id));
             let task = task.map(|task| RowId::Entry(task.to_owned()));
-            let is_a_file = matches!(screen.selected(), Some(RowId::File(_) | RowId::MoreFiles(_)));
-            let project = screen.project().filter(|_| is_a_file && screen.is_on_projects());
-            let project = project.map(|project| RowId::Project(project.list.clone()));
+            let project = match screen.selected() {
+                Some(RowId::File(path)) => screen
+                    .project_with(path)
+                    .map(|project| RowId::Project(project.list.clone()))
+                    .or_else(|| screen.chosen_row()),
+                Some(RowId::MoreFiles(_)) => screen.chosen_row(),
+                _ => None,
+            };
+            let is_a_file = |id: &&RowId| matches!(id, RowId::File(_) | RowId::MoreFiles(_));
+            let shown_by_name = screen.selected().filter(|id| !is_a_file(id));
             let selected =
-                task.as_ref().or(project.as_ref()).or(screen.selected()).map_or_else(String::new, |id| {
+                task.as_ref().or(project.as_ref()).or(shown_by_name).map_or_else(String::new, |id| {
                     format!(" Selected line: {} \"{}\"{}.", noun(id), screen.title_of(id), reference(id))
                 });
             let marked = screen.tasks.marked_in_order().join(", ");
@@ -720,6 +727,7 @@ fn noun(id: &RowId) -> &'static str {
         RowId::Project(_) => "project",
         RowId::Attachment(_) => "attachment",
         RowId::File(_) | RowId::MoreFiles(_) => "file",
+        RowId::Collection(_) => "files of all projects",
     }
 }
 
@@ -734,6 +742,7 @@ fn reference(id: &RowId) -> String {
         | RowId::Group(_)
         | RowId::File(_)
         | RowId::MoreFiles(_)
+        | RowId::Collection(_)
         | RowId::Detail(_) => String::new(),
         RowId::Need(_, about) if about.is_empty() => String::new(),
         RowId::Need(_, about) => format!(", about {about}"),

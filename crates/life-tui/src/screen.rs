@@ -66,6 +66,7 @@ pub enum RowId {
     Attachment(String),
     File(PathBuf),
     MoreFiles(FileType),
+    Collection(FileType),
 }
 
 #[derive(Clone, Copy)]
@@ -419,9 +420,11 @@ impl Screen {
         }
     }
 
-    fn choose_row(&mut self, id: RowId) {
-        if let RowId::Project(list) = &id {
-            self.projects.choose(list);
+    pub fn choose_row(&mut self, id: RowId) {
+        match &id {
+            RowId::Project(list) => self.projects.choose(list),
+            RowId::Collection(file_type) => self.projects.choose_all(*file_type),
+            _ => {}
         }
         self.chosen.insert(self.place(), id);
     }
@@ -507,6 +510,7 @@ impl Screen {
         let before = self.rows();
         let place = self.selected().and_then(|selected| before.iter().position(|row| row == selected));
         self.data = data;
+        self.projects.keep_only(&self.data.projects.all);
         self.habits.month.take_if(|month| *month > self.data.today.day);
         self.stand_near(place);
     }
@@ -662,7 +666,7 @@ impl Screen {
             RowId::Project(list) => self.data.projects.get(list).map(|project| project.title.clone()),
             RowId::Attachment(reference) => self.attachment(reference).map(|held| held.path.clone()),
             RowId::File(path) => Some(name_of(path)),
-            RowId::MoreFiles(file_type) => Some(file_type.title().to_owned()),
+            RowId::Collection(file_type) | RowId::MoreFiles(file_type) => Some(file_type.title().to_owned()),
         };
         found.unwrap_or_default()
     }
@@ -707,7 +711,8 @@ impl Screen {
                 _ => "edit",
             },
             RowId::Review(_) => "write",
-            RowId::List(_) | RowId::Project(_) | RowId::Attachment(_) | RowId::File(_) => "open",
+            RowId::File(_) => "look closer",
+            RowId::List(_) | RowId::Project(_) | RowId::Collection(_) | RowId::Attachment(_) => "open",
             RowId::Folder(_) | RowId::Group(_) | RowId::MoreFiles(_) => "fold",
             RowId::Detail(Detail::Title | Detail::Subtask(_)) => "done",
             RowId::Detail(_) => "change",

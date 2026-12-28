@@ -17,9 +17,13 @@ pub fn card(canvas: &mut Canvas<'_, '_>, area: Area) {
     canvas.text(area.x, area.bottom() - 1, &"▀".repeat(width), Ink::new(raised));
 }
 
+pub const fn inside(area: Area) -> Area {
+    Area::new(area.x + SIDE, area.y + 3, area.width - 2 * SIDE, area.height - PANEL_FRAME)
+}
+
 pub fn panel(canvas: &mut Canvas<'_, '_>, area: Area, title: &str, aside: &str, is_active: bool) -> Area {
     card(canvas, area);
-    let inner = Area::new(area.x + SIDE, area.y + 3, area.width - 2 * SIDE, area.height - PANEL_FRAME);
+    let inner = inside(area);
     if area.height >= 3 {
         let palette = canvas.palette;
         let color = if is_active { palette.accent } else { palette.text };

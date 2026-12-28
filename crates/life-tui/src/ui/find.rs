@@ -26,7 +26,7 @@ const ROWS_AROUND: i32 = 6;
 const MOST_ROWS: i32 = 16;
 const ROWS_KEPT_FREE: i32 = 2;
 const PAGE_OF_ROWS: isize = 10;
-const ASKS_FOR_ANYTHING: &str = "Find a task, a page, a command, a day";
+const ASKS_FOR_ANYTHING: &str = "Find a task, a file, a page, a command, a day";
 const ASKS_WHAT_TO_DO: &str = "What to do with it";
 const PUT_IT_DOWN: &str = "Put it down first: Enter leaves it here, Esc takes it back";
 
@@ -101,6 +101,7 @@ fn hint_for(target: Option<&Target>, deeds: &[(Deed, &'static str, &'static str)
         None => return "Esc closes".to_owned(),
         Some(Target::Thing(_)) => "Enter opens",
         Some(Target::Command(_) | Target::Deed(_)) => "Enter does it",
+        Some(Target::File(_)) => "Enter shows it in its project",
         Some(Target::More) => "Enter shows them all",
         Some(Target::SaveAsFilter(_)) => "Enter makes a filter of it",
         Some(Target::Write(_)) => "Enter starts a new entry with it",
@@ -152,7 +153,7 @@ impl Ui {
         });
     }
 
-    fn is_finding(&self) -> bool {
+    pub(super) fn is_finding(&self) -> bool {
         *self.0.typing.borrow() == Typing::Finding
     }
 
@@ -178,6 +179,8 @@ impl Ui {
         finder.input.placeholder(ASKS_FOR_ANYTHING);
         self.learn_what_is_there();
         self.search();
+        self.0.screen.update(|screen| screen.projects.grow_stale());
+        self.look_at_files();
         finder.panel.visible(true);
         finder.input.focus();
         self.place_finder();
@@ -200,6 +203,12 @@ impl Ui {
     pub(super) fn renew_finder(&self) {
         if self.is_finding() {
             self.learn_what_is_there();
+            self.renew_found();
+        }
+    }
+
+    pub(super) fn renew_found(&self) {
+        if self.is_finding() {
             let rows = self.rows_found();
             self.0.finder.list.update(|list| list.renew(rows));
             self.tell_in_finder();
@@ -366,6 +375,12 @@ impl Ui {
                 if let Some(what) = self.0.finder.chosen_thing() {
                     self.do_deed(deed, &what);
                 }
+            }
+            Some(Target::File(path)) => {
+                self.leave_everything_open();
+                self.go(Page::Projects);
+                self.0.screen.update(|screen| screen.show_file(&path));
+                self.follow_files();
             }
             Some(Target::More) => {
                 self.0.finder.shows_all.set(true);

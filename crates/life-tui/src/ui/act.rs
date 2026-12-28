@@ -237,7 +237,11 @@ impl Ui {
             RowId::Item(reference) => self.advance_item(&reference),
             RowId::Budget(_) | RowId::Transaction(_) | RowId::Session(_) | RowId::Review(_) => self.edit(),
             RowId::List(_) | RowId::Folder(_) | RowId::Group(_) | RowId::Detail(_) => {}
-            RowId::Project(_) | RowId::Attachment(_) | RowId::File(_) | RowId::MoreFiles(_) => {
+            RowId::Project(_)
+            | RowId::Collection(_)
+            | RowId::Attachment(_)
+            | RowId::File(_)
+            | RowId::MoreFiles(_) => {
                 self.open_on_projects(&id);
             }
         }
@@ -518,7 +522,11 @@ impl Ui {
                 return;
             }
             RowId::List(_) | RowId::Folder(_) | RowId::Group(_) | RowId::Detail(_) => return,
-            RowId::Project(_) | RowId::Attachment(_) | RowId::File(_) | RowId::MoreFiles(_) => {
+            RowId::Project(_)
+            | RowId::Collection(_)
+            | RowId::Attachment(_)
+            | RowId::File(_)
+            | RowId::MoreFiles(_) => {
                 self.let_go_on_projects(&id);
                 return;
             }
@@ -665,7 +673,7 @@ impl Ui {
             RowId::Project(list) => self.open_form("list", Some(list)),
             RowId::Attachment(_) | RowId::File(_) => self.say("Life never changes files. Enter opens it"),
             RowId::List(_) | RowId::Folder(_) | RowId::Group(_) | RowId::Detail(_) | RowId::Shelf(_) => {}
-            RowId::MoreFiles(_) => {}
+            RowId::MoreFiles(_) | RowId::Collection(_) => {}
         }
     }
 }

@@ -1,19 +1,25 @@
-use super::Ui;
+use super::{Typing, Ui};
+use crate::canvas::Area;
 use crate::choices::{Choice, Maker, Pick};
 use crate::keys::Act;
 use crate::managers::{Manager, Managers, Shown};
 use crate::obsidian::{Vault, link_to_note, vault_of};
 use crate::page::Page;
-use crate::pages::projects::mark_of;
-use crate::projects::Contents;
+use crate::pages::projects::{mark_of, place_of_preview};
+use crate::preview::{Picture, Preview};
+use crate::projects::{Contents, Previewed};
 use crate::screen::{RowId, Screen};
 use crate::theme::Palette;
+use jiff::Timestamp;
 use life_core::files::{
     FileType, Place, best_places, is_a_path, name_of, path_from_text, places_in, text_of_path, typed_places,
 };
 use life_core::filter::Filter;
 use life_core::layout::on_us_layout;
 use life_core::project::{Attachment, Project, attach, detach};
+use opentui::native::Image;
+use opentui::prelude::*;
+use opentui::widget::ImageView;
 use std::cell::{Cell, OnceCell, RefCell};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -23,6 +29,7 @@ use std::thread;
 const MOST_FOUND: usize = 40;
 const MOST_SUGGESTED: usize = 6;
 const LONGEST_PLACE: usize = 36;
+const SCROLLED_ROWS: isize = 10;
 const ASKS_FOR_A_NAME: &str = "Type a part of its name, or a path like ~/Documents";
 const LOOKING: &str = "Looking through your folders…";
 const HOW_TO_ATTACH: &str = "Enter attaches or takes off, Tab goes into a folder, Esc ends";
@@ -33,6 +40,7 @@ enum News {
     Contents(String, Contents),
     Places(Vec<Place>),
     Managers(Managers),
+    Preview(Previewed),
 }
 
 pub(super) struct Files {
@@ -43,10 +51,14 @@ pub(super) struct Files {
     places: RefCell<Arc<Vec<Place>>>,
     managers: OnceCell<Managers>,
     is_asking_for_managers: Cell<bool>,
+    is_reading_a_file: Cell<bool>,
+    picture: ImageView,
+    shown: RefCell<Option<(PathBuf, Timestamp)>>,
+    room: Cell<(i32, i32)>,
 }
 
-impl Default for Files {
-    fn default() -> Self {
+impl Files {
+    pub(super) fn new(app: &App) -> Self {
         let (tell, heard) = channel();
         Self {
             heard,
@@ -56,8 +68,29 @@ impl Default for Files {
             places: RefCell::default(),
             managers: OnceCell::new(),
             is_asking_for_managers: Cell::new(false),
+            is_reading_a_file: Cell::new(false),
+            picture: ImageView::new(app).absolute().visible(false),
+            shown: RefCell::default(),
+            room: Cell::default(),
         }
     }
+
+    pub(super) fn picture(&self) -> &ImageView {
+        &self.picture
+    }
+
+    pub(super) fn set_room(&self, width: i32, height: i32) {
+        self.room.set((width, height));
+    }
+
+    fn body(&self) -> Area {
+        let (width, height) = self.room.get();
+        Screen::inside(Area::new(0, 0, width, height)).2
+    }
+}
+
+fn is_there<T>(value: &RefCell<Option<T>>) -> bool {
+    value.borrow().is_some()
 }
 
 fn shortened(place: &str) -> String {
@@ -125,6 +158,10 @@ impl Ui {
     pub(super) fn listen_to_files(&self) {
         let ui = self.clone();
         self.0.app.on_message(move |_, _: &Wake| ui.hear_of_files());
+        let ui = self.clone();
+        self.0.app.on_key_capture(move |_, _| ui.follow_files());
+        let ui = self.clone();
+        self.0.app.on_mouse(move |_, _| ui.follow_files());
     }
 
     fn find_in_background(&self, work: impl FnOnce() -> News + Send + 'static) {
@@ -142,6 +179,7 @@ impl Ui {
                 News::Contents(list, contents) => {
                     files.is_reading.set(false);
                     self.0.screen.update(|screen| screen.put_contents(list, contents));
+                    self.renew_found();
                 }
                 News::Places(places) => {
                     files.is_indexing.set(false);
@@ -152,9 +190,104 @@ impl Ui {
                     let _ = files.managers.set(managers);
                     self.show_manager();
                 }
+                News::Preview(previewed) => {
+                    files.is_reading_a_file.set(false);
+                    self.0.screen.update(|screen| screen.projects.preview = Some(previewed));
+                }
             }
         }
+        self.follow_files();
+    }
+
+    pub(super) fn follow_files(&self) {
         self.look_at_files();
+        let ui = self.clone();
+        self.0.app.defer(move |_| {
+            ui.read_selected_file();
+            ui.place_picture();
+        });
+    }
+
+    fn preview_to_read(&self) -> Option<(PathBuf, Timestamp)> {
+        let body = self.0.files.body();
+        self.0.screen.with(|screen| {
+            let wanted = screen.wants_a_preview()?;
+            place_of_preview(body, screen).map(|_| wanted)
+        })
+    }
+
+    fn read_selected_file(&self) {
+        let files = &self.0.files;
+        if files.is_reading_a_file.get() {
+            return;
+        }
+        let Some((path, changed)) = self.preview_to_read() else { return };
+        files.is_reading_a_file.set(true);
+        self.find_in_background(move || {
+            let shown = Preview::read(&path);
+            News::Preview(Previewed { path, changed, shown })
+        });
+    }
+
+    fn is_page_covered(&self) -> bool {
+        *self.0.typing.borrow() != Typing::Nothing
+            || is_there(&self.0.form)
+            || self.0.overlay.is_open()
+            || self.is_reminding()
+            || self.0.screen.with(|screen| screen.help || screen.picker.is_some())
+    }
+
+    fn picture_to_show(&self) -> Option<(PathBuf, Timestamp, Picture, Area)> {
+        if self.is_page_covered() {
+            return None;
+        }
+        let body = self.0.files.body();
+        self.0.screen.with(|screen| {
+            let path = match screen.selected()? {
+                RowId::File(path) if screen.is_on_projects() => path,
+                _ => return None,
+            };
+            let changed = screen.projects.preview.as_ref()?.changed;
+            match screen.preview_of(path)? {
+                Preview::Picture(picture) => {
+                    Some((path.clone(), changed, picture.clone(), place_of_preview(body, screen)?))
+                }
+                _ => None,
+            }
+        })
+    }
+
+    fn place_picture(&self) {
+        let files = &self.0.files;
+        let view = &files.picture;
+        let Some((path, changed, picture, place)) = self.picture_to_show() else {
+            view.visible(false);
+            return;
+        };
+        let wanted = Some((path, changed));
+        if *files.shown.borrow() != wanted {
+            let session = self.0.app.session();
+            let image = Image::from_rgba(session.context(), picture.width, picture.height, &picture.pixels);
+            view.image(image.ok());
+            *files.shown.borrow_mut() = wanted;
+        }
+        let (width, height) =
+            view.fitted_size(place.width.max(0) as u32, place.height.max(0) as u32, view.cell_aspect());
+        let left = place.x + (place.width - width as i32) / 2;
+        view.width(width)
+            .height(height)
+            .position(Edge::Left, left.max(0) as u32)
+            .position(Edge::Top, place.y.max(0) as u32)
+            .visible(width > 0 && height > 0);
+    }
+
+    pub fn place_of_picture(&self) -> Option<(PathBuf, Area)> {
+        self.picture_to_show().map(|(path, _, _, place)| (path, place))
+    }
+
+    fn folders_to_look_into(&self) -> Option<(String, Vec<String>)> {
+        let is_wanted = self.is_on_projects() || self.is_finding();
+        is_wanted.then(|| self.0.screen.with(Screen::wants_a_look)).flatten()
     }
 
     pub(super) fn look_at_files(&self) {
@@ -169,7 +302,7 @@ impl Ui {
         if files.is_reading.get() {
             return;
         }
-        let Some((list, paths)) = self.0.screen.with(Screen::wants_a_look) else { return };
+        let Some((list, paths)) = self.folders_to_look_into() else { return };
         files.is_reading.set(true);
         let home = self.0.options.outside.home.clone();
         self.find_in_background(move || News::Contents(list, Contents::read(paths, &home)));
@@ -185,8 +318,13 @@ impl Ui {
     pub fn is_looking_at_files(&self) -> bool {
         let files = &self.0.files;
         let waits_for_managers = files.is_asking_for_managers.get() && files.managers.get().is_none();
-        let waits_for_files = self.0.screen.with(|screen| screen.wants_a_look().is_some());
-        waits_for_files || files.is_reading.get() || files.is_indexing.get() || waits_for_managers
+        let waits_for_files = self.folders_to_look_into().is_some();
+        let waits_for_a_preview = files.is_reading_a_file.get() || self.preview_to_read().is_some();
+        waits_for_files
+            || waits_for_a_preview
+            || files.is_reading.get()
+            || files.is_indexing.get()
+            || waits_for_managers
     }
 
     fn managers(&self) -> &Managers {
@@ -224,9 +362,14 @@ impl Ui {
     }
 
     pub(super) fn act_on_projects(&self, act: Act) -> bool {
+        if self.0.screen.with(Screen::shows_a_large_preview) && self.act_on_large_preview(act) {
+            return true;
+        }
         let selected = self.selected();
         let is_on_a_task = matches!(selected, Some(RowId::Entry(_)));
         match act {
+            Act::Toggle if matches!(selected, Some(RowId::File(_))) => self.look_closer(true),
+            Act::Fold => self.turn_versions(),
             Act::Down => self.step_within(1),
             Act::Up => self.step_within(-1),
             Act::First => self.step_within(isize::MIN / 2),
@@ -265,20 +408,80 @@ impl Ui {
         true
     }
 
-    fn step_within(&self, by: isize) {
-        let (rows, selected) = self.0.screen.with(|screen| {
-            let is_among = screen.is_among_projects();
-            let rows = if is_among { screen.project_rows() } else { screen.rows_of_project() };
-            (rows, screen.selected().cloned())
+    fn act_on_large_preview(&self, act: Act) -> bool {
+        match act {
+            Act::Down => self.step_among_files(1),
+            Act::Up => self.step_among_files(-1),
+            Act::First => self.step_among_files(isize::MIN / 2),
+            Act::Last => self.step_among_files(isize::MAX / 2),
+            Act::MoveDown => self.scroll_preview(SCROLLED_ROWS, 0),
+            Act::MoveUp => self.scroll_preview(-SCROLLED_ROWS, 0),
+            Act::Right => self.scroll_preview(0, 1),
+            Act::Left if self.0.screen.with(|screen| screen.projects.scrolled.1 > 0) => {
+                self.scroll_preview(0, -1);
+            }
+            Act::Toggle | Act::Close | Act::Left | Act::NextPane | Act::PreviousPane => {
+                self.look_closer(false);
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    fn look_closer(&self, is_large: bool) {
+        self.0.screen.update(|screen| screen.projects.look_closer(is_large));
+    }
+
+    fn scroll_preview(&self, rows: isize, columns: isize) {
+        self.0.screen.update(|screen| {
+            let (all_rows, all_columns) = match screen.selected_preview() {
+                Some(Preview::Sheet(sheet)) => (sheet.rows.len(), sheet.all_columns),
+                Some(Preview::Text(lines)) => (lines.len(), 1),
+                _ => return,
+            };
+            let (row, column) = screen.projects.scrolled;
+            let moved = |from: usize, by: isize, all: usize| {
+                from.saturating_add_signed(by).min(all.saturating_sub(1))
+            };
+            screen.projects.scrolled = (moved(row, rows, all_rows), moved(column, columns, all_columns));
         });
+    }
+
+    fn step_among_files(&self, by: isize) {
+        let (files, selected) = self.0.screen.with(|screen| {
+            let is_file = |row: &RowId| matches!(row, RowId::File(_));
+            let files: Vec<RowId> = screen.rows_of_project().into_iter().filter(is_file).collect();
+            (files, screen.selected().cloned())
+        });
+        self.0.screen.update(|screen| screen.projects.scrolled = (0, 0));
+        self.step_through(files, selected, by);
+    }
+
+    fn turn_versions(&self) {
+        let is_turned = self.0.screen.update(Screen::turn_versions);
+        if !is_turned {
+            self.say("There are no older versions here. z shows them under a file that has them");
+        }
+    }
+
+    fn step_through(&self, rows: Vec<RowId>, selected: Option<RowId>, by: isize) {
         let last = rows.len().saturating_sub(1);
         let at = selected.and_then(|id| rows.iter().position(|row| *row == id));
         let next = at.map_or(0, |at| (at as isize).saturating_add(by).clamp(0, last as isize) as usize);
         self.select(rows.into_iter().nth(next));
     }
 
+    fn step_within(&self, by: isize) {
+        let (rows, selected) = self.0.screen.with(|screen| {
+            let is_among = screen.is_among_projects();
+            let rows = if is_among { screen.project_rows() } else { screen.rows_of_project() };
+            (rows, screen.selected().cloned())
+        });
+        self.step_through(rows, selected, by);
+    }
+
     fn select_project(&self) {
-        self.select(self.project().map(|project| RowId::Project(project.list)));
+        self.select(self.0.screen.with(Screen::chosen_row));
     }
 
     fn enter_project(&self) {
@@ -302,7 +505,7 @@ impl Ui {
 
     pub(super) fn open_on_projects(&self, id: &RowId) {
         match id {
-            RowId::Project(_) => self.enter_project(),
+            RowId::Project(_) | RowId::Collection(_) => self.enter_project(),
             RowId::File(path) => self.open_file(path),
             RowId::MoreFiles(file_type) => {
                 self.0.screen.update(|screen| screen.projects.fold(*file_type));
@@ -357,6 +560,7 @@ impl Ui {
     fn open_folder(&self) {
         match self.folder_of_selected() {
             Some(shown) => self.show_folder_of(shown),
+            None if self.project().is_none() => self.say("Choose a file first, then y opens its folder"),
             None => self.say("Nothing is attached to this project yet. Press + to attach a folder"),
         }
     }
@@ -449,7 +653,12 @@ impl Ui {
             self.go(Page::Projects);
         }
         let Some(project) = self.project() else {
-            self.say("Make a project first: press a and type project Blog");
+            let has_projects = self.0.screen.with(|screen| !screen.data.projects.all.is_empty());
+            self.say(if has_projects {
+                "Choose a project at the left first, then + attaches files to it"
+            } else {
+                "Make a project first: press a and type project Blog"
+            });
             return;
         };
         if !self.0.files.is_indexing.replace(true) {

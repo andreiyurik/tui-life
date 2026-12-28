@@ -23,6 +23,7 @@ pub mod page;
 pub mod pages;
 pub mod panel;
 pub mod pixels;
+pub mod preview;
 pub mod projects;
 pub mod reminder;
 pub mod screen;

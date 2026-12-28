@@ -291,6 +291,7 @@ impl Ui {
                     self.confirm_picker();
                 }
             }
+            Hit::Row(id @ RowId::File(_)) if press.was_chosen => self.open_on_projects(&id),
             Hit::Row(_) if press.was_chosen => self.toggle(),
             Hit::Day(_) if press.was_chosen => self.open_capture(Typing::New, ""),
             _ => {}

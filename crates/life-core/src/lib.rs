@@ -44,6 +44,7 @@ pub mod text;
 pub mod timeline;
 pub mod timer;
 pub mod today;
+pub mod versions;
 pub mod views;
 
 pub use error::{Error, Result};

@@ -360,26 +360,31 @@ fn lists() -> Vec<Change> {
     ]
 }
 
-const PRICES: &str = "Plan,Price,Users\nStart,9,1\nTeam,29,10\nCompany,99,50\n";
-const TEXT: &str = "# Launch page\n\nWho it is for, what it does, and one button.\n";
-const PICTURE: &str = concat!(
-    "<svg xmlns='http://www.w3.org/2000/svg' width='320' height='200'>",
-    "<rect width='320' height='200' fill='#1e66f5'/>",
-    "<circle cx='160' cy='100' r='60' fill='#eff1f5'/></svg>\n"
-);
-const FILES: &[(&str, i64, &str)] = &[
+const PRICES: &[u8] =
+    b"Plan,Price,Users,Projects,Support\nStart,9,1,3,Email\nTeam,29,10,25,Chat\nCompany,99,50,Any,Phone\n";
+const OLD_PRICES: &[u8] = b"Plan,Price,Users\nStart,7,1\nTeam,25,10\nCompany,89,50\n";
+const VISITORS: &[u8] = b"Month,Visitors,From search,Signed up\nJuly,610,180,9\nAugust,840,310,14\nSeptember,990,420,21\nOctober,1240,560,33\nNovember,1810,900,52\nDecember,2650,1420,88\n";
+const LAUNCH_PAGE: &[u8] = b"# Launch page\n\nWho it is for, what it does, and one button.\n\n## Above the fold\n\n- One sentence about the result\n- A picture of the product\n- The button: Try it for free\n\n## Below\n\n1. Three reasons to switch\n2. Prices, the same as in the table\n3. Questions people ask\n";
+const QUESTIONS: &[u8] =
+    b"# Questions\n\n- Can I leave at any time?\n- Where is my data kept?\n- Is there a price for schools?\n";
+const OFFER: &[u8] = b"# Offer\n\nThe same page in a second language, ready in two weeks.\n";
+const HARBOUR: &[u8] = include_bytes!("demo/harbour.jpg");
+const MOUNTAINS: &[u8] = include_bytes!("demo/mountains.jpg");
+const LOGO: &[u8] = include_bytes!("demo/logo.png");
+const PLAN: &[u8] = include_bytes!("demo/plan.png");
+const FILES: &[(&str, i64, &[u8])] = &[
     ("Work/Prices 2027.csv", 2, PRICES),
-    ("Work/Website/Visitors.csv", 1, "Month,Visitors\nOctober,1240\nNovember,1810\nDecember,2650\n"),
+    ("Work/Website/Visitors.csv", 1, VISITORS),
     ("Work/Website/Competitors v2.csv", 6, PRICES),
-    ("Work/Website/Competitors v1.csv", 19, PRICES),
-    ("Work/Website/texts/Launch page.md", 0, TEXT),
-    ("Work/Website/texts/Questions.md", 4, TEXT),
-    ("Work/Website/photos/Team.svg", 3, PICTURE),
-    ("Work/Website/photos/Office.svg", 12, PICTURE),
-    ("Work/Website/photos/Logo.svg", 40, PICTURE),
-    ("Work/Clients/Offer.md", 9, TEXT),
-    ("Home/Kitchen/Budget.csv", 5, "Thing,Price\nTap,60\nLamp,35\n"),
-    ("Home/Kitchen/Plan.svg", 21, PICTURE),
+    ("Work/Website/Competitors v1.csv", 19, OLD_PRICES),
+    ("Work/Website/texts/Launch page.md", 0, LAUNCH_PAGE),
+    ("Work/Website/texts/Questions.md", 4, QUESTIONS),
+    ("Work/Website/photos/Harbour.jpg", 3, HARBOUR),
+    ("Work/Website/photos/Mountains.jpg", 12, MOUNTAINS),
+    ("Work/Website/photos/Logo.png", 40, LOGO),
+    ("Work/Clients/Offer.md", 9, OFFER),
+    ("Home/Kitchen/Budget.csv", 5, b"Thing,Price\nTap,60\nLamp,35\nShelf,48\n"),
+    ("Home/Kitchen/Plan.png", 21, PLAN),
 ];
 
 pub fn home(folder: &Path) -> PathBuf {
@@ -387,12 +392,12 @@ pub fn home(folder: &Path) -> PathBuf {
 }
 
 pub fn fill_home(home: &Path, today: Date) -> Result<()> {
-    for (name, days, text) in FILES {
+    for (name, days, bytes) in FILES {
         let path = home.join(name);
         let changed = today.saturating_sub(days.days()).at(9, 20, 0, 0).to_zoned(TimeZone::system());
         let write = || {
             path.parent().map_or(Ok(()), fs::create_dir_all)?;
-            fs::write(&path, text)?;
+            fs::write(&path, bytes)?;
             let changed = changed.map(SystemTime::from).unwrap_or_else(|_| SystemTime::now());
             fs::File::options().write(true).open(&path)?.set_modified(changed)
         };

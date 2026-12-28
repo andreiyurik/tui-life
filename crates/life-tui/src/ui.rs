@@ -173,6 +173,8 @@ impl Ui {
         capture.panel.add(&capture.list).add(&line).add(&capture.preview).add(&capture.ghost);
         let chat = Chat::new(app, palette, &options.assistant.folder);
         app.root().add(&screen);
+        let files = Files::new(app);
+        app.root().add(files.picture());
         let writer = Writer::new(app);
         app.root().add(chat.view()).add(&capture.panel);
         let chooser = Chooser::new(app, palette);
@@ -189,7 +191,7 @@ impl Ui {
             chooser,
             finder,
             writer,
-            files: Files::default(),
+            files,
             typing: RefCell::new(Typing::Nothing),
             form: RefCell::new(None),
             overlay,
@@ -221,7 +223,7 @@ impl Ui {
         ui.watch_timer();
         ui.notice_reminders();
         ui.show_reminder();
-        ui.look_at_files();
+        ui.follow_files();
         ui
     }
 
@@ -373,7 +375,7 @@ impl Ui {
     fn select(&self, id: Option<RowId>) {
         if let Some(id) = id {
             self.0.screen.update(|screen| screen.select(id));
-            self.look_at_files();
+            self.follow_files();
         }
     }
 
@@ -382,10 +384,11 @@ impl Ui {
         if is_new {
             self.0.screen.update(|screen| {
                 screen.projects.grow_stale();
+                screen.projects.look_closer(false);
                 screen.open(page);
             });
             self.reveal();
-            self.look_at_files();
+            self.follow_files();
         }
     }
 
@@ -433,7 +436,7 @@ impl Ui {
         self.place_writer();
         self.forget_answered_reminders();
         self.renew_finder();
-        self.look_at_files();
+        self.follow_files();
     }
 
     fn refresh(&self) {
@@ -456,7 +459,7 @@ impl Ui {
         }
         self.watch_timer();
         self.show_reminder();
-        self.look_at_files();
+        self.follow_files();
     }
 
     fn apply_palette(&self, palette: Palette) {
@@ -485,6 +488,7 @@ impl Ui {
         let (width, height) = self.0.app.size();
         let across = self.0.chat.place((i32::from(width), i32::from(height)));
         self.0.screen.width(across.max(1) as u32);
+        self.0.files.set_room(across, i32::from(height));
         let panel = CAPTURE_WIDTH.min(across - 2).max(1);
         let told =
             rows_of(&self.0.capture.preview.text(), panel - 2 * CAPTURE_PADDING).min(MOST_PREVIEW_ROWS);
@@ -507,6 +511,7 @@ impl Ui {
         self.place_chooser();
         self.place_finder();
         self.place_writer();
+        self.follow_files();
     }
 
     fn open_capture(&self, typing: Typing, text: &str) {

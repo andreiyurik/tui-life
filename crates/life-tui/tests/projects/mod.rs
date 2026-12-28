@@ -17,6 +17,13 @@ impl Stage {
         self.settle();
     }
 
+    fn come_back(&self) {
+        self.app.feed(b"\x1b[O");
+        self.app.feed(b"\x1b[I");
+        self.settle();
+        self.wait_for_files();
+    }
+
     fn home(&self) -> PathBuf {
         demo::home(self.folder.path())
     }
@@ -68,11 +75,11 @@ fn a_project_shows_its_tasks_and_its_files_by_type_with_the_newest_first() {
     let frame = stage.app.text();
     let at = |text: &str| frame.find(text).unwrap_or_else(|| panic!("no {text} in\n{frame}"));
     assert!(at("Visitors.csv") < at("Prices 2027.csv"));
-    assert!(at("Competitors v2.csv") < at("Competitors v1.csv"));
+    assert!(at("Prices 2027.csv") < at("Competitors v2.csv"));
     stage.press(&["j"]);
     assert_eq!(stage.selected(), RowId::Project("home".to_owned()));
     stage.wait_for_files();
-    stage.must_show(&["~/Home/Kitchen", "Plan.svg", "2 files"]);
+    stage.must_show(&["~/Home/Kitchen", "Plan.png", "2 files"]);
 }
 
 #[test]
@@ -258,6 +265,7 @@ fn long_groups_are_folded_and_open_with_enter() {
         stage.write(&format!("Home/Kitchen/photo {number:02}.jpg"));
     }
     stage.write("Home/Kitchen/drawing.step");
+    stage.come_back();
     stage.select(RowId::Project("home".to_owned()));
     stage.wait_for_files();
     stage.must_show(&["Photos  13", "5 more", "Other files  1", "Show them"]);
@@ -284,10 +292,7 @@ fn a_folder_from_another_computer_is_told_and_new_files_come_with_the_focus() {
     stage.press(&["y"]);
     stage.must_show(&["~/Elsewhere is not on this computer"]);
     stage.write("Elsewhere/map.pdf");
-    stage.app.feed(b"\x1b[O");
-    stage.app.feed(b"\x1b[I");
-    stage.settle();
-    stage.wait_for_files();
+    stage.come_back();
     stage.must_show(&["map.pdf"]);
 }
 
@@ -330,4 +335,227 @@ fn a_file_that_is_gone_is_told() {
     stage.must_show(&["Visitors.csv is not there any more"]);
     stage.wait_for_files();
     assert!(!stage.saved().projects.all.is_empty() && stage.opened.borrow().is_empty());
+}
+
+#[test]
+fn older_versions_hide_under_the_newest_until_z() {
+    let stage = Stage::on_projects(130, 44);
+    stage.must_show(&["Tables  4", "Competitors v2.csv", "▸ 1 older"]);
+    assert!(!stage.shows("Competitors v1.csv"));
+    let newest = stage.file("Work/Website/Competitors v2.csv");
+    stage.select(newest.clone());
+    stage.must_show(&["z older versions"]);
+    stage.press(&["z", "j"]);
+    assert_eq!(stage.selected(), stage.file("Work/Website/Competitors v1.csv"));
+    stage.must_show(&["└", "▾ older"]);
+    stage.press(&["z"]);
+    assert_eq!(stage.selected(), newest);
+    assert!(!stage.shows("Competitors v1.csv"));
+    stage.select(stage.file("Work/Website/Visitors.csv"));
+    stage.press(&["z"]);
+    stage.must_show(&["There are no older versions here"]);
+}
+
+#[test]
+fn a_table_is_seen_beside_and_closer_with_space() {
+    let stage = Stage::on_projects(130, 44);
+    stage.select(stage.file("Work/Website/Visitors.csv"));
+    stage.wait_for_files();
+    stage.must_show(&["Month", "From search", "2650", "6 rows, 4 columns", "looks closer"]);
+    stage.press(&["space"]);
+    stage.must_show(&["Visitors.csv", "~/Work/Website", "1 of 8", "Signed up", "88", "Space close"]);
+    assert!(!stage.shows("Lists without files"));
+    stage.press(&["l", "l"]);
+    assert!(!stage.shows("Visitors  ") && !stage.shows("Month") && stage.shows("From search"));
+    stage.press(&["h", "h"]);
+    stage.must_show(&["Month"]);
+    stage.press(&["shift+j"]);
+    assert!(!stage.shows("July"));
+    stage.press(&["shift+k"]);
+    stage.must_show(&["July"]);
+    stage.press(&["j"]);
+    stage.wait_for_files();
+    stage.must_show(&["Prices 2027.csv", "2 of 8", "Support", "Phone"]);
+    stage.press(&["enter"]);
+    assert_eq!(stage.opened.borrow().len(), 1);
+    stage.press(&["escape"]);
+    stage.must_show(&["Lists without files"]);
+    assert_eq!(stage.selected(), stage.file("Work/Prices 2027.csv"));
+}
+
+#[test]
+fn a_note_is_read_without_opening_it_and_scrolls() {
+    let stage = Stage::on_projects(80, 24);
+    let text: String = (1..=60).map(|line| format!("Line {line}\n")).collect();
+    fs::write(stage.home().join("Work/Website/texts/Long.md"), text).unwrap();
+    stage.come_back();
+    stage.select(stage.file("Work/Website/texts/Long.md"));
+    stage.press(&["space"]);
+    stage.wait_for_files();
+    stage.must_show(&["Long.md", "Line 1"]);
+    stage.press(&["shift+j", "shift+j"]);
+    stage.must_show(&["Line 21"]);
+    assert!(!stage.shows("Line 9"));
+    stage.press(&["shift+k", "shift+k", "shift+k"]);
+    stage.must_show(&["Line 9"]);
+}
+
+#[test]
+fn a_picture_stands_in_its_place_and_leaves_with_the_page() {
+    let stage = Stage::on_projects(130, 44);
+    assert!(stage.ui.place_of_picture().is_none());
+    let picture = stage.home().join("Work/Website/photos/Harbour.jpg");
+    stage.select(RowId::File(picture.clone()));
+    stage.wait_for_files();
+    stage.must_show(&["480 × 320"]);
+    let (path, beside) = stage.ui.place_of_picture().unwrap();
+    assert_eq!(path, picture);
+    assert!(stage.app.text().contains(['▀', '▄', '█']));
+    stage.press(&["space"]);
+    let (_, large) = stage.ui.place_of_picture().unwrap();
+    assert!(large.width > beside.width && large.height > beside.height);
+    stage.press(&["a"]);
+    assert!(stage.ui.place_of_picture().is_none(), "nothing covers what is typed");
+    stage.press(&["escape"]);
+    assert!(stage.ui.place_of_picture().is_some());
+    for covering in ["?", "/", "s", "f"] {
+        stage.press(&[covering]);
+        assert!(stage.ui.place_of_picture().is_none(), "{covering}\n{}", stage.app.text());
+        stage.press(&["escape"]);
+        assert!(stage.ui.place_of_picture().is_some(), "{covering}\n{}", stage.app.text());
+    }
+    stage.press(&["1"]);
+    assert!(stage.ui.place_of_picture().is_none());
+    stage.press(&["0"]);
+    stage.wait_for_files();
+    stage.must_show(&["Lists without files"]);
+}
+
+#[test]
+fn tables_and_photos_of_all_projects_stand_together() {
+    let stage = Stage::on_projects(130, 44);
+    stage.must_show(&["From all projects", "All tables", "All photos", "All documents"]);
+    stage.press(&["j", "j"]);
+    assert_eq!(stage.selected(), RowId::Collection(FileType::Table));
+    stage.must_show(&[
+        "All tables",
+        "5 tables",
+        "December 2026  5",
+        "By project",
+        "Budget.csv",
+        "Visitors.csv",
+    ]);
+    assert!(!stage.shows("+ Attach") && !stage.shows("To do"));
+    let row = stage.line_with("Budget.csv");
+    assert!(row.contains("Home"), "{row}");
+    stage.press(&["l"]);
+    assert_eq!(stage.selected(), stage.file("Work/Website/Visitors.csv"));
+    stage.wait_for_files();
+    stage.must_show(&["Project", "From search"]);
+    stage.press(&["+"]);
+    stage.must_show(&["Choose a project at the left first"]);
+    stage.press(&["y"]);
+    assert_eq!(stage.shown.borrow().len(), 1);
+    stage.press(&["h", "j", "l", "space"]);
+    stage.wait_for_files();
+    stage.must_show(&["Harbour.jpg", "1 of 4"]);
+    stage.press(&["shift+g"]);
+    stage.wait_for_files();
+    stage.must_show(&["Logo.png", "4 of 4"]);
+}
+
+#[test]
+fn the_assistant_hears_of_the_project_and_never_of_a_file() {
+    let stage = Stage::on_projects(130, 44);
+    let table = stage.file("Work/Website/Visitors.csv");
+    stage.select(table.clone());
+    let told = stage.ui.whereabouts();
+    assert!(told.contains("project \"Work\", ref work") && !told.contains("Visitors"), "{told}");
+    stage.select(RowId::Collection(FileType::Table));
+    stage.select(table);
+    let told = stage.ui.whereabouts();
+    assert!(told.contains("project \"Work\", ref work") && !told.contains("Visitors"), "{told}");
+}
+
+#[test]
+fn a_collection_without_files_gives_way_to_a_project() {
+    let stage = Stage::on_projects(130, 44);
+    stage.select(RowId::Collection(FileType::Photo));
+    stage.press(&["k", "k", "k"]);
+    for attachment in ["work/~/Work/Website", "home/~/Home/Kitchen"] {
+        let list = attachment.split('/').next().unwrap();
+        stage.select(RowId::Project(list.to_owned()));
+        stage.select(RowId::Attachment(attachment.to_owned()));
+        stage.press(&["d", "d"]);
+        stage.wait_for_files();
+    }
+    assert!(!stage.shows("All photos"));
+    stage.must_show(&["All tables"]);
+}
+
+#[test]
+fn a_file_is_found_by_its_name_from_any_page_and_shown_in_its_project() {
+    let stage = Stage::on_projects(130, 44);
+    stage.press(&["1", "/"]);
+    stage.app.type_text("plan png");
+    stage.wait_for_files();
+    let found = stage.ui.found();
+    let at = found.iter().position(|row| row == "[Files]").unwrap_or_else(|| panic!("{found:?}"));
+    assert_eq!(found[at + 1], "Plan.png");
+    stage.must_show(&["~/Home/Kitchen"]);
+    while !stage.shows("Enter shows it in its project") {
+        stage.press(&["down"]);
+    }
+    stage.press(&["enter"]);
+    stage.wait_for_files();
+    assert_eq!((stage.page(), stage.selected()), (Page::Projects, stage.file("Home/Kitchen/Plan.png")));
+    assert!(stage.ui.place_of_picture().is_some());
+}
+
+#[test]
+fn a_new_file_is_found_without_a_visit_to_the_projects() {
+    let stage = Stage::on_projects(130, 44);
+    stage.press(&["1"]);
+    stage.write("Work/Website/deep/Harvest 2027.xlsx");
+    stage.press(&["/"]);
+    stage.app.type_text("harvest");
+    stage.wait_for_files();
+    assert!(stage.ui.found().contains(&"Harvest 2027.xlsx".to_owned()), "{:?}", stage.ui.found());
+    stage.press(&["enter"]);
+    stage.wait_for_files();
+    assert_eq!(stage.selected(), stage.file("Work/Website/deep/Harvest 2027.xlsx"));
+}
+
+#[test]
+fn a_file_far_down_in_its_group_is_shown_when_it_was_searched_for() {
+    let stage = Stage::on_projects(130, 44);
+    for number in 1..=30 {
+        stage.write(&format!("Home/Kitchen/shot {number:02}.png"));
+    }
+    stage.come_back();
+    stage.press(&["1", "/"]);
+    stage.app.type_text("shot 17");
+    stage.wait_for_files();
+    stage.press(&["enter"]);
+    stage.wait_for_files();
+    assert_eq!(stage.selected(), stage.file("Home/Kitchen/shot 17.png"));
+    stage.must_show(&["shot 17.png"]);
+}
+
+#[test]
+fn a_month_with_many_photos_tells_how_many_there_are_and_not_how_many_are_shown() {
+    let stage = Stage::on_projects(130, 44);
+    let harbour = stage.home().join("Work/Website/photos/Harbour.jpg");
+    let changed = fs::metadata(harbour).unwrap().modified().unwrap();
+    for number in 1..=230 {
+        let photo = stage.write(&format!("Home/Kitchen/shot {number:03}.png"));
+        fs::File::options().write(true).open(photo).unwrap().set_modified(changed).unwrap();
+    }
+    stage.come_back();
+    stage.select(RowId::Collection(FileType::Photo));
+    stage.must_show(&["234 photos", "December 2026  233"]);
+    stage.press(&["l", "shift+g"]);
+    assert_eq!(stage.selected(), RowId::MoreFiles(FileType::Photo));
+    stage.press(&["enter", "shift+g", "k"]);
+    assert_eq!(stage.selected(), stage.file("Work/Website/photos/Logo.png"));
 }

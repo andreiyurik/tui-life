@@ -39,6 +39,7 @@ An empty Life starts with a few questions: your main goal, a habit, your body, y
 
 - **Things**: tasks open and done, subtasks, details, notes, events, lists, sections, folders, filters, tags, goals, habits, countdowns, books, accounts, bills, payments, reviews. `Enter` goes to the thing itself, wherever it is, also when it is folded, done or archived.
 - **Commands**: everything that works at this moment, with its key at the right, and every page, view and setting.
+- **Files** of your projects, by name. `Enter` shows the file in its project, where `Space` looks closer and `Enter` opens it.
 - **Days**: `12 jan`, `tomorrow` or `next friday` opens that day in the Calendar or the Journal.
 
 Words may come in any order and in parts. Typing mistakes are forgiven when nothing fits better, and so is the wrong keyboard layout: `цщкл` finds Work. `Tab` or a right click shows what else you can do with a thing, `Ctrl+D` finishes a task and `Ctrl+T` plans it for today without leaving the window. An empty field shows what you opened lately. `Esc` brings you back to where you were.
@@ -166,12 +167,20 @@ Drag a bar to move it, or one of its ends to change the first or the last day. D
 
 A project is a list of tasks with folders and files attached to it, so the board, the calendar and the timer work for it as they are. `0` opens the page: your projects at the left, the selected one in the middle with its tasks, folders and files by type, and what is selected or changed last at the right.
 
+A selected photo, table or text is seen at the right without opening it: `xlsx`, `xls`, `ods` and `csv` as a table, photos in full color where the terminal can show them (foot, kitty, Ghostty, WezTerm), and notes as text. Other files show their size and date.
+
+Under your projects stand All tables, All photos and All documents: the files of every project together, by month, the newest first.
+
+`Plan.xlsx`, `Plan v2.xlsx` and `Plan copy 2026-12-10.xlsx` in one folder are versions of one file. Only the one changed last is shown, with `▸ 2 older` beside it.
+
 Files stay where they are. Life keeps only the path, and never moves, changes or deletes a file.
 
 | Key | What it does |
 | --- | --- |
 | `+` | Attaches a folder or a file. Type a part of its name, or a path such as `~/Doc`; `Tab` goes into a folder. `Enter` attaches, a second `Enter` takes it off, and the window stays for the next one until `Esc` |
 | `Enter` or `l` | Goes into the project, opens a file in its program, opens a folder in the file manager |
+| `Space` | Looks closer at a file over the whole page. There `j` and `k` go to the next file, `J` and `K` scroll, `h` and `l` move through the columns of a table, and `Space` or `Esc` closes it |
+| `z` | Shows or hides the older versions of a file |
 | `h` | Back to the projects |
 | `y` | Opens the folder of what is selected in the file manager |
 | `o` | Opens the note of the project in Obsidian, or your vault when the project has no note |

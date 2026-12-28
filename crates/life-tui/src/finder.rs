@@ -1,18 +1,23 @@
 use crate::canvas::{Area, Canvas, Ink};
 use crate::commands::Command;
+use crate::pages::projects::mark_of as mark_of_file;
 use crate::pages::tasks::mark_of;
 use crate::screen::{Screen, counted};
 use crate::theme::{Palette, Rgb};
 
 use jiff::civil::Date;
+use jiff::tz::TimeZone;
+use life_core::files::FileNow;
 use life_core::filter::Filter;
-use life_core::find::{DayTyped, Index, Thing, Typed, What, Worth};
+use life_core::find::{DayTyped, Index, Searched, Thing, Typed, What, Worth};
 use life_core::layout::{on_russian_layout, on_us_layout};
 use life_core::matrix::Level;
 use life_core::own_filter::{Conditions, TagsMatch};
 use life_core::today::{Entry, EntryState, EntryType};
 use opentui::prelude::{Component, Painter};
+use std::cmp::Reverse;
 use std::ops::Range;
+use std::path::PathBuf;
 
 const REVEALED: f32 = 1.0;
 const MOST_ROWS: usize = 200;
@@ -22,6 +27,7 @@ const MOST_BESIDE_A_DAY: usize = 4;
 const MOST_RECENT: usize = 6;
 const MOST_USEFUL: usize = 6;
 const FEW: usize = 5;
+const MOST_FILES: usize = 5;
 const LEAST_LETTERS_OF_A_FILTER: usize = 3;
 const LEAST_ASIDE: i32 = 8;
 const LEAST_TITLE: i32 = 24;
@@ -46,6 +52,7 @@ pub enum Target {
     Thing(What),
     Command(Command),
     Deed(Deed),
+    File(PathBuf),
     More,
     Write(String),
     SaveAsFilter(Box<Conditions>),
@@ -219,6 +226,39 @@ impl Finding<'_> {
         Part { heading: "Commands", rows, count: found.len(), best }
     }
 
+    fn line_of_file(&self, file: &FileNow, searched: &Searched, typed: &Typed) -> Row {
+        let palette = self.screen.palette;
+        let changed = file.changed.to_zoned(TimeZone::system()).date();
+        let folder = file.path.parent().map(|folder| self.screen.projects.text_of(folder));
+        let name = file.name();
+        Row::line(Line {
+            mark: mark_of_file(file.file_type, palette),
+            marks: typed.marks_in(&name, searched),
+            aside: folder.unwrap_or_default(),
+            told: life_core::find::day_told(changed, self.today()),
+            ..Line::new(&name, Target::File(file.path.clone()), palette)
+        })
+    }
+
+    fn files(&self, typed: &Typed) -> Part {
+        let mut found: Vec<(Worth, &FileNow, Searched)> = self
+            .screen
+            .projects
+            .everything()
+            .newest()
+            .filter_map(|file| {
+                let searched = Searched::new(&file.name(), "", "");
+                typed.worth(&searched).map(|worth| (worth, file, searched))
+            })
+            .collect();
+        found.sort_by_key(|(worth, file, _)| (worth.class(), Reverse(file.changed)));
+        let best = found.first().map(|(worth, ..)| *worth);
+        let count = found.len();
+        let shown = found.iter().take(MOST_ROWS);
+        let rows = shown.map(|(_, file, searched)| self.line_of_file(file, searched, typed)).collect();
+        Part { heading: "Files", rows, count, best }
+    }
+
     fn days(&self, typed: &DayTyped) -> Part {
         let lines = typed.things().map(|thing| {
             let place =
@@ -250,13 +290,14 @@ impl Finding<'_> {
         let day = DayTyped::read(text, self.today());
         let as_filter = searched_as_filter(text, self.screen);
         let [mut things, mut doings] = [self.things(&typed), self.doings(&typed)];
-        if things.count + doings.count == 0 && day.is_none() {
+        let files = self.files(&typed);
+        if things.count + doings.count + files.count == 0 && day.is_none() {
             match &as_filter {
                 Some((asks, tasks)) => things = self.tasks_that_fit(asks, tasks),
                 None => [things, doings] = self.closest(&typed),
             }
         }
-        let found = things.count + doings.count;
+        let found = things.count + doings.count + files.count;
         let is_named = things.is_named_exactly() || doings.is_named_exactly();
         let doings_first = match (things.best, doings.best) {
             (Some(thing), Some(doing)) => doing < thing,
@@ -271,6 +312,8 @@ impl Finding<'_> {
             _ if second.count == 0 => MOST_ALONE,
             _ => MOST_IN_THE_FIRST_PART,
         };
+        let most_files = if self.shows_all { usize::MAX } else { MOST_FILES };
+        let files = files.cut(most_files, palette);
         let is_day_first = day.as_ref().is_some_and(|day| day.is_clear && !is_named) || first.count == 0;
         let days = day.map(|day| self.days(&day).whole()).unwrap_or_default();
         let first = first.cut(most, palette);
@@ -279,6 +322,7 @@ impl Finding<'_> {
         } else {
             first.into_iter().chain(days).chain(second.whole()).collect()
         };
+        rows.extend(files);
         if found < FEW || as_filter.is_some() {
             rows.push(Row::Heading(if rows.is_empty() { "Nothing found" } else { "Or" }.to_owned()));
         }

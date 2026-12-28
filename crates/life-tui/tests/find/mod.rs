@@ -36,7 +36,10 @@ fn slash_and_ctrl_k_open_the_same_window_and_esc_gives_back_the_same_screen() {
         let before = stage.app.text();
         stage.press(&["/"]);
         let with_slash = stage.ui.found();
-        assert!(with_slash.len() > 5 && stage.shows("Find a task, a page, a command, a day"), "{page:?}");
+        assert!(
+            with_slash.len() > 5 && stage.shows("Find a task, a file, a page, a command, a day"),
+            "{page:?}"
+        );
         stage.app.type_text("call");
         stage.press(&["down", "escape"]);
         assert_eq!(stage.app.text(), before, "{page:?}");

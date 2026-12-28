@@ -157,7 +157,7 @@ pub fn works_here(screen: &Screen, act: Act, history: History) -> bool {
         Some(RowId::List(filter)) => matches!(filter, Filter::List(_) | Filter::Own(_)),
         Some(RowId::Folder(name)) => name != ARCHIVED,
         Some(RowId::Group(key)) => matches!(key, GroupKey::Section(Some(_))),
-        Some(RowId::Shelf(_) | RowId::File(_) | RowId::MoreFiles(_)) => false,
+        Some(RowId::Shelf(_) | RowId::File(_) | RowId::MoreFiles(_) | RowId::Collection(_)) => false,
         _ => true,
     };
     let is_a_thing = chosen.is_some() && !is_a_place && is_an_own_place;
