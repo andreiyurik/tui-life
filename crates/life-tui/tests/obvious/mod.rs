@@ -35,7 +35,7 @@ impl Stage {
         self.task(title).state == life_core::today::EntryState::Done
     }
 
-    fn hits(&self) -> Vec<((u16, u16), Hit)> {
+    pub fn hits(&self) -> Vec<((u16, u16), Hit)> {
         let (width, height) = self.app.size();
         let mut found: Vec<((u16, u16), Hit)> = Vec::new();
         for y in 0..height {
@@ -51,7 +51,7 @@ impl Stage {
         found
     }
 
-    fn click_text(&self, text: &str) {
+    pub fn click_text(&self, text: &str) {
         let frame = self.app.text();
         let (y, line) =
             frame.lines().enumerate().find(|(_, line)| line.contains(text)).unwrap_or_else(|| {

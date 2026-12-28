@@ -8,7 +8,7 @@ use crate::library::Library;
 use crate::money::{Book, Money};
 use crate::need::{Need, needs};
 use crate::project::Projects;
-use crate::review::{Review, Sources};
+use crate::review::{Review, Sources, Weeks};
 use crate::series;
 use crate::statistics::Finishes;
 use crate::store::Store;
@@ -30,6 +30,7 @@ pub struct Snapshot {
     pub money: Money,
     pub library: Library,
     pub review: Review,
+    pub weeks: Weeks,
     pub focus: Focus,
     pub finishes: Finishes,
     pub countdowns: Countdowns,
@@ -73,19 +74,16 @@ impl Snapshot {
         let focus = Focus::of(store, &entries, &tasks);
         let countdowns = Countdowns::of(store, day);
         let finishes = Finishes::of(store, &tasks, &TimeZone::system());
-        let review = Review::of(
-            &Sources {
-                store,
-                entries: &entries,
-                measures: &measures,
-                book: &book,
-                goals: &today.goals,
-                habits: &today.habits,
-                library: &library,
-                focus: &focus,
-            },
-            day,
-        );
+        let weeks = Weeks::of(&Sources {
+            store,
+            entries: &entries,
+            measures: &measures,
+            book: &book,
+            today: &today,
+            library: &library,
+            focus: &focus,
+        });
+        let review = weeks.review_now(&today, &entries);
         let mut known = Known::of(&book, &measures, &today.goals, day);
         for budgeted in &money.categories {
             known.categories.entry(budgeted.category.clone()).or_default();
@@ -109,12 +107,17 @@ impl Snapshot {
             money,
             library,
             review,
+            weeks,
             entries,
         }
     }
 
     pub fn entry(&self, reference: &str) -> Option<Entry> {
         find_among(&self.entries, reference, self.today.day)
+    }
+
+    pub fn review_of(&self, week: Date) -> Review {
+        if week == self.review.week { self.review.clone() } else { self.weeks.review(week, &self.today) }
     }
 
     pub fn first_steps(&self) -> Vec<&'static str> {

@@ -143,5 +143,5 @@ fn a_birth_date_without_its_day_shows_the_form_it_wants() {
     assert!(stage.ui.capture_preview().contains("like born 1990-05-31"));
     assert!(stage.footer().starts_with("Not saved. Write your birth date"), "{}", stage.footer());
     stage.enter("-05-31");
-    assert!(stage.shows("born is 1990-05-31") && !stage.ui.is_typing(), "{}", stage.app.text());
+    assert!(stage.shows("your birth date is 31 May 1990") && !stage.ui.is_typing(), "{}", stage.app.text());
 }

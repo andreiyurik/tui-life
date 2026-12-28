@@ -99,7 +99,7 @@ pub fn fill(store: &mut Store, today: Date) -> Result<()> {
         }
     }
     changes.push(Change::create("setting", fields! { "name": "sex", "value": "male" }));
-    changes.extend(focus(today, &habits[1]));
+    changes.extend(focus(today, &habits[1], &goals[1]));
     changes.push(Change::create("target", fields! { "name": "waist", "value": 86, "unit": "cm" }));
     changes.push(Change::create("target", fields! { "name": "body-fat", "value": 16, "unit": "%" }));
     changes.extend(money(today));
@@ -227,10 +227,10 @@ const OUTLINE: &str = "pricing-outline";
 const SIGNUP_FORM: &str = "signup-form";
 const DAYS_OF_FOCUS: i64 = 300;
 const EARLIER_WORK_ENDED: i64 = 10;
-const EARLIER_WORK: [(&str, &str); 3] = [
-    ("signup-page", "Design the signup page"),
-    ("client-letters", "Letters to clients"),
-    ("product-plan", "Product plan"),
+const EARLIER_WORK: [(&str, &str, bool); 3] = [
+    ("signup-page", "Design the signup page", true),
+    ("client-letters", "Letters to clients", false),
+    ("product-plan", "Product plan", true),
 ];
 const EARLIER_TASKS: [(&str, &str, &str); 14] = [
     ("Send the offer to Acme", "work", "high"),
@@ -274,12 +274,15 @@ fn countdowns(today: Date) -> Vec<Change> {
     ]
 }
 
-fn focus(today: Date, reading: &str) -> Vec<Change> {
+fn focus(today: Date, reading: &str, launch: &str) -> Vec<Change> {
     let round_today = fields! { "day": today, "minutes": 25, "entry": PRICING_PAGE, "round": true };
     let mut changes = vec![Change::create("focus", round_today); 2];
-    changes.extend(EARLIER_WORK.map(|(reference, text)| {
+    changes.extend(EARLIER_WORK.map(|(reference, text, is_for_the_launch)| {
         let day = today.saturating_sub(EARLIER_WORK_ENDED.days());
-        let done = fields! { "type": "task", "text": text, "day": day, "state": "done", "list": "work" };
+        let mut done = fields! { "type": "task", "text": text, "day": day, "state": "done", "list": "work" };
+        if is_for_the_launch {
+            done.extend(fields! { "goal": launch });
+        }
         Change::set("entry", reference, done)
     }));
     changes.extend(EARLIER_TASKS.iter().enumerate().map(|(at, (text, list, priority))| {

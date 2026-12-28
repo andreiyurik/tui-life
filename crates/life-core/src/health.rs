@@ -28,9 +28,35 @@ const BELIEVABLE: &[(&str, &str, f64, f64)] = &[
     ("thigh", "cm", 20.0, 150.0),
 ];
 
+const WEIGHTS: &[(&str, f64)] = &[("kg", 1.0), ("g", 0.001), ("lb", 0.453_592_37), ("lbs", 0.453_592_37)];
+const LENGTHS: &[(&str, f64)] = &[
+    ("cm", 1.0),
+    ("mm", 0.1),
+    ("m", 100.0),
+    ("in", 2.54),
+    ("inch", 2.54),
+    ("inches", 2.54),
+    ("ft", 30.48),
+    ("km", 100_000.0),
+];
+
+pub fn converted(value: f64, from: &str, to: &str) -> Option<f64> {
+    let (from, to) = (from.to_lowercase(), to.to_lowercase());
+    if from == to {
+        return Some(value);
+    }
+    [WEIGHTS, LENGTHS].iter().find_map(|units| {
+        let size = |unit: &str| units.iter().find(|(name, _)| *name == unit).map(|(_, size)| *size);
+        Some((value * size(&from)? / size(&to)? * 100.0).round() / 100.0)
+    })
+}
+
 pub fn believable_range(name: &str, unit: &str) -> Option<(f64, f64)> {
-    let known = BELIEVABLE.iter().find(|(known, usual, ..)| *known == name && *usual == unit);
-    known.map(|(_, _, least, most)| (*least, *most))
+    let (_, usual, least, most) = BELIEVABLE.iter().find(|(known, ..)| *known == name)?;
+    if *usual == unit {
+        return Some((*least, *most));
+    }
+    Some((converted(*least, usual, unit)?.round(), converted(*most, usual, unit)?.round()))
 }
 
 pub fn usual_unit(name: &str) -> Option<&'static str> {
@@ -137,8 +163,12 @@ impl Health {
         let own_aim = |name: &str| {
             let record = store.record("target", name)?;
             let target = record.read::<TargetRecord>()?.value;
-            let in_force = |day: Date| measures.get(name)?.latest(day).map(|(_, value)| value);
-            Some(Aim { target, from: record.changed.day().and_then(in_force) })
+            let day = record.changed.day()?;
+            let measured_that_day = store.record("measure", &format!("{name}/{day}"));
+            let is_measured_later = measured_that_day.is_some_and(|one| one.changed > record.changed);
+            let before = if is_measured_later { day.yesterday().unwrap_or(day) } else { day };
+            let from = measures.get(name).and_then(|series| series.latest(before)).map(|(_, value)| value);
+            Some(Aim { target, from })
         };
         let aim = |name: &str| {
             own_aim(name).or_else(|| {
@@ -270,6 +300,17 @@ mod tests {
             let told = values.map(|value| (weight.left_to_target(value).unwrap() * 10.0).round() / 10.0);
             assert_eq!(told, left, "{values:?} {target}");
         }
+    }
+
+    #[test]
+    fn weights_and_lengths_are_converted_and_nothing_else() {
+        assert_eq!(converted(180.0, "lb", "kg"), Some(81.65));
+        assert_eq!(converted(81.65, "kg", "LBS"), Some(180.01));
+        assert_eq!(converted(35.0, "in", "cm"), Some(88.9));
+        assert_eq!(converted(35.0, "in", "in"), Some(35.0));
+        assert_eq!((converted(80.0, "cm", "kg"), converted(20.0, "%", "kg")), (None, None));
+        assert_eq!(believable_range("waist", "in"), Some((16.0, 98.0)));
+        assert!(unbelievable(WEIGHT, 180.0, "lb").is_none() && unbelievable(WEIGHT, 900.0, "lb").is_some());
     }
 
     #[test]

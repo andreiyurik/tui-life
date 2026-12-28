@@ -57,6 +57,8 @@ pub struct Session {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub tags: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub goal: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
 }
 
@@ -260,6 +262,16 @@ impl Focus {
             let series = series_and_day(reference).map(|(series, _)| series);
             by_reference.get(reference).or_else(|| by_reference.get(series?)).copied()
         };
+        let goal_named = |kind: &str, reference: &str| {
+            let goal = |reference: &str| {
+                store.once_known(kind, reference)?.fields.get("goal")?.as_str().map(str::to_owned)
+            };
+            goal(reference).or_else(|| goal(series_of(reference)))
+        };
+        let goal_of_entry = |reference: &str| {
+            let parent = || entry_of(reference)?.parent.as_deref();
+            goal_named("entry", reference).or_else(|| goal_named("entry", parent()?))
+        };
         let read = |record: &Record| {
             let read: FocusRecord = record.read()?;
             let entry = read.entry.as_deref().and_then(entry_of);
@@ -271,7 +283,13 @@ impl Focus {
                 (None, Some(habit)) => Some(name_of(store, "habit", habit)),
                 (None, None) => None,
             };
+            let goal = match (&read.entry, &read.habit) {
+                (Some(reference), _) => goal_of_entry(reference),
+                (None, Some(habit)) => goal_named("habit", habit),
+                (None, None) => None,
+            };
             Some(Session {
+                goal,
                 reference: record.reference.clone(),
                 day: read.day,
                 time: read.time,

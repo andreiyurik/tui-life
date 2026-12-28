@@ -54,6 +54,9 @@ impl Ui {
         if self.act_on_goals(act) || self.act_on_cockpit(act) {
             return;
         }
+        if self.act_on_review(act) || self.act_on_money(act) {
+            return;
+        }
         if self.act_on_library(act) || self.act_on_health(act) {
             return;
         }
@@ -68,7 +71,7 @@ impl Ui {
             Act::Last if is_calendar => self.show_day(self.shown_day().last_of_month()),
             Act::Today if is_calendar => self.show_day(self.today()),
             Act::NextView if self.page() == Page::Review => {
-                let week = self.0.screen.with(|screen| screen.data.review.week);
+                let week = self.0.screen.with(Screen::shown_week);
                 self.open_statistics(Period::Week, week);
             }
             Act::NextView => {
@@ -750,7 +753,11 @@ impl Ui {
                     .unwrap_or_default();
                 drop(store);
                 values.extend(fields! { "week": week });
+                let question = self.asked_question();
                 self.open_form_with("review", Some(reference), Some(values));
+                if let Some(form) = &*self.0.form.borrow() {
+                    form.focus(question);
+                }
             }
             RowId::Measure(name) => self.correct(&name, None),
             RowId::MeasureDay(name, day) => self.correct(&name, Some(day)),

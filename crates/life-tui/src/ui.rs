@@ -14,9 +14,11 @@ mod lanes;
 mod library;
 mod lists;
 mod matrix;
+mod money;
 mod pointer;
 mod projects;
 mod remind;
+mod review;
 mod sheet;
 mod suggest;
 mod talk;
@@ -729,13 +731,18 @@ impl Ui {
             () if screen.is_on_calendar() => screen.calendar.day,
             () if screen.is_on_timeline() => screen.tasks.timeline.day,
             () if screen.is_on_statistics() => screen.focus.day,
+            () if screen.is_on_review() => screen.shown_week(),
             () if screen.is_on_goals() => {
                 screen.selected_habit().map_or(screen.data.today.day, |(_, day)| day)
             }
             () => screen.data.journal.day,
         });
         let to = day_to_go(text, day, self.today())?;
-        Some(if self.is_on_a_habit() { latest_meant(text, to, self.today()) } else { to })
+        Some(if self.is_on_a_habit() || self.is_on_review() {
+            latest_meant(text, to, self.today())
+        } else {
+            to
+        })
     }
 
     fn is_on_a_habit(&self) -> bool {
@@ -839,6 +846,7 @@ impl Ui {
                 Some(day) if self.is_on_calendar() => self.go_on_calendar(day),
                 Some(day) if self.is_on_timeline() => self.go_on_timeline(day),
                 Some(day) if self.is_on_focus_statistics() => self.look_at(Period::Day, day),
+                Some(day) if self.is_on_review() => self.go_to_week(day),
                 Some(day) if self.is_on_a_habit() => self.choose_habit_day(day),
                 Some(day) => self.open_day(day),
                 None => self.complain(&format!("{text} is not a day. Try fri, 15 or 15 jan")),
@@ -869,6 +877,12 @@ impl Ui {
             self.open_form(kind, None);
             return;
         }
+        let words = self.0.screen.with(Screen::first_words).trim();
+        if is_bare && !words.is_empty() && text == words {
+            self.0.is_unsaved.set(true);
+            self.complain(&format!("Nothing added yet. Type a value after {words}"));
+            return;
+        }
         if let Some(reason) = self.refusal_of(text) {
             self.0.is_unsaved.set(true);
             self.complain(&format!("Not saved. {reason}"));
@@ -889,9 +903,12 @@ impl Ui {
             self.unfold(task);
         }
         self.select(chosen.filter(|id| self.shows(id)));
-        self.say(&match is_the_one_thing(&capture) {
-            true => format!("{}. Press u to undo", capitalized(&said)),
-            false => format!("Added {said}"),
+        self.say(&match () {
+            () if capture.kind == CaptureKind::Setting => {
+                format!("Saved: {}. Press u to undo", capture.summary)
+            }
+            () if is_the_one_thing(&capture) => format!("{}. Press u to undo", capitalized(&said)),
+            () => format!("Added {said}"),
         });
     }
 
@@ -1187,6 +1204,7 @@ fn row_for(change: &Change, reference: &str) -> Option<RowId> {
         "filter" => RowId::List(Filter::Own(reference)),
         "account" | "target" => RowId::Account(reference),
         "balance" => RowId::Account(fields.get("account")?.as_str()?.to_owned()),
+        "review" => RowId::Review(reference.parse().ok()?),
         "measure" => RowId::Measure(fields.get("name")?.as_str()?.to_owned()),
         _ => return None,
     })

@@ -374,6 +374,18 @@ fn what_is_typed_while_closing_becomes_the_one_thing_of_tomorrow() {
 }
 
 #[test]
+fn on_a_closed_day_a_past_event_is_not_selected_and_nothing_moves() {
+    let stage = Stage::with_tasks((130, 40), &["Call Olga", "9:00 Dentist"]);
+    stage.at_time(21, 0);
+    stage.press(&["shift+e", "space", "escape"]);
+    assert!(stage.shows("The day is closed"), "{}", stage.app.text());
+    let selected = stage.ui.screen().with(|screen| screen.selected().cloned());
+    assert!(!matches!(selected, Some(RowId::Entry(_))), "{selected:?}");
+    stage.press(&[">"]);
+    assert_eq!(stage.planned("Dentist"), Some(TODAY));
+}
+
+#[test]
 fn a_day_closed_without_a_plan_for_tomorrow_stays_closed_too() {
     let stage = Stage::with_tasks((130, 40), &["Call Olga"]);
     stage.at_time(21, 0);

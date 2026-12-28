@@ -15,9 +15,11 @@ use crate::panel::card;
 use crate::pixels::Squares;
 use crate::projects::ProjectsPage;
 use crate::reminder::{self, Answer, Reminding};
+use crate::river::{MoneyPage, OnMoney};
 use crate::tasks::{Carried, Column, Scroll, Spot, TasksPage};
 use crate::theme::Palette;
 use crate::timegrid::Place;
+use crate::weeks::{OnReview, ReviewPage};
 use jiff::civil::{Date, DateTime};
 use life_core::Snapshot;
 use life_core::arrange::GroupKey;
@@ -148,6 +150,8 @@ pub enum Hit {
     Library(OnLibrary),
     OnGoal(OnGoal, String),
     OnCockpit(OnCockpit),
+    OnReview(OnReview),
+    OnMoney(OnMoney),
     Ask(Typed),
 }
 
@@ -191,6 +195,8 @@ pub struct Screen {
     pub goals: GoalsPage,
     pub cockpit: CockpitPage,
     pub projects: ProjectsPage,
+    pub review: ReviewPage,
+    pub money: MoneyPage,
     pub library: LibraryPage,
     pub health: HealthPage,
     pub squares: Squares,
@@ -220,6 +226,8 @@ impl Screen {
             goals: GoalsPage::default(),
             cockpit: CockpitPage::default(),
             projects: ProjectsPage::default(),
+            review: ReviewPage::default(),
+            money: MoneyPage::default(),
             library: LibraryPage::default(),
             health: HealthPage::default(),
             squares: Squares::default(),
@@ -346,7 +354,7 @@ impl Screen {
     }
 
     pub fn panes(&self) -> Vec<Vec<RowId>> {
-        let Snapshot { today, journal, money, library, review, needs, countdowns, .. } = &self.data;
+        let Snapshot { today, journal, library, review, needs, countdowns, .. } = &self.data;
         let entries = |entries: &[Entry]| -> Vec<RowId> {
             let shows_subtasks = !self.is_on_cockpit();
             let with_subtasks = entries.iter().flat_map(|entry| {
@@ -416,12 +424,7 @@ impl Screen {
                 let places = BodyPlace::ALL.map(|place| RowId::Measure(place.name().to_owned()));
                 vec![places.to_vec(), self.days_measured()]
             }
-            Page::Money => vec![
-                money.accounts.iter().map(|account| RowId::Account(account.name.clone())).collect(),
-                money.categories.iter().map(|category| RowId::Budget(category.category.clone())).collect(),
-                money.bills.iter().map(|bill| RowId::Bill(bill.reference.clone())).collect(),
-                money.recent.iter().map(|spent| RowId::Transaction(spent.reference.clone())).collect(),
-            ],
+            Page::Money => self.money_panes(),
             Page::Library => {
                 let row = |item: &Item| RowId::Item(item.reference.clone());
                 let racks = self.library.rows(library).into_iter();
@@ -429,8 +432,13 @@ impl Screen {
             }
             Page::Tasks | Page::Calendar => Vec::new(),
             Page::Review => {
-                let earlier = review.earlier.iter().map(|note| RowId::Review(note.week));
-                vec![vec![RowId::Review(review.week)], earlier.collect()]
+                let earlier = review.earlier.iter().map(|note| note.week);
+                let shown = self.shown_week();
+                let mut weeks: Vec<Date> = std::iter::once(review.week).chain(earlier).collect();
+                if !weeks.contains(&shown) {
+                    weeks.push(shown);
+                }
+                vec![weeks.into_iter().map(RowId::Review).collect()]
             }
             Page::Projects => vec![self.project_rows(), self.rows_of_project()],
         };
@@ -478,12 +486,16 @@ impl Screen {
         if self.is_on_goals() {
             self.learn_shown_goal(&id);
         }
+        if self.is_on_money() {
+            self.learn_shown_money(&id);
+        }
         if self.is_closing() && !self.rows().contains(&id) {
             self.stop_closing();
         }
         match &id {
             RowId::Project(list) => self.projects.choose(list),
             RowId::Collection(file_type) => self.projects.choose_all(*file_type),
+            RowId::Review(_) if !self.is_selected(&id) => self.review.question = None,
             _ => {}
         }
         self.chosen.insert(self.place(), id);
@@ -501,6 +513,8 @@ impl Screen {
         match () {
             () if self.is_on_tasks() => self.tasks.shows(id),
             () if self.is_on_calendar() => self.visible_day_of(id).is_some() || self.is_waiting(id),
+            () if self.is_on_review() => matches!(id, RowId::Review(_)),
+            () if self.is_on_money() => self.shows_money(id),
             () => self.rows().contains(id),
         }
     }
@@ -569,7 +583,11 @@ impl Screen {
         }
         let before = self.rows();
         let place = self.selected().and_then(|selected| before.iter().position(|row| row == selected));
+        let was_under_review = self.selected() == Some(&RowId::Review(self.data.review.week));
         self.data = data;
+        if was_under_review && self.is_on_review() {
+            self.choose_row(RowId::Review(self.data.review.week));
+        }
         self.projects.keep_only(&self.data.projects.all);
         self.habits.month.take_if(|month| *month > self.data.today.day);
         self.stand_near(place);
@@ -606,6 +624,9 @@ impl Screen {
             rows
         };
         let is_open = |id: &&RowId| self.day_row(id).is_some_and(DayRow::is_open);
+        if self.is_on_cockpit() && self.is_day_closed() {
+            return rows.iter().find(|id| !matches!(id, RowId::Entry(_) | RowId::Leftover(_))).cloned();
+        }
         rows.iter().find(is_open_task).or_else(|| rows.iter().find(is_open)).or(rows.first()).cloned()
     }
 
@@ -680,7 +701,7 @@ impl Screen {
     }
 
     pub fn transaction(&self, reference: &str) -> Option<&Transaction> {
-        self.data.money.recent.iter().find(|transaction| transaction.reference == reference)
+        self.data.money.transactions.iter().find(|transaction| transaction.reference == reference)
     }
 
     pub fn item(&self, reference: &str) -> Option<&Item> {
@@ -787,6 +808,7 @@ impl Screen {
                 Some(ItemState::Now) => "finish",
                 _ => "edit",
             },
+            RowId::Review(week) if self.data.weeks.has_note(*week) => "change",
             RowId::Review(_) => "write",
             RowId::File(_) => "look closer",
             RowId::List(_) | RowId::Project(_) | RowId::Collection(_) | RowId::Attachment(_) => "open",
@@ -1216,6 +1238,9 @@ impl Screen {
         if self.is_on_health() {
             return self.hints_on_health();
         }
+        if self.is_on_money() {
+            return self.hints_on_money();
+        }
         if (self.is_on_library() || self.is_on_cockpit()) && self.selected().is_none() {
             let mut hints = vec![("?", "all keys"), ("a", "add"), ("c", "ask")];
             hints.extend(self.can_undo.then_some(("u", "undo")));
@@ -1285,7 +1310,7 @@ impl Screen {
             Some(RowId::Shelf(_)) => hints.extend([("Tab", "next panel"), ("u", "undo")]),
             Some(RowId::Need(..)) => hints.extend([("Tab", "next panel"), ("u", "undo")]),
             Some(RowId::Item(reference)) => return self.hints_on_item(reference),
-            Some(RowId::Review(_)) => hints.extend([("v", "statistics"), ("u", "undo")]),
+            Some(RowId::Review(_)) => return self.hints_on_review(),
             None => hints.push(("u", "undo")),
             Some(_) => hints.extend([("i", "edit"), ("dd", "drop"), ("Tab", "next panel"), ("u", "undo")]),
         }
@@ -1315,10 +1340,10 @@ impl Screen {
             return hints;
         }
         let is_measured = self.measured(self.chosen_place()).is_some();
+        hints.push(("hjkl", "move"));
         if self.is_tape_due() {
             hints.push(("o", "measure all"));
         }
-        hints.push(("hjkl", "move"));
         if is_measured {
             hints.push(("T", "target"));
         }
@@ -1505,15 +1530,15 @@ impl Screen {
     }
 
     fn paint_help(&self, canvas: &mut Canvas<'_, '_>, area: Area) {
-        const KEYS_WIDTH: i32 = 34;
-        const RECIPES_WIDTH: i32 = 50;
+        const KEYS_WIDTH: i32 = 36;
+        const RECIPES_WIDTH: i32 = 60;
+        const BESIDE_FROM: i32 = 90;
         let palette = canvas.palette;
         let keys = help_lines(|told| self.is_told(told));
         let recipes: Vec<(&str, &str)> =
             RECIPES.iter().map(|recipe| (recipe.makes, recipe.example)).collect();
         let columns = ((area.width - 6) / KEYS_WIDTH).clamp(1, 2);
-        let fits_beside =
-            area.width >= KEYS_WIDTH + RECIPES_WIDTH + 6 && area.height >= keys.len() as i32 + 6;
+        let fits_beside = area.width >= BESIDE_FROM && area.height >= keys.len() as i32 + 6;
         let rows = if fits_beside { keys.len() as i32 } else { (keys.len() as i32 + columns - 1) / columns };
         let width = if fits_beside { KEYS_WIDTH + RECIPES_WIDTH } else { columns * KEYS_WIDTH } + 6;
         let (width, height) = (width.min(area.width), (rows + 6).min(area.height));

@@ -26,6 +26,12 @@ pub struct ListPlace {
     day: Date,
 }
 
+impl ListPlace {
+    pub fn of(area: Area, screen: &Screen) -> Self {
+        Self { x: area.x, y: area.y, day: screen.data.journal.day }
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Scrolled {
     offset: i32,
@@ -64,6 +70,7 @@ pub enum Item<'a> {
     Gap,
     Heading(String),
     Row { id: RowId, height: i32, paint: Paint<'a> },
+    Block { height: i32, paint: Paint<'a> },
 }
 
 impl<'a> Item<'a> {
@@ -75,10 +82,14 @@ impl<'a> Item<'a> {
         Self::Row { id, height, paint: Box::new(paint) }
     }
 
+    pub fn block(height: i32, paint: impl Fn(&mut Canvas<'_, '_>, Area) + 'a) -> Self {
+        Self::Block { height, paint: Box::new(paint) }
+    }
+
     fn height(&self) -> i32 {
         match self {
             Self::Gap | Self::Heading(_) => 1,
-            Self::Row { height, .. } => *height,
+            Self::Row { height, .. } | Self::Block { height, .. } => *height,
         }
     }
 }
@@ -112,7 +123,7 @@ pub fn paint_with_place(
         }
     }
     let furthest = (total - area.height).max(0);
-    let own = ListPlace { x: area.x, y: area.y, day: screen.data.journal.day };
+    let own = ListPlace::of(area, screen);
     let scrolled =
         Scrolled::settled(screen.scrolled(own), screen.selected(), chosen, (area.height, furthest));
     let offset = scrolled.offset;
@@ -133,6 +144,7 @@ pub fn paint_with_place(
         }
         match item {
             Item::Gap => {}
+            Item::Block { paint, .. } => paint(canvas, line),
             Item::Heading(text) => {
                 canvas.hint(line.x, line.y, &canvas.fit(text, line.width), Ink::new(canvas.palette.muted));
             }

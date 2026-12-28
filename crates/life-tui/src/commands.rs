@@ -164,7 +164,7 @@ pub fn works_here(screen: &Screen, act: Act, history: History) -> bool {
     };
     let is_a_thing = chosen.is_some() && !is_a_place && is_an_own_place;
     let is_written = match chosen {
-        Some(RowId::Review(week)) => *week != screen.data.review.week || screen.data.review.note.is_some(),
+        Some(RowId::Review(week)) => screen.data.weeks.has_note(*week),
         Some(RowId::Budget(category)) => {
             let mut categories = screen.data.money.categories.iter();
             categories.any(|one| one.category == *category && one.budget.is_some())
@@ -184,8 +184,11 @@ pub fn works_here(screen: &Screen, act: Act, history: History) -> bool {
     match act {
         Act::Shorter | Act::Open | Act::Fill if screen.selected_habit().is_some() => has_amount,
         Act::Fill => false,
+        Act::TakeBreak => screen.is_on_review(),
+        Act::PickUp if screen.is_on_money() => true,
+        Act::AddList if screen.is_on_review() => screen.answer_to_plan().is_some(),
         Act::CloseDay => screen.is_on_cockpit() && !screen.is_closing(),
-        Act::Go(_) | Act::AddList | Act::AddFilter | Act::StopTimer | Act::TakeBreak => false,
+        Act::Go(_) | Act::AddList | Act::AddFilter | Act::StopTimer => false,
         act if act.is_a_step() => false,
         Act::Toggle | Act::Open => chosen.is_some(),
         Act::ShowInList | Act::AddSubtask | Act::PutInList => is_a_task,

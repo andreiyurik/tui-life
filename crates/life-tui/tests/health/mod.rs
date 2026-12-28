@@ -249,6 +249,67 @@ fn a_target_is_set_changed_and_taken_away_in_its_place() {
 }
 
 #[test]
+fn a_small_window_with_the_tape_due_tells_how_to_move() {
+    let stage = Stage::new(80, 24, Page::Health, true);
+    assert!(stage.shows("Tape, ") && stage.shows("o measure all"), "{}", stage.app.text());
+    assert!(stage.footer().contains("hjkl move"), "{}", stage.footer());
+}
+
+#[test]
+fn enter_on_an_unchanged_target_saves_nothing() {
+    let stage = Stage::with_body((130, 40), vec![measured("weight", TODAY, 80.0), wanted("weight", 78.0)]);
+    let events = || {
+        Store::open(stage.folder.path(), "desktop")
+            .unwrap()
+            .record("target", "weight")
+            .unwrap()
+            .changed
+            .clone()
+    };
+    let before = events();
+    stage.press(&["T", "enter"]);
+    assert!(!stage.ui.is_typing() && events() == before);
+    assert!(!stage.shows("Target of Weight"), "{}", stage.app.text());
+}
+
+#[test]
+fn pounds_are_converted_before_they_are_checked_and_saved() {
+    let stage = Stage::with_body((130, 40), vec![measured("weight", ago(7), 80.0)]);
+    stage.select(row(Place::Weight));
+    stage.press(&["space"]);
+    stage.enter("175 lb");
+    let weight = stage.measure_of(Place::Weight).unwrap();
+    assert_eq!((weight.value, weight.unit.as_str()), (79.38, "kg"));
+    stage.press(&["space"]);
+    stage.enter("2000 lb");
+    assert!(stage.ui.is_typing() && stage.shows("hard to believe"), "{}", stage.app.text());
+    stage.press(&["escape"]);
+    stage.add("weight 176 lb");
+    assert_eq!(stage.value_of(Place::Weight), Some(79.83));
+}
+
+#[test]
+fn only_the_filled_in_word_adds_nothing() {
+    let stage = Stage::demo(Page::Health);
+    let before = stage.saved();
+    stage.press(&["a"]);
+    assert_eq!(stage.ui.capture_text(), "weight ");
+    stage.press(&["enter"]);
+    assert_eq!(stage.saved(), before);
+    assert!(stage.ui.is_typing() && stage.shows("Nothing added yet"), "{}", stage.app.text());
+}
+
+#[test]
+fn a_target_passed_on_the_day_it_was_set_is_told_as_passed() {
+    let stage = Stage::with_body((130, 40), vec![measured("weight", ago(7), 80.0)]);
+    stage.press(&["T"]);
+    stage.enter("78");
+    stage.press(&["space"]);
+    stage.enter("77");
+    assert!(stage.shows("1 kg past your target 78"), "{}", stage.app.text());
+}
+
+#[test]
 fn a_passed_target_is_told_as_passed() {
     let stage = Stage::with_body(
         (130, 40),
@@ -458,9 +519,12 @@ fn i_corrects_the_last_value_in_its_label_with_the_same_check() {
         assert!(stage.shows("Weight 811 kg is hard"), "{size:?}\n{}", stage.app.text());
         assert_eq!(stage.saved(), before);
         stage.press(&["ctrl+u"]);
-        stage.enter("180 lb");
+        stage.enter("180 cm");
         assert_eq!(stage.saved(), before);
         stage.press(&["ctrl+u"]);
+        stage.enter("180 lb");
+        assert_eq!(stage.value_of(Place::Weight), Some(81.65));
+        stage.press(&["u", "i"]);
         stage.enter("80.4");
         let weight = stage.measure_of(Place::Weight).unwrap();
         assert_eq!((weight.value, weight.unit.as_str(), weight.points.len()), (80.4, "kg", count));

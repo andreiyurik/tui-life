@@ -3,7 +3,7 @@ use crate::countdown::CountdownType;
 use crate::event::{Change, Fields, Value};
 use crate::fields;
 use crate::goal::GoalNow;
-use crate::health::unbelievable;
+use crate::health::{converted, unbelievable};
 use crate::library::{ItemType, is_web};
 use crate::lifetime::{BORN, birth_date};
 use crate::money::{
@@ -800,7 +800,10 @@ fn command(line: &Line<'_>, context: Context<'_>) -> Option<Capture> {
             [sex @ ("male" | "female")] => Some(setting("sex", sex)),
             _ => None,
         },
-        "born" => birth_date(&rest.join(" "), context.today).map(|born| setting(BORN, &born.to_string())),
+        "born" => birth_date(&rest.join(" "), context.today).map(|born| Capture {
+            summary: born.strftime("your birth date is %-d %B %Y").to_string(),
+            ..setting(BORN, &born.to_string())
+        }),
         _ => None,
     }
 }
@@ -833,7 +836,11 @@ impl GoalPlan {
         let measured = || {
             let (name, value) = (slug(rest.first()?), number(rest.get(1)?)?);
             let (latest, unit) = known.measure(&name)?;
-            let unit = rest.get(2).map_or(unit, |unit| (*unit).to_owned());
+            let typed = rest.get(2).map_or(unit.as_str(), |typed| typed);
+            let (value, unit) = match converted(value, typed, &unit) {
+                Some(value) => (value, unit),
+                None => (value, typed.to_owned()),
+            };
             (rest.len() <= 3).then_some((name, latest, value, unit))
         };
         if let Some((measure, start, target, unit)) = measured() {
@@ -891,11 +898,21 @@ fn measured_value(words: &[&str], known: &Known) -> Option<(String, f64, String)
     let digits = value.trim_end_matches(|character: char| character.is_alphabetic() || character == '%');
     let attached = &value[digits.len()..];
     let unit = match (attached, unit) {
-        ("", None) => usual,
+        ("", None) => usual.clone(),
         ("", Some(unit)) | (unit, None) => unit_named(unit, &usual)?,
         _ => return None,
     };
-    Some((name, number(digits)?, unit))
+    let value = number(digits)?;
+    if usual.is_empty() || unit == usual {
+        return Some((name, value, unit));
+    }
+    let has_own_values = known.measures.get(&name).is_some_and(|measure| measure.unit.is_some());
+    let is_body = MEASURES.iter().any(|(_, body, _)| *body == name);
+    match converted(value, &unit, &usual) {
+        Some(value) if has_own_values => Some((name, value, usual)),
+        None if is_body => None,
+        _ => Some((name, value, unit)),
+    }
 }
 
 fn unit_named(typed: &str, usual: &str) -> Option<String> {
@@ -1676,6 +1693,30 @@ mod tests {
                 "{input}"
             );
         }
+    }
+
+    #[test]
+    fn a_value_in_another_unit_is_converted_to_the_unit_of_the_values_before() {
+        let mut known = known();
+        for (name, unit) in [("weight", "kg"), ("waist", "cm"), ("run", "km")] {
+            let measure = KnownMeasure { unit: Some(unit.to_owned()), latest: Some(80.0) };
+            known.measures.insert(name.to_owned(), measure);
+        }
+        for (input, value, unit) in [
+            ("weight 180 lb", 81.65, "kg"),
+            ("weight 180lbs", 81.65, "kg"),
+            ("waist 35 in", 88.9, "cm"),
+            ("target weight 170 lb", 77.11, "kg"),
+            ("run 5000 m", 5.0, "km"),
+            ("weight 82", 82.0, "kg"),
+        ] {
+            let (_, fields) = captured_with(input, &known);
+            assert_eq!((fields["value"].as_f64(), text(&fields, "unit")), (Some(value), unit), "{input}");
+        }
+        let refused = refusal("weight 80 cm", SUNDAY, &known).unwrap();
+        assert!(refused.contains("is not a value in kg for weight"), "{refused}");
+        assert!(refusal("weight 900 lb", SUNDAY, &known).unwrap().contains("hard to believe"));
+        assert_eq!(text(&captured("weight 180 lb").1, "unit"), "lb");
     }
 
     #[test]

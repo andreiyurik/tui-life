@@ -143,12 +143,11 @@ fn paint_figure(canvas: &mut Canvas<'_, '_>, figure: Figure, layout: &Layout, sc
                 canvas.text(x, label.area.y, "─", Ink::new(line));
             }
         }
-        let is_behind_an_arm = !matches!(label.place, Place::Neck | Place::Arm);
+        let is_behind_an_arm = label.place != chosen && !matches!(label.place, Place::Neck | Place::Arm);
         let over = if edge < figure.center() { edge + 1..edge + 3 } else { edge - 2..edge };
         for x in over.filter(|_| is_behind_an_arm) {
             let paper = drawing.paper_at(x - figure.area.x, row).unwrap_or(palette.base);
-            let line = if label.place == chosen { palette.bright } else { palette.text };
-            canvas.cell(x, label.area.y, '─', paper.mix(line, 0.6), paper);
+            canvas.cell(x, label.area.y, '─', paper.mix(palette.text, 0.6), paper);
         }
     }
     let half = figure.floor.width / 2;

@@ -131,6 +131,7 @@ pub enum Where {
     BesidePanes,
     OnHealth,
     OnReview,
+    OnMoney,
     OnProjects,
     OnLibrary,
     OnGoals,
@@ -156,9 +157,10 @@ impl Where {
             Self::OnCalendar => page == Page::Calendar,
             Self::NotOnCalendar => page != Page::Calendar,
             Self::NotOnTasks => page != Page::Tasks,
-            Self::BesidePanes => !matches!(page, Page::Library | Page::Health | Page::Goals),
+            Self::BesidePanes => !matches!(page, Page::Library | Page::Health | Page::Goals | Page::Review),
             Self::OnHealth => page == Page::Health,
             Self::OnReview => page == Page::Review,
+            Self::OnMoney => page == Page::Money,
             Self::OnProjects => page == Page::Projects,
             Self::OnLibrary => page == Page::Library,
             Self::OnGoals => page == Page::Goals,
@@ -229,6 +231,10 @@ const fn on_health(act: Act, shown: &'static str, does: &'static str) -> Shortcu
     told(Where::OnHealth, shortcut(act, &[], shown, does))
 }
 
+const fn on_review(act: Act, shown: &'static str, does: &'static str) -> Shortcut {
+    told(Where::OnReview, shortcut(act, &[], shown, does))
+}
+
 const fn in_focus(act: Act, shown: &'static str, does: &'static str) -> Shortcut {
     told(Where::InFocus, shortcut(act, &[], shown, does))
 }
@@ -274,6 +280,15 @@ pub const SHORTCUTS: &[Shortcut] = &[
     on_library(Act::AddList, "o", "add to this shelf"),
     on_library(Act::PickUp, "w", "why, or what to remember"),
     on_library(Act::NoDay, "<", "back to now, to want"),
+    told(Where::OnMoney, shortcut(Act::PickUp, &[], "w", "net worth by month")),
+    on_review(Act::Open, "Enter", "write the answers"),
+    on_review(Act::Right, "hjkl", "another week"),
+    on_review(Act::TakeBreak, "b", "birth date, for the grid"),
+    on_review(Act::AddList, "o", "last answer as a task"),
+    on_review(Act::NextPane, "Tab", "next question"),
+    on_review(Act::MoveDown, "J K", "scroll the week"),
+    on_review(Act::Today, "t", "back to this week"),
+    on_review(Act::GoToDay, "gd", "go to a week"),
     told(Where::OnCockpit, shortcut(Act::CloseDay, &["shift+e"], "E", "close the day")),
     on_goals(Act::Right, "h l", "back, its steps or days"),
     on_goals(Act::AddList, "o", "add the next step"),
@@ -372,6 +387,10 @@ pub fn help_lines(is_told: impl Fn(Where) -> bool) -> Vec<(String, String)> {
     let mut lines: Vec<(String, String)> = Vec::new();
     let mut joins = false;
     for shortcut in SHORTCUTS.iter().filter(|shortcut| !shortcut.shown.is_empty() && is_told(shortcut.told)) {
+        if lines.iter().any(|(shown, _)| shown == shortcut.shown) {
+            joins = false;
+            continue;
+        }
         match lines.last_mut().filter(|_| joins) {
             Some((shown, does)) => {
                 *shown = format!("{shown} {}", shortcut.shown);

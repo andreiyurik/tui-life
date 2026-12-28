@@ -36,8 +36,10 @@ mod goals;
 mod habits;
 mod health;
 mod library;
+mod money;
 mod obvious;
 mod projects;
+mod review;
 mod saving;
 mod statistics;
 
@@ -502,6 +504,16 @@ fn every_hotkey_does_the_same_on_a_russian_layout() {
         (Page::Goals, "\t\tl", "gg", "пп"),
         (Page::Goals, "\t\t\t\t", "!", "!"),
         (Page::Review, "", "v", "м"),
+        (Page::Money, "", "[", "х"),
+        (Page::Money, "[[", "]", "ъ"),
+        (Page::Money, "", "w", "ц"),
+        (Page::Review, "", "b", "и"),
+        (Page::Review, "", "h", "р"),
+        (Page::Review, "", "k", "л"),
+        (Page::Review, "kk", "j", "о"),
+        (Page::Review, "kk", "t", "е"),
+        (Page::Review, "", "gd", "пв"),
+        (Page::Review, " a\rb\rc\r", "o", "щ"),
         (Page::Library, "", "gx", "пч"),
         (Page::Projects, "", "l", "д"),
         (Page::Projects, "l", "gl", "пд"),

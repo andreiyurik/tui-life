@@ -26,9 +26,9 @@ An empty Life starts with a few questions: your main goal, a habit, your body, y
 | `4` | Journal | One day, a small month and what comes later. `v` opens the day in the Calendar |
 | `5` | Goals | A path to every goal: where you are, where today is, the weeks that are left and the next steps. Below it your habits with a month to fill in, and the days that matter |
 | `6` | Health | Your measurements on a figure that stands on a scale: a click on a place opens it, and each has its way to the target |
-| `7` | Money | Net worth, accounts, budgets, bills and transactions |
+| `7` | Money | The month as a river: what comes in, where it goes, what stays. Below it accounts, payments and entries |
 | `8` | Library | A bookcase: what you read now stands with its cover to you, what waits and what you finished lies in piles |
-| `9` | Review | The week in numbers and three questions: `Enter` goes to the next one, the last one saves |
+| `9` | Review | Your weeks as squares, this week as a light one, and beside them its time on goals and three questions. `Enter` goes to the next one, the last one saves |
 | `0` | Projects | Your projects with their tasks and their files: tables, photos, documents, the newest first |
 
 `f` shows only one task and times the work on it. `a` adds anything: `Call Anna tomorrow`, `weight 82.4`, `coffee 4 usd #food`, `book Dune`. While you type, Life suggests commands, days, accounts, categories, goals and past expenses: `Tab` takes the first one, `Down` and `Up` pick another, and `Tab` on an empty line lists every command. A command typed on the Russian layout by mistake, such as `цушпре 82`, is offered as `weight 82`. `Space` does the main action for the selected line, `i` edits it, `u` undoes the last change. Hotkeys follow the position of the key, so they work the same on a Russian layout.
@@ -38,6 +38,8 @@ A click selects. A second click, or `Enter`, opens the details, and `Esc` comes 
 `!` chooses the main task of the day. There is one a day, so the star moves, and one `u` brings it back. On a subtask it chooses the whole task. The keys in the last line, and words such as "Press a to add", are buttons. The wheel scrolls any list with an arrow, and a click on the arrow turns a page of it. In "Needs you" every line names what happens next, and when a line is chosen the button stands above the list.
 
 Money needs no currency when it is clear: `coffee 4.50`, or `coffee 4` when you paid for coffee before, is an expense in your usual currency. With a currency the number may come first: `50 usd food`. On the Money page `lunch 12` is one too. A line with a time, `!`, a day, a repeat, a list or a goal is a plan, so without a currency it stays a task or an event. Only "today" with cents is still an expense: `coffee 4.50 today`. `salary 500 usd` is income, because it starts with the word. The line under the field says what it will be before you press `Enter`. A value that is not a number, such as `neck 6j`, is not saved: it stays in the field with the reason. `life add` saves the other lines and names the one it left out.
+
+On the Money page income flows in green and spending leaves in amber, each stream to its budget. What stays goes to your accounts. A month that spends more than it earns takes the rest from them, and says so. A click on a stream, or `j k` on the budgets, shows only its entries, `Esc` shows all again. `[ ]` go to another month, drawn with the budgets you have now. Small categories stand together under "more"; go down to open them. `w` shows your net worth over the last 12 months. `weight 180 lb` is saved in the unit of the weights you already have.
 
 ## The Cockpit
 
@@ -388,6 +390,8 @@ With a length in the plan, `for 1h30m`, Focus and the details of the task show h
 The focus time in detail shows the total and the period before, the time per day, the hours you focus most, the time by task, list and tag, and every record. `v` changes the period, `h` `l` go to the one before and after, `S` changes the split, a click on a day opens it. `a` adds a record, `i` corrects it, `dd` drops it. `focus 45m Write the report` adds one from anywhere, and `focus 9:00-9:45 Write the report @yesterday` one with its time.
 
 `S` in the Calendar can show the time in focus as a thin line beside the day, and the Review counts the hours of the week.
+
+The Review shows every week that has records. The greener a square, the more of its time went to your goals: the time in Focus on a task or a habit of a goal. A week without Focus counts finished tasks instead, and says so. `h j k l` or a click go to another week, `t` comes back, `gd` goes to a date. With your birth date (`b`) the squares are the weeks of your life on a grid of 80 years. That is a measure, not a promise; the number of years is yours to change in `s`. `Tab` steps through the three questions, `J K` scroll the week, and `o` makes a task of your last answer.
 
 ## Statistics
 

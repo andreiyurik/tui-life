@@ -1,0 +1,78 @@
+use super::{Typing, Ui};
+use crate::keys::Act;
+use crate::river::{OnMoney, Part};
+use crate::screen::{RowId, Screen};
+use jiff::ToSpan;
+use jiff::civil::Date;
+
+impl Ui {
+    pub(super) fn act_on_money(&self, act: Act) -> bool {
+        if !self.0.screen.with(Screen::is_on_money) {
+            return false;
+        }
+        match act {
+            Act::PreviousPeriod => self.step_money(-1),
+            Act::NextPeriod => self.step_money(1),
+            Act::PickUp => {
+                self.0.screen.update(|screen| screen.money.shows_worth = !screen.money.shows_worth)
+            }
+            Act::Close => return self.close_on_money(),
+            _ => return false,
+        }
+        true
+    }
+
+    fn close_on_money(&self) -> bool {
+        let has_something = self.0.screen.with(|screen| {
+            let is_changed = screen.money.shows_worth || screen.money.category.is_some();
+            screen.message.is_none() && is_changed && !self.0.chat.is_open()
+        });
+        if has_something {
+            self.0.screen.update(|screen| {
+                if screen.money.shows_worth {
+                    screen.money.shows_worth = false;
+                } else {
+                    screen.money.category = None;
+                }
+            });
+        }
+        has_something
+    }
+
+    fn step_money(&self, by: i32) {
+        let month = self.0.screen.with(Screen::money_month);
+        self.show_money_of(month.saturating_add(by.months()));
+    }
+
+    fn show_money_of(&self, month: Date) {
+        let (first, last) = self.0.screen.with(|screen| (screen.first_money_month(), screen.this_month()));
+        if month < first {
+            self.say(&first.strftime("Nothing is written before %B %Y").to_string());
+        } else if month > last {
+            self.say("That month is still ahead");
+        } else {
+            self.0.screen.update(|screen| screen.show_money_of(month));
+        }
+    }
+
+    pub(super) fn do_on_money(&self, what: OnMoney) {
+        match what {
+            OnMoney::Month(month) => self.show_money_of(month),
+            OnMoney::NetWorth => self.perform(Act::PickUp),
+            OnMoney::EveryEntry => self.0.screen.update(|screen| screen.money.category = None),
+            OnMoney::Type(typed) => self.open_capture(Typing::New, typed),
+            OnMoney::Part(part) => self.show_part(part),
+        }
+    }
+
+    fn show_part(&self, part: Part) {
+        let first = self.0.screen.with(|screen| {
+            let is_inside = |id: &RowId| part.holds(id);
+            screen.rows().into_iter().find(is_inside)
+        });
+        match first {
+            Some(id) => self.select(Some(id)),
+            None => self.say(&format!("Nothing here yet. {}", part.how_to_add())),
+        }
+    }
+}

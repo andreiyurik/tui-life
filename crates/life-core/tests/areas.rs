@@ -2,8 +2,9 @@ use jiff::ToSpan;
 use jiff::civil::{Date, date};
 use life_core::capture;
 use life_core::ledger::hledger_journal;
-use life_core::money::Book;
+use life_core::money::{Book, Money, River, TransactionType};
 use life_core::need::NeedType;
+use life_core::review::CountedIn;
 use life_core::{Author, Change, Snapshot, Store, demo, fields};
 use rust_decimal::Decimal;
 use std::collections::BTreeMap;
@@ -260,4 +261,153 @@ fn a_plan_for_a_month_waits_until_the_month_comes() {
     assert_eq!((now.journal.later.len(), now.today.leftovers.len()), (1, 0));
     let march = life.on(date(2027, 3, 1));
     assert_eq!((march.journal.later.len(), march.today.leftovers.len()), (0, 1));
+}
+
+fn goal(reference: &str, title: &str, begin: Date) -> Change {
+    let fields = fields! {
+        "title": title, "measure": reference, "start": 0, "target": 10, "begin": begin,
+        "due": date(2027, 6, 1), "state": "active",
+    };
+    Change::set("goal", reference, fields)
+}
+
+fn focus(day: Date, minutes: u32, about: Option<(&str, &str)>) -> Change {
+    let mut fields = fields! { "day": day, "minutes": minutes, "round": true };
+    if let Some((kind, reference)) = about {
+        fields.insert(kind.to_owned(), reference.into());
+    }
+    Change::create("focus", fields)
+}
+
+#[test]
+fn time_in_focus_leads_to_goals_through_tasks_subtasks_and_habits() {
+    let mut life = Life::empty();
+    let monday = date(2026, 12, 21);
+    let task = |text: &str, more: life_core::Fields| {
+        let mut fields = fields! { "type": "task", "text": text, "state": "open" };
+        fields.extend(more);
+        fields
+    };
+    let changes = vec![
+        goal("run", "Run", monday),
+        goal("save", "Save", monday),
+        goal("later", "Later", date(2026, 12, 28)),
+        Change::set("entry", "plan", task("Plan", fields! { "goal": "run" })),
+        Change::set("entry", "part", task("Part", fields! { "parent": "plan" })),
+        Change::set("entry", "gone", task("Gone", fields! { "goal": "run", "state": "dropped" })),
+        Change::set(
+            "habit",
+            "train",
+            fields! { "title": "Train", "per_week": 3, "since": monday, "goal": "run", "state": "active" },
+        ),
+        focus(monday, 30, Some(("entry", "plan"))),
+        focus(monday, 20, Some(("entry", "part"))),
+        focus(date(2026, 12, 23), 10, Some(("habit", "train"))),
+        focus(date(2026, 12, 23), 5, Some(("entry", "gone"))),
+        focus(date(2026, 12, 27), 40, None),
+        focus(date(2026, 12, 28), 99, None),
+    ];
+    life.store.commit(Author::Me, changes).unwrap();
+    let effort = life.now().review.effort;
+    assert_eq!(effort.counted_in, CountedIn::Minutes);
+    assert_eq!((effort.on_goals, effort.rest), ([50, 0, 15, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0, 40]));
+    assert_eq!(effort.goals_without, ["Save"]);
+    let share = life.now().weeks.share_on_goals(monday).unwrap();
+    assert!((share - 65.0 / 105.0).abs() < 1e-6);
+}
+
+#[test]
+fn a_week_without_focus_counts_finished_tasks_and_an_earlier_week_has_its_own_numbers() {
+    let mut life = Life::empty();
+    let earlier = date(2026, 12, 9);
+    let done = |goal: Option<&str>| {
+        let mut fields = fields! { "type": "task", "text": "Step", "state": "done", "day": earlier };
+        if let Some(goal) = goal {
+            fields.extend(fields! { "goal": goal });
+        }
+        Change::create("entry", fields)
+    };
+    let changes = vec![goal("run", "Run", earlier), done(Some("run")), done(None), done(None)];
+    life.store.commit(Author::Me, changes).unwrap();
+    life.add_on(earlier, &["Lunch 20 usd", "weight 82"]);
+    life.add_on(date(2026, 12, 3), &["weight 83"]);
+    let now = life.now();
+    let review = now.review_of(date(2026, 12, 7));
+    assert_eq!(review.effort.counted_in, CountedIn::Tasks);
+    assert_eq!((review.effort.total_on_goals(), review.effort.total_rest()), (1, 2));
+    assert_eq!((review.tasks_done_and_total(), review.spent), ((3, 3), amount("20")));
+    assert_eq!((review.weight_change, review.is_due), (Some(-1.0), false));
+    assert!(now.review.effort.is_empty() && now.review.effort.goals_without.is_empty());
+    assert!(now.weeks.is_written(date(2026, 12, 7)) && !now.weeks.is_written(date(2026, 12, 14)));
+}
+
+fn river_of(money: &Money, month: Date) -> &River {
+    let river = &money.rivers[&month];
+    let sources: Decimal = river.sources.iter().map(|source| source.amount).sum();
+    let spent: Decimal = river.categories.iter().map(|category| category.spent).sum();
+    assert_eq!((sources, spent), (river.income, river.spent));
+    assert_eq!(river.income + river.from_accounts(), river.spent + river.stays());
+    river
+}
+
+#[test]
+fn money_of_a_month_flows_from_its_sources_to_its_categories_in_one_currency() {
+    let mut life = Life::empty();
+    life.add_on(date(2026, 11, 1), &["balance bank 1000 usd", "balance euro 100 eur", "rate eur 1.1 usd"]);
+    life.add_on(date(2026, 11, 20), &["+500 usd Old client", "rate eur 1.2 usd"]);
+    life.add(&["budget food 300 usd", "+3000 usd Salary", "+100 eur Acme", "+200 usd salary"]);
+    life.add(&["Groceries 40 usd #food", "Dinner 50 eur #food", "Taxi 10 usd #car", "Gift 5 uah #gifts"]);
+    let money = life.now().money;
+    let river = river_of(&money, date(2026, 12, 1));
+    let sources: Vec<(&str, Decimal)> =
+        river.sources.iter().map(|source| (source.name.as_str(), source.amount)).collect();
+    assert_eq!(sources, [("Salary", amount("3200")), ("Acme", amount("120.0"))]);
+    let spent: Vec<(&str, Decimal)> =
+        river.categories.iter().map(|one| (one.category.as_str(), one.spent)).collect();
+    assert_eq!(spent, [("food", amount("100.0")), ("car", amount("10"))]);
+    assert_eq!((river.stays(), river.from_accounts()), (amount("3210.0"), Decimal::ZERO));
+    assert_eq!(money.without_rate, ["UAH"]);
+    assert_eq!(river.categories, money.categories);
+    assert_eq!(river_of(&money, date(2026, 11, 1)).income, amount("500"));
+}
+
+#[test]
+fn a_month_without_income_or_spent_over_it_takes_the_difference_from_the_accounts() {
+    let mut life = Life::empty();
+    life.add_on(date(2026, 10, 10), &["balance bank 1000 usd"]);
+    life.add_on(date(2026, 10, 11), &["Rent 800 usd #home"]);
+    life.add_on(date(2026, 11, 11), &["Rent 800 usd #home", "+300 usd Acme"]);
+    let money = life.now().money;
+    let october = river_of(&money, date(2026, 10, 1));
+    assert_eq!((october.stays(), october.from_accounts()), (Decimal::ZERO, amount("800")));
+    assert!(october.sources.is_empty() && !october.is_dry());
+    let november = river_of(&money, date(2026, 11, 1));
+    assert_eq!((november.stays(), november.from_accounts()), (Decimal::ZERO, amount("500")));
+    let december = river_of(&money, date(2026, 12, 1));
+    assert!(december.is_dry() && december.categories.is_empty());
+}
+
+#[test]
+fn moving_money_between_accounts_is_neither_income_nor_spending() {
+    let life = Life::demo();
+    let money = life.now().money;
+    assert!(money.transactions.iter().any(|one| one.transaction_type == TransactionType::Transfer));
+    for month in &money.months {
+        let river = river_of(&money, month.month);
+        assert_eq!((river.income, river.spent), (month.income, month.spent));
+    }
+}
+
+#[test]
+fn many_categories_keep_their_own_sums_and_come_by_budget_then_by_size() {
+    let mut life = Life::empty();
+    life.add(&["balance bank 5000 usd", "budget books 50 usd", "budget trips 90 usd"]);
+    let lines: Vec<String> = (1..=11).map(|index| format!("Thing {index}0 usd #kind-{index}")).collect();
+    life.add(&lines.iter().map(String::as_str).collect::<Vec<_>>());
+    life.add(&["Novel 12 usd #books"]);
+    let money = life.now().money;
+    let river = river_of(&money, date(2026, 12, 1));
+    let names: Vec<&str> = river.categories.iter().map(|one| one.category.as_str()).collect();
+    assert_eq!((names.len(), &names[..4]), (13, &["books", "trips", "kind-11", "kind-10"][..]));
+    assert_eq!(river.spent, amount("672"));
 }

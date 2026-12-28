@@ -451,9 +451,11 @@ impl Ui {
         let is_as_it_was = || {
             let was = self.0.screen.with(|screen| match asks {
                 Asks::Correct(day) => value_on(screen.measured(place)?, day),
+                Asks::Target => screen.measured(place)?.target,
                 _ => screen.measured(place).map(|measure| measure.value),
             });
-            let is_shown = matches!(asks, Asks::Correct(_)) || self.is_measured_in_the_round(typed);
+            let is_shown =
+                matches!(asks, Asks::Correct(_) | Asks::Target) || self.is_measured_in_the_round(typed);
             is_shown && was.is_some_and(|was| trimmed(was) == text)
         };
         if text.is_empty() || is_as_it_was() {

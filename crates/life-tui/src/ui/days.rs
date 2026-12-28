@@ -42,7 +42,10 @@ impl Ui {
     pub(super) fn change_days(&self, part: DaysPart, value: String) {
         let name = part.setting();
         let saved = self.commit(vec![Change::set("setting", name, fields! { "name": name, "value": value })]);
-        if saved.is_some() {
+        if saved.is_some() && part == DaysPart::Born && self.is_on_review() {
+            let born = part.told(&self.plan_of_days());
+            self.say(&format!("Saved: your birth date is {born}. Press u to undo"));
+        } else if saved.is_some() {
             self.choose_days(Some(part));
         }
     }
