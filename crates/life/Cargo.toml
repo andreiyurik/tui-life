@@ -7,8 +7,10 @@ publish.workspace = true
 
 [dependencies]
 life-core.workspace = true
+life-sync.workspace = true
 jiff.workspace = true
 serde_json.workspace = true
+tokio.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

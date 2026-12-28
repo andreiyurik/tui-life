@@ -29,6 +29,7 @@ pub mod money;
 pub mod need;
 pub mod occurrence;
 pub mod own_filter;
+pub mod parcel;
 pub mod project;
 pub mod rank;
 pub mod remind;

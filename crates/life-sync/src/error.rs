@@ -1,0 +1,77 @@
+use serde::{Deserialize, Serialize};
+use std::fmt;
+use std::path::{Path, PathBuf};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Refusal {
+    Stranger,
+    OldCode,
+    SameName,
+}
+
+#[derive(Debug)]
+pub enum Error {
+    Life(life_core::Error),
+    State { path: PathBuf, source: std::io::Error },
+    NotACode,
+    AlreadyRunning,
+    OtherFolder(PathBuf),
+    NoConnection(String),
+    Refused { by: String, why: Refusal },
+    Broken(String),
+}
+
+pub type Result<T> = std::result::Result<T, Error>;
+
+impl Error {
+    pub(crate) fn state(path: &Path) -> impl FnOnce(std::io::Error) -> Self {
+        let path = path.to_owned();
+        move |source| Self::State { path, source }
+    }
+
+    pub(crate) fn broken(error: impl fmt::Display) -> Self {
+        Self::Broken(error.to_string())
+    }
+}
+
+impl From<life_core::Error> for Error {
+    fn from(error: life_core::Error) -> Self {
+        Self::Life(error)
+    }
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Life(source) => source.fmt(formatter),
+            Self::State { path, source } => write!(formatter, "{}: {source}", path.display()),
+            Self::NotACode => formatter.write_str("this is not a code of a Life device"),
+            Self::AlreadyRunning => formatter.write_str("another Life program already keeps devices in sync"),
+            Self::OtherFolder(root) => {
+                write!(formatter, "your devices are connected to the data in {}", root.display())
+            }
+            Self::NoConnection(name) => write!(formatter, "{name} does not answer: is it on and online?"),
+            Self::Refused { by, why: Refusal::Stranger } => {
+                write!(formatter, "{by} does not know this device: connect them again")
+            }
+            Self::Refused { by, why: Refusal::OldCode } => {
+                write!(formatter, "{by} no longer takes this code: show a new one")
+            }
+            Self::Refused { by, why: Refusal::SameName } => {
+                write!(formatter, "{by} has the same name as this device: rename one of them")
+            }
+            Self::Broken(problem) => write!(formatter, "the connection broke: {problem}"),
+        }
+    }
+}
+
+impl std::error::Error for Error {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Life(source) => Some(source),
+            Self::State { source, .. } => Some(source),
+            _ => None,
+        }
+    }
+}

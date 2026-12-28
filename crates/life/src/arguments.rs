@@ -25,6 +25,12 @@ life status [--json]              the days of your life and the free ones left, 
 life due [--notify]               rare things that wait for you, also as a desktop notification
 life remind [--once]              stay and send each reminder as a desktop notification, or look once
 life remind --service             print a systemd user service that does this while Life is closed
+life devices [--json]             the devices that share your data
+life devices add                  show a code for Life on another device and wait for it
+life devices join <code>          take the code of another device and share the data of both
+life devices forget <name>        stop sharing with a device; what it has stays on it
+life sync [--once]                stay and keep your devices in sync, or do it once
+life sync --service               print a systemd user service that does this all the time
 life list <kind>                  one JSON record per line
 life set <kind> <ref|new> k=v ... change or create a record
 life drop <kind> <ref>            remove a record
@@ -38,10 +44,18 @@ life guide                        instructions for an assistant such as Claude
 --llm marks a change as made by an assistant";
 
 #[derive(Debug, PartialEq)]
-pub enum Reminding {
+pub enum Staying {
     Stay,
     Once,
     Service,
+}
+
+#[derive(Debug, PartialEq)]
+pub enum Devices {
+    List,
+    Add,
+    Join(String),
+    Forget(String),
 }
 
 #[derive(Debug, PartialEq)]
@@ -53,7 +67,9 @@ pub enum Command {
     Show { area: String, which: Option<String> },
     Find(String),
     Due { notify: bool },
-    Remind(Reminding),
+    Remind(Staying),
+    Sync(Staying),
+    Devices(Devices),
     Apply,
     Ledger,
     Guide,
@@ -87,6 +103,11 @@ pub fn parse(mut words: Vec<String>) -> Result<Arguments, String> {
     let wants_json = take_flag("--json");
     let notify = take_flag("--notify");
     let (is_once, is_service) = (take_flag("--once"), take_flag("--service"));
+    let staying = match (is_once, is_service) {
+        (_, true) => Staying::Service,
+        (true, false) => Staying::Once,
+        (false, false) => Staying::Stay,
+    };
     let mut words = words.into_iter();
     let name = words.next().unwrap_or_default();
     let mut rest: Vec<String> = words.collect();
@@ -101,11 +122,12 @@ pub fn parse(mut words: Vec<String>) -> Result<Arguments, String> {
         }
         ("find", 1..) => Command::Find(rest.join(" ")),
         ("due", 0) => Command::Due { notify },
-        ("remind", 0) => Command::Remind(match (is_once, is_service) {
-            (_, true) => Reminding::Service,
-            (true, false) => Reminding::Once,
-            (false, false) => Reminding::Stay,
-        }),
+        ("remind", 0) => Command::Remind(staying),
+        ("sync", 0) => Command::Sync(staying),
+        ("devices", 0) => Command::Devices(Devices::List),
+        ("devices", 1) if rest[0] == "add" => Command::Devices(Devices::Add),
+        ("devices", 2) if rest[0] == "join" => Command::Devices(Devices::Join(rest.remove(1))),
+        ("devices", 2) if rest[0] == "forget" => Command::Devices(Devices::Forget(rest.remove(1))),
         ("apply", 0) => Command::Apply,
         ("ledger", 0) => Command::Ledger,
         ("guide", 0) => Command::Guide,
@@ -205,6 +227,16 @@ mod tests {
         assert_eq!(parsed(&["show", "habits", "year"]).unwrap().command, show("habits", Some("year")));
         assert!(parsed(&["show", "money", "food"]).is_err());
         assert_eq!(parsed(&["find", "call", "anna"]).unwrap().command, Command::Find("call anna".to_owned()));
+    }
+
+    #[test]
+    fn devices_and_sync_have_their_own_words() {
+        let devices = |line: &[&str]| parsed(line).unwrap().command;
+        assert_eq!(devices(&["devices"]), Command::Devices(Devices::List));
+        assert_eq!(devices(&["devices", "join", "LIFE:x"]), Command::Devices(Devices::Join("LIFE:x".into())));
+        assert_eq!(devices(&["sync", "--once"]), Command::Sync(Staying::Once));
+        assert_eq!(devices(&["sync"]), Command::Sync(Staying::Stay));
+        assert!(parsed(&["devices", "join"]).is_err() && parsed(&["devices", "sell"]).is_err());
     }
 
     #[test]

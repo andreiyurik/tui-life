@@ -1,8 +1,10 @@
 mod arguments;
+mod devices;
 mod remind;
 mod report;
+mod service;
 
-use arguments::{Command, Reminding, USAGE};
+use arguments::{Command, Staying, USAGE};
 use jiff::Zoned;
 use life_core::action::as_meant;
 use life_core::capture;
@@ -63,13 +65,28 @@ fn run(command: Command, author: Author, wants_json: bool) -> Result<ExitCode, B
             println!("{USAGE}");
             return Ok(ExitCode::SUCCESS);
         }
-        Command::Remind(Reminding::Service) => {
-            print!("{}", remind::service()?);
+        Command::Remind(Staying::Service) => {
+            print!("{}", service::unit("Reminders from Life", "remind", "graphical-session.target")?);
+            return Ok(ExitCode::SUCCESS);
+        }
+        Command::Sync(Staying::Service) => {
+            print!("{}", service::unit("Life on several devices", "sync", "default.target")?);
             return Ok(ExitCode::SUCCESS);
         }
         _ => {}
     }
     let location = Location::from_environment()?;
+    let command = match command {
+        Command::Devices(asked) => {
+            devices::run(asked, location, wants_json)?;
+            return Ok(ExitCode::SUCCESS);
+        }
+        Command::Sync(staying) => {
+            devices::sync(&staying, location)?;
+            return Ok(ExitCode::SUCCESS);
+        }
+        command => command,
+    };
     let mut store = Store::open(location.root, &location.device)?;
     let day = Zoned::now().date();
     match command {
@@ -129,7 +146,7 @@ fn run(command: Command, author: Author, wants_json: bool) -> Result<ExitCode, B
                 notify_desktop("Life", &lines.join("\n"))?;
             }
         }
-        Command::Remind(Reminding::Once) => remind::once(&store)?,
+        Command::Remind(Staying::Once) => remind::once(&store)?,
         Command::Remind(_) => remind::stay(&mut store),
         Command::Apply => {
             let mut text = String::new();
@@ -180,7 +197,12 @@ fn run(command: Command, author: Author, wants_json: bool) -> Result<ExitCode, B
                 return Ok(ExitCode::FAILURE);
             }
         }
-        Command::Interface(_) | Command::Schema | Command::Guide | Command::Help => {}
+        Command::Interface(_)
+        | Command::Schema
+        | Command::Guide
+        | Command::Help
+        | Command::Devices(_)
+        | Command::Sync(_) => {}
     }
     Ok(ExitCode::SUCCESS)
 }

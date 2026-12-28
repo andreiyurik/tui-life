@@ -2,11 +2,7 @@ use jiff::Zoned;
 use life_core::Store;
 use life_core::location::state_folder;
 use life_core::remind::{Told, background_moment, nap, notify_desktop, tell_new};
-use std::env;
-use std::error::Error;
 use std::thread;
-
-const PASSED_ON: &[&str] = &["LIFE_DIR", "LIFE_DEVICE", "XDG_STATE_HOME"];
 
 pub fn once(store: &Store) -> Result<(), String> {
     tell_new(store, &Told::in_folder(state_folder()), &Zoned::now(), notify_desktop)
@@ -33,32 +29,4 @@ pub fn stay(store: &mut Store) -> ! {
         last_problem = problem;
         thread::sleep(nap(&Zoned::now()));
     }
-}
-
-fn quoted(text: &str) -> String {
-    format!("\"{}\"", text.replace('\\', "\\\\").replace('"', "\\\"").replace('%', "%%"))
-}
-
-pub fn service() -> Result<String, Box<dyn Error>> {
-    let program = env::current_exe()?.display().to_string().replace('$', "$$");
-    let variables = PASSED_ON.iter().filter_map(|name| Some((name, env::var(name).ok()?)));
-    let variables: String = variables
-        .map(|(name, value)| format!("Environment={}\n", quoted(&format!("{name}={value}"))))
-        .collect();
-    Ok(format!(
-        "[Unit]
-Description=Reminders from Life
-PartOf=graphical-session.target
-After=graphical-session.target
-
-[Service]
-ExecStart={} remind
-Restart=on-failure
-RestartSec=30
-{variables}
-[Install]
-WantedBy=graphical-session.target
-",
-        quoted(&program)
-    ))
 }

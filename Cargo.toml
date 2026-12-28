@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/life-core", "crates/life-agent", "crates/life", "crates/life-mobile", "crates/life-tui"]
+members = ["crates/life-core", "crates/life-agent", "crates/life", "crates/life-mobile", "crates/life-sync", "crates/life-tui"]
 
 [workspace.package]
 version = "0.1.0"
@@ -11,13 +11,16 @@ publish = false
 [workspace.dependencies]
 life-agent = { path = "crates/life-agent" }
 life-core = { path = "crates/life-core" }
+life-sync = { path = "crates/life-sync" }
 anthropic = { version = "=0.5.0", default-features = false, features = ["rustls"] }
 jiff = { version = "0.2", features = ["serde"] }
 opentui = "=0.9.19"
 reqwest = { version = "0.13", default-features = false, features = ["json", "rustls", "system-proxy"] }
+qrcode = { version = "0.15", default-features = false }
 rust_decimal = { version = "1", features = ["serde-str"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
+sha2 = "0.11"
 tempfile = "3"
 tokio = { version = "1", features = ["macros", "rt", "sync", "time"] }
 

@@ -16,7 +16,7 @@ pub fn state_folder() -> PathBuf {
     own_folder("XDG_STATE_HOME", ".local/state")
 }
 
-pub(crate) fn locked(path: &Path) -> Result<File> {
+pub fn locked(path: &Path) -> Result<File> {
     let file =
         OpenOptions::new().create(true).truncate(false).write(true).open(path).map_err(Error::io(path))?;
     file.lock().map_err(Error::io(path))?;

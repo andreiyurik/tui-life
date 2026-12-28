@@ -1,6 +1,7 @@
 use crate::clock::{Stamp, is_device_name};
 use crate::error::{Error, Result};
 use crate::event::{Action, Author, Change, Event, Fields};
+use crate::location::locked;
 use crate::matrix::Quarter;
 use crate::occurrence::{Spelled, series_and_day, spelled_out};
 use crate::schema;
@@ -147,7 +148,7 @@ impl Store {
     pub fn refresh(&mut self) -> Result<bool> {
         let mut found = BTreeSet::new();
         let mut changed = false;
-        for path in self.log_paths()? {
+        for path in log_paths(&self.root)? {
             let metadata = match fs::metadata(&path) {
                 Ok(metadata) => metadata,
                 Err(error) if error.kind() == ErrorKind::NotFound => continue,
@@ -463,20 +464,6 @@ impl Store {
         }
     }
 
-    fn log_paths(&self) -> Result<Vec<PathBuf>> {
-        let mut paths = Vec::new();
-        for folder in list(&self.root.join("events"))? {
-            if folder.is_dir() {
-                paths.extend(list(&folder)?.into_iter().filter(|path| {
-                    path.extension().is_some_and(|extension| extension == "jsonl")
-                        && !path.file_name().is_some_and(|name| name.to_string_lossy().starts_with('.'))
-                }));
-            }
-        }
-        paths.sort();
-        Ok(paths)
-    }
-
     fn read_log(&self, path: &Path, modified: Option<SystemTime>) -> Result<LogFile> {
         let bytes = fs::read(path).map_err(Error::io(path))?;
         let text = String::from_utf8_lossy(&bytes);
@@ -512,15 +499,7 @@ impl Store {
     fn lock(&self) -> Result<File> {
         let folder = self.device_folder();
         fs::create_dir_all(&folder).map_err(Error::io(&folder))?;
-        let path = folder.join(".lock");
-        let file = OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .open(&path)
-            .map_err(Error::io(&path))?;
-        file.lock().map_err(Error::io(&path))?;
-        Ok(file)
+        locked(&folder.join(".lock"))
     }
 
     fn append(&self, events: &[Event]) -> Result<()> {
@@ -529,18 +508,36 @@ impl Store {
             .map(|time| time.to_zoned(TimeZone::UTC).strftime("%Y-%m").to_string())
             .map_err(|error| Error::invalid(error.to_string()))?;
         let path = self.device_folder().join(format!("{month}.jsonl"));
-        let mut file =
-            OpenOptions::new().create(true).read(true).append(true).open(&path).map_err(Error::io(&path))?;
         let mut lines = String::new();
-        if ends_mid_line(&mut file).map_err(Error::io(&path))? {
-            lines.push('\n');
-        }
         for event in events {
             lines.push_str(&serde_json::to_string(event).map_err(Error::Encode)?);
             lines.push('\n');
         }
-        file.write_all(lines.as_bytes()).and_then(|()| file.sync_data()).map_err(Error::io(&path))
+        append_lines(&path, &lines).map(|_| ())
     }
+}
+
+pub(crate) fn append_lines(path: &Path, lines: &str) -> Result<u64> {
+    let mut file =
+        OpenOptions::new().create(true).read(true).append(true).open(path).map_err(Error::io(path))?;
+    let start = if ends_mid_line(&mut file).map_err(Error::io(path))? { "\n" } else { "" };
+    let text = format!("{start}{lines}");
+    file.write_all(text.as_bytes()).and_then(|()| file.sync_data()).map_err(Error::io(path))?;
+    Ok(text.len() as u64)
+}
+
+pub(crate) fn log_paths(root: &Path) -> Result<Vec<PathBuf>> {
+    let mut paths = Vec::new();
+    for folder in list(&root.join("events"))? {
+        if folder.is_dir() {
+            paths.extend(list(&folder)?.into_iter().filter(|path| {
+                path.extension().is_some_and(|extension| extension == "jsonl")
+                    && !path.file_name().is_some_and(|name| name.to_string_lossy().starts_with('.'))
+            }));
+        }
+    }
+    paths.sort();
+    Ok(paths)
 }
 
 fn list(folder: &Path) -> Result<Vec<PathBuf>> {

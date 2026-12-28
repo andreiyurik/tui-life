@@ -431,6 +431,36 @@ Type `born 1990-05-31` once and Life counts how many days are left and how many 
 
 `life status` prints them and `life --json status` gives them to a status bar: the days, the parts of a day, how many times something was saved on each day of this week, and what waits for you.
 
+## Several devices
+
+Every device keeps all your data and works alone. When two of them meet, each one gives the other the lines it does not have yet. Nothing is ever deleted or changed by this: lines are only added.
+
+```sh
+life devices add
+```
+
+shows a code. It works once and for 10 minutes. On another computer type `life devices join <code>`: from then on both have the data of both. The phone app cannot read the code yet.
+
+| Command | What it does |
+| --- | --- |
+| `life devices` | The devices you share with, and when each was last in sync |
+| `life devices forget <name>` | Gives a device nothing new. What it already has stays on it |
+| `life sync --once` | Meets every known device now |
+| `life sync` | Stays, answers the others and passes on each change a few seconds after you make it |
+
+To keep it running all the time:
+
+```sh
+mkdir -p ~/.config/systemd/user
+life sync --service > ~/.config/systemd/user/life-sync.service
+systemctl --user daemon-reload
+systemctl --user enable --now life-sync.service
+```
+
+Both devices have to be on at the same time. They find each other on the home network or over the internet through [iroh](https://www.iroh.computer). The connection is encrypted from device to device, so the public relays that help when there is no direct way cannot read it. They do see the internet addresses of your devices and when they talk.
+
+The key of this device and the list of the others are in `~/.local/state/life/sync`, readable only by you, and are never sent to the other devices. They belong to one data folder: with another `LIFE_DIR`, Life refuses to sync, so sample data cannot get into your real data.
+
 ## Commands
 
 ```sh
@@ -464,6 +494,7 @@ life guide
 - `crates/life`: the `life` command, for you and for an LLM
 - `crates/life-agent`: the connection to agents over the Agent Client Protocol, the built-in agent for APIs and local models, the tools they get and the rules for asking you
 - `crates/life-tui`: the OpenTUI interface
+- `crates/life-sync`: the code that joins two devices and the exchange between them
 - `crates/life-mobile`: the same rules for the phone, through UniFFI
 - `android`: the Android app, Kotlin and Jetpack Compose
 
@@ -475,7 +506,7 @@ Every change is one JSON line in `~/life/events/<device>/<year-month>.jsonl`:
 {"id":"2026-12-27T09:12:03.123Z/0/desktop","by":"me","do":"set","kind":"entry","ref":"k3f9a2xq","fields":{"text":"Call Marta"}}
 ```
 
-A device writes only to its own folder, so copying folders between devices never causes a conflict. All devices combine the same events in the same order. When two devices change the same field, the newest change wins and the older one stays in the file.
+A device writes its own changes only to its own folder, so copying folders between devices never causes a conflict. All devices combine the same events in the same order. When two devices change the same field, the newest change wins and the older one stays in the file.
 
 `life schema` prints every kind and its fields. `life check` finds damaged lines. `LIFE_DIR` changes the data folder and `LIFE_DEVICE` the device name.
 

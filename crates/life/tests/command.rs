@@ -482,3 +482,34 @@ fn a_wrong_birth_date_is_refused() {
         assert!(!life(folder.path(), &words).status.success(), "{value}");
     }
 }
+
+fn on_device(folder: &Path, name: &str, arguments: &[&str]) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_life"));
+    command
+        .args(arguments)
+        .env("LIFE_DIR", folder.join(name).join("life"))
+        .env("XDG_STATE_HOME", folder.join(name).join("state"))
+        .env("LIFE_DEVICE", name);
+    command
+}
+
+#[test]
+fn a_device_without_others_says_how_to_add_one() {
+    let folder = TempDir::new().unwrap();
+    let said = text(&on_device(folder.path(), "desktop", &["devices"]).output().unwrap());
+    assert_eq!(said, "desktop (this device)\nno other devices yet: life devices add\n");
+    let said = text(&on_device(folder.path(), "desktop", &["sync", "--once"]).output().unwrap());
+    assert_eq!(said, "no other devices yet: life devices add\n");
+    let wrong = on_device(folder.path(), "desktop", &["devices", "join", "hello"]).output().unwrap();
+    assert!(String::from_utf8_lossy(&wrong.stderr).contains("not a code of a Life device"), "{wrong:?}");
+    let unknown = text(&on_device(folder.path(), "desktop", &["devices", "forget", "tv"]).output().unwrap());
+    assert_eq!(unknown, "there is no device \"tv\"\n");
+}
+
+#[test]
+fn the_service_of_the_sync_starts_without_a_desktop() {
+    let folder = TempDir::new().unwrap();
+    let unit = text(&on_device(folder.path(), "desktop", &["sync", "--service"]).output().unwrap());
+    assert!(unit.contains("/life\" sync\n") && unit.contains("WantedBy=default.target"), "{unit}");
+    assert!(unit.contains("LIFE_DEVICE=desktop") && !unit.contains("graphical-session"), "{unit}");
+}
