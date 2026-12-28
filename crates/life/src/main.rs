@@ -114,7 +114,11 @@ fn run(command: Command, author: Author, wants_json: bool) -> Result<ExitCode, B
     match command {
         Command::Add(lines) => {
             let known = Snapshot::of(&store, day, day).known;
-            let captures = capture::parse_lines(lines.iter().map(String::as_str), day, known)?;
+            let capture::ReadLines { captures, refused } =
+                capture::parse_lines(lines.iter().map(String::as_str), day, known);
+            if captures.is_empty() {
+                return Err(refused.join("\n").into());
+            }
             let added: Vec<(String, usize)> = captures
                 .iter()
                 .map(|capture| {
@@ -126,6 +130,10 @@ fn run(command: Command, author: Author, wants_json: bool) -> Result<ExitCode, B
             for (summary, count) in added {
                 let reference = references.by_ref().take(count).last().unwrap_or_default();
                 println!("added {summary} ({reference})");
+            }
+            if !refused.is_empty() {
+                eprintln!("life: {}", refused.join("\n"));
+                return Ok(ExitCode::FAILURE);
             }
         }
         Command::Today => {

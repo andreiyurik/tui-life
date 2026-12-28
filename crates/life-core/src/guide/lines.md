@@ -21,7 +21,7 @@
 | `habit Water 8 glasses, after waking up`, `habit Read 20 pages 5x`, `habit Stretch 10 min, in the morning` | habit with an amount for one day, and with a part of the day. `by 5` after the amount sets the usual portion |
 | `did Water 3`, `did Train`, `did Read 12 pages yesterday` | progress of a habit you have: some of its amount, or the whole day when no amount is given |
 | `countdown Trip to Lisbon @2099-05-12`, `birthday Anna 1996-04-03`, `anniversary Together 2021-10-20`, `since Quit smoking 2026-02-20` | a day that matters: how long until it, or how long since it. A birthday works without the year: `birthday Lea 02-29` |
-| `coffee 4 usd #food @cash`, `coffee 4.50`, `+2500 usd salary`, `salary 500 usd` | expense, income. Without a currency it is the usual one, and the amount needs decimals or words that were paid for before |
+| `coffee 4 usd #food @cash`, `coffee 4.50`, `+2500 usd salary`, `salary 500 usd` | expense, income. Without a currency it is the usual one, and the line is an expense only when its words were paid for before, or when one or two words stand before an amount with two decimals. A line with a time, `!`, a day ahead, a repeat, a list or a goal is then a task or an event. Income needs `+`, or `salary`, `wages`, `pension` as the first word |
 | `balance bank 1200 usd`, `transfer 500 @bank @savings` | what an account holds now, transfer |
 | `budget food 400 usd`, `bill Rent 800 usd monthly @01-05`, `rate eur 1.08 usd` | budget, repeating payment, exchange rate |
 | `book Dune by Frank Herbert`, `film Arrival`, `article https://...` | library |

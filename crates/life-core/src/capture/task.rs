@@ -266,6 +266,20 @@ impl<'a> Parts<'a> {
     }
 }
 
+pub(super) fn carries_a_plan(line: &Line<'_>, context: Context<'_>) -> bool {
+    let parts = Parts::read(line, context);
+    let is_a_category = line.category().is_some_and(|tag| context.known.categories.contains_key(&tag));
+    line.day.or(parts.day).is_some_and(|day| day >= context.today)
+        || line.month.is_some()
+        || line.is_undated
+        || line.words.iter().any(|word| span(word).is_some())
+        || parts.is_top
+        || parts.priority.is_some()
+        || parts.repeat.is_some()
+        || parts.place.is_some()
+        || (parts.goal.is_some() && !is_a_category)
+}
+
 pub(super) fn task_or_event(line: &Line<'_>, context: Context<'_>) -> Option<Capture> {
     let mut parts = Parts::read(line, context);
     if context.parent.is_some() {

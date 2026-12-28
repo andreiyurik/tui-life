@@ -3,7 +3,7 @@ use crate::describe::describe;
 use crate::desk::{self, Answer, Note};
 use jiff::Zoned;
 use jiff::civil::Date;
-use life_core::action::as_meant;
+use life_core::action::{as_meant, one_star_a_day};
 use life_core::event::Value;
 use life_core::location::Location;
 use life_core::store::Record;
@@ -198,9 +198,14 @@ impl Tools {
                 if lines.iter().any(String::is_empty) {
                     return Err("every line needs text".to_owned());
                 }
-                let captures = capture::parse_lines(lines.iter().map(String::as_str), day, known)?;
+                let capture::ReadLines { captures, refused } =
+                    capture::parse_lines(lines.iter().map(String::as_str), day, known);
+                if captures.is_empty() && !refused.is_empty() {
+                    return Err(refused.join("\n"));
+                }
                 let changes = captures.into_iter().flat_map(|capture| capture.changes).collect();
-                self.save(&mut store, changes)
+                let saved = self.save(&mut store, changes)?;
+                Ok([vec![saved], refused].concat().join("\n"))
             }
             "change" => {
                 let changes = given.get("changes").and_then(Value::as_array).ok_or("change needs changes")?;
@@ -260,6 +265,7 @@ impl Tools {
             return Err("there is nothing to save".to_owned());
         }
         store.validate(&changes).map_err(|error| error.to_string())?;
+        let changes = one_star_a_day(store, changes, Zoned::now().date());
         let told: Vec<String> = changes.iter().map(|change| describe(change, store)).collect();
         if self.asks_always || needs_consent(&changes, store) {
             let socket = self.desk.as_ref().ok_or(NOBODY_TO_ASK)?;

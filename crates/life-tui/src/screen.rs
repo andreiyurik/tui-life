@@ -36,6 +36,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
+const SHORTEST_SAID: i32 = 16;
 const ROOM_FOR_STOPS: i32 = 40;
 const FOR_ALL_KEYS: &str = "?";
 const TO_FIND: &str = "/";
@@ -1304,10 +1305,11 @@ impl Screen {
         }
         if let Some(message) = &self.message {
             let color = if message.is_problem { palette.warn } else { palette.good };
-            let text = canvas.fit(&message.text, room);
-            let (said, keys) = text.split_at(said_about_keys(&text));
-            let x = canvas.text(area.x, area.y, said, Ink::new(color));
-            canvas.hint(x, area.y, keys, Ink::new(color));
+            let (said, keys) = message.text.split_at(said_before_keys(&message.text));
+            let keys = canvas.fit(keys, room - canvas.width_of(said).min(SHORTEST_SAID));
+            let said = canvas.fit(said, room - canvas.width_of(&keys));
+            let x = canvas.text(area.x, area.y, &said, Ink::new(color));
+            canvas.hint(x, area.y, &keys, Ink::new(color));
             return;
         }
         if self.issue_count > 0 {
@@ -1441,8 +1443,10 @@ pub const fn action_of_need(need_type: NeedType) -> &'static str {
     }
 }
 
-fn said_about_keys(message: &str) -> usize {
-    message.rfind("Press ").or_else(|| message.rfind("u to undo")).unwrap_or(message.len())
+fn said_before_keys(message: &str) -> usize {
+    let undo =
+        [". Press u to undo", ", u to undo", ". Press "].into_iter().find_map(|keys| message.rfind(keys));
+    undo.or_else(|| message.rfind("Press ")).unwrap_or(message.len())
 }
 
 pub fn can_be_skipped(entry: &Entry) -> bool {

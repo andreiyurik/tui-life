@@ -660,9 +660,16 @@ fn one_task_a_day_has_the_star_and_a_mistyped_value_is_refused() {
     let entries = || text(&life(folder.path(), &["list", "entry"]));
     let starred = |line: &&str| serde_json::from_str::<Value>(line).unwrap()["top"] == true;
     assert_eq!(entries().lines().filter(starred).count(), 1);
-    let refused = life(folder.path(), &["add", "Buy milk", "neck 6j"]);
+    assert!(life(folder.path(), &["add", "! One", "! Two"]).status.success());
+    let main: Vec<Value> =
+        entries().lines().filter(starred).map(|line| serde_json::from_str(line).unwrap()).collect();
+    assert_eq!((main.len(), &main[0]["text"]), (1, &json!("Two")));
+    let refused = life(folder.path(), &["add", "Buy milk", "neck 6j", "Call Olga"]);
     let problem = String::from_utf8_lossy(&refused.stderr).into_owned();
     assert!(!refused.status.success());
-    assert!(problem.contains("nothing was saved, because of \"neck 6j\""), "{problem}");
-    assert!(!entries().contains("Buy milk"));
+    assert!(problem.contains("\"neck 6j\" was not saved. 6j is not a value in cm for neck"), "{problem}");
+    assert!(entries().contains("Buy milk") && entries().contains("Call Olga"));
+    assert!(!entries().contains("neck"));
+    let alone = life(folder.path(), &["add", "neck 6j"]);
+    assert!(!alone.status.success() && text(&alone).is_empty());
 }

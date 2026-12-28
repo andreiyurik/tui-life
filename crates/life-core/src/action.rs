@@ -324,6 +324,55 @@ fn main_day(day: Option<Date>, today: Date) -> Option<Date> {
     day.map(|day| day.max(today))
 }
 
+struct Star {
+    last_change: usize,
+    day: Date,
+    is_asked: bool,
+    is_moved: bool,
+}
+
+fn stars_in(changes: &[Change], entries: &[Entry], today: Date) -> Vec<Star> {
+    let named = |change: &Change| match change {
+        Change::Set { kind, reference, .. } if kind == "entry" => Some(reference.clone()),
+        _ => None,
+    };
+    let mut stars = Vec::new();
+    for (at, change) in changes.iter().enumerate() {
+        let Some(reference) = named(change) else { continue };
+        let is_same = |other: &Change| reference.is_some() && named(other).as_ref() == Some(&reference);
+        if changes[at + 1..].iter().any(is_same) {
+            continue;
+        }
+        let mut fields = Fields::new();
+        for earlier in changes[..at].iter().filter(|other| is_same(other)).chain([change]) {
+            if let Change::Set { fields: written, .. } = earlier {
+                fields.extend(written.clone());
+            }
+        }
+        let own = entries.iter().find(|entry| Some(&entry.reference) == reference.as_ref());
+        let is_asked = fields.get("top") == Some(&Value::Bool(true));
+        let is_top = is_asked || (!fields.contains_key("top") && own.is_some_and(|own| own.top));
+        let is_open = match fields.get("state").and_then(Value::as_str) {
+            Some(state) => state == "open",
+            None => own.is_none_or(|own| own.state == EntryState::Open),
+        };
+        let is_task = match fields.get("type").and_then(Value::as_str) {
+            Some(kind) => kind == "task",
+            None => own.is_none_or(|own| own.entry_type == EntryType::Task),
+        };
+        let before = own.and_then(|own| own.day);
+        let day = match fields.get("day") {
+            Some(day) => day.as_str().and_then(|day| day.parse().ok()),
+            None => before,
+        };
+        if let Some(day) = main_day(day, today).filter(|_| is_top && is_open && is_task) {
+            let is_moved = main_day(before, today) != Some(day);
+            stars.push(Star { last_change: at, day, is_asked, is_moved });
+        }
+    }
+    stars
+}
+
 pub fn one_star_a_day(store: &Store, mut changes: Vec<Change>, today: Date) -> Vec<Change> {
     let touches_a_star = |change: &Change| {
         matches!(change, Change::Set { kind, fields, .. }
@@ -333,42 +382,34 @@ pub fn one_star_a_day(store: &Store, mut changes: Vec<Change>, today: Date) -> V
         return changes;
     }
     let entries = every_entry(store, today);
-    let named: Vec<String> = changes
-        .iter()
-        .filter_map(|change| match change {
-            Change::Set { kind, reference: Some(reference), .. } if kind == "entry" => {
-                Some(reference.clone())
-            }
-            _ => None,
+    let is_named = |entry: &Entry| {
+        changes.iter().any(|change| {
+            matches!(change, Change::Set { kind, reference: Some(reference), .. }
+                if kind == "entry" && *reference == entry.reference)
         })
-        .collect();
-    let others = |day: Option<Date>| {
-        let is_other =
-            move |entry: &&Entry| entry.top && entry.is_open_task() && main_day(entry.day, today) == day;
-        entries.iter().filter(is_other).filter(|entry| !named.contains(&entry.reference))
     };
+    let others: Vec<&Entry> =
+        entries.iter().filter(|entry| entry.top && entry.is_open_task() && !is_named(entry)).collect();
+    let others_on =
+        |day: Date| others.iter().filter(move |entry| main_day(entry.day, today) == Some(day)).copied();
+    let stars = stars_in(&changes, &entries, today);
     let mut cleared: Vec<Change> = Vec::new();
-    for change in changes.iter_mut().filter(|change| touches_a_star(change)) {
-        let Change::Set { reference, fields, .. } = change else { continue };
-        let own = reference.as_ref().and_then(|own| entries.iter().find(|entry| entry.reference == *own));
-        let day = match fields.get("day") {
-            Some(day) => day.as_str().and_then(|day| day.parse().ok()),
-            None => own.and_then(|own| own.day),
+    for (at, star) in stars.iter().enumerate() {
+        let of_day = || stars.iter().enumerate().filter(|(_, other)| other.day == star.day);
+        let asked = of_day().rfind(|(_, other)| other.is_asked);
+        let stays = of_day().find(|(_, other)| !other.is_moved);
+        let keeper = match asked {
+            Some(asked) => Some(asked),
+            None if others_on(star.day).next().is_some() => None,
+            None => stays.or_else(|| of_day().next_back()),
         };
-        let Some(day) = main_day(day, today) else { continue };
-        if fields.get("top") == Some(&Value::Bool(true)) {
-            for other in others(Some(day)) {
-                let clear = Change::set("entry", &other.reference, fields! { "top": false });
-                if !cleared.contains(&clear) {
-                    cleared.push(clear);
-                }
+        if keeper.is_none_or(|(kept, _)| kept != at) {
+            if let Change::Set { fields, .. } = &mut changes[star.last_change] {
+                fields.extend(fields! { "top": false });
             }
-        } else if own
-            .is_some_and(|own| own.top && own.is_open_task() && main_day(own.day, today) != Some(day))
-            && !fields.contains_key("top")
-            && others(Some(day)).next().is_some()
-        {
-            fields.extend(fields! { "top": false });
+        } else if star.is_asked {
+            let clear = |other: &Entry| Change::set("entry", &other.reference, fields! { "top": false });
+            cleared.extend(others_on(star.day).map(clear));
         }
     }
     cleared.extend(changes);
@@ -460,6 +501,56 @@ mod tests {
         assert_eq!((finished.state, finished.day), (EntryState::Done, Some(TODAY)));
         store.commit(Author::Me, finish_or_reopen(&finished, TODAY)).unwrap();
         assert_eq!(shown(&store, TODAY)[0].state, EntryState::Open);
+    }
+
+    fn starred(text: &str, day: Date) -> Change {
+        Change::create(
+            "entry",
+            fields! { "type": "task", "text": text, "day": day, "state": "open", "top": true },
+        )
+    }
+
+    fn stars(store: &Store) -> Vec<(String, Date)> {
+        let entries = every_entry(store, TODAY).into_iter().filter(|entry| entry.top);
+        let mut stars: Vec<_> = entries.filter_map(|entry| Some((entry.text, entry.day?))).collect();
+        stars.sort();
+        stars
+    }
+
+    #[test]
+    fn the_last_star_of_a_day_in_one_save_keeps_it() {
+        let ahead = date(2026, 12, 30);
+        let (_folder, mut store) = store_with(vec![starred("Zero", TODAY)]);
+        let asked = vec![starred("One", TODAY), starred("Two", TODAY), starred("Three", ahead)];
+        let changes = one_star_a_day(&store, asked, TODAY);
+        assert_eq!(changes.len(), 4);
+        store.commit(Author::Me, changes).unwrap();
+        assert_eq!(stars(&store), [("Three".to_owned(), ahead), ("Two".to_owned(), TODAY)]);
+    }
+
+    #[test]
+    fn stars_that_move_to_one_day_in_one_save_leave_one() {
+        let days = [date(2026, 12, 29), date(2026, 12, 30), date(2026, 12, 31)];
+        let (_folder, mut store) = store_with(vec![starred("One", days[0]), starred("Two", days[1])]);
+        let move_all = |store: &Store, day: Date| {
+            let entries = every_entry(store, TODAY);
+            let moves = entries.iter().map(|entry| Change::set("entry", &entry.reference, on_day(day)));
+            one_star_a_day(store, moves.collect(), TODAY)
+        };
+        let to_a_free_day = move_all(&store, days[2]);
+        assert_eq!(to_a_free_day.len(), 2);
+        store.commit(Author::Me, to_a_free_day).unwrap();
+        assert_eq!(stars(&store).len(), 1);
+    }
+
+    #[test]
+    fn a_star_named_in_the_same_save_for_another_reason_still_gives_way() {
+        let (_folder, mut store) = store_with(vec![starred("One", TODAY)]);
+        let one = every_entry(&store, TODAY)[0].reference.clone();
+        let renamed = Change::set("entry", one, fields! { "text": "Renamed" });
+        let changes = one_star_a_day(&store, vec![renamed, starred("Two", TODAY)], TODAY);
+        store.commit(Author::Me, changes).unwrap();
+        assert_eq!(stars(&store), [("Two".to_owned(), TODAY)]);
     }
 
     #[test]

@@ -249,13 +249,30 @@ pub(crate) const CURRENCIES: &[&str] = &[
 const SYMBOLS: &[(char, &str)] =
     &[('$', "USD"), ('€', "EUR"), ('£', "GBP"), ('₴', "UAH"), ('¥', "JPY"), ('₽', "RUB")];
 
-const INCOMES: &[&str] = &["salary", "wage", "wages", "paycheck", "payroll", "income"];
+const INCOMES: &[&str] = &[
+    "salary",
+    "wage",
+    "wages",
+    "paycheck",
+    "income",
+    "pension",
+    "stipend",
+    "dividends",
+    "зарплата",
+    "пенсия",
+    "стипендия",
+];
+const TAXES: &[&str] = &["tax", "taxes", "налог"];
 
 const NUMBERED_PARTS: &[&str] =
     &["chapter", "section", "part", "paragraph", "version", "release", "v", "at", "to", "from", "until"];
 
 const UNITS: &[&str] = &["kg", "lb", "lbs", "g", "cm", "mm", "m", "in", "inch", "inches", "ft", "%"];
+const RUSSIAN_UNITS: &[(&str, &str)] = &[("кг", "kg"), ("г", "g"), ("см", "cm"), ("мм", "mm"), ("м", "m")];
+const NEVER_A_UNIT: &[&str] =
+    &["s", "sec", "min", "h", "hr", "hrs", "am", "pm", "st", "nd", "rd", "th", "мин", "ч", "час"];
 const LONGEST_MISTYPED_UNIT: usize = 3;
+const MOST_WORDS_BEFORE_CENTS: usize = 2;
 
 const MOST_WHOLE_DIGITS: usize = 9;
 const YEARS_BETWEEN_LEAP_DAYS: i16 = 8;
@@ -288,7 +305,7 @@ pub(crate) struct Used {
     pub(crate) text: String,
     pub(crate) times: usize,
     pub(crate) category: Option<String>,
-    pub(crate) is_income: bool,
+    pub(crate) was_spent: bool,
     account: Option<String>,
 }
 
@@ -364,7 +381,7 @@ impl Known {
             let used = known.spending.entry(transaction.text.to_lowercase()).or_default();
             used.text.clone_from(&transaction.text);
             used.times += 1;
-            used.is_income = transaction.transaction_type == TransactionType::Income;
+            used.was_spent |= transaction.transaction_type == TransactionType::Expense;
             if let Some(category) = &transaction.category {
                 *known.categories.entry(category.clone()).or_default() += 1;
             }
@@ -446,14 +463,8 @@ impl Known {
             .or_else(|| candidates.next().filter(|_| candidates.next().is_none()))
     }
 
-    fn is_income(&self, text: &str) -> bool {
-        match self.spending.get(&text.to_lowercase()) {
-            Some(used) => used.is_income,
-            None => {
-                let words = text.split(' ').next().into_iter().chain(text.rsplit(' ').next());
-                words.map(str::to_lowercase).any(|word| INCOMES.contains(&word.as_str()))
-            }
-        }
+    fn was_used_for_money(&self, text: &str) -> bool {
+        self.spending.get(&text.to_lowercase()).is_some_and(|used| used.was_spent || names_an_income(text))
     }
 
     fn usual_category(&self, text: &str) -> Option<String> {
@@ -476,6 +487,12 @@ impl Known {
         let measure = self.measures.get(name)?;
         Some((measure.latest?, measure.unit.clone().or_else(|| usual_unit(name)).unwrap_or_default()))
     }
+}
+
+fn names_an_income(text: &str) -> bool {
+    let text = text.to_lowercase();
+    let mut words = text.split(' ');
+    words.next().is_some_and(|first| INCOMES.contains(&first)) && !words.any(|word| TAXES.contains(&word))
 }
 
 fn usual_unit(name: &str) -> Option<String> {
@@ -606,21 +623,24 @@ pub fn parse_for(input: &str, planned: Date, today: Date, known: &Known) -> Opti
     parse_in(input, Context { today, planned, known, parent: None, target: None })
 }
 
-pub fn parse_lines<'a>(
-    lines: impl IntoIterator<Item = &'a str>,
-    today: Date,
-    mut known: Known,
-) -> Result<Vec<Capture>, String> {
-    let mut captures = Vec::new();
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ReadLines {
+    pub captures: Vec<Capture>,
+    pub refused: Vec<String>,
+}
+
+pub fn parse_lines<'a>(lines: impl IntoIterator<Item = &'a str>, today: Date, mut known: Known) -> ReadLines {
+    let mut read = ReadLines::default();
     for line in lines {
-        let capture = parse(line, today, &known).ok_or_else(|| match refusal(line, today, &known) {
-            Some(reason) => format!("nothing was saved, because of \"{line}\". {reason}"),
-            None => format!("\"{line}\" is empty"),
-        })?;
-        known.learn(&capture.changes);
-        captures.push(capture);
+        if let Some(capture) = parse(line, today, &known) {
+            known.learn(&capture.changes);
+            read.captures.push(capture);
+        } else {
+            let reason = refusal(line, today, &known).unwrap_or_else(|| "The line is empty".to_owned());
+            read.refused.push(format!("\"{line}\" was not saved. {reason}"));
+        }
     }
-    Ok(captures)
+    read
 }
 
 pub fn parse_into(input: &str, target: &Target, today: Date, known: &Known) -> Option<Capture> {
@@ -793,14 +813,22 @@ fn measured_value(words: &[&str], known: &Known) -> Option<(String, f64, String)
     let attached = &value[digits.len()..];
     let unit = match (attached, unit) {
         ("", None) => usual,
-        ("", Some(unit)) | (unit, None) if is_a_unit(unit, &usual) => unit.to_owned(),
+        ("", Some(unit)) | (unit, None) => unit_named(unit, &usual)?,
         _ => return None,
     };
     Some((name, number(digits)?, unit))
 }
 
-fn is_a_unit(typed: &str, usual: &str) -> bool {
-    usual.is_empty() || typed.eq_ignore_ascii_case(usual) || UNITS.contains(&typed.to_lowercase().as_str())
+fn unit_named(typed: &str, usual: &str) -> Option<String> {
+    let lower = typed.to_lowercase();
+    if lower == usual.to_lowercase() {
+        return Some(usual.to_owned());
+    }
+    if let Some((_, unit)) = RUSSIAN_UNITS.iter().find(|(russian, _)| *russian == lower) {
+        return Some((*unit).to_owned());
+    }
+    let is_free = usual.is_empty() && !NEVER_A_UNIT.contains(&lower.as_str());
+    (is_free || UNITS.contains(&lower.as_str())).then(|| typed.to_owned())
 }
 
 fn unclear_measure(words: &[&str], known: &Known) -> Option<String> {
@@ -810,9 +838,20 @@ fn unclear_measure(words: &[&str], known: &Known) -> Option<String> {
         _ => return None,
     };
     let (name, usual) = known_measure(word, known)?;
-    let starts_as_a_number = value.trim_start_matches('-').starts_with(|digit: char| digit.is_ascii_digit());
-    let is_a_sentence = unit.chars().count() > LONGEST_MISTYPED_UNIT || value.contains([':', '/']);
-    if !starts_as_a_number || is_a_sentence || measured_value(words, known).is_some() {
+    let digits = value.trim_end_matches(char::is_alphabetic);
+    let attached = &value[digits.len()..];
+    let mistyped = format!("{attached}{unit}").to_lowercase();
+    let length = mistyped.chars().count();
+    let is_body = MEASURES.iter().any(|(_, body, _)| *body == name);
+    let is_a_slip = mistyped.chars().all(char::is_alphabetic)
+        && (1..=LONGEST_MISTYPED_UNIT).contains(&length)
+        && (is_body || !attached.is_empty() || length == 1);
+    let means_something_else = NEVER_A_UNIT.contains(&mistyped.as_str()) || is_known_currency(&mistyped);
+    if number(digits).is_none()
+        || !is_a_slip
+        || means_something_else
+        || measured_value(words, known).is_some()
+    {
         return None;
     }
     let typed = format!("{value} {unit}");
@@ -923,10 +962,11 @@ fn expense(line: &Line<'_>, context: Context<'_>) -> Option<Capture> {
     let is_money = |text: &[&str], last: &str| {
         let names_a_part =
             text.last().is_some_and(|word| NUMBERED_PARTS.contains(&word.to_lowercase().as_str()));
-        is_marked
-            || context.is_about_money()
-            || context.known.spending.contains_key(&text.join(" ").to_lowercase())
-            || (has_cents(last) && !names_a_part)
+        let is_a_price = has_cents(last) && !is_day_and_month(last) && text.len() <= MOST_WORDS_BEFORE_CENTS;
+        let is_clear = is_marked
+            || context.known.was_used_for_money(&text.join(" "))
+            || (!names_a_part && (context.is_about_money() || is_a_price));
+        is_clear && !task::carries_a_plan(line, context)
     };
     let (text, amount, currency) = match words.as_slice() {
         [text @ .., amount, code] if !text.is_empty() && is_known_currency(code) => {
@@ -940,7 +980,7 @@ fn expense(line: &Line<'_>, context: Context<'_>) -> Option<Capture> {
         _ => return None,
     };
     let text = text.join(" ");
-    let kind = if context.known.is_income(&text) { CaptureKind::Income } else { CaptureKind::Expense };
+    let kind = if names_an_income(&text) { CaptureKind::Income } else { CaptureKind::Expense };
     Some(flow(kind, text, amount, currency, line, context))
 }
 
@@ -1221,7 +1261,13 @@ pub(crate) fn decimal(text: &str) -> Option<Decimal> {
 
 fn has_cents(text: &str) -> bool {
     let cents = text.rsplit_once(['.', ',']).map(|(_, cents)| cents.len());
-    matches!(cents, Some(1 | 2)) && decimal(text).is_some()
+    cents == Some(2) && decimal(text).is_some()
+}
+
+fn is_day_and_month(text: &str) -> bool {
+    let Some((day, month)) = text.split_once('.') else { return false };
+    let within = |digits: &str, last: u8| digits.parse::<u8>().is_ok_and(|typed| (1..=last).contains(&typed));
+    within(day, 31) && within(month, 12)
 }
 
 fn signed(text: &str) -> Option<Decimal> {
@@ -1287,6 +1333,7 @@ mod tests {
         let used = Used {
             text: "Coffee".to_owned(),
             times: 1,
+            was_spent: true,
             category: Some("food".to_owned()),
             ..Used::default()
         };
@@ -1381,7 +1428,7 @@ mod tests {
     #[test]
     fn cents_after_words_or_known_words_make_an_expense_in_the_usual_currency() {
         let known = known();
-        for (input, amount) in [("coffee 4.50", "4.50"), ("Taxi 12,5", "12.5"), ("Coffee 4", "4")] {
+        for (input, amount) in [("coffee 4.50", "4.50"), ("Taxi 12,50", "12.50"), ("Coffee 4", "4")] {
             let (kind, fields) = captured_with(input, &known);
             assert_eq!(
                 (kind, text(&fields, "amount"), text(&fields, "currency")),
@@ -1389,9 +1436,60 @@ mod tests {
                 "{input}"
             );
         }
-        for input in ["Read chapter 4", "Read chapter 4.5", "Install version 2.1", "Call 3 people", "4.50"] {
+        for input in [
+            "Read chapter 4",
+            "Read chapter 4.50",
+            "Install version 2.1",
+            "Call 3 people",
+            "4.50",
+            "Taxi 12,5",
+            "Android 16.1",
+            "Update to Android 16.1",
+            "Sleep 7.5",
+            "Oleg 31.12",
+            "Meeting with Oleg 31.12",
+            "Write essay for IELTS 7.50",
+        ] {
             assert_eq!(captured_with(input, &known).0, CaptureKind::Task, "{input}");
         }
+    }
+
+    #[test]
+    fn a_line_with_a_plan_and_no_currency_is_never_an_expense() {
+        let known = known();
+        let read = |input: &str| captured_with(input, &known);
+        let (kind, fields) = read("15:00 Dentist 4.5");
+        assert_eq!((kind, text(&fields, "time")), (CaptureKind::Event, "15:00"));
+        assert_eq!(read("10:30-11:15 Room 4.52").0, CaptureKind::Event);
+        let (kind, fields) = read("! Call Anna 2.5");
+        assert_eq!((kind, &fields["top"]), (CaptureKind::Task, &json!(true)));
+        let (kind, fields) = read("Dentist 14.30 @2027-01-05");
+        assert_eq!((kind, text(&fields, "day")), (CaptureKind::Task, "2027-01-05"));
+        for input in [
+            "! Coffee 4.50",
+            "Coffee 4.50 !high",
+            "Coffee 4.50 tomorrow",
+            "Coffee 4.50 @2027-03",
+            "Coffee 4.50 @someday",
+            "every day Coffee 4.50",
+            "Coffee ~work 4.50",
+            "Coffee #launch 4.50",
+        ] {
+            assert_eq!(read(input).0, CaptureKind::Task, "{input}");
+        }
+        let (kind, fields) = read("Coffee 4.50 @2026-12-26");
+        assert_eq!((kind, text(&fields, "day")), (CaptureKind::Expense, "2026-12-26"));
+    }
+
+    #[test]
+    fn words_become_known_money_only_when_they_were_spent() {
+        let mut known = known();
+        let received = Used { was_spent: false, ..Used::default() };
+        known.spending.insert("anna".to_owned(), received);
+        assert_eq!(captured_with("Anna 5", &known).0, CaptureKind::Task);
+        assert_eq!(captured_with("Anna 5 usd", &known).0, CaptureKind::Expense);
+        known.spending.get_mut("anna").unwrap().was_spent = true;
+        assert_eq!(captured_with("Anna 5", &known).0, CaptureKind::Expense);
     }
 
     #[test]
@@ -1401,17 +1499,23 @@ mod tests {
         assert_eq!(kind("lunch 12"), CaptureKind::Expense);
         assert_eq!(kind("salary 500"), CaptureKind::Income);
         assert_eq!(kind("weight 82"), CaptureKind::Measure);
-        assert_eq!(kind("Call the bank"), CaptureKind::Task);
+        for input in
+            ["Call the bank", "Call the bank at 5", "Read chapter 4", "15:00 Dentist 4", "! Lunch 12"]
+        {
+            assert!(matches!(kind(input), CaptureKind::Task | CaptureKind::Event), "{input}");
+        }
         assert_eq!(captured("lunch 12").0, CaptureKind::Task);
     }
 
     #[test]
     fn a_mistyped_measurement_is_refused_with_the_reason_and_never_becomes_a_task() {
         let known = known();
-        for input in ["neck 6j", "neck 6 j", "weight 82,4,1", "weight 82kgg", "waist 9o cm"] {
+        for input in ["neck 6j", "neck 6 j", "weight 82kgg", "waist 9o cm"] {
             assert_eq!(parse(input, SUNDAY, &known), None, "{input}");
             assert!(refusal(input, SUNDAY, &known).is_some(), "{input}");
-            assert!(parse_lines(["Call Anna", input], SUNDAY, known.clone()).is_err(), "{input}");
+            let read = parse_lines(["Call Anna", input, "Buy milk"], SUNDAY, known.clone());
+            assert_eq!((read.captures.len(), read.refused.len()), (2, 1), "{input}");
+            assert!(read.refused[0].starts_with(&format!("\"{input}\" was not saved. ")), "{input}");
         }
         assert_eq!(
             refusal("weight 6j", SUNDAY, &known).as_deref(),
@@ -1420,21 +1524,68 @@ mod tests {
         for input in ["weight 180 lb", "neck 38cm", "weight 82.4"] {
             assert_eq!(captured_with(input, &known).0, CaptureKind::Measure, "{input}");
         }
-        for input in ["chest day", "arm 3 workouts", "weight training at the gym"] {
+        for input in ["chest day", "arm 3 workouts", "weight training at the gym", "weight 82,4,1"] {
             assert_eq!(captured_with(input, &known).0, CaptureKind::Task, "{input}");
         }
     }
 
     #[test]
+    fn ordinary_lines_that_start_with_a_measure_can_be_saved_as_tasks() {
+        let mut known = known();
+        let words = KnownMeasure { unit: Some("words".to_owned()), latest: Some(120.0) };
+        known.measures.insert("spanish".to_owned(), words);
+        known.measures.insert("piano".to_owned(), KnownMeasure::default());
+        for input in [
+            "Spanish 30 min",
+            "Spanish 30min",
+            "Spanish 2 hrs",
+            "Spanish 3 new",
+            "Piano 30 min",
+            "chest 4x10",
+            "chest 20 min",
+            "arm 3rd day",
+            "weight 80-82",
+        ] {
+            assert_eq!(refusal(input, SUNDAY, &known), None, "{input}");
+            assert_eq!(captured_with(input, &known).0, CaptureKind::Task, "{input}");
+        }
+        assert!(refusal("Spanish 6j", SUNDAY, &known).is_some());
+        assert_eq!(captured_with("Spanish 130 words", &known).0, CaptureKind::Measure);
+    }
+
+    #[test]
+    fn units_typed_in_russian_are_the_usual_ones() {
+        for (input, value, unit) in [
+            ("waist 90 см", 90.0, "cm"),
+            ("waist 90см", 90.0, "cm"),
+            ("weight 82,4 кг", 82.4, "kg"),
+            ("Weight 82 КГ", 82.0, "kg"),
+        ] {
+            let (kind, fields) = captured_with(input, &known());
+            assert_eq!(
+                (kind, fields["value"].as_f64(), text(&fields, "unit")),
+                (CaptureKind::Measure, Some(value), unit),
+                "{input}"
+            );
+        }
+    }
+
+    #[test]
     fn a_salary_is_income_without_a_plus() {
-        for input in ["salary 500 usd", "December salary $500", "salary 500.00"] {
+        for input in ["salary 500 usd", "Wages $500", "pension 300 eur", "salary 500.00", "зарплата 500 usd"]
+        {
             assert_eq!(captured(input).0, CaptureKind::Income, "{input}");
         }
-        let mut known = known();
-        let rent = Used { is_income: true, ..Used::default() };
-        known.spending.insert("rent from ola".to_owned(), rent);
-        assert_eq!(captured_with("Rent from Ola 300", &known).0, CaptureKind::Income);
-        assert_eq!(captured_with("salad 5 usd", &known).0, CaptureKind::Expense);
+        for input in [
+            "Pay wages 500 usd",
+            "taxi for salary 5 usd",
+            "Discuss salary 500 usd",
+            "December salary $500",
+            "income tax 500 usd",
+            "salad 5 usd",
+        ] {
+            assert_eq!(captured(input).0, CaptureKind::Expense, "{input}");
+        }
     }
 
     #[test]
@@ -1766,7 +1917,7 @@ mod tests {
             "balance spanish-bank 100 eur",
             "coffee 4 eur @spanish",
         ];
-        let captures = parse_lines(lines, SUNDAY, Known::default()).unwrap();
+        let captures = parse_lines(lines, SUNDAY, Known::default()).captures;
         let changes: Vec<&Change> = captures.iter().flat_map(|capture| &capture.changes).collect();
         let sections = |change: &&Change| match change {
             Change::Set { kind, fields, .. } if kind == "list" => fields.get("sections").cloned(),
@@ -1778,7 +1929,11 @@ mod tests {
         assert!(
             matches!(&last.changes[..], [Change::Set { fields, .. }] if fields["account"] == "spanish-bank")
         );
-        assert_eq!(parse_lines(["Call", " "], SUNDAY, Known::default()).unwrap_err(), "\" \" is empty");
+        let read = parse_lines(["Call", " "], SUNDAY, Known::default());
+        assert_eq!(
+            (read.captures.len(), read.refused),
+            (1, vec!["\" \" was not saved. The line is empty".to_owned()])
+        );
     }
 
     #[test]
@@ -1789,8 +1944,9 @@ mod tests {
             ["born", "Born 1990", "born 31 may", "born May 31st", "born 31.13.1990", "born 2030-01-01"]
         {
             assert_eq!(read(line), None, "{line}");
-            let refused = parse_lines(["Buy milk", line], today, Known::default()).unwrap_err();
-            assert_eq!(refused, format!("nothing was saved, because of \"{line}\". {BIRTH_DATE_WANTED}"));
+            let read = parse_lines(["Buy milk", line], today, Known::default());
+            assert_eq!(read.captures.len(), 1);
+            assert_eq!(read.refused, [format!("\"{line}\" was not saved. {BIRTH_DATE_WANTED}")]);
         }
         for line in
             ["Born to run 2", "born in the USA 1984", "Born 3 kittens", "born 2 be wild", "born today"]

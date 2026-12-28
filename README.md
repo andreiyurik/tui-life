@@ -37,7 +37,7 @@ A click selects. A second click, or `Enter`, opens the details, and `Esc` comes 
 
 `!` chooses the main task of the day. There is one a day, so the star moves, and one `u` brings it back. On a subtask it chooses the whole task. The keys in the last line, and words such as "Press a to add", are buttons. The wheel scrolls any list with an arrow, and a click on the arrow turns a page of it. In "Needs you" every line names what happens next, and the chosen line shows it as a button.
 
-Money needs no currency when it is clear: `coffee 4.50`, or `coffee 4` when you paid for coffee before, is an expense in your usual currency. On the Money page `lunch 12` is one too. `salary 500 usd` is income. The line under the field says what it will be before you press `Enter`. A value that is not a number, such as `neck 6j`, is not saved: it stays in the field with the reason.
+Money needs no currency when it is clear: `coffee 4.50`, or `coffee 4` when you paid for coffee before, is an expense in your usual currency. On the Money page `lunch 12` is one too. A line with a time, `!`, a day, a repeat, a list or a goal is a plan, so without a currency it stays a task or an event. `salary 500 usd` is income, because it starts with the word. The line under the field says what it will be before you press `Enter`. A value that is not a number, such as `neck 6j`, is not saved: it stays in the field with the reason. `life add` saves the other lines and names the one it left out.
 
 ## Find anything
 
@@ -581,7 +581,9 @@ cp -aT "$copy" "$folder" &&
 life check
 ```
 
-It also works when `~/life` is a link to a folder in another place. Then open Life again and start the reminders with `systemctl --user start life-remind.service`.
+When `~/life` is gone completely, there is nothing to put aside, so run only the `cp` line, with the name of your copy: `cp -aT ~/life-copy-2026-12-28-193000 ~/life`.
+
+The block also works when `~/life` is a link to a folder in another place. Then open Life again and start the reminders with `systemctl --user start life-remind.service`.
 
 An open Life says that its folder is gone, and shows the restored data a moment after it is back. When something can't be saved, the line you typed stays open and the reason stands below it.
 

@@ -102,6 +102,22 @@ fn small_additions_are_saved_as_the_agents_and_can_be_taken_back() {
 }
 
 #[test]
+fn a_refused_line_is_told_beside_what_was_saved_and_the_last_star_wins() {
+    let home = home();
+    let lines = json!({ "lines": ["! Call Anna", "neck 6j", "! Buy milk"] });
+    let told = home.tools.call("add", &lines).unwrap();
+    assert!(told.contains("Buy milk") && told.contains("\"neck 6j\" was not saved. "), "{told}");
+    let store = home.store();
+    let is_starred = |text: &str| {
+        let entry = store.records("entry").find(|record| record.fields["text"] == text).unwrap();
+        entry.fields.get("top") == Some(&json!(true))
+    };
+    assert!(is_starred("Buy milk") && !is_starred("Call Anna"));
+    let problem = home.tools.call("add", &json!({ "lines": ["neck 6j"] })).unwrap_err();
+    assert!(problem.contains("was not saved"), "{problem}");
+}
+
+#[test]
 fn without_a_window_nothing_that_needs_consent_is_saved() {
     let home = home();
     let before = home.count("transaction");

@@ -205,6 +205,43 @@ fn money_is_understood_without_a_currency_and_said_before_enter() {
 }
 
 #[test]
+fn a_plan_is_never_an_expense_and_the_line_below_says_so() {
+    let stage = Stage::demo(Page::Money);
+    for (typed, said) in [
+        ("Call the bank at 5", "task: "),
+        ("Read chapter 4", "task: "),
+        ("15:00 Dentist 4.5", "event: 15:00 Dentist 4.5"),
+        ("! Call Anna 2.5", "task: Call Anna 2.5"),
+        ("Pay wages 500 usd", "expense: Pay wages"),
+    ] {
+        stage.press(&["a"]);
+        stage.app.type_text(typed);
+        let preview = stage.ui.capture_preview();
+        assert!(preview.starts_with(said), "{typed}: {preview}");
+        stage.press(&["escape"]);
+    }
+}
+
+#[test]
+fn the_way_back_stays_visible_after_a_long_title() {
+    let title =
+        "Write a very long letter to the building management about the broken lift and the cold stairs";
+    let stage = Stage::new(80, 24, Page::Cockpit, true);
+    stage.add(title);
+    let last_line = || stage.app.text().lines().last().unwrap().to_owned();
+    stage.select(stage.row_called(title));
+    stage.press(&["!"]);
+    assert!(
+        last_line().contains("Main task: Write a very long") && last_line().contains("…. Press u to undo")
+    );
+    stage.press(&["space"]);
+    assert!(stage.is_done(title));
+    assert!(last_line().contains("Done: Write a very long") && last_line().contains("…, u to undo"));
+    stage.click_text("u to undo");
+    assert!(!stage.is_done(title));
+}
+
+#[test]
 fn a_mistyped_value_stays_in_its_field_with_the_reason() {
     let stage = Stage::demo(Page::Health);
     let before = stage.saved();
