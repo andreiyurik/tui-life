@@ -5,6 +5,7 @@ pub mod capture;
 pub mod clock;
 pub mod complete;
 pub mod countdown;
+mod day_words;
 pub mod demo;
 pub mod error;
 pub mod event;

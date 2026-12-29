@@ -417,6 +417,18 @@ impl Timer {
         }
     }
 
+    pub fn with_time_left_out(&self, from: Timestamp, now: Timestamp) -> Self {
+        let mut timer = self.clone();
+        if let Some(run) = &mut timer.running {
+            if run.since.is_some() {
+                run.counted = run.passed(from);
+                run.since = Some(now);
+            }
+            run.seen = now;
+        }
+        timer
+    }
+
     pub fn is_the_same_but_seen(&self, other: &Self) -> bool {
         let mut mine = self.clone();
         if let (Some(mine), Some(other)) = (&mut mine.running, &other.running) {

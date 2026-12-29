@@ -32,11 +32,7 @@ pub fn panel(canvas: &mut Canvas<'_, '_>, area: Area, title: &str, aside: &str, 
         let after = canvas.text(inner.x, area.y + 1, &title, Ink::new(color).bold());
         if after + 2 + canvas.width_of(aside) <= inner.right() {
             let start = inner.right() - canvas.width_of(aside);
-            if is_active || aside.starts_with("press ") {
-                canvas.hint(start, area.y + 1, aside, Ink::new(palette.muted));
-            } else {
-                canvas.text(start, area.y + 1, aside, Ink::new(palette.muted));
-            }
+            canvas.text(start, area.y + 1, aside, Ink::new(palette.muted));
         }
     }
     inner

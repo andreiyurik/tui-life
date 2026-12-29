@@ -48,8 +48,8 @@ impl Ui {
     }
 
     fn act_on_habit(&self, act: Act, id: &RowId) -> bool {
-        let is_day = matches!(id, RowId::HabitDay(..));
         let is_on_goals = self.0.screen.with(Screen::is_on_goals);
+        let is_day = is_on_goals && matches!(id, RowId::HabitDay(..));
         match act {
             Act::Left if is_day => self.step_habit_day(-1),
             Act::Right if is_day => self.step_habit_day(1),

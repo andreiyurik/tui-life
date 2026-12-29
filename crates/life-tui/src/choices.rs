@@ -101,6 +101,7 @@ pub struct Choice {
     pub mark: Option<(&'static str, Rgb)>,
     pub is_current: bool,
     pub is_inside: bool,
+    pub is_exact: bool,
     pub pick: Pick,
 }
 
@@ -112,6 +113,7 @@ impl Choice {
             mark: None,
             is_current: false,
             is_inside: false,
+            is_exact: false,
             pick,
         }
     }
@@ -126,6 +128,10 @@ impl Choice {
 
     pub fn current(self, is_current: bool) -> Self {
         Self { is_current, ..self }
+    }
+
+    pub fn exact(self, is_exact: bool) -> Self {
+        Self { is_exact, ..self }
     }
 
     pub fn inside(self) -> Self {
@@ -213,6 +219,11 @@ impl ChoiceList {
     pub fn offer_new(&mut self, typed: &str) {
         if let Some(maker) = &self.maker {
             let mut made = maker(typed.trim());
+            for exact in made.extract_if(.., |made| made.is_exact) {
+                let known = self.shown.iter().position(|choice| choice.pick == exact.pick);
+                let first = known.map_or(exact, |known| self.shown.remove(known));
+                self.shown.insert(0, first);
+            }
             made.retain(|made| !self.shown.iter().any(|choice| choice.pick == made.pick));
             self.shown.extend(made);
         }

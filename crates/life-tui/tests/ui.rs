@@ -43,6 +43,7 @@ mod projects;
 mod review;
 mod saving;
 mod statistics;
+mod typed;
 
 const TODAY: Date = date(2026, 12, 27);
 

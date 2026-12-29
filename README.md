@@ -74,9 +74,10 @@ One line sets everything about a task: `Write the report ~work/website #writing 
 | `for 45m`, `for 1h30m` | How long it takes |
 | `at 15:00`, `at 15:00-16:30` | When you plan to do it. A time at the very start makes an event |
 | `@fri`, `@01-15`, `@2027-03`, `@someday` | Day, month or no date |
+| `friday`, `on friday`, `next friday`, `15 jan`, `завтра`, `в пятницу` | The day in words, at the end of the line. The line under the field shows it. In the middle, as in `Plan friday with Anna`, it stays in the title |
 | `@mon..fri`, `@01-05..01-09` | The first and the last day of something longer |
 
-`A` adds subtasks to the selected task, one after another, until `Esc`. Finishing a task finishes its subtasks. `e` shows every field, with details of several lines. `list Work: To do, Waiting` makes a list with sections. Tasks without a date wait under "Later" in the Journal; `t` brings one to today.
+`A` adds subtasks to the selected task, one after another, until `Esc`. Finishing a task finishes its subtasks, and the message says how many were open. `e` shows every field, with details of several lines. `list Work: To do, Waiting` makes a list with sections. Tasks without a date wait under "Later" in the Journal; `t` brings one to today.
 
 ## The Tasks page
 
@@ -371,18 +372,18 @@ They stand under your habits on the Goals page, the nearest first. The Cockpit s
 
 ## Focus and the timer
 
-`f` on a task or a habit opens Focus with that one, and `Enter` starts a round of 25 minutes. The time is a sun: it sinks as the round goes by, stands dimmed on a pause, turns cool for a break and rises with a stopwatch. A click on it starts, pauses and goes on like `Enter`, and the wheel over it gives 5 minutes more or less. The time left stands in the header of every page, and a click on it brings you back. `Esc` leaves Focus, and the time goes on.
+`f` on a task or a habit opens Focus with that one, and `Enter` starts a round of 25 minutes. The time is a sun: it sinks as the round goes by, stands dimmed on a pause, turns cool for a break and rises with a stopwatch. A click on it starts, pauses and goes on like `Enter`, and the wheel over it gives 5 minutes more or less. The open subtasks stand under the task, and a click chooses one. `j` `k` go through what can still be done today. The time left stands in the header of every page, and a click on it brings you back. `Esc` leaves Focus, and the time goes on.
 
 | Key | What it does |
 | --- | --- |
 | `Enter` | Starts, pauses and goes on. At the end of a round it takes the break, at the end of a break it starts the next round |
-| `Space` | Finishes the task and saves the time so far |
+| `Space` | Finishes the task and saves the time so far. `u` brings back the task and its round |
 | `+` `-` | 5 minutes more or less, for this round |
 | `0` | Stops and saves the time |
 | `b` `n` | Takes a break now, skips the break |
 | `f` | Another task or habit, or none. The time is split between them |
 | `v` | Rounds, or a stopwatch that counts up |
-| `s` | Lengths of rounds and breaks, the rounds before the long break, and whether the next one starts by itself |
+| `s` | Lengths of rounds and breaks, the rounds before the long break, and whether the next one starts by itself. A plain number is minutes |
 | `Tab` | Statistics, then the focus time in detail, then back |
 
 The end of a round does not interrupt you: a notification comes, the sign in the header lights up, and the time counts on until you take the break or go on. That extra time belongs to the round. `u` takes back a saved round. Less than 2 minutes is not saved.
@@ -458,9 +459,9 @@ Books, films and articles stand on shelves: books to read, films to watch, finis
 
 ## The Journal
 
-The left page is the day: its entries, what is left from earlier and your habits. The right page has the small month and Later: the nearest first, with the number of the rest. The number at the bottom is the day of the year. A click on an empty line adds something to this day, and `h` `l` turn the days. The red ribbon marks today: it hangs lower on every other day, and a click on it, or `Esc`, brings you back.
+The left page is the day: its entries, what is left from earlier and your habits. The right page has the small month and Later: the nearest first, with the number of the rest. The number at the bottom is the day of the year. A click on an empty line adds something to this day, and `h` `l` turn the days. A day that has passed shows your habits too: `Space` or a click on the square ticks one you forgot. What is left from earlier can be dragged onto the entries to plan it for today. The red ribbon marks today: it hangs lower on every other day, and a click on it, or `Esc`, brings you back.
 
-A small window shows one page with the week in its head and the habits in a line at the bottom. The rest follows below the entries: scroll, or click `Later ↓`.
+A small window shows one page with the week in its head and the habits in a line at the bottom, until you scroll to them. The rest follows below the entries: scroll, or click `Later ↓`.
 
 ### The small month
 
@@ -468,7 +469,7 @@ Each day shows what waits there: `○` event, `•` task, `▲` payment or goal 
 
 | Key | What it does |
 | --- | --- |
-| `Tab` | Goes to the month and back to the lists |
+| `Tab` | Goes to the month, which gets a frame, and back to the lists |
 | `h` `j` `k` `l` | Day and week, when the month is chosen |
 | `[` `]` | Previous and next month |
 | `gd` | Goes to a day you type |

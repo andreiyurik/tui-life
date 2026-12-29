@@ -2,7 +2,7 @@ use super::{Typing, Ui, row_for};
 use crate::habits::OnHabit;
 use crate::keys::Act;
 use crate::page::Page;
-use crate::screen::{DayRow, RowId, Screen};
+use crate::screen::{DayRow, RowId, Screen, counted};
 use crate::tasks::Column;
 use jiff::ToSpan;
 use jiff::civil::Date;
@@ -16,6 +16,21 @@ use life_core::store::Reverted;
 use life_core::text::days_told;
 use life_core::today::{Entry, EntryState, EntryType};
 use life_core::{Author, Change, fields};
+
+fn steps_closed(changes: &[Change]) -> usize {
+    let is_finished = |change: &&Change| {
+        matches!(change, Change::Set { kind, fields, .. }
+            if kind == "entry" && fields.get("state").and_then(|state| state.as_str()) == Some("done"))
+    };
+    changes.iter().filter(is_finished).count().saturating_sub(1)
+}
+
+fn with_steps(title: &str, steps: usize) -> String {
+    match steps {
+        0 => title.to_owned(),
+        steps => format!("{title} and {}", counted(steps, "open step")),
+    }
+}
 
 pub(super) fn done_words(title: &str) -> String {
     format!("Done: {title}, u to undo")
@@ -157,7 +172,12 @@ impl Ui {
 
     fn lines(&self) -> Vec<RowId> {
         let mut rows = self.rows();
-        rows.retain(|id| !matches!(id, RowId::Calendar | RowId::HabitDay(..)));
+        let has_habit_days = self.is_on_journal();
+        rows.retain(|id| match id {
+            RowId::Calendar => false,
+            RowId::HabitDay(..) => has_habit_days,
+            _ => true,
+        });
         let is_beside =
             self.0.screen.with(|screen| screen.is_on_goals() && screen.goals.has_two_columns.get());
         if is_beside {
@@ -220,7 +240,7 @@ impl Ui {
             _ => None,
         };
         let entrance = match panes[next].last() {
-            Some(last @ RowId::HabitDay(..)) => Some(last),
+            Some(last @ RowId::HabitDay(..)) if !self.is_on_journal() => Some(last),
             _ => panes[next].iter().find(|id| whole.as_ref() == Some(id)).or(panes[next].first()),
         };
         self.select(open.or_else(|| entrance.cloned()));
@@ -236,6 +256,10 @@ impl Ui {
 
     pub(super) fn show_day(&self, day: Date) {
         let stays_in_calendar = self.selected() == Some(RowId::Calendar);
+        let habit = match self.selected() {
+            Some(RowId::Habit(habit) | RowId::HabitDay(habit, _)) if self.is_on_journal() => Some(habit),
+            _ => None,
+        };
         self.0.journal_day.set(Some(day).filter(|day| *day != self.today()));
         self.reload();
         self.0.screen.update(|screen| {
@@ -244,6 +268,13 @@ impl Ui {
                 screen.select(RowId::Calendar);
             } else {
                 screen.leave_calendar();
+            }
+            let same = habit.map(|habit| match day == screen.data.today.day {
+                true => RowId::Habit(habit),
+                false => RowId::HabitDay(habit, day),
+            });
+            if let Some(same) = same.filter(|same| screen.rows().contains(same)) {
+                screen.select(same);
             }
         });
     }
@@ -371,13 +402,14 @@ impl Ui {
             });
             return;
         }
+        let steps = steps_closed(&changes);
         if self.commit(changes).is_none() {
             return;
         }
         if !done {
             self.say(&format!("Open again: {}", entry.text));
         } else {
-            self.say_done(&self.told_done(&entry));
+            self.say_done(&self.told_done(&entry, steps));
             let id = self.finished_row(&entry);
             if self.shows(&id) {
                 self.select(Some(id.clone()));
@@ -386,10 +418,10 @@ impl Ui {
         }
     }
 
-    fn told_done(&self, entry: &Entry) -> String {
+    fn told_done(&self, entry: &Entry, steps: usize) -> String {
         let after =
             if entry.is_repeating() { format!(". {}", self.what_comes_after(entry)) } else { String::new() };
-        format!("{}{after}", done_words(&entry.text))
+        format!("{}{after}", done_words(&with_steps(&entry.text, steps)))
     }
 
     fn finished_row(&self, entry: &Entry) -> RowId {
@@ -415,6 +447,7 @@ impl Ui {
         } else {
             action::finish_or_reopen(&entry, day)
         };
+        let steps = steps_closed(&changes);
         if changes.is_empty() {
             self.say("It can be finished on its day");
         } else if self.commit(changes).is_some() {
@@ -422,7 +455,7 @@ impl Ui {
                 self.say(&format!("Open again: {}", entry.text));
                 return;
             }
-            self.say_done(&self.told_done(&entry));
+            self.say_done(&self.told_done(&entry, steps));
         }
     }
 
@@ -697,6 +730,7 @@ impl Ui {
             Ok(Some(reverted)) => {
                 self.reload();
                 self.select_what_came_back(&reverted);
+                self.bring_back_in_focus(&reverted, forward);
                 let text = match (reverted.kind.as_str(), reverted.reference.parse::<Date>()) {
                     ("review", Ok(week)) => {
                         format!("the review of {}", days_told(week, week.saturating_add(6.days())))

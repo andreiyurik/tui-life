@@ -1,4 +1,4 @@
-use crate::canvas::{Area, Canvas, Mosaic};
+use crate::canvas::{Area, Canvas, Ink, Mosaic};
 use crate::theme::{Palette, Rgb};
 use crate::{bigtext, pixels};
 
@@ -156,6 +156,17 @@ fn chord(row: i32, size: i32) -> (i32, i32) {
 }
 
 impl Sun<'_> {
+    fn write_plainly(&self, canvas: &mut Canvas<'_, '_>, line: Area, (light, empty): (Rgb, Rgb)) {
+        let palette = canvas.palette;
+        let paper = if self.level > 0.5 { light } else { empty };
+        let width = canvas.width_of(self.time);
+        let plate = Area::new(line.x + (line.width - width) / 2 - 1, line.y, width + 2, 1);
+        canvas.fill(plate, paper);
+        let before = canvas.legible_on(Some(paper));
+        canvas.text(plate.x + 1, plate.y, self.time, Ink::new(palette.on(paper)).bold());
+        canvas.legible_on(before);
+    }
+
     pub fn paint(&self, canvas: &mut Canvas<'_, '_>, x: i32, y: i32, rows: i32) -> Vec<Area> {
         let size = rows * 2;
         let palette = canvas.palette;
@@ -186,6 +197,9 @@ impl Sun<'_> {
             }
         }
         mosaic.paint(canvas, Area::new(x, y, size, rows), 0);
+        if digits.is_none() {
+            self.write_plainly(canvas, Area::new(x, y + rows / 2, size, 1), (top.mix(low, 0.5), empty));
+        }
         let row_of = |row: i32| {
             let (start, width) = chord(row, size);
             Area::new(x + start, y + row, width, 1)

@@ -14,9 +14,10 @@ use life_core::action::move_every_one;
 use life_core::event::Value;
 use life_core::repeat::Repeat;
 use opentui::prelude::*;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const WHEEL_PAUSE: Duration = Duration::from_millis(90);
+const SECOND_CLICK: Duration = Duration::from_millis(600);
 
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Press {
@@ -25,6 +26,13 @@ pub(super) struct Press {
     pub hit: Hit,
     pub place: Option<Place>,
     pub was_chosen: bool,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(super) struct DayClicked {
+    place: (i32, i32),
+    day: Date,
+    at: Instant,
 }
 
 fn entry_of(hit: &Hit) -> Option<&str> {
@@ -47,6 +55,11 @@ impl Ui {
     pub(super) fn point(&self, event: &MouseEvent) {
         let (x, y) = (i32::from(event.x), i32::from(event.y));
         let hit = self.0.screen.with(|screen| screen.hit(x, y));
+        let hit = match event.kind {
+            MouseEventKind::Down(MouseButton::Left) => self.day_clicked_again(x, y, hit),
+            MouseEventKind::Up(MouseButton::Left) => self.day_still_pressed(x, y, hit),
+            _ => hit,
+        };
         match event.kind {
             MouseEventKind::Down(MouseButton::Left) if self.marks_with(event.modifiers, hit.as_ref()) => {}
             MouseEventKind::Down(MouseButton::Left) => self.press_on(x, y, hit),
@@ -72,6 +85,42 @@ impl Ui {
             MouseEventKind::ScrollDown => self.wheel(hit.as_ref(), 1),
             _ => {}
         }
+    }
+
+    fn day_clicked_again(&self, x: i32, y: i32, hit: Option<Hit>) -> Option<Hit> {
+        let now = self.0.app.now();
+        let last = self.0.clicked_day.take();
+        let day = match hit {
+            Some(Hit::Day(day)) if self.is_on_journal() && !self.is_picking() => day,
+            _ => return hit,
+        };
+        let first = last.filter(|last| last.place == (x, y) && now.duration_since(last.at) < SECOND_CLICK);
+        let day = first.map_or(day, |first| first.day);
+        self.0.clicked_day.set(Some(DayClicked { place: (x, y), day, at: now }));
+        Some(Hit::Day(day))
+    }
+
+    fn day_still_pressed(&self, x: i32, y: i32, hit: Option<Hit>) -> Option<Hit> {
+        let press = self.0.press.borrow();
+        let same = press.as_ref().filter(|press| (press.x, press.y) == (x, y));
+        same.map(|press| press.hit.clone()).filter(|hit| matches!(hit, Hit::Day(_))).or(hit)
+    }
+
+    fn day_to_drop_on(&self, dragged: &str, hit: Option<&Hit>) -> Option<Date> {
+        let hit = hit?;
+        day_of(hit).or_else(|| {
+            self.0.screen.with(|screen| {
+                let day = screen.data.journal.day;
+                let entries = &screen.data.journal.entries;
+                let is_there = |task: &str| entries.iter().any(|entry| entry.reference == task);
+                let is_the_day = match hit {
+                    Hit::AddHere => true,
+                    Hit::Row(RowId::Entry(task)) | Hit::Box(task) => is_there(task),
+                    _ => false,
+                };
+                (screen.is_on_journal() && is_the_day && !is_there(dragged)).then_some(day)
+            })
+        })
     }
 
     fn hover(&self, day: Option<Date>) {
@@ -241,7 +290,8 @@ impl Ui {
             }
             self.0.screen.update(|screen| screen.drag = Some(Drag { reference, title }));
         }
-        self.hover(hit.and_then(day_of));
+        let dragged = self.0.screen.with(|screen| screen.drag.as_ref().map(|drag| drag.reference.clone()));
+        self.hover(dragged.and_then(|dragged| self.day_to_drop_on(&dragged, hit)));
     }
 
     fn release_on(&self, hit: Option<&Hit>) {
@@ -258,7 +308,7 @@ impl Ui {
                 screen.drag = None;
                 screen.hovered_day = None;
             });
-            if let Some(day) = hit.and_then(day_of) {
+            if let Some(day) = self.day_to_drop_on(&drag.reference, hit) {
                 self.close_picker();
                 self.move_entry(&drag.reference, day);
             }

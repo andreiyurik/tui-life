@@ -445,7 +445,7 @@ fn paint_one_list(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
         for line in screen.side_lines() {
             items.push(match line {
                 Line::Gap => Item::Gap,
-                Line::Heading(title) => Item::Heading(title),
+                Line::Heading(title) => Item::Named(title),
                 Line::Row(id) => row(id),
             });
         }
@@ -458,7 +458,7 @@ fn paint_one_list(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
             items.push(Item::Gap);
         }
         if !section.title.is_empty() {
-            items.push(Item::Heading(section.title));
+            items.push(Item::Named(section.title));
         }
         items.extend(section.rows.into_iter().map(row));
     }

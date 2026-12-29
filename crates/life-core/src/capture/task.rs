@@ -1,4 +1,5 @@
 use super::{Capture, CaptureKind, Context, Known, KnownGoal, Line};
+use crate::day_words::{self, DayInWords};
 use crate::event::{Change, Fields};
 use crate::fields;
 use crate::money::capitalized;
@@ -94,6 +95,12 @@ struct Parts<'a> {
     day: Option<Date>,
     is_event: bool,
     is_top: bool,
+}
+
+struct DayTyped {
+    day: Date,
+    time: Option<(String, Option<u32>)>,
+    used: usize,
 }
 
 #[derive(Clone, Copy)]
@@ -198,13 +205,22 @@ impl<'a> Parts<'a> {
         (!found.is_empty() && Self::has_no_words(&words[at..], setting)).then_some((found, at))
     }
 
-    fn day(&self, words: &[&'a str], setting: Setting<'a>) -> Option<Date> {
-        let is_named = ["today", "tomorrow"].contains(&words[0].to_lowercase().as_str());
-        let is_first = self.words.is_empty() && !setting.follows_a_phrase;
-        if !is_named || is_first || setting.has_day || self.day.is_some() {
+    fn day(&self, words: &[&'a str], setting: Setting<'a>) -> Option<DayTyped> {
+        let is_first = self.words.len() == usize::from(setting.is_led_by_time) && !setting.follows_a_phrase;
+        if is_first || setting.has_day || self.day.is_some() {
             return None;
         }
-        super::day_from_text(words[0], setting.today).filter(|_| Self::has_no_words(&words[1..], setting))
+        let takes_a_time = self.time.is_none() && !setting.is_led_by_time;
+        let time_at = |at: usize| words.get(at).and_then(|word| span(word)).filter(|_| takes_a_time);
+        let before = time_at(0);
+        let start = usize::from(before.is_some());
+        let last = self.words.last().copied();
+        let DayInWords { day, used } =
+            day_words::read(last.filter(|_| start == 0), words.get(start..)?, setting.today)?;
+        let end = start + used;
+        let after = time_at(end).filter(|_| before.is_none());
+        let used = end + usize::from(after.is_some());
+        Self::has_no_words(&words[used..], setting).then_some(DayTyped { day, time: before.or(after), used })
     }
 
     fn take(&mut self, words: &[&'a str], setting: Setting<'a>) -> usize {
@@ -221,9 +237,13 @@ impl<'a> Parts<'a> {
             self.remind = reminders;
             return used;
         }
-        if let Some(day) = self.day(words, setting) {
+        if let Some(DayTyped { day, time, used }) = self.day(words, setting) {
             self.day = Some(day);
-            return 1;
+            if let Some((time, minutes)) = time {
+                self.time = Some(time);
+                self.minutes = minutes.or(self.minutes);
+            }
+            return used;
         }
         if self.place.is_none()
             && let Some(place) = Place::read(word, known)

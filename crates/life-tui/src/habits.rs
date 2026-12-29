@@ -75,6 +75,15 @@ impl Screen {
         self.habit(reference).map(|habit| (habit, day))
     }
 
+    pub fn habits_of_the_past_day(&self) -> Vec<&HabitToday> {
+        let day = self.data.journal.day;
+        if day >= self.data.today.day {
+            return Vec::new();
+        }
+        let was_there = |habit: &&HabitToday| habit.since <= day || habit.days.contains_key(&day);
+        self.data.today.habits.iter().filter(was_there).collect()
+    }
+
     pub fn selected_habit(&self) -> Option<(&HabitToday, Date)> {
         self.habit_at(self.selected()?)
     }

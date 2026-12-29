@@ -1,5 +1,6 @@
 use crate::calendar::month_named;
 use crate::countdown::CountdownType;
+use crate::day_words;
 use crate::event::{Change, Fields, Value};
 use crate::fields;
 use crate::goal::GoalNow;
@@ -658,7 +659,7 @@ impl<'a> Line<'a> {
                 line.accounts.push(account);
             } else if is_last
                 && line.day.is_none()
-                && matches!(word.to_lowercase().as_str(), "today" | "tomorrow")
+                && matches!(word.to_lowercase().as_str(), "today" | "tomorrow" | "сегодня" | "завтра")
             {
                 line.day = named_day(&word.to_lowercase(), context.today);
             } else {
@@ -1346,7 +1347,7 @@ fn named_day(word: &str, today: Date) -> Option<Date> {
         "yesterday" => today.yesterday().ok(),
         _ => match weekday_named(word) {
             Some(weekday) => today.nth_weekday(1, weekday).ok(),
-            None => dated(word, today),
+            None => day_words::russian_day(word, today).or_else(|| dated(word, today)),
         },
     }
 }
@@ -1980,6 +1981,29 @@ mod tests {
                 (day_of(input, friday), day_of(input, monday)),
                 ("2026-12-27".into(), "2026-12-21".into())
             );
+        }
+        for (typed, day) in [
+            ("Call Anna friday", "2027-01-01"),
+            ("Call Anna on friday", "2027-01-01"),
+            ("Call Anna next friday", "2027-01-01"),
+            ("Call Anna fri", "2027-01-01"),
+            ("Call Anna 15 jan", "2027-01-15"),
+            ("Call Anna jan 15", "2027-01-15"),
+            ("Call Anna 15 jan 2028", "2028-01-15"),
+            ("Call Anna monday 15:00", "2026-12-28"),
+            ("Call Anna 15:00 monday", "2026-12-28"),
+            ("Call Anna monday !2", "2026-12-28"),
+            ("Позвонить Анне завтра", "2026-12-28"),
+            ("Позвонить Анне сегодня", "2026-12-27"),
+            ("Позвонить Анне в пятницу", "2027-01-01"),
+            ("Позвонить Анне вт", "2026-12-29"),
+        ] {
+            assert_eq!(day_of(typed, monday), day, "{typed}");
+        }
+        for typed in
+            ["Plan friday with Anna", "Friday", "Enjoy the sun", "Read about 15 jan events", "Buy sun cream"]
+        {
+            assert_eq!(day_of(typed, monday), monday.to_string(), "{typed}");
         }
         assert_eq!(day_of("Call Anna tomorrow", friday), "2026-12-28");
         assert_eq!(day_of("Call Anna @01-15", friday), "2027-01-15");

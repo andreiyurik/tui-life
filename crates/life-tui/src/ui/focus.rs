@@ -4,17 +4,34 @@ use crate::focus::{FocusView, RhythmPart, Stage};
 use crate::keys::Act;
 use crate::page::Page;
 use crate::screen::{RowId, Screen};
-use jiff::Zoned;
 use jiff::civil::Date;
+use jiff::{Timestamp, Zoned};
 use life_core::focus::{self, Period, name_of};
 use life_core::schema::minutes_from_text;
+use life_core::store::Reverted;
 use life_core::text::length_text;
 use life_core::timer::{Kept, News, Outcome, Phase, Rhythm, STEP_MINUTES, Step, Subject, Timer};
 use life_core::{Author, Change, fields};
 use std::collections::BTreeSet;
 
 const TOO_SHORT: &str = "Less than 2 minutes, so it is not saved";
-const HINT_FOR_A_LENGTH: &str = "Enter picks, or type a length like 50m";
+const HINT_FOR_A_LENGTH: &str = "Enter picks, or type minutes like 40, or 1h30m";
+
+fn is_a_number(typed: &str) -> bool {
+    typed.parse::<u32>().is_ok()
+}
+
+fn length_typed(typed: &str) -> Option<u32> {
+    if is_a_number(typed) { minutes_from_text(&format!("{typed}m")) } else { minutes_from_text(typed) }
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct Finished {
+    subject: Subject,
+    before: Timer,
+    after: Timer,
+    at: Timestamp,
+}
 
 fn finishes(changes: &[Change], subject: &Subject) -> bool {
     changes.iter().any(|change| {
@@ -155,10 +172,14 @@ impl Ui {
             return None;
         }
         let count = changes.len();
-        let turned = self.turn_timer(changes, |timer, now, rhythm, device| {
-            timer.step(Step::Finished(subject), now, rhythm, device)
-        });
+        let before = self.0.screen.with(|screen| screen.focus.timer.clone());
+        let step = Step::Finished(subject.clone());
+        let turned =
+            self.turn_timer(changes, |timer, now, rhythm, device| timer.step(step, now, rhythm, device));
         Some(turned.map(|(mut references, outcome)| {
+            let after = self.0.screen.with(|screen| screen.focus.timer.clone());
+            let at = self.now().timestamp();
+            *self.0.finished.borrow_mut() = Some(Finished { subject, before, after, at });
             references.truncate(count);
             let minutes =
                 outcome.piece().map(|piece| format!("{} of focus saved", length_text(piece.minutes)));
@@ -166,6 +187,49 @@ impl Ui {
             *self.0.focus_note.borrow_mut() = minutes.or(is_too_short.then(|| TOO_SHORT.to_owned()));
             references
         }))
+    }
+
+    pub(super) fn bring_back_in_focus(&self, reverted: &Reverted, forward: bool) {
+        let subject = match reverted.kind.as_str() {
+            "entry" => Subject::Entry(reverted.reference.clone()),
+            "check" | "portion" => {
+                let habit = self.0.screen.with(|screen| {
+                    let mut habits = screen.data.today.habits.iter();
+                    habits.find(|habit| habit.title == reverted.text).map(|habit| habit.reference.clone())
+                });
+                let Some(habit) = habit else { return };
+                Subject::Habit(habit)
+            }
+            _ => return,
+        };
+        let finished = self.0.finished.borrow().clone().filter(|finished| finished.subject == subject);
+        if let Some(Finished { before, after, at, .. }) = finished {
+            let now = self.now().timestamp();
+            let turned = self.0.options.keeper.change(|timer| {
+                if forward && timer.running.as_ref().is_some_and(|run| run.subject.as_ref() == Some(&subject))
+                {
+                    *timer = after;
+                } else if !forward && timer.is_the_same_but_seen(&after) {
+                    *timer = before.with_time_left_out(at, now);
+                }
+                Ok(())
+            });
+            match turned {
+                Ok(((), timer)) => self.learn_timer(timer),
+                Err(error) => self.complain(&error),
+            }
+        }
+        let can_be_chosen = self.0.screen.with(|screen| {
+            let row = screen.row_of(&subject);
+            screen.is_on_timer()
+                && !screen.focus.stage().holds_its_task()
+                && row.is_some_and(|id| screen.day_row(&id).is_some_and(|row| row.is_open()))
+        });
+        if can_be_chosen && !forward {
+            self.0.screen.update(|screen| screen.sweep = None);
+            self.put_in_focus(Some(subject));
+            self.settle_focus();
+        }
     }
 
     pub(super) fn say_done(&self, text: &str) {
@@ -263,9 +327,9 @@ impl Ui {
         let last_seen = since.to_zoned(now.time_zone().clone());
         let when = if last_seen.date() == now.date() { "%H:%M" } else { "%a %-d %b, %H:%M" };
         let maker: Maker = Box::new(|typed| {
-            let minutes = minutes_from_text(typed);
+            let minutes = length_typed(typed);
             let keep = |minutes| Choice::new(length_text(minutes), Pick::Keep(Kept::Minutes(minutes)));
-            minutes.map(keep).into_iter().collect()
+            minutes.map(keep).map(|choice| choice.exact(is_a_number(typed))).into_iter().collect()
         });
         let about = title.map(|title| format!(" on {title}")).unwrap_or_default();
         self.choose(
@@ -310,6 +374,12 @@ impl Ui {
 
     pub(super) fn open_focus(&self) {
         let asked = self.0.screen.with(Screen::thing_to_focus);
+        if let Some(why) =
+            self.0.screen.with(Screen::why_not_in_focus).filter(|_| self.stage() == Stage::Rest)
+        {
+            self.say(why);
+            return;
+        }
         self.show_timer();
         let (stage, running) =
             self.0.screen.with(|screen| (screen.focus.stage(), screen.focus.subject().cloned()));
@@ -585,12 +655,11 @@ impl Ui {
             Choice::new(name.clone(), Pick::RhythmValue(part, part.saved_value(*value))).current(name == told)
         });
         let maker: Maker = Box::new(move |typed| {
-            let value =
-                if part == RhythmPart::Rounds { typed.parse().ok() } else { minutes_from_text(typed) };
+            let value = if part == RhythmPart::Rounds { typed.parse().ok() } else { length_typed(typed) };
             let own = |value| {
                 Choice::new(part.name_of_value(value), Pick::RhythmValue(part, part.saved_value(value)))
             };
-            value.map(own).into_iter().collect()
+            value.map(own).map(|choice| choice.exact(is_a_number(typed))).into_iter().collect()
         });
         self.choose(part.title(), Vec::new(), choices.collect(), Some(maker));
         self.hint_in_chooser(match part {

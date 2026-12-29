@@ -19,6 +19,7 @@ enum Tone {
     Title,
     Plain,
     Quiet,
+    Help,
     Warning,
 }
 
@@ -57,12 +58,15 @@ fn write(canvas: &mut Canvas<'_, '_>, area: Area, lines: &[(String, Tone)]) {
         let ink = match tone {
             Tone::Title => Ink::new(palette.bright).bold(),
             Tone::Plain => Ink::new(palette.text),
-            Tone::Quiet => Ink::new(palette.muted),
+            Tone::Quiet | Tone::Help => Ink::new(palette.muted),
             Tone::Warning => Ink::new(palette.warn),
         };
         for line in wrapped(canvas, text, area.width) {
             if y < area.bottom() {
-                canvas.hint(area.x, y, &line, ink);
+                match tone {
+                    Tone::Help => canvas.hint(area.x, y, &line, ink),
+                    _ => canvas.text(area.x, y, &line, ink),
+                };
             }
             y += 1;
         }
@@ -88,13 +92,13 @@ fn about_file(screen: &Screen, file: &FileNow) -> Vec<(String, Tone)> {
             let does = if screen.projects.shows_versions_of(&file.path) { "folds" } else { "shows" };
             let them = if older == 1 { "it" } else { "them" };
             let told = format!("{}, z {does} {them}", counted(older, "older version"));
-            lines.push((told, Tone::Quiet));
+            lines.push((told, Tone::Help));
         }
-        Some(Version::Older) => lines.push(("An older version, z folds it".to_owned(), Tone::Quiet)),
+        Some(Version::Older) => lines.push(("An older version, z folds it".to_owned(), Tone::Help)),
         _ => {}
     }
     if screen.attachment_of(&file.path).is_some() {
-        lines.push(("Attached on its own, dd takes it off".to_owned(), Tone::Quiet));
+        lines.push(("Attached on its own, dd takes it off".to_owned(), Tone::Help));
     }
     lines
 }
@@ -112,7 +116,7 @@ fn about_folder(screen: &Screen, attachment: &Attachment) -> Vec<(String, Tone)>
         }
         Some(PlaceNow::File) | None => {}
     }
-    lines.push(("dd takes it off, the files stay".to_owned(), Tone::Quiet));
+    lines.push(("dd takes it off, the files stay".to_owned(), Tone::Help));
     lines
 }
 
@@ -125,7 +129,7 @@ fn about_task(task: &Entry) -> Vec<(String, Tone)> {
         lines.push((facts.join(", "), Tone::Quiet));
     }
     lines.extend(task.details.iter().map(|details| (details.clone(), Tone::Plain)));
-    lines.push(("Space finishes it, gl opens it in Tasks".to_owned(), Tone::Quiet));
+    lines.push(("Space finishes it, gl opens it in Tasks".to_owned(), Tone::Help));
     lines
 }
 
@@ -141,7 +145,7 @@ fn types_told(contents: &Contents) -> String {
 fn about_project(screen: &Screen) -> Vec<(String, Tone)> {
     if !screen.project().is_some_and(Project::has_files) {
         let help = "+ attaches a folder or a file of this project. They stay where they are, and everything in them is at hand here";
-        return vec![(help.to_owned(), Tone::Quiet)];
+        return vec![(help.to_owned(), Tone::Help)];
     }
     match screen.contents() {
         Some(contents) if contents.total() > 0 => vec![(types_told(contents), Tone::Quiet)],

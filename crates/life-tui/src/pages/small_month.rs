@@ -14,6 +14,7 @@ const NARROWEST_CELL: i32 = 3;
 const WIDEST_CELL: i32 = 9;
 const PICKER_CELL: i32 = 6;
 const PICKER_FRAME: i32 = 9;
+const OF_ANOTHER_MONTH: f32 = 3.0;
 pub const STRIP_HEIGHT: i32 = 3;
 
 #[derive(Clone, Copy)]
@@ -57,8 +58,8 @@ fn number_ink(canvas: &Canvas<'_, '_>, day: Date, screen: &Screen, is_inside: bo
     let open_tasks = plans.iter().any(|plan| plan.kind == PlanKind::Task && !plan.done);
     let color = match () {
         () if day == today => return Ink::new(palette.accent).bold(),
-        () if !is_inside => palette.muted.mix(palette.raised, 0.5),
-        () if plans.iter().all(is_expected_task) => palette.muted,
+        () if !is_inside => palette.muted,
+        () if plans.iter().all(is_expected_task) => palette.text,
         () if day < today && open_tasks => palette.warn,
         () if day < today => palette.good,
         () => palette.bright,
@@ -120,8 +121,18 @@ fn paint_small_day(canvas: &mut Canvas<'_, '_>, cell: Area, day: Date, screen: &
     }
     let before = canvas.legible_on(None);
     canvas.legible_on(color.or(before));
-    let ink = number_ink(canvas, day, screen, is_same_month(day, shown.month));
-    canvas.text(cell.x + 1, cell.y, &format!("{:>2}", day.day()), ink);
+    let is_inside = is_same_month(day, shown.month);
+    let ink = number_ink(canvas, day, screen, is_inside);
+    let number = format!("{:>2}", day.day());
+    if is_inside || day == screen.data.today.day {
+        canvas.text(cell.x + 1, cell.y, &number, ink);
+    } else {
+        let paper = color.or(before).unwrap_or(canvas.palette.raised);
+        let faint = paper.mix(canvas.palette.muted, 0.3).legible_on(paper, OF_ANOTHER_MONTH);
+        canvas.legible_on(None);
+        canvas.text(cell.x + 1, cell.y, &number, Ink::new(faint));
+        canvas.legible_on(color.or(before));
+    }
     if cell.height > 1 {
         paint_marks(canvas, Area::new(cell.x + 1, cell.y + 1, cell.width - 1, 1), day, screen);
     }
@@ -211,6 +222,20 @@ pub fn paint_day_in_words(canvas: &mut Canvas<'_, '_>, area: Area, day: Date, pl
     canvas.text(x, area.y, &words, Ink::new(palette.muted));
 }
 
+fn frame_when_chosen(canvas: &mut Canvas<'_, '_>, inside: Area, screen: &Screen) {
+    if !screen.is_selected(&RowId::Calendar) || screen.is_focused {
+        return;
+    }
+    let ink = Ink::new(canvas.palette.accent);
+    let line = "─".repeat(inside.width.max(0) as usize);
+    canvas.text(inside.x - 1, inside.y - 1, &format!("╭{line}╮"), ink);
+    canvas.text(inside.x - 1, inside.bottom(), &format!("╰{line}╯"), ink);
+    for y in inside.y..inside.bottom() {
+        canvas.text(inside.x - 1, y, "│", ink);
+        canvas.text(inside.right(), y, "│", ink);
+    }
+}
+
 pub fn paint_month(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen, is_tall: bool) -> i32 {
     let palette = canvas.palette;
     let shown = Shown { month: screen.shown_month(), chosen: screen.data.journal.day };
@@ -230,7 +255,9 @@ pub fn paint_month(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen, is_
         }
         _ => paint_legend(canvas, last, screen),
     }
-    screen.mark(Area::new(grid.x, area.y, grid.width, last.bottom() - area.y), Hit::Calendar);
+    let whole = Area::new(grid.x, area.y, grid.width, last.bottom() - area.y);
+    frame_when_chosen(canvas, Area { width: whole.width + 1, ..whole }, screen);
+    screen.mark(whole, Hit::Calendar);
     last.bottom()
 }
 
@@ -244,6 +271,7 @@ pub fn paint_strip(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
         let place = Area::new(area.x - 1 + index as i32 * cell, area.y + 1, cell, STRIP_HEIGHT - 1);
         paint_small_day(canvas, place, day, screen, shown);
     }
+    frame_when_chosen(canvas, Area::new(area.x - 1, area.y, DAYS * cell, area.height), screen);
     screen.mark(area, Hit::Calendar);
 }
 

@@ -3,9 +3,10 @@ use crate::canvas::{Area, Canvas, Ink};
 use crate::chips::{self, Chip, chip};
 use crate::focus::{Stage, progress_lines};
 use crate::keys::Act;
+use crate::list::nested;
 use crate::pages::statistics;
 use crate::panel::wrapped;
-use crate::screen::{DayRow, Hit, Screen};
+use crate::screen::{DayRow, Hit, RowId, Screen};
 use crate::sun::{self, Light, Sign, Sun};
 use crate::theme::Rgb;
 use jiff::civil::Time;
@@ -21,6 +22,7 @@ const LEAST_ROWS_ABOVE_THE_WORDS: i32 = 20;
 const LEAST_WORDS_BESIDE: i32 = 26;
 const MOST_WORDS_BESIDE: i32 = 50;
 const BESIDE: i32 = 4;
+const USUAL_WORDS: i32 = 7;
 const COLUMN_HEIGHT: i32 = 14;
 const MOST_TITLE_LINES: usize = 3;
 const MOST_ASIDE_LINES: usize = 4;
@@ -28,12 +30,17 @@ const SOON: i64 = 180;
 const SECONDS_A_TURN: i64 = 3600;
 const NO_TASK: &str = "No task";
 const STAR: &str = "★ ";
+const STEP: &str = "◦ ";
+const KEYS_FOR_A_LEFTOVER: &str = "t today, > tomorrow, dd let it go";
+const BETWEEN_STEPS: i32 = 3;
+const MOST_STEPS_BESIDE: usize = 3;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Part {
     Time,
     Title,
     Aside,
+    Steps,
     Marks,
     Event,
     Chips,
@@ -84,7 +91,7 @@ fn even(rows: i32) -> i32 {
 }
 
 fn place_of_sun(width: i32, room: i32, words: i32) -> Place {
-    let above = even((room - words - 1).min(width / 2));
+    let above = even((room - words.max(USUAL_WORDS) - 2).min(width / 2));
     let beside = even(room.min((width - BESIDE - LEAST_WORDS_BESIDE) / 2));
     match () {
         () if above >= LEAST_ROWS_ABOVE_THE_WORDS => Place::Above(above),
@@ -94,9 +101,16 @@ fn place_of_sun(width: i32, room: i32, words: i32) -> Place {
     }
 }
 
+struct StepShown {
+    x: i32,
+    text: String,
+    id: Option<RowId>,
+}
+
 struct Words {
     title: Vec<String>,
     aside: Vec<String>,
+    steps: Vec<Vec<StepShown>>,
     event: Option<String>,
     chips: Vec<Vec<(i32, Chip)>>,
     chip_step: i32,
@@ -121,7 +135,8 @@ impl Words {
         aside.truncate(MOST_ASIDE_LINES);
         let chips = chips::placed(canvas, chips_of(screen, stage), width);
         let event = next_event(screen).filter(|event| canvas.width_of(event) <= width);
-        Self { title, aside, event, chips, chip_step: 1, is_centered }
+        let steps = steps_shown(canvas, screen, stage, width, is_centered);
+        Self { title, aside, steps, event, chips, chip_step: 1, is_centered }
     }
 
     fn blocks(&self, time: i32) -> Vec<Block> {
@@ -131,6 +146,7 @@ impl Words {
             block(Part::Time, time, 0, 10),
             block(Part::Title, self.title.len() as i32, i32::from(time > 0), 9),
             block(Part::Aside, self.aside.len() as i32, 0, 5),
+            block(Part::Steps, self.steps.len() as i32, 0, 1),
             block(Part::Marks, 1, 1, 6),
             block(Part::Event, event, 1, 2),
             block(Part::Chips, chips, if self.is_centered { 1 } else { 2 }, 8),
@@ -145,7 +161,11 @@ impl Words {
     fn write(&self, canvas: &mut Canvas<'_, '_>, area: Area, y: i32, text: &str, ink: Ink) -> i32 {
         let text = canvas.fit(text, area.width);
         let free = if self.is_centered { (area.width - canvas.width_of(&text)) / 2 } else { 0 };
-        canvas.hint(area.x + free, y, &text, ink);
+        if text == KEYS_FOR_A_LEFTOVER {
+            canvas.hint(area.x + free, y, &text, ink);
+        } else {
+            canvas.text(area.x + free, y, &text, ink);
+        }
         area.x + free
     }
 
@@ -170,6 +190,19 @@ impl Words {
                 Part::Aside => {
                     for (row, line) in (y..).zip(&self.aside) {
                         self.write(canvas, area, row, line, Ink::new(palette.muted).italic());
+                    }
+                }
+                Part::Steps => {
+                    for (row, line) in (y..).zip(&self.steps) {
+                        let taken = line.last().map_or(0, |step| step.x + canvas.width_of(&step.text));
+                        let start = area.x + if self.is_centered { (area.width - taken) / 2 } else { 0 };
+                        for step in line {
+                            let after = canvas.text(start + step.x, row, &step.text, Ink::new(palette.text));
+                            if let Some(id) = &step.id {
+                                let place = Area::new(start + step.x, row, after - start - step.x, 1);
+                                screen.mark_row(place, id.clone());
+                            }
+                        }
                     }
                 }
                 Part::Marks => paint_marks(canvas, Area::new(area.x, y, area.width, 1), screen, self),
@@ -209,7 +242,7 @@ pub fn paint(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
     match place_of_sun(width, room, words.height()) {
         Place::Above(rows) => {
             paint_top(canvas, page, screen);
-            let y = TOP + (room - rows - 1 - words.height()) / 2;
+            let y = TOP + ((room - rows - 1 - words.height().max(USUAL_WORDS)) / 2).max(0);
             paint_sun(canvas, (area.width / 2 - rows, y), rows, &sun, screen);
             let below = Area::new(page.x, y + rows + 1, page.width, words.height());
             words.paint(canvas, below, screen, &fitting(&words.blocks(0), below.height));
@@ -225,9 +258,11 @@ pub fn paint(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
             let column = Area::new(x + 2 * rows + BESIDE, y + down, beside, area.bottom() - y - down);
             let mut words = Words::within(canvas, screen, beside, false);
             words.chip_step = 2;
+            let steps = std::mem::take(&mut words.steps);
             if words.height() > column.height {
                 words.chip_step = 1;
             }
+            words.steps = steps;
             words.paint(canvas, column, screen, &fitting(&words.blocks(0), column.height));
         }
         Place::Nowhere => {
@@ -432,8 +467,57 @@ fn chips_of(screen: &Screen, stage: Stage) -> Vec<Chip> {
     chips
 }
 
+fn steps_shown(
+    canvas: &Canvas<'_, '_>,
+    screen: &Screen,
+    stage: Stage,
+    width: i32,
+    is_centered: bool,
+) -> Vec<Vec<StepShown>> {
+    let Some(DayRow::Entry(entry) | DayRow::Leftover(entry)) =
+        screen.selected_day_row().filter(|_| matches!(stage, Stage::Rest | Stage::Work | Stage::Paused))
+    else {
+        return Vec::new();
+    };
+    let open: Vec<_> = nested(entry).filter(|step| step.state == EntryState::Open).collect();
+    let more = |left: usize| StepShown { x: 0, text: format!("and {left} more"), id: None };
+    let most = if is_centered { open.len() } else { MOST_STEPS_BESIDE };
+    let mut shown: Vec<StepShown> = open
+        .iter()
+        .take(most)
+        .map(|step| StepShown {
+            x: 0,
+            text: canvas.fit(&format!("{STEP}{}", step.text), width),
+            id: Some(RowId::Entry(step.reference.clone())),
+        })
+        .collect();
+    if !is_centered {
+        if open.len() > shown.len() {
+            shown.push(more(open.len() - shown.len()));
+        }
+        return shown.into_iter().map(|step| vec![step]).collect();
+    }
+    let taken = |steps: &[StepShown]| {
+        steps.iter().map(|step| canvas.width_of(&step.text) + BETWEEN_STEPS).sum::<i32>() - BETWEEN_STEPS
+    };
+    while taken(&shown) > width && !shown.is_empty() {
+        let named = shown.iter().filter(|step| step.id.is_some()).count();
+        shown.truncate(named - 1);
+        shown.push(more(open.len() + 1 - named));
+        if named == 1 {
+            shown.clear();
+        }
+    }
+    let mut x = 0;
+    for step in &mut shown {
+        step.x = x;
+        x += canvas.width_of(&step.text) + BETWEEN_STEPS;
+    }
+    if shown.is_empty() { Vec::new() } else { vec![shown] }
+}
+
 fn all_done(screen: &Screen) -> bool {
-    !screen.rows().is_empty()
+    screen.has_things_for_focus()
         && screen.sweep.is_none()
         && !screen.rows().iter().any(|id| screen.day_row(id).is_some_and(|row| row.is_open()))
 }
@@ -482,7 +566,7 @@ fn asides(screen: &Screen, stage: Stage) -> Vec<String> {
         }
         Stage::Rest if matches!(screen.selected_day_row(), Some(DayRow::Leftover(_))) => {
             let mut told = with_progress(Some("left from earlier".to_owned()));
-            told.push("t today, > tomorrow, dd let it go".to_owned());
+            told.push(KEYS_FOR_A_LEFTOVER.to_owned());
             told
         }
         Stage::Rest => with_progress(about(screen)),
@@ -551,8 +635,8 @@ mod tests {
     #[test]
     fn the_sun_stands_above_the_words_in_a_large_window_and_beside_them_in_a_small_one() {
         let place = |width: i32, height: i32| place_of_sun(width - 2 * MARGIN, height - 2 - TOP, 6);
-        assert_eq!(place(130, 40), Place::Above(28));
-        assert_eq!(place(200, 55), Place::Above(42));
+        assert_eq!(place(130, 40), Place::Above(26));
+        assert_eq!(place(200, 55), Place::Above(40));
         assert_eq!(place(300, 80), Place::Above(44));
         assert_eq!(place(80, 24), Place::Beside(18));
         assert_eq!(place(118, 30), Place::Beside(24));

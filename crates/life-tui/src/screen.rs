@@ -17,6 +17,7 @@ use crate::pixels::Squares;
 use crate::projects::ProjectsPage;
 use crate::reminder::{self, Answer, Reminding};
 use crate::river::{MoneyPage, OnMoney};
+use crate::said;
 use crate::tasks::{Carried, Column, Scroll, Spot, TasksPage};
 use crate::theme::Palette;
 use crate::timegrid::Place;
@@ -101,6 +102,11 @@ impl<'a> DayRow<'a> {
             Self::Habit(habit) => !habit.done_today,
         }
     }
+}
+
+struct LeftoverGone {
+    reference: String,
+    others: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -396,7 +402,7 @@ impl Screen {
             near.map(|(countdown, _)| RowId::Countdown(countdown.reference.clone())).collect::<Vec<_>>()
         };
         if self.is_focused {
-            let mut panes = self.panes_in_focus(day(), habits());
+            let mut panes = self.panes_in_focus();
             panes.retain(|pane| !pane.is_empty());
             return panes;
         }
@@ -417,7 +423,9 @@ impl Screen {
             }
             Page::Journal => {
                 let day = entries(&journal.entries).into_iter().chain(days_that_matter()).chain(dues());
-                vec![day.collect(), calendar(), later()]
+                let habits = self.habits_of_the_past_day().into_iter();
+                let habits = habits.map(|habit| RowId::HabitDay(habit.reference.clone(), journal.day));
+                vec![day.collect(), habits.collect(), calendar(), later()]
             }
             Page::Goals => vec![
                 self.goal_rows(),
@@ -598,6 +606,7 @@ impl Screen {
             self.choose_a_detail();
             return;
         }
+        let next = self.leftover_after_this_one();
         let before = self.rows();
         let place = self.selected().and_then(|selected| before.iter().position(|row| row == selected));
         let was_under_review = self.selected() == Some(&RowId::Review(self.data.review.week));
@@ -607,7 +616,37 @@ impl Screen {
         }
         self.projects.keep_only(&self.data.projects.all);
         self.habits.month.take_if(|month| *month > self.data.today.day);
+        if let Some(was) = next.filter(|_| !self.shows_selected()) {
+            self.stand_after_a_leftover(was);
+            return;
+        }
         self.stand_near(place);
+    }
+
+    fn shows_selected(&self) -> bool {
+        self.selected().is_some_and(|id| self.rows().contains(id))
+    }
+
+    fn leftover_after_this_one(&self) -> Option<LeftoverGone> {
+        let Some(RowId::Leftover(gone)) = self.selected() else { return None };
+        let all: Vec<&String> = self.data.today.leftovers.iter().map(|entry| &entry.reference).collect();
+        let at = all.iter().position(|reference| *reference == gone)?;
+        let others = all[at + 1..].iter().chain(all[..at].iter().rev());
+        Some(LeftoverGone { reference: gone.clone(), others: others.map(|other| (*other).clone()).collect() })
+    }
+
+    fn stand_after_a_leftover(&mut self, was: LeftoverGone) {
+        let rows = self.rows();
+        let own = self.is_focused.then_some(RowId::Entry(was.reference));
+        let others = was.others.into_iter().map(RowId::Leftover);
+        let harmless = (!self.is_focused).then_some(RowId::Calendar);
+        match own.into_iter().chain(others).chain(harmless).find(|id| rows.contains(id)) {
+            Some(next) => self.select(next),
+            None if self.is_focused => self.choose_something(),
+            None => {
+                self.chosen.remove(&self.place());
+            }
+        }
     }
 
     pub fn stand_near(&mut self, place: Option<usize>) {
@@ -636,7 +675,8 @@ impl Screen {
             _ => false,
         };
         let rows: Vec<RowId> = if self.page == Page::Journal {
-            rows.into_iter().filter(|id| self.is_on_shown_day(id)).collect()
+            let is_wanted = |id: &RowId| self.is_on_shown_day(id) && !matches!(id, RowId::HabitDay(..));
+            rows.into_iter().filter(is_wanted).collect()
         } else {
             rows
         };
@@ -893,6 +933,10 @@ impl Screen {
         let mut hints = vec![("?", "all keys"), ("a", "add"), ("Space", self.space_does())];
         if has_amount && !(is_resting && matches!(id, RowId::Habit(_))) {
             hints.extend([("-", "one less"), ("X", "all"), ("Enter", "amount")]);
+        }
+        if self.is_on_journal() && matches!(id, RowId::HabitDay(..)) {
+            hints.extend([("h l", "day"), ("v", "calendar"), ("u", "undo")]);
+            return hints;
         }
         if matches!(id, RowId::HabitDay(..)) {
             hints.extend([("hjkl", "day"), ("[ ]", "month"), ("Esc", "back"), ("u", "undo")]);
@@ -1523,7 +1567,7 @@ impl Screen {
         }
         if let Some(message) = self.message.as_ref().filter(|_| !is_measuring) {
             let color = if message.is_problem { palette.warn } else { palette.good };
-            let (said, keys) = message.text.split_at(said_before_keys(&message.text));
+            let (said, keys) = message.text.split_at(said::before_keys(&message.text));
             let keys = canvas.fit(keys, room - canvas.width_of(said).min(SHORTEST_SAID));
             let said = canvas.fit(said, room - canvas.width_of(&keys));
             let x = canvas.text(area.x, area.y, &said, Ink::new(color));
@@ -1662,12 +1706,6 @@ pub const fn action_of_need(need_type: NeedType) -> &'static str {
         NeedType::Balances => "count",
         NeedType::Rate => "type the rate",
     }
-}
-
-fn said_before_keys(message: &str) -> usize {
-    let undo =
-        [". Press u to undo", ", u to undo", ". Press "].into_iter().find_map(|keys| message.rfind(keys));
-    undo.or_else(|| message.rfind("Press ")).unwrap_or(message.len())
 }
 
 pub fn can_be_skipped(entry: &Entry) -> bool {

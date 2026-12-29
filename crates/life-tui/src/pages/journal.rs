@@ -1,7 +1,7 @@
 use super::small_month::{STRIP_HEIGHT, paint_month, paint_strip};
 use crate::canvas::{Area, Canvas, Ink};
 use crate::habits::OnHabit;
-use crate::list::{self, Item, ListPlace, mark_today};
+use crate::list::{self, Item, ListPlace, mark_on, mark_today};
 use crate::notebook::{Notebook, Sheet, paint_ribbon};
 use crate::panel::big_number;
 use crate::screen::{Hit, RowId, Screen};
@@ -26,6 +26,7 @@ const DAY_COLUMN: i32 = 12;
 const LEAST_ROWS_FOR_LATER: i32 = 4;
 const DAYS_WITH_A_CLEAR_YEAR: i64 = 300;
 const BETWEEN_HABITS: i32 = 3;
+const ROWS_OVER_HABITS: i32 = 2;
 const NOTHING_TODAY: &str = "Nothing planned yet. Press a to add the first thing.";
 const NOTHING_ON_THIS_DAY: &str = "Nothing on this day. Press a to add.";
 const SHORT_NOTHING: &str = "Press a to add the first thing";
@@ -78,12 +79,26 @@ impl<'a> Contents<'a> {
             contents.items.extend(list::habit_heading(screen));
             contents.items.extend(list::habit_items(screen));
         }
+        let past = screen.habits_of_the_past_day();
+        if !past.is_empty() {
+            contents.begin("Habits");
+            contents.items.extend([Item::Gap, Item::Heading("Habits".to_owned())]);
+            contents.items.extend(past.into_iter().map(|habit| past_habit_item(screen, habit)));
+        }
         if !has_side && !screen.later().is_empty() {
             contents.begin("Later");
             contents.items.extend([Item::Gap, Item::Heading("Later".to_owned())]);
             contents.items.extend(later_items(screen));
         }
         contents
+    }
+
+    fn shows_habits(&self, offset: i32, height: i32) -> bool {
+        let mut starts =
+            self.sections.iter().skip_while(|(name, _)| *name != "Habits").map(|(_, start)| *start);
+        let Some(start) = starts.next() else { return false };
+        let end = starts.next().unwrap_or(list::height(&self.items));
+        start + ROWS_OVER_HABITS < offset + height && offset < end
     }
 
     fn below(&self, last_row: i32) -> Vec<&'static str> {
@@ -100,7 +115,7 @@ fn paint_day(canvas: &mut Canvas<'_, '_>, book: Notebook, screen: &Screen) -> i3
     let has_strip = !has_side && page.height >= least;
     let mut top = page.y;
     if has_big_date {
-        let room = if has_strip && is_strip_beside { STRIP_FROM - 1 } else { page.width - 2 };
+        let room = if has_strip && is_strip_beside { STRIP_FROM - 3 } else { page.width - 2 };
         paint_date(canvas, Area::new(page.x, page.y + 1, room, 3), screen);
         top = page.y + if has_side { 6 } else { 5 };
         if has_strip && is_strip_beside {
@@ -123,13 +138,12 @@ fn paint_day(canvas: &mut Canvas<'_, '_>, book: Notebook, screen: &Screen) -> i3
         && screen.is_on_today()
         && !screen.data.today.habits.is_empty();
     let number = page.bottom() - 2;
-    let bottom = match (has_number, has_habits) {
-        (true, true) => number - 2,
-        (true, false) => number - 1,
-        _ => page.bottom(),
-    };
-    let list = Area::new(page.x, top, page.width, bottom - top);
     let contents = Contents::of(screen, page.width, has_side);
+    let whole = if has_number { number - 1 } else { page.bottom() };
+    let list = Area::new(page.x, top, page.width, whole - top);
+    let offset = list::offset_in(screen, list, &contents.items);
+    let has_habits = has_habits && !contents.shows_habits(offset, list.height);
+    let list = Area { height: list.height - i32::from(has_habits), ..list };
     list::paint(canvas, list, screen, &contents.items);
     let used = list::height(&contents.items);
     if used < list.height {
@@ -153,6 +167,26 @@ fn paint_day(canvas: &mut Canvas<'_, '_>, book: Notebook, screen: &Screen) -> i3
         );
     }
     top
+}
+
+fn past_habit_item<'a>(screen: &'a Screen, habit: &'a HabitToday) -> Item<'a> {
+    let day = screen.data.journal.day;
+    let id = RowId::HabitDay(habit.reference.clone(), day);
+    Item::row(id.clone(), move |canvas, line| {
+        let palette = canvas.palette;
+        let on_day = habit.on(day);
+        let (mark, color) = mark_on(on_day, palette);
+        canvas.text(line.x, line.y, mark, Ink::new(color));
+        screen.mark(Area::new(line.x - 1, line.y, 3, 1), Hit::OnHabit(OnHabit::Press, id.clone()));
+        let mut end = line.right();
+        if let Some(progress) = habit.progress_on(day) {
+            let start = canvas.right(end, line.y, &progress, Ink::new(palette.muted));
+            screen.mark(Area::new(start, line.y, end - start, 1), Hit::OnHabit(OnHabit::Type, id.clone()));
+            end = start - 2;
+        }
+        let ink = Ink::new(if on_day.is_done() { palette.muted } else { palette.text });
+        canvas.text(line.x + 3, line.y, &canvas.fit(&habit.title, end - line.x - 3), ink);
+    })
 }
 
 fn paint_what_is_below(
@@ -307,7 +341,7 @@ fn due_items(screen: &Screen) -> Vec<Item<'_>> {
             items.push(Item::Gap);
         }
         if plan.expected {
-            items.push(Item::Heading(format!("▲  {}, expected", plan.text)));
+            items.push(Item::Named(format!("▲  {}, expected", plan.text)));
             continue;
         }
         items.push(Item::row(due_row(plan), move |canvas, line| {
@@ -333,6 +367,7 @@ fn paint_later_entry(canvas: &mut Canvas<'_, '_>, line: Area, screen: &Screen, e
     let palette = canvas.palette;
     let (mark, color) = match (entry.entry_type, entry.priority) {
         (EntryType::Event, _) => ("○", palette.cool),
+        (EntryType::Note, _) => ("–", palette.muted),
         (_, Some(priority)) => ("!", palette.of_priority(priority)),
         _ => ("•", palette.bright),
     };
@@ -397,7 +432,7 @@ fn short_heading(entry: &Entry, today: Date) -> String {
         (Some(day), _) if days_between(today, day) > DAYS_WITH_A_CLEAR_YEAR => {
             day.strftime("%-d %b %Y").to_string()
         }
-        (Some(day), _) if days_between(today, day) > 6 => day.strftime("%-d %B").to_string(),
+        (Some(day), _) if days_between(today, day) > 6 => day.strftime("%-d %b").to_string(),
         (Some(_), _) => later_heading(entry, today),
         (None, None) => "no date".to_owned(),
         (None, Some(month)) => Some(month)

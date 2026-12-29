@@ -1,3 +1,4 @@
+use crate::list::nested;
 use crate::screen::{DayRow, RowId, Screen, counted};
 use jiff::civil::Date;
 use jiff::tz::Offset;
@@ -331,7 +332,7 @@ impl Screen {
         }
     }
 
-    pub fn panes_in_focus(&self, day: Vec<RowId>, habits: Vec<RowId>) -> Vec<Vec<RowId>> {
+    pub fn panes_in_focus(&self) -> Vec<Vec<RowId>> {
         match self.focus.view {
             FocusView::Everything => return Vec::new(),
             FocusView::FocusTime => {
@@ -340,9 +341,23 @@ impl Screen {
             }
             FocusView::Timer => {}
         }
-        let guest = self.focus.guest.iter().map(|guest| RowId::Entry(guest.reference.clone()));
-        let guest: Vec<RowId> = guest.filter(|guest| !day.contains(guest)).collect();
-        vec![guest, day, habits]
+        let can_be_chosen = |id: &RowId| {
+            let is_open = self.day_row(id).is_some_and(DayRow::is_open);
+            (is_open && self.subject_of(id).is_some()) || self.focus.chosen.as_ref() == Some(id)
+        };
+        let panes = self.things_in_focus().into_iter();
+        panes.map(|pane| pane.into_iter().filter(&can_be_chosen).collect()).collect()
+    }
+
+    fn things_in_focus(&self) -> [Vec<RowId>; 3] {
+        let today = &self.data.today;
+        let row = |entry: &Entry| RowId::Entry(entry.reference.clone());
+        let entries = today.entries.iter().flat_map(|entry| std::iter::once(entry).chain(nested(entry)));
+        let leftovers = today.leftovers.iter().map(|entry| RowId::Leftover(entry.reference.clone()));
+        let day: Vec<RowId> = entries.map(row).chain(leftovers).collect();
+        let guest = self.focus.guest.iter().map(row).filter(|guest| !day.contains(guest)).collect();
+        let habits = today.habits.iter().map(|habit| RowId::Habit(habit.reference.clone())).collect();
+        [guest, day, habits]
     }
 
     pub fn subject_of(&self, id: &RowId) -> Option<Subject> {
@@ -353,6 +368,24 @@ impl Screen {
         }
     }
 
+    pub fn why_not_in_focus(&self) -> Option<&'static str> {
+        let id = self.selected()?;
+        match self.day_row(id)? {
+            _ if self.is_focused => None,
+            DayRow::Entry(entry) if entry.entry_type == EntryType::Note => {
+                Some("A note takes no time. Choose a task, then f times it")
+            }
+            DayRow::Habit(_) if matches!(id, RowId::HabitDay(..)) => None,
+            row if !row.is_open() => Some("This one is done. Space opens it again, or choose another one"),
+            _ => None,
+        }
+    }
+
+    pub fn has_things_for_focus(&self) -> bool {
+        let today = &self.data.today;
+        !today.entries.is_empty() || !today.leftovers.is_empty() || !today.habits.is_empty()
+    }
+
     pub fn thing_to_focus(&self) -> Option<Subject> {
         let id = self.selected()?;
         self.day_row(id).filter(|row| row.is_open())?;
@@ -360,7 +393,7 @@ impl Screen {
     }
 
     pub fn row_of(&self, subject: &Subject) -> Option<RowId> {
-        self.rows().into_iter().find(|id| self.subject_of(id).as_ref() == Some(subject))
+        self.things_in_focus().into_iter().flatten().find(|id| self.subject_of(id).as_ref() == Some(subject))
     }
 
     pub fn needs_a_guest(&self) -> Option<String> {
@@ -379,7 +412,7 @@ impl Screen {
     pub fn invite(&mut self, guest: Option<Entry>) {
         let row = |guest: &Entry| RowId::Entry(guest.reference.clone());
         let was_shown = self.focus.guest.take().is_some_and(|guest| self.focus.chosen == Some(row(&guest)));
-        let rows = self.rows();
+        let rows: Vec<RowId> = self.things_in_focus().into_iter().flatten().collect();
         let is_here = |guest: &Entry| rows.iter().any(|id| self.entry_named_by(id) == Some(&guest.reference));
         self.focus.guest = guest.filter(|guest| !is_here(guest));
         if let Some(guest) = self.focus.guest.as_ref().filter(|_| was_shown) {

@@ -742,7 +742,7 @@ fn the_sun_sinks_with_a_round_and_rises_with_a_stopwatch() {
         let stage = Stage::with(three_things(), size);
         stage.focus_on(REPORT);
         let whole = stage.lit_rows();
-        assert_eq!(whole.len(), if size == USUAL { 28 } else { 18 });
+        assert_eq!(whole.len(), if size == USUAL { 26 } else { 18 });
         stage.press(&["enter"]);
         stage.pass(10);
         let later = stage.lit_rows();
@@ -797,6 +797,143 @@ fn the_page_says_what_the_task_is_for_and_what_comes_next() {
     let stage = Stage::with(things, SMALL);
     stage.focus_on("long");
     stage.must_show(&["Write to everyone who answered", "would pay for it"]);
+}
+
+fn with_steps() -> Vec<Change> {
+    let step = |reference: &str, text: &str| {
+        let fields = fields! { "type": "task", "text": text, "state": "open", "parent": REPORT };
+        Change::set("entry", reference, fields)
+    };
+    let mut things = three_things();
+    things.extend([step("plan", "Plan it"), step("draft", "Draft it"), step("send", "Send it")]);
+    things
+}
+
+#[test]
+fn a_finished_task_comes_back_into_focus_with_its_round() {
+    let stage = Stage::new();
+    stage.focus_on(REPORT);
+    stage.press(&["space"]);
+    stage.app.idle(Duration::from_secs(2));
+    assert!(!stage.shows("★ Write the report"));
+    stage.press(&["u"]);
+    assert_eq!(stage.state_of(REPORT), EntryState::Open);
+    stage.must_show(&["★ Write the report", "Space done"]);
+
+    stage.press(&["enter"]);
+    stage.pass(10);
+    stage.press(&["space"]);
+    assert_eq!((stage.moment(), stage.told().len()), (Moment::Waiting, 1));
+    stage.pass(5);
+    stage.press(&["u"]);
+    assert_eq!((stage.moment(), stage.time().as_str()), (Moment::Work, "15:00"));
+    stage.must_show(&["★ Write the report"]);
+    assert!(stage.told().is_empty());
+    stage.pass(2);
+    stage.press(&["0"]);
+    assert_eq!(stage.told(), ["12:40 12m Write the report"]);
+}
+
+#[test]
+fn a_finished_habit_comes_back_into_focus() {
+    let stage = Stage::new();
+    stage.focus_on(READING);
+    stage.press(&["space"]);
+    stage.app.idle(Duration::from_secs(2));
+    stage.press(&["u"]);
+    stage.must_show(&["Read 20 pages"]);
+}
+
+#[test]
+fn j_and_k_in_focus_pass_over_done_things_and_notes() {
+    let mut things = three_things();
+    things.push(Change::set("entry", LETTER, fields! { "state": "done" }));
+    let note = fields! { "type": "note", "text": "An idea", "day": TODAY, "state": "open" };
+    things.push(Change::set("entry", "idea", note));
+    let stage = Stage::with(things, USUAL);
+    stage.focus_on(REPORT);
+    for _ in 0..5 {
+        assert!(!stage.shows("An idea") && !stage.shows("Answer the letter"), "{}", stage.app.text());
+        stage.press(&["j"]);
+    }
+    stage.must_show(&["Read 20 pages"]);
+    stage.press(&["k", "enter"]);
+    assert_eq!(stage.moment(), Moment::Work);
+    stage.must_show(&["Write the report"]);
+}
+
+#[test]
+fn f_on_a_done_task_or_a_note_says_why_and_stays() {
+    let mut things = three_things();
+    things.push(Change::set("entry", LETTER, fields! { "state": "done" }));
+    let note = fields! { "type": "note", "text": "An idea", "day": TODAY, "state": "open" };
+    things.push(Change::set("entry", "idea", note));
+    let stage = Stage::with(things, USUAL);
+    stage.press(&["4"]);
+    for (id, why) in [(LETTER, "This one is done"), ("idea", "A note takes no time")] {
+        stage.focus_on(id);
+        assert!(!stage.is_focused());
+        stage.must_show(&[why]);
+    }
+    stage.focus_on(REPORT);
+    assert!(stage.is_focused());
+}
+
+#[test]
+fn a_plain_number_is_a_length_in_minutes() {
+    for (typed, time) in
+        [("40", "40:00"), ("1", "01:00"), ("2", "02:00"), ("90", "1:30:00"), ("1h", "1:00:00")]
+    {
+        let stage = Stage::new();
+        stage.focus_on(REPORT);
+        stage.press(&["s", "enter"]);
+        stage.enter(typed);
+        stage.press(&["escape"]);
+        assert_eq!(stage.time(), time, "{typed}");
+    }
+}
+
+#[test]
+fn finishing_a_task_says_how_many_open_steps_it_closes() {
+    for keys in [&["space"][..], &["f", "space"]] {
+        let stage = Stage::with(with_steps(), USUAL);
+        stage.select(REPORT);
+        stage.press(keys);
+        stage.must_show(&["Done: Write the report and 3 open steps, u to undo"]);
+        stage.press(&["u"]);
+        stage.must_show(&["Undone: Write the report and 3 more"]);
+    }
+}
+
+#[test]
+fn open_steps_stand_under_the_task_and_a_click_chooses_one() {
+    for size in [USUAL, SMALL] {
+        let stage = Stage::with(with_steps(), size);
+        stage.focus_on(REPORT);
+        stage.must_show(&["◦ Plan it", "◦ Draft it", "◦ Send it"]);
+        stage.click(&Hit::Row(RowId::Entry("draft".to_owned())));
+        assert!(!stage.shows("◦ Plan it"), "{}", stage.app.text());
+        stage.must_show(&["Draft it"]);
+    }
+}
+
+#[test]
+fn a_time_with_hours_is_readable_in_every_window() {
+    for size in [(130, 40), (100, 30), (80, 24), (80, 18), (60, 20), (40, 12)] {
+        let stage = Stage::with(three_things(), size);
+        stage.focus_on(REPORT);
+        stage.press(&["s", "enter"]);
+        stage.enter("90");
+        stage.press(&["escape"]);
+        let has_sun = !stage.colors_of_the_sun().is_empty();
+        let is_plain = stage.shows("1:30:00");
+        assert_eq!(
+            is_plain,
+            matches!(size, (60, 20) | (80, 18) | (40, 12)),
+            "{size:?} {has_sun}\n{}",
+            stage.app.text()
+        );
+    }
 }
 
 impl Stage {

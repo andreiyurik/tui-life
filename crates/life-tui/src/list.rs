@@ -83,6 +83,7 @@ impl Scrolled {
 pub enum Item<'a> {
     Gap,
     Heading(String),
+    Named(String),
     Row { id: RowId, height: i32, paint: Paint<'a> },
     Block { height: i32, paint: Paint<'a> },
 }
@@ -102,7 +103,7 @@ impl<'a> Item<'a> {
 
     fn height(&self) -> i32 {
         match self {
-            Self::Gap | Self::Heading(_) => 1,
+            Self::Gap | Self::Heading(_) | Self::Named(_) => 1,
             Self::Row { height, .. } | Self::Block { height, .. } => *height,
         }
     }
@@ -122,6 +123,30 @@ pub fn height(items: &[Item<'_>]) -> i32 {
     items.iter().map(Item::height).sum()
 }
 
+fn chosen_part(items: &[Item<'_>], is_chosen: impl Fn(&RowId) -> bool) -> (Option<(i32, i32)>, i32) {
+    let mut chosen = None;
+    let mut total = 0;
+    for item in items {
+        let start = total;
+        total += item.height();
+        if matches!(item, Item::Row { id, .. } if is_chosen(id)) {
+            chosen = Some((start, total));
+        }
+    }
+    (chosen, total)
+}
+
+fn placed(screen: &Screen, area: Area, chosen: Option<(i32, i32)>, total: i32) -> Scrolled {
+    let furthest = (total - area.height).max(0);
+    let before = screen.scrolled(ListPlace::of(area, screen));
+    Scrolled::settled(before, screen.selected(), chosen, (area.height, furthest))
+}
+
+pub fn offset_in(screen: &Screen, area: Area, items: &[Item<'_>]) -> i32 {
+    let (chosen, total) = chosen_part(items, |id| screen.is_selected(id));
+    placed(screen, area, chosen, total).offset
+}
+
 pub fn paint(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen, items: &[Item<'_>]) {
     paint_with_place(canvas, area, screen, items, None);
 }
@@ -137,15 +162,7 @@ pub fn paint_with_place(
         return;
     }
     let is_chosen = |id: &RowId| screen.is_selected(id) || place == Some(id);
-    let mut chosen = None;
-    let mut total = 0;
-    for item in items {
-        let start = total;
-        total += item.height();
-        if matches!(item, Item::Row { id, .. } if is_chosen(id)) {
-            chosen = Some((start, total));
-        }
-    }
+    let (chosen, total) = chosen_part(items, is_chosen);
     let offset = settle(screen, area, chosen, total);
     let mut y = area.y - offset;
     for item in items {
@@ -159,6 +176,9 @@ pub fn paint_with_place(
             Item::Block { paint, .. } => paint(canvas, line),
             Item::Heading(text) => {
                 canvas.hint(line.x, line.y, &canvas.fit(text, line.width), Ink::new(canvas.palette.muted));
+            }
+            Item::Named(text) => {
+                canvas.text(line.x, line.y, &canvas.fit(text, line.width), Ink::new(canvas.palette.muted));
             }
             Item::Row { id, paint, .. } => {
                 let around = Area::new(line.x - 2, line.y, line.width + 4, line.height);
@@ -189,11 +209,9 @@ pub fn paint_with_place(
 }
 
 pub fn settle(screen: &Screen, area: Area, chosen: Option<(i32, i32)>, total: i32) -> i32 {
-    let furthest = (total - area.height).max(0);
     let own = ListPlace::of(area, screen);
-    let scrolled =
-        Scrolled::settled(screen.scrolled(own), screen.selected(), chosen, (area.height, furthest));
-    let offset = scrolled.offset;
+    let scrolled = placed(screen, area, chosen, total);
+    let (offset, furthest) = (scrolled.offset, scrolled.furthest);
     screen.keep_scrolled(own, scrolled);
     let page = (area.height - SCROLL_MARGIN).max(1);
     for (is_shown, y, by) in [(offset > 0, area.y, -page), (offset < furthest, area.bottom() - 1, page)] {
@@ -556,9 +574,13 @@ fn progress_that_fits(canvas: &Canvas<'_, '_>, habit: &HabitToday, room: i32) ->
 }
 
 pub fn mark_today(habit: &HabitToday, palette: Palette) -> (&'static str, Rgb) {
+    mark_on(habit.on(habit.seen_on), palette)
+}
+
+pub fn mark_on(day: HabitDay, palette: Palette) -> (&'static str, Rgb) {
     match () {
-        () if habit.done_today => ("■", palette.good),
-        () if habit.on(habit.seen_on).is_partly_done() => ("▣", palette.good),
+        () if day.is_done() => ("■", palette.good),
+        () if day.is_partly_done() => ("▣", palette.good),
         () => ("□", palette.muted),
     }
 }

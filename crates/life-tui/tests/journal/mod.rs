@@ -41,7 +41,14 @@ fn every_text_of_the_notebook_is_readable_on_its_paper_and_the_dots_stay_weak() 
                     let contrast = rgb(cell.fg).contrast(rgb(cell.bg));
                     let told = format!("{size:?} {keys:?} {x} {y} {} {contrast}", cell.symbol);
                     if cell.symbol.chars().any(char::is_alphanumeric) {
-                        assert!(contrast >= 4.5, "{told}\n{}", stage.app.text());
+                        let hit = stage.ui.screen().with(|screen| screen.hit(x as i32, y as i32));
+                        let month = stage.shown_month().month();
+                        let is_beside = matches!(hit, Some(Hit::Day(day)) if day.month() != month);
+                        assert!(
+                            contrast >= if is_beside { 3.0 } else { 4.5 },
+                            "{told}\n{}",
+                            stage.app.text()
+                        );
                     }
                     if cell.symbol == "·" {
                         assert!(contrast < 2.0, "{told}");
@@ -189,4 +196,153 @@ fn an_empty_notebook_says_how_to_begin_on_both_pages() {
     assert!(stage.shows("Nothing planned yet. Press a to add the first thing."), "{}", stage.app.text());
     assert!(stage.shows("Press a: Renew the passport @2027-03"));
     assert_eq!(stage.colors_at(20, 20).1, life_tui::notebook::paper(PALETTE.get()));
+}
+
+fn with_leftovers(size: (u16, u16), page: Page) -> Stage {
+    let folder = TempDir::new().unwrap();
+    let mut store = Store::open(folder.path(), "desktop").unwrap().with_clock(long_ago);
+    let task = |reference: &str, text: &str, day: &str| {
+        let fields = fields! { "type": "task", "text": text, "day": day, "state": "open" };
+        Change::set("entry", reference, fields)
+    };
+    let habit = fields! { "title": "Train", "per_week": 3, "state": "active", "since": "2026-12-01" };
+    let changes = vec![
+        task("own", "Own task", "2026-12-27"),
+        task("one", "Left one", "2026-12-22"),
+        task("two", "Left two", "2026-12-23"),
+        task("three", "Left three", "2026-12-24"),
+        Change::set("habit", "train", habit),
+    ];
+    store.commit(Author::Me, changes).unwrap();
+    Stage::with(folder, store, size, page, false)
+}
+
+#[test]
+fn after_a_left_thing_is_answered_the_next_one_is_selected_and_the_last_leaves_nothing_to_harm() {
+    for page in [Page::Journal, Page::Cockpit] {
+        for size in [(130, 40), (80, 24)] {
+            for key in [&["t"][..], &[">"], &["d", "d"]] {
+                let stage = with_leftovers(size, page);
+                stage.select(RowId::Leftover("two".to_owned()));
+                for next in ["three", "one"] {
+                    stage.press(key);
+                    assert_eq!(stage.selected(), RowId::Leftover(next.to_owned()), "{page:?} {key:?}");
+                }
+                stage.press(key);
+                let selected = stage.ui.screen().with(|screen| screen.selected().cloned());
+                assert!(matches!(selected, None | Some(RowId::Calendar)), "{page:?} {size:?} {selected:?}");
+                let before = stage.saved();
+                stage.press(key);
+                assert_eq!(stage.saved(), before, "{page:?} {size:?} {key:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_left_thing_dragged_onto_the_day_above_is_planned_for_it() {
+    let stage = with_leftovers((130, 40), Page::Journal);
+    stage.drag(&Hit::Row(RowId::Leftover("one".to_owned())), &Hit::Row(RowId::Entry("own".to_owned())));
+    assert_eq!(stage.planned("Left one"), Some(TODAY));
+    stage.drag(&Hit::Row(RowId::Entry("own".to_owned())), &Hit::Row(RowId::Entry("one".to_owned())));
+    assert_eq!(stage.planned("Own task"), Some(TODAY));
+}
+
+#[test]
+fn a_second_click_on_the_same_spot_adds_to_the_day_that_was_clicked_first() {
+    let stage = Stage::demo(Page::Journal);
+    let day = date(2027, 1, 4);
+    let (x, y) = stage.place_of(&Hit::Day(day));
+    stage.app.click(x, y);
+    stage.app.click(x, y);
+    stage.settle();
+    assert_eq!(stage.shown_day(), day);
+    assert!(stage.ui.is_typing());
+    stage.enter("Buy a map");
+    assert_eq!(stage.planned("Buy a map"), Some(day));
+    let stage = Stage::demo(Page::Journal);
+    stage.app.click(x, y);
+    stage.app.idle(Duration::from_secs(1));
+    let under = stage.ui.screen().with(|screen| screen.hit(i32::from(x), i32::from(y)));
+    stage.app.click(x, y);
+    stage.settle();
+    assert_eq!(under, Some(Hit::Day(stage.shown_day())));
+    assert_ne!(stage.shown_day(), day);
+}
+
+#[test]
+fn a_habit_of_a_past_day_is_ticked_on_the_page_of_that_day() {
+    for size in [(130, 40), (80, 24)] {
+        let stage = with_leftovers(size, Page::Journal);
+        let yesterday = date(2026, 12, 26);
+        let is_done = || stage.saved().today.habits[0].on(yesterday).is_done();
+        stage.press(&["h"]);
+        let row = RowId::HabitDay("train".to_owned(), yesterday);
+        assert!(stage.shows("□  Train"), "{}", stage.app.text());
+        stage.select(row.clone());
+        stage.press(&["space"]);
+        assert!(is_done() && stage.shows("■  Train"), "{}", stage.app.text());
+        assert_eq!(stage.selected(), row);
+        stage.click(&Hit::OnHabit(OnHabit::Press, row.clone()));
+        assert!(!is_done());
+        stage.press(&["h"]);
+        assert_eq!(stage.selected(), RowId::HabitDay("train".to_owned(), date(2026, 12, 25)));
+        stage.press(&["l", "l"]);
+        assert_eq!(stage.selected(), RowId::Habit("train".to_owned()));
+        stage.press(&["l"]);
+        assert!(!stage.shows("□  Train"), "{}", stage.app.text());
+    }
+}
+
+#[test]
+fn habits_stand_once_on_a_small_page_and_a_chosen_calendar_has_a_frame() {
+    let stage = Stage::new(80, 24, Page::Journal, true);
+    let name = stage.saved().today.habits[0].title.clone();
+    for _ in 0..24 {
+        assert!(stage.app.text().matches(name.as_str()).count() <= 1, "{}", stage.app.text());
+        stage.press(&["j"]);
+    }
+    for size in [(130, 40), (80, 24)] {
+        let stage = Stage::new(size.0, size.1, Page::Journal, true);
+        assert!(!stage.shows("╭"));
+        stage.select(RowId::Calendar);
+        assert!(stage.shows("╭") && stage.shows("╯"), "{}", stage.app.text());
+    }
+}
+
+#[test]
+fn a_date_in_later_keeps_its_distance_from_the_mark_and_a_note_has_its_own() {
+    let stage = Stage::new(130, 40, Page::Journal, false);
+    stage.add("Pay the insurance @2027-09-17");
+    stage.add("note Ideas for the trip @2027-09-18");
+    assert!(stage.shows("17 Sep") && stage.shows("•  Pay the insurance"), "{}", stage.app.text());
+    assert!(stage.shows("–  Ideas for the trip"), "{}", stage.app.text());
+    assert!(!stage.shows("Sep•") && !stage.shows("Sep–") && !stage.shows("September•"));
+}
+
+#[test]
+fn a_day_in_words_is_told_under_the_field_and_kept() {
+    let stage = Stage::demo(Page::Journal);
+    for (typed, day) in [
+        ("Call Olga on friday", date(2027, 1, 1)),
+        ("Buy a ticket 15 jan", date(2027, 1, 15)),
+        ("Позвонить маме завтра", date(2026, 12, 28)),
+        ("Зайти в банк в пятницу", date(2027, 1, 1)),
+    ] {
+        stage.press(&["a", "ctrl+u"]);
+        stage.app.type_text(typed);
+        stage.settle();
+        let told = if day == date(2026, 12, 28) {
+            "tomorrow".to_owned()
+        } else {
+            day.strftime("%-d %B").to_string()
+        };
+        assert!(stage.shows(&told), "{typed}\n{}", stage.app.text());
+        stage.press(&["enter"]);
+        let words = typed.split_whitespace().take(3).collect::<Vec<_>>().join(" ");
+        let title = words.trim_end_matches(" on").trim_end_matches(" завтра");
+        assert_eq!(stage.planned(title), Some(day), "{typed}");
+    }
+    stage.add("Plan friday with Anna");
+    assert_ne!(stage.planned("Plan friday with Anna"), Some(date(2027, 1, 1)));
 }
