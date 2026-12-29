@@ -59,7 +59,7 @@ pub mod views;
 pub mod waiting;
 
 pub use error::{Error, Result};
-pub use event::{Author, Change, Fields};
+pub use event::{Author, Change, Fields, Origin};
 pub use snapshot::Snapshot;
 pub use store::Store;
 pub use today::Today;

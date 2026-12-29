@@ -23,6 +23,14 @@ impl Private {
         Self::ALL.into_iter().find(|private| private.name().eq_ignore_ascii_case(word))
     }
 
+    pub fn of_kind(kind: &str) -> Option<Self> {
+        match kind {
+            "transaction" | "balance" | "account" | "budget" | "bill" | "rate" => Some(Self::Money),
+            "measure" | "target" => Some(Self::Health),
+            _ => None,
+        }
+    }
+
     pub fn of_goal(goal: &GoalNow) -> Option<Self> {
         match goal {
             goal if goal.follows_money => Some(Self::Money),

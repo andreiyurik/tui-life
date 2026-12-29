@@ -2,7 +2,7 @@
 
 | Line | Meaning |
 | --- | --- |
-| `Call Anna tomorrow`, `9:30 Dentist @fri`, `- An idea` | task, event, note |
+| `Call Anna tomorrow`, `9:30 Dentist @fri`, `Lunch @fri 12:00-13:00`, `- An idea` | task, event, note |
 | `Write the report ~work/website #writing !high for 45m` | task in the list Work, section Website, with a tag, a priority and a length. A list or section that does not exist yet is created |
 | `decision: One page first ~website`, `fact: Olga makes the photos ~website/texts`, or `- One page first ~website #decision` | note in the list Website with a tag: a decision or a fact of the project. Only a list that exists already counts, any other note stays exactly as typed |
 | `Write the page #launch` | task for the goal whose title has the word "launch", when no task uses the tag yet |

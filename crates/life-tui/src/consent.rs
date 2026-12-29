@@ -3,6 +3,7 @@ use crate::chips::{Chip, chip, placed, width_of};
 use crate::screen::{Hit, Screen};
 use life_agent::outside::ToldNow;
 use life_core::need::counted;
+use life_core::waiting::Question;
 use std::cell::Cell;
 
 const WIDTH: i32 = 76;
@@ -10,6 +11,7 @@ const SIDE: i32 = 3;
 const BAR: &str = "│ ";
 const BAR_WIDTH: i32 = 2;
 const CHANGED_SINCE: &str = "▲ you changed this after it was asked";
+const CHANGED_IN_THE_WINDOW: &str = "▲ the request itself has changed, read it again";
 const TOO_SMALL: &str = "Make the window bigger to read it";
 pub const MOST_LINES_WITHOUT_A_SUM: usize = 12;
 
@@ -17,15 +19,15 @@ pub const MOST_LINES_WITHOUT_A_SUM: usize = 12;
 pub enum Consent {
     Save,
     Refuse,
-    SayWhy,
+    Next,
     Later,
 }
 
 impl Consent {
     pub fn to(key: char) -> Option<Self> {
         match key {
-            'r' => Some(Self::SayWhy),
-            'l' => Some(Self::Later),
+            'r' => Some(Self::Refuse),
+            'l' => Some(Self::Next),
             _ => None,
         }
     }
@@ -46,12 +48,13 @@ impl Waits {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Asking {
-    pub reference: String,
+    pub question: Question,
     pub asker: String,
     pub when: String,
     pub changes: usize,
     pub lines: Vec<ToldNow>,
-    pub sum: Option<String>,
+    pub sum: String,
+    pub has_changed: bool,
     pub place: usize,
     pub count: usize,
     pub from: Cell<usize>,
@@ -60,16 +63,16 @@ pub struct Asking {
 
 impl Asking {
     pub fn says_the_same_as(&self, other: &Self) -> bool {
-        self.reference == other.reference && self.lines == other.lines
+        self.question == other.question && self.lines == other.lines
     }
 
     fn answers(&self) -> Vec<Chip> {
         let answer = |key: &str, name: &str, answer: Consent| chip(key, name, Hit::Consent(answer));
         vec![
             answer("Enter", "save", Consent::Save).quiet_unless(self.is_readable.get()),
-            answer("Esc", "refuse", Consent::Refuse),
-            answer("r", "say why", Consent::SayWhy),
-            answer("l", "later", Consent::Later),
+            answer("r", "refuse", Consent::Refuse),
+            answer("Esc", "later", Consent::Later),
+            answer("l", "next", Consent::Next).absent_unless(self.count > 1),
         ]
     }
 }
@@ -137,10 +140,12 @@ pub fn paint(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
     let width = WIDTH.min(area.width);
     let room = width - 2 * SIDE;
     let rows = rows_of(canvas, asking, room);
-    let sum = asking.sum.as_ref().map_or_else(Vec::new, |sum| broken(canvas, sum, room));
-    let sum_height = if sum.is_empty() { 0 } else { sum.len() as i32 + 1 };
     let chips_height = placed(canvas, asking.answers(), room).len() as i32;
-    let around = 6 + sum_height + chips_height;
+    let around = 6 + chips_height + i32::from(asking.has_changed);
+    let is_long = asking.changes > MOST_LINES_WITHOUT_A_SUM;
+    let has_a_sum = is_long || around + rows.len() as i32 > area.height;
+    let sum = if has_a_sum { broken(canvas, &asking.sum, room) } else { Vec::new() };
+    let around = around + if sum.is_empty() { 0 } else { sum.len() as i32 + 1 };
     let is_whole = around + rows.len() as i32 <= area.height;
     let shown = if is_whole { rows.len() as i32 } else { area.height - around - 1 };
     asking.is_readable.set(shown > 0);
@@ -163,7 +168,12 @@ pub fn paint(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
     y += 1;
     let asked = format!("asked by {}, {}", asking.asker, asking.when);
     canvas.text(x, y, &canvas.fit(&asked, room), Ink::new(palette.muted));
-    y += 2;
+    y += 1;
+    if asking.has_changed {
+        canvas.text(x, y, &canvas.fit(CHANGED_IN_THE_WINDOW, room), Ink::new(palette.warn).bold());
+        y += 1;
+    }
+    y += 1;
     if asking.is_readable.get() {
         for line in &sum {
             canvas.text(x, y, line, Ink::new(palette.bright).bold());
@@ -186,10 +196,10 @@ pub fn paint(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
             y += 1;
         }
         if !is_whole {
-            let below = last - from;
-            let told = match below {
-                0 => "the end, k goes up".to_owned(),
-                _ => format!("↓ {} below, j goes down", counted(below as i64, "more line")),
+            let told = match (from, last - from) {
+                (above, 0) => format!("the end, ↑ {above} above, k goes up"),
+                (0, below) => format!("↓ {} below, j goes down", counted(below as i64, "more line")),
+                (above, below) => format!("↑ {above} above · ↓ {} below", counted(below as i64, "more line")),
             };
             canvas.text(x, y, &canvas.fit(&told, room), Ink::new(palette.warn));
             y += 1;

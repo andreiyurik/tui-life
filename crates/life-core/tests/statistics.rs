@@ -2,10 +2,11 @@ use jiff::Timestamp;
 use jiff::ToSpan;
 use jiff::civil::{Date, DateTime, date};
 use life_core::action::finish_or_reopen;
+use life_core::caller::Caller;
 use life_core::focus::Period;
 use life_core::statistics::{Punctual, Statistics};
 use life_core::today::find_entry;
-use life_core::{Author, Change, Fields, Snapshot, Store, exchange, fields};
+use life_core::{Author, Change, Fields, Snapshot, Store, exchange, fields, short};
 use std::cell::Cell;
 use tempfile::TempDir;
 
@@ -314,4 +315,36 @@ fn years_of_events_are_counted_fast() {
     });
     let year = Statistics::of(&snapshot, Period::Year, SUNDAY, noon(SUNDAY));
     assert!(year.tasks.finished > 1_500 && year.tasks.on_time == year.tasks.finished);
+}
+
+#[test]
+fn must_1_a_finished_task_is_late_only_by_the_day_it_was_done_everywhere() {
+    let mut home = Home::new();
+    let (thursday, saturday) = (date(2026, 12, 24), date(2026, 12, 26));
+    home.on(
+        date(2026, 12, 20),
+        Author::Me,
+        vec![Change::set("list", "work", fields! { "title": "Work", "state": "active" })],
+    );
+    home.task("in-time", date(2026, 12, 20), fields! { "day": thursday, "list": "work" });
+    home.task("too-late", date(2026, 12, 20), fields! { "day": thursday, "list": "work" });
+    home.task("still-open", date(2026, 12, 20), fields! { "day": thursday, "list": "work" });
+    home.state("in-time", thursday, "done");
+    home.state("too-late", saturday, "done");
+    let snapshot = Snapshot::of(&home.store, SUNDAY, SUNDAY);
+    let line = |area: &str, which: &str, title: &str| {
+        let told = short::told(&snapshot, area, Some(which), Caller::Command).unwrap();
+        let line = told.lines().find(|line| line.starts_with(&format!("- {title}")));
+        line.unwrap_or_else(|| panic!("{area} {which}: {told}")).to_owned()
+    };
+    for (area, which) in [("tasks", "~work done"), ("tasks", "done"), ("board", "~work all")] {
+        let in_time = line(area, which, "in-time");
+        assert!(in_time.contains("done 2026-12-24") && !in_time.contains("late"), "{in_time}");
+        let too_late = line(area, which, "too-late");
+        assert!(too_late.contains("done 2026-12-26, 2 days late"), "{too_late}");
+    }
+    assert!(line("tasks", "~work", "still-open").contains("3 days late"));
+    let statistics = exchange::show(&snapshot, "statistics", None).unwrap();
+    let count = |name: &str| statistics["tasks"][name].as_u64();
+    assert_eq!((count("on_time"), count("late")), (Some(1), Some(1)), "{statistics}");
 }

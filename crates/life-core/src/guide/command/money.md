@@ -1,6 +1,6 @@
 ## Money
 
-- `life show money` prints this month: in and out, where it went, budgets, accounts, next payments and the last entries. `life show money 2026-11`, `life show money food` and `life show money food 2026-11` narrow it.
+- `life show money` prints this month: in and out, where it went, budgets, accounts, next payments and the last entries. `life show money 2026-11`, `life show money food`, an account as in `life show money savings`, `life show money transfer` and `life show money food 2026-11` narrow it.
 - Read money only when the question is about it. Every change of money waits for the person.
 
 ## Import a bank statement

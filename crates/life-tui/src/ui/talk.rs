@@ -9,6 +9,7 @@ use crate::theme::Palette;
 use life_agent::agent::{Agent, Standing, ToolServer};
 use life_agent::desk::{Answer, Desk, Note, Reply};
 use life_agent::keys::Keys;
+use life_agent::outside::IN_THE_CHAT;
 use life_agent::preferences::Preferences;
 use life_agent::session::{Ending, Link, Models, Report, Session, Trouble};
 use life_agent::tools::{CAUTION_VARIABLE, DESK_VARIABLE};
@@ -16,7 +17,7 @@ use life_core::caller::Caller;
 use life_core::filter::Filter;
 use life_core::guide;
 use life_core::views::TasksView;
-use life_core::{Author, Change};
+use life_core::{Author, Change, Origin};
 use opentui::prelude::*;
 use serde_json::Value;
 use std::cell::{Cell, RefCell};
@@ -616,7 +617,11 @@ impl Ui {
             return;
         }
         let Some(proposal) = chat.proposals.borrow_mut().pop_front() else { return };
-        let saved = self.0.store.borrow_mut().commit(Author::Llm, proposal.changes);
+        let saved = self.0.store.borrow_mut().commit_from(
+            Author::Llm,
+            Some(Origin::of(IN_THE_CHAT).approved()),
+            |_| Ok(proposal.changes),
+        );
         let answer = match saved {
             Ok(references) => {
                 chat.panel.add_fact(&checked(&proposal.told), Tone::Good);

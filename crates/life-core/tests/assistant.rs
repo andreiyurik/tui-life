@@ -1,10 +1,11 @@
 use jiff::civil::{Date, DateTime, date};
 use jiff::{Timestamp, ToSpan};
+use life_core::action::as_meant_or_told;
 use life_core::caller::Caller;
 use life_core::context::{Asked, Context};
 use life_core::exchange::{self, AREAS};
-use life_core::waiting::{Answer, MOST_WAITING, Question, Waiting};
-use life_core::{Author, Change, Snapshot, Store, capture, demo, fields, guide, short, waiting};
+use life_core::waiting::{Answer, Answered, MOST_WAITING, Question, Waiting};
+use life_core::{Author, Change, Origin, Snapshot, Store, capture, demo, fields, guide, short, waiting};
 use serde_json::Value;
 use std::collections::BTreeSet;
 use tempfile::TempDir;
@@ -309,9 +310,18 @@ fn coffee(text: &str) -> Change {
 }
 
 fn ask(life: &Life, text: &str, now: Timestamp) -> life_core::Result<Question> {
-    let asked =
-        waiting::Asked { by: "an app\u{202e}\n", changes: vec![coffee(text)], told: vec![text.into()], now };
-    Waiting::beside(&life.store).ask(&life.store, asked)
+    ask_in_a_call(life, None, coffee(text), now)
+}
+
+fn ask_in_a_call(
+    life: &Life,
+    call: Option<&str>,
+    change: Change,
+    now: Timestamp,
+) -> life_core::Result<Question> {
+    let told = vec!["the same words".to_owned()];
+    let asked = waiting::Asked { by: "an app\u{202e}\n", call, changes: vec![change], told, now };
+    Waiting::beside(&life.store).ask(&life.store, asked).map(|taken| taken.question)
 }
 
 #[test]
@@ -321,16 +331,16 @@ fn a_waiting_change_keeps_its_refs_and_is_saved_once_even_after_a_crash() {
     assert_eq!(question.asker(), "an app");
     let references = question.references();
     let waiting = Waiting::beside(&life.store);
-    let before_the_crash = question.save(&mut life.store, at(1), |_, changes| changes);
+    let before_the_crash = question.save(&mut life.store, at(1), |_, changes| Ok(changes));
     assert!(matches!(before_the_crash, Answer::Saved { refs, .. } if refs == references));
     assert_eq!(life.store.event_count(), 1);
     let answer = waiting
-        .answer(&question.reference, at(2), |question| question.save(&mut life.store, at(2), |_, all| all))
+        .answer(&question, at(2), |question| Some(question.save(&mut life.store, at(2), |_, all| Ok(all))))
         .unwrap();
-    assert!(matches!(answer, Some(Answer::Saved { refs, .. }) if refs == references));
+    assert!(matches!(answer, Answered::Done(Answer::Saved { refs, .. }) if refs == references));
     assert_eq!((life.store.event_count(), life.store.records("transaction").count()), (1, 1));
-    let again = waiting.answer(&question.reference, at(3), |_| panic!("answered twice")).unwrap();
-    assert_eq!(again, None);
+    let again = waiting.answer(&question, at(3), |_| panic!("answered twice")).unwrap();
+    assert_eq!(again, Answered::Gone);
 }
 
 #[test]
@@ -340,8 +350,8 @@ fn a_question_expires_after_seven_days_and_nothing_is_written() {
     let waiting = Waiting::beside(&life.store);
     assert_eq!(waiting.open(at(7 * 24 - 1)).len(), 1);
     assert!(waiting.open(at(7 * 24)).is_empty());
-    let late = waiting.answer(&question.reference, at(7 * 24), |_| panic!("too late")).unwrap();
-    assert_eq!((late, life.store.event_count()), (None, 0));
+    let late = waiting.answer(&question, at(7 * 24), |_| panic!("too late")).unwrap();
+    assert_eq!((late, life.store.event_count()), (Answered::Gone, 0));
     ask(&life, "Tea", at(29 * 24)).unwrap();
     assert!(waiting.find(&question.reference).is_some());
     ask(&life, "Water", at(31 * 24)).unwrap();
@@ -349,10 +359,92 @@ fn a_question_expires_after_seven_days_and_nothing_is_written() {
 }
 
 #[test]
-fn the_same_question_waits_once_and_the_twenty_first_is_refused() {
+fn must_a_only_the_same_change_or_the_same_call_is_the_same_question() {
+    let life = Life::empty();
+    let one = Some("session/1");
+    let first = ask_in_a_call(&life, one, coffee("Coffee"), at(0)).unwrap();
+    assert_eq!(ask_in_a_call(&life, one, coffee("Coffee"), at(1)).unwrap(), first);
+    let of_the_same_id = ask_in_a_call(&life, one, coffee("Tea"), at(1)).unwrap();
+    let second = ask_in_a_call(&life, Some("session/2"), coffee("Coffee"), at(1)).unwrap();
+    let without_a_call = ask(&life, "Coffee", at(1)).unwrap();
+    let mut asked = vec![first, of_the_same_id, second, without_a_call];
+    for milk in ["milk-1", "milk-2"] {
+        let drop = || Change::drop("entry", milk);
+        let question = ask_in_a_call(&life, None, drop(), at(2)).unwrap();
+        assert_eq!(ask_in_a_call(&life, Some("session/3"), drop(), at(3)).unwrap(), question);
+        asked.push(question);
+    }
+    let rename = |text: &str| Change::set("entry", "milk-1", fields! { "text": text });
+    for text in ["Milk", "Bread"] {
+        asked.push(ask_in_a_call(&life, None, rename(text), at(2)).unwrap());
+    }
+    let references: BTreeSet<&str> = asked.iter().map(|question| question.reference.as_str()).collect();
+    assert_eq!(references.len(), 8);
+    assert_eq!(Waiting::beside(&life.store).open(at(3)).len(), 8);
+}
+
+#[test]
+fn must_b_an_answer_counts_only_for_the_question_that_was_shown() {
+    let life = Life::empty();
+    let shown = ask(&life, "Coffee", at(0)).unwrap();
+    let path = life.store.root().join(format!("waiting/{}.json", shown.reference));
+    let text = std::fs::read_to_string(&path).unwrap();
+    std::fs::write(&path, text.replace("\"4\"", "\"4000\"")).unwrap();
+    let waiting = Waiting::beside(&life.store);
+    let answered = waiting.answer(&shown, at(1), |_| panic!("it was not shown")).unwrap();
+    assert_eq!(answered, Answered::Changed);
+    assert!(waiting.find(&shown.reference).unwrap().answer.is_none());
+}
+
+#[test]
+fn must_c_an_approved_removal_is_known_from_the_log_after_a_crash() {
+    let mut life = Life::empty();
+    let made = life.store.commit(Author::Me, vec![coffee("Coffee")]).unwrap();
+    let question = ask_in_a_call(&life, None, Change::drop("transaction", made[0].as_str()), at(0)).unwrap();
+    question.save(&mut life.store, at(1), |_, all| Ok(all));
+    let word = life.store.undo_word().unwrap();
+    let saved = Waiting::beside(&life.store).find(&question.reference).unwrap().answer;
+    assert!(matches!(&saved, Some(Answer::Saved { undo, refs, .. }) if *undo == word && refs == &made));
+    let again = question.save(&mut life.store, at(2), |_, _| panic!("saved twice"));
+    assert_eq!(Some(again), saved);
+    let store = Store::open(life.store.root(), "desktop").unwrap();
+    let origin = store.next_undo_origin().unwrap();
+    assert!(origin.approved && origin.request.as_ref() == Some(&question.reference));
+    assert!(store.issues().is_empty());
+}
+
+#[test]
+fn an_origin_that_cannot_be_read_counts_as_approved_and_is_no_problem() {
+    let mut life = Life::empty();
+    let origin = Some(Origin::of("an app"));
+    life.store.commit_from(Author::Llm, origin, |_| Ok(vec![coffee("Coffee")])).unwrap();
+    let folder = life.store.root().join("events/desktop");
+    let log = std::fs::read_dir(folder).unwrap().next().unwrap().unwrap().path();
+    let text = std::fs::read_to_string(&log).unwrap();
+    std::fs::write(&log, text.replace("{\"from\":\"an app\"}", "[7]")).unwrap();
+    let store = Store::open(life.store.root(), "desktop").unwrap();
+    assert!(store.issues().is_empty() && store.next_undo_origin().unwrap().approved);
+}
+
+#[test]
+fn a_refusal_is_taken_back_and_only_the_asker_withdraws() {
+    let life = Life::empty();
+    let question = ask(&life, "Coffee", at(0)).unwrap();
+    let waiting = Waiting::beside(&life.store);
+    let refused = Answer::Refused { at: at(1), said: String::new() };
+    waiting.answer(&question, at(1), |_| Some(refused)).unwrap();
+    assert!(waiting.open(at(2)).is_empty() && waiting.ask_again(&question.reference, at(2)).unwrap());
+    assert_eq!(waiting.open(at(2)), std::slice::from_ref(&question));
+    assert!(!waiting.ask_again(&question.reference, at(2)).unwrap());
+    assert!(waiting.withdraw(&question.reference, "another app", at(2)).is_err());
+    assert!(waiting.withdraw(&question.reference, "an app", at(2)).unwrap().is_some());
+    assert!(waiting.open(at(2)).is_empty() && !waiting.ask_again(&question.reference, at(2)).unwrap());
+}
+
+#[test]
+fn the_twenty_first_question_is_refused() {
     let life = Life::empty();
     let first = ask(&life, "Coffee 0", at(0)).unwrap();
-    assert_eq!(ask(&life, "Coffee 0", at(1)).unwrap(), first);
     let more: Vec<Question> =
         (1..MOST_WAITING).map(|count| ask(&life, &format!("Coffee {count}"), at(0)).unwrap()).collect();
     let references: BTreeSet<String> =
@@ -452,4 +544,154 @@ fn show_with_json_keeps_every_name_it_had() {
     let (lost, new): (Vec<_>, Vec<_>) =
         (known.difference(&found).collect(), found.difference(&known).collect());
     assert!(lost.is_empty() && new.is_empty(), "lost {lost:#?}\nnew {new:#?}");
+}
+
+fn told(life: &Life, area: &str, which: &str) -> String {
+    let which = Some(which).filter(|which| !which.is_empty());
+    short::told(&Snapshot::of(&life.store, TODAY, TODAY), area, which, Caller::Command).unwrap()
+}
+
+fn whole(life: &Life, area: &str, which: &str) -> Value {
+    exchange::show(&Snapshot::of(&life.store, TODAY, TODAY), area, Some(which)).unwrap()
+}
+
+#[test]
+fn must_2_free_time_counts_a_task_of_several_days_on_each_of_its_days() {
+    let mut life = Life::empty();
+    let last = date(2026, 12, 31);
+    let fair = fields! {
+        "type": "task", "text": "Stand at the fair", "state": "open", "day": TODAY, "last_day": last,
+        "time": "09:00", "minutes": 480,
+    };
+    life.store.commit(Author::Me, vec![Change::set("entry", "fair", fair)]).unwrap();
+    let text = told(&life, "calendar", "2026-12-29..2027-01-01");
+    assert_eq!(text.matches("- Free: 07:00 to 09:00, 17:00 to 21:00").count(), 3, "{text}");
+    assert_eq!(text.matches("- Free: 07:00 to 21:00").count(), 1, "{text}");
+    let days = whole(&life, "calendar", "2026-12-29..2027-01-01");
+    for day in 0..3 {
+        let free = &days["days"][day]["free"];
+        assert_eq!((&free[0]["until"], &free[1]["from"]), (&"09:00".into(), &"17:00".into()), "{free}");
+    }
+    assert_eq!(days["days"][3]["free"].as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn must_3_one_record_is_read_by_its_ref_in_text_and_json() {
+    let mut life = Life::demo();
+    let words = "Ask for the paper. ".repeat(40);
+    let task = fields! {
+        "type": "task", "text": "Order the test prints again", "state": "open", "day": TODAY, "details": words.trim(),
+    };
+    life.store.commit(Author::Me, vec![Change::set("entry", "prints", task)]).unwrap();
+    let snapshot = Snapshot::of(&life.store, TODAY, TODAY);
+    let one = short::record::told(&life.store, &snapshot, None, "prints").unwrap();
+    assert!(one.contains("Order the test prints again") && one.contains(words.trim()), "{one}");
+    let json = short::record::as_json(&life.store, None, "prints").unwrap();
+    assert_eq!((&json["ref"], &json["records"][0]["kind"]), (&"prints".into(), &"entry".into()));
+    assert_eq!(json["records"][0]["details"], words.trim());
+    assert!(short::record::told(&life.store, &snapshot, None, "nobody").is_none());
+    assert!(told(&life, "tasks", "today all").contains("details: Ask for the paper."));
+    assert!(!told(&life, "tasks", "today").contains("details: Ask for the paper."));
+}
+
+#[test]
+fn found_money_and_health_are_told_without_their_sums() {
+    let mut life = Life::demo();
+    life.store.commit(Author::Me, vec![coffee("Coffee with Marta")]).unwrap();
+    let day = TODAY;
+    let snapshot = Snapshot::of(&life.store, day, day);
+    let found = exchange::find(&life.store, &snapshot, "coffee with marta", 30);
+    let text = found.told(day, Caller::Command);
+    assert!(text.contains("Coffee with Marta") && !text.contains("4 USD"), "{text}");
+    assert!(text.contains("Sums about money are left out. One of them: life show "), "{text}");
+    assert!(serde_json::to_string(&found).unwrap().contains("4 USD"));
+    let goals = exchange::find(&life.store, &snapshot, "save 12", 30).told(day, Caller::Tool);
+    assert!(goals.contains("A goal about money") && !goals.contains("12 000"), "{goals}");
+}
+
+#[test]
+fn a_reached_goal_about_money_is_not_named_in_the_brief_of_a_project() {
+    let mut life = Life::demo();
+    let goal = life
+        .store
+        .records("goal")
+        .find(|goal| goal.fields["title"].as_str().is_some_and(|title| title.contains("12 000")));
+    let goal = goal.unwrap().reference.clone();
+    let reached = Change::set("goal", goal, fields! { "state": "reached" });
+    life.store.commit(Author::Me, vec![reached]).unwrap();
+    for which in ["work", "work all"] {
+        let text = told(&life, "project", which);
+        assert!(!text.contains("12 000"), "{text}");
+    }
+}
+
+#[test]
+fn transfers_say_from_where_and_to_where() {
+    let mut life = Life::empty();
+    let account = |name: &str| {
+        let fields = fields! { "name": name, "type": "bank", "currency": "USD", "state": "open" };
+        Change::set("account", name, fields)
+    };
+    let moved = fields! {
+        "type": "transfer", "text": "Put aside", "amount": "300", "currency": "USD", "day": TODAY,
+        "account": "bank", "to": "savings",
+    };
+    let changes = vec![account("bank"), account("savings"), Change::create("transaction", moved)];
+    life.store.commit(Author::Me, changes).unwrap();
+    for which in ["2026-12", "transfer", "savings"] {
+        let text = told(&life, "money", which);
+        assert!(text.contains("from bank to savings"), "{which}: {text}");
+    }
+}
+
+fn meant(life: &Life, changes: Vec<Change>) -> life_core::Result<Vec<Change>> {
+    as_meant_or_told(&life.store, changes, TODAY)
+}
+
+#[test]
+fn a_new_record_gets_its_usual_values_and_days_in_words() {
+    let life = Life::demo();
+    let goal = fields! {
+        "title": "Read 12 books", "measure": "books", "start": 0, "target": 12, "due": "2027-12-31",
+    };
+    let task = fields! { "text": "Call Anna", "day": "tomorrow", "time": "9:30" };
+    let changes = meant(&life, vec![Change::create("goal", goal), Change::create("entry", task)]).unwrap();
+    let [Change::Set { fields: goal, .. }, Change::Set { fields: task, .. }] = changes.as_slice() else {
+        panic!("{changes:?}")
+    };
+    assert_eq!((&goal["state"], &goal["begin"]), (&"active".into(), &"2026-12-29".into()));
+    assert_eq!((&task["day"], &task["time"]), (&"2026-12-30".into(), &"09:30".into()));
+    assert_eq!((&task["state"], &task["type"]), (&"open".into(), &"task".into()));
+}
+
+#[test]
+fn an_unknown_ref_never_becomes_a_new_record_and_the_wrong_change_is_numbered() {
+    let life = Life::demo();
+    let lost = Change::set("entry", "nobody", fields! { "text": "Call Anna" });
+    let problem = meant(&life, vec![lost.clone()]).unwrap_err().to_string();
+    assert!(problem.contains("entry needs \"type\"") && !problem.contains("change 1"), "{problem}");
+    let fine = Change::create("entry", fields! { "text": "Buy milk" });
+    let problem = meant(&life, vec![fine, lost]).unwrap_err().to_string();
+    assert!(problem.contains("change 2: entry needs \"type\""), "{problem}");
+}
+
+#[test]
+fn a_moved_series_does_not_leave_its_changed_date_beside_the_new_one() {
+    let mut life = Life::empty();
+    let first = date(2026, 12, 16);
+    let planning = fields! {
+        "type": "event", "text": "Planning", "state": "open", "day": first, "time": "11:00", "repeat": "every week",
+    };
+    life.store.commit(Author::Me, vec![Change::set("entry", "planning", planning)]).unwrap();
+    let day = date(2026, 12, 30);
+    let one = Change::set("entry", format!("planning/{day}"), fields! { "time": "12:00" });
+    for change in [one, Change::set("entry", "planning", fields! { "day": day, "time": "12:00" })] {
+        let changes = meant(&life, vec![change]).unwrap();
+        life.store.commit(Author::Llm, changes).unwrap();
+    }
+    for day in ["2026-12-30", "2027-01-06"] {
+        let shown = told(&life, "calendar", day);
+        assert_eq!(shown.matches("12:00 Planning").count(), 1, "{shown}");
+        assert!(!shown.contains("11:00 Planning"), "{shown}");
+    }
 }

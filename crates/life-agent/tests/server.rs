@@ -1,8 +1,9 @@
+use life_agent::outside::{Client, IN_THE_CHAT};
 use life_agent::server::serve;
 use life_agent::tools::{TOOLS, Tools};
 use life_core::location::Location;
 use life_core::waiting::Waiting;
-use life_core::{Author, Change, Store, demo, fields};
+use life_core::{Author, Change, Origin, Store, demo, fields};
 use serde_json::{Value, json};
 use std::io::{self, Read, Write};
 use std::path::Path;
@@ -247,7 +248,7 @@ fn an_agent_takes_back_only_the_change_it_names() {
     let second = word_of(&add(&other, "Of the second agent"));
     let undo = |tools: &Tools, given: Value| tools.call("undo", &given);
     assert!(undo(&one, json!({ "change": first })).unwrap_err().contains("not the last one"));
-    assert!(undo(&one, json!({})).unwrap_err().contains("undo needs `change`"));
+    assert!(undo(&one, json!({})).unwrap_err().contains("undo needs a word"));
     assert!(undo(&other, json!({ "change": second })).unwrap().contains("Of the second agent"));
     let mut store = Store::open(folder.path(), "desktop").unwrap();
     let mine = fields! { "type": "task", "text": "Mine", "state": "open" };
@@ -267,12 +268,118 @@ fn an_approved_change_is_never_taken_back_by_the_agent() {
     let mut store = Store::open(folder.path(), "desktop").unwrap();
     let waiting = Waiting::beside(&store);
     let now = jiff::Timestamp::now();
-    let reference = waiting.all()[0].reference.clone();
-    waiting.answer(&reference, now, |question| question.save(&mut store, now, |_, all| all)).unwrap();
+    let shown = waiting.all().remove(0);
+    let reference = shown.reference.clone();
+    waiting.answer(&shown, now, |shown| Some(shown.save(&mut store, now, |_, all| Ok(all)))).unwrap();
     let word = store.undo_word().unwrap();
     let refused = tools.call("undo", &json!({ "change": word })).unwrap_err();
     assert!(refused.contains("The person approved that change"), "{refused}");
     assert!(tools.call("waiting", &json!({ "ref": reference })).unwrap().contains(": saved at "));
+}
+
+fn a_note(text: &str) -> Change {
+    Change::create("entry", fields! { "type": "note", "text": text, "state": "open", "day": "2026-12-27" })
+}
+
+#[test]
+fn must_c_a_change_approved_long_ago_or_in_the_chat_stays_when_its_request_is_gone() {
+    let folder = home();
+    let tools = tools(folder.path()).asking_always();
+    let given = json!({ "changes": [{ "do": "drop", "kind": "entry", "ref": "pricing-page" }] });
+    assert!(tools.call("change", &given).unwrap().starts_with("Waits"));
+    let mut store = Store::open(folder.path(), "desktop").unwrap();
+    let asked = Waiting::beside(&store).all().remove(0);
+    let now = jiff::Timestamp::now();
+    asked.save(&mut store, now, |_, all| Ok(all));
+    let after_a_crash = tools.call("waiting", &json!({ "ref": asked.reference })).unwrap();
+    assert!(after_a_crash.contains(": saved at "), "{after_a_crash}");
+    let file = folder.path().join(format!("waiting/{}.json", asked.reference));
+    std::fs::rename(file, folder.path().join("waiting/away")).unwrap();
+    let refused = |store: &Store| {
+        let word = store.undo_word().unwrap();
+        tools.call("undo", &json!({ "change": word })).unwrap_err()
+    };
+    assert!(refused(&store).contains("The person approved that change"));
+    let in_the_chat = Some(Origin::of(IN_THE_CHAT).approved());
+    store.commit_from(Author::Llm, in_the_chat, |_| Ok(vec![a_note("From the chat")])).unwrap();
+    assert!(refused(&store).contains("The person approved that change"));
+    store.commit(Author::Llm, vec![a_note("Of an older Life")]).unwrap();
+    assert!(refused(&store).contains("older Life"));
+}
+
+#[test]
+fn an_agent_never_takes_back_the_change_of_another_one() {
+    let folder = home();
+    let tools = tools(folder.path());
+    let add = json!({ "lines": ["Call Anna"] });
+    let word = word_of(&tools.call_by(Client::named("one"), "add", &add).unwrap());
+    let undo = |name: &str| tools.call_by(Client::named(name), "undo", &json!({ "change": word }));
+    assert!(undo("other").unwrap_err().contains("Another assistant made that change"));
+    assert!(undo("one").unwrap().contains("Call Anna"));
+}
+
+#[test]
+fn the_one_who_asked_withdraws_the_request_and_nobody_else() {
+    let folder = home();
+    let tools = tools(folder.path());
+    let add = json!({ "lines": ["coffee 4 usd"] });
+    tools.call_by(Client::named("one"), "add", &add).unwrap();
+    let store = Store::open(folder.path(), "desktop").unwrap();
+    let reference = Waiting::beside(&store).all().remove(0).reference;
+    let undo = |name: &str| tools.call_by(Client::named(name), "undo", &json!({ "change": reference }));
+    assert!(undo("other").unwrap_err().contains("\"one\" asked for that"));
+    assert!(undo("one").unwrap().contains("Withdrawn"));
+    assert_eq!(tools.call("waiting", &json!({})).unwrap(), "Nothing waits for the person.");
+    let became = tools.call("waiting", &json!({ "ref": reference })).unwrap();
+    assert!(became.contains(": withdrawn at ") && became.contains("coffee, 4 USD"), "{became}");
+}
+
+#[test]
+fn must_a_two_equal_expenses_are_two_requests_and_a_repeated_call_is_one() {
+    let folder = home();
+    let coffee = json!({ "name": "add", "arguments": { "lines": ["coffee 4 usd"] } });
+    let call = |id: u64| json!({ "id": id, "method": "tools/call", "params": coffee });
+    let answers = said(tools(folder.path()), &lines(&[call(1)]));
+    assert!(answers[0].to_string().contains("nothing is saved yet"));
+    let answers = said(tools(folder.path()), &lines(&[call(1), call(1), call(2)]));
+    let repeated = answers.iter().filter(|answer| answer.to_string().contains("counts once"));
+    assert_eq!(repeated.count(), 1);
+    let store = Store::open(folder.path(), "desktop").unwrap();
+    assert_eq!(Waiting::beside(&store).all().len(), 3);
+}
+
+#[test]
+fn a_data_folder_that_goes_away_is_told_every_time_and_never_made_anew() {
+    let folder = home();
+    let root = folder.path().join("life");
+    std::fs::create_dir(&root).unwrap();
+    let settings = folder.path().join("settings");
+    let tools = tools(&root).for_an_app(settings.clone());
+    let add = json!({ "lines": ["Call Anna"] });
+    tools.call("add", &add).unwrap();
+    std::fs::rename(&root, folder.path().join("away")).unwrap();
+    for _ in 0..2 {
+        assert!(tools.call("context", &json!({})).unwrap_err().contains("the folder is gone"));
+        assert!(tools.call("add", &add).is_err() && !root.exists());
+    }
+    std::fs::rename(folder.path().join("away"), &root).unwrap();
+    assert!(tools.call("context", &json!({})).unwrap().contains("Call Anna"));
+    let never_there = folder.path().join("nowhere");
+    let refused = self::tools(&never_there).for_an_app(settings).call("add", &add).unwrap_err();
+    assert!(refused.contains("there is no Life folder at") && !never_there.exists(), "{refused}");
+}
+
+#[test]
+fn asking_before_every_change_is_read_at_each_call() {
+    let (folder, settings) = (home(), home());
+    let tools = tools(folder.path()).for_an_app(settings.path().to_owned());
+    let add = |line: &str| tools.call("add", &json!({ "lines": [line] })).unwrap();
+    assert!(add("Call Anna").starts_with("Saved"));
+    let preferences = settings.path().join("assistant.json");
+    std::fs::write(&preferences, "{\"asks_always\":true}").unwrap();
+    assert!(add("Call Olga").starts_with("Waits"));
+    std::fs::write(&preferences, "{}").unwrap();
+    assert!(add("Call Pavel").starts_with("Saved"));
 }
 
 #[test]
@@ -311,4 +418,14 @@ fn the_list_of_tools_is_short_and_says_what_each_may_do() {
     assert!(TOOLS.iter().all(|tool| tool.about.chars().count() < 1_000));
     let in_life = tools(folder.path()).with_desk("/nowhere".into());
     assert!(in_life.offered().all(|tool| tool.name != "waiting"));
+}
+
+#[test]
+fn a_line_that_is_no_request_gets_an_answer_and_an_answer_gets_none() {
+    let folder = home();
+    let input =
+        "[{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}]\n{\"id\":7}\n{\"id\":8,\"result\":{}}\n";
+    let answers = said(tools(folder.path()), input);
+    let told: Vec<_> = answers.iter().map(|answer| (&answer["id"], &answer["error"]["code"])).collect();
+    assert_eq!(told, [(&Value::Null, &json!(-32600)), (&json!(7), &json!(-32600))]);
 }

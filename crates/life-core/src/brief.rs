@@ -1,11 +1,12 @@
 use crate::caller::Caller;
-use crate::goal::GoalNow;
 use crate::private::Private;
 use crate::project::{DECISION, FACT, PROJECT, Project, Stage, tasks_by_step};
 use crate::series::days_between;
 use crate::snapshot::Snapshot;
 use crate::tasks::{List, Tasks};
-use crate::text::{length_text, one_line, with_capital, with_facts, with_plain_ends, without_controls};
+use crate::text::{
+    length_text, one_line, shortened, with_capital, with_facts, with_plain_ends, without_controls,
+};
 use crate::today::{Entry, EntryState, EntryType, Priority};
 use jiff::ToSpan;
 use jiff::civil::Date;
@@ -21,6 +22,9 @@ const DAYS_WITHOUT_A_YEAR: i64 = 300;
 const HOW_TO_DECIDE: &str =
     "None yet. Press a and type decision: One page first, or fact: Olga makes the photos";
 const ALL: &str = "all";
+const LETTERS_OF_A_LINE: usize = 200;
+const LETTERS_OF_DETAILS: usize = 2_000;
+const LETTERS_OF_A_DETAILED_LINE: usize = LETTERS_OF_DETAILS + 2 * LETTERS_OF_A_LINE;
 const TASKS: usize = 12;
 const EVENTS: usize = 10;
 const KEPT_NOTES: usize = 10;
@@ -227,6 +231,21 @@ fn step(entry: &Entry, shows_details: bool) -> Step {
     }
 }
 
+fn cut_text(text: &str) -> String {
+    match text.char_indices().nth(LETTERS_OF_DETAILS) {
+        Some((end, _)) => format!("{}…", &text[..end]),
+        None => text.to_owned(),
+    }
+}
+
+impl Step {
+    fn shorten(&mut self) {
+        self.text = shortened(&self.text, LETTERS_OF_A_LINE);
+        self.details = self.details.as_deref().map(cut_text);
+        self.subtasks.iter_mut().for_each(Self::shorten);
+    }
+}
+
 fn hidden_details(steps: &[Step]) -> usize {
     steps.iter().map(|step| usize::from(step.has_details) + hidden_details(&step.subtasks)).sum()
 }
@@ -380,17 +399,72 @@ impl Brief {
         }
     }
 
-    pub fn name_private_goals_by_their_kind(&mut self, known: &[GoalNow]) {
+    pub fn is_whole(&self) -> bool {
+        self.is_whole
+    }
+
+    pub fn name_private_goals_by_their_kind(&mut self, known: &BTreeMap<String, Private>) {
         for goal in &mut self.goals {
-            let same = known.iter().find(|known| known.reference == goal.reference);
-            if let Some(private) = same.and_then(Private::of_goal) {
+            if let Some(private) = known.get(&goal.reference) {
                 goal.title = format!("a goal about {}", private.name());
             }
         }
     }
 
-    pub fn markdown_for(&self, caller: Caller) -> String {
+    fn shorten_long_texts(&mut self) {
+        let lists =
+            [&mut self.open_tasks, &mut self.events, &mut self.decisions, &mut self.facts, &mut self.notes];
+        lists.into_iter().flatten().chain(&mut self.done_tasks).for_each(Step::shorten);
+        for line in &mut self.lately {
+            line.text = shortened(&line.text, LETTERS_OF_A_LINE);
+        }
+        self.purpose = self.purpose.as_deref().map(cut_text);
+        self.waiting_for = self.waiting_for.as_deref().map(cut_text);
+    }
+
+    fn leave_one_out(&mut self) -> bool {
+        let left = &mut self.left_out;
+        let mut lists = [
+            (&mut self.open_tasks, &mut left.open_tasks),
+            (&mut self.events, &mut left.events),
+            (&mut self.decisions, &mut left.decisions),
+            (&mut self.facts, &mut left.facts),
+            (&mut self.notes, &mut left.notes),
+            (&mut self.done_tasks, &mut left.done_tasks),
+        ];
+        let longest = lists.iter_mut().max_by_key(|(steps, _)| steps.len());
+        let of_steps = longest.as_ref().map_or(0, |(steps, _)| steps.len());
+        if self.lately.len().max(self.files.len()) > of_steps {
+            let (count, is_left) = match self.lately.len() > self.files.len() {
+                true => (&mut left.lately, self.lately.pop().is_some()),
+                false => (&mut left.files, self.files.pop().is_some()),
+            };
+            *count += usize::from(is_left);
+            return is_left;
+        }
+        longest.is_some_and(|(steps, count)| {
+            let is_left = steps.pop().is_some();
+            **count += usize::from(is_left);
+            is_left
+        })
+    }
+
+    pub fn fitted(mut self, caller: Caller, letters: usize) -> String {
+        self.shorten_long_texts();
+        loop {
+            let text = self.markdown_for(caller);
+            let over = text.chars().count().saturating_sub(letters);
+            let leaves_out = over.div_ceil(LETTERS_OF_A_DETAILED_LINE);
+            if (0..leaves_out).filter(|_| self.leave_one_out()).count() == 0 {
+                return text;
+            }
+            self.more.get_or_insert_default();
+        }
+    }
+
+    fn markdown_for(&self, caller: Caller) -> String {
         let which = match self.is_whole {
+            true if self.left_out.open_tasks > 0 => (TASKS_AREA, format!("~{} all", self.reference)),
             true => (TASKS_AREA, format!("~{} done", self.reference)),
             false => (PROJECT, format!("{} {ALL}", self.reference)),
         };

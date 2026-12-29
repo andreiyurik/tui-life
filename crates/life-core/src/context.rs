@@ -90,6 +90,8 @@ pub struct Thing {
     pub time: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub facts: Vec<String>,
+    #[serde(skip)]
+    fills_the_day: bool,
 }
 
 impl Thing {
@@ -100,16 +102,23 @@ impl Thing {
             day: entry.day,
             time: entry.time.clone(),
             facts: short::facts_of(entry, snapshot),
+            fills_the_day: entry.time.is_none()
+                && entry.entry_type == EntryType::Event
+                && entry.state == EntryState::Open,
         }
     }
 
-    fn planned(plan: &Plan, day: Date) -> Self {
+    fn planned(plan: &Plan, day: Date, snapshot: &Snapshot) -> Self {
         Self {
             text: shortened(&plan.text, short::LETTERS_OF_A_TITLE),
             reference: plan.reference.clone(),
             day: Some(day),
             time: plan.time.clone(),
-            facts: plan.last_day.map(|last| format!("until {last}")).into_iter().collect(),
+            facts: {
+                let goal = plan.goal.as_ref().map(|goal| short::for_its_goal(goal, snapshot));
+                goal.into_iter().chain(plan.last_day.map(|last| format!("until {last}"))).collect()
+            },
+            fills_the_day: plan.fills_the_day(),
         }
     }
 
@@ -325,6 +334,8 @@ pub struct LeftOut {
     pub waits: usize,
     pub habits: usize,
     pub notes_of_today: usize,
+    pub tasks_without_a_date: usize,
+    pub lists_without_a_stage: usize,
 }
 
 impl LeftOut {
@@ -337,7 +348,6 @@ impl LeftOut {
             (self.stuck, ["stuck"; 2]),
             (self.waits, ["waiting for the person"; 2]),
             (self.habits, ["habit", "habits"]),
-            (self.notes_of_today, ["note of today", "notes of today"]),
         ]
         .into_iter()
         .filter(|(count, _)| *count > 0)
@@ -404,7 +414,7 @@ fn next_days(snapshot: &Snapshot) -> Vec<Thing> {
         for plan in plans.into_iter().filter(|plan| !plan.done && Private::of_plan(plan, goals).is_none()) {
             let is_a_later_time = plan.expected && plan.kind == PlanKind::Task;
             if !is_a_later_time && seen.insert(&plan.reference) {
-                found.push(Thing::planned(plan, day));
+                found.push(Thing::planned(plan, day, snapshot));
             }
         }
     }
@@ -475,6 +485,8 @@ impl Context {
         let named =
             |private: Private| asked.names(private).then(|| short::with_its_goals(snapshot, private, caller));
         let notes = today.entries.iter().filter(|entry| entry.entry_type == EntryType::Note).count();
+        let undated = snapshot.tasks.open.iter().filter(|task| task.day.is_none() && task.month.is_none());
+        let undated = undated.count();
         let mut context = Self {
             form: FORM,
             day: now.date(),
@@ -507,6 +519,8 @@ impl Context {
                 waits: waits_left,
                 habits: habits_left,
                 notes_of_today: notes,
+                tasks_without_a_date: undated,
+                lists_without_a_stage: snapshot.projects.in_stage(None).len(),
             },
             caller,
         };
@@ -554,12 +568,16 @@ impl Context {
         if self.is_empty {
             page.say("Life is empty so far. Nothing has been added yet.");
         }
-        let one_thing = self.one_thing.as_ref().map_or("not chosen yet".to_owned(), Thing::told);
+        let one_thing =
+            self.one_thing.as_ref().map_or("not chosen yet".to_owned(), Thing::told_with_its_time);
         page.part("The one thing today", vec![one_thing]);
         let free = self.free.iter().map(|free| format!("{} to {}", free.from, free.until));
         let free = free.collect::<Vec<_>>().join(", ");
         let mut lines: Vec<String> = self.today.iter().map(Thing::told_with_its_time).collect();
-        lines.extend((!free.is_empty()).then(|| format!("Free: {free}")));
+        let all_day = self.today.iter().filter(|thing| thing.fills_the_day);
+        let all_day: Vec<&str> = all_day.map(|thing| thing.text.as_str()).collect();
+        let beside = short::beside_what_fills_the_day(&all_day);
+        lines.extend((!free.is_empty()).then(|| format!("Free: {free}{beside}")));
         lines.extend((self.done_today > 0).then(|| format!("Done already: {}", self.done_today)));
         page.part("Today", lines);
         page.part("Next 6 days", self.next_days.iter().map(Thing::told_with_its_day).collect());
@@ -604,6 +622,19 @@ impl Context {
                 Size::Large => self.caller.show("tasks", "all"),
             };
             lines.push(format!("Left out for size: {left_out}. More: {more}"));
+        }
+        let elsewhere = [
+            (self.left_out.notes_of_today, "note", "of today", "journal"),
+            (self.left_out.tasks_without_a_date, "open task", "without a date", "tasks"),
+            (self.left_out.lists_without_a_stage, "list", "without a stage", "tasks"),
+        ];
+        let elsewhere = elsewhere.into_iter().filter(|(count, ..)| *count > 0);
+        let elsewhere = elsewhere.map(|(count, what, which, area)| {
+            format!("{} {which} ({})", counted(count as i64, what), self.caller.show(area, ""))
+        });
+        let elsewhere = elsewhere.collect::<Vec<_>>().join(", ");
+        if !elsewhere.is_empty() {
+            lines.push(format!("Not told here: {elsewhere}"));
         }
         lines.push(format!(
             "One area: {}, projects, goals, calendar, focus, review. By words: {}",

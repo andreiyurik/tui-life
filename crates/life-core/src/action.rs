@@ -1,3 +1,5 @@
+use crate::calendar::day_to_go;
+use crate::error::{Error, Result};
 use crate::event::{Change, Fields, Value};
 use crate::fields;
 use crate::habit::{fill, undone};
@@ -7,10 +9,14 @@ use crate::money::Bill;
 use crate::occurrence::{following_ref, occurrence_ref, same_distance, series_and_day};
 use crate::project::as_a_whole_move;
 use crate::repeat::Repeat;
+use crate::schema::{self, FieldType};
 use crate::series::days_between;
 use crate::store::{Record, Store};
 use crate::today::{Entry, EntryState, EntryType, HabitToday, every_entry};
 use jiff::civil::Date;
+use std::ops::RangeBounds;
+
+const MOST_CHECKED_ONE_BY_ONE: usize = 100;
 
 pub fn on_day(day: Date) -> Fields {
     fields! { "day": day, "month": Value::Null }
@@ -242,9 +248,12 @@ pub fn change_every_one(store: &Store, series: &Entry, mut fields: Fields) -> Ve
     if series.snooze.is_some() {
         fields.extend(fields! { "snooze": Value::Null });
     }
+    let wanted = fields.get("day").and_then(Value::as_str).and_then(|wanted| wanted.parse().ok());
+    let wanted: Date = wanted.unwrap_or(day);
+    let mut changes = changed_ones_ahead(store, &series.reference, wanted.min(day)..day);
     let keeps_its_past = series.entry_type == EntryType::Event && series.has_passed_before();
     let Some(record) = store.record("entry", &series.reference).filter(|_| keeps_its_past) else {
-        let mut changes = changed_ones_ahead(store, &series.reference, day);
+        changes.extend(changed_ones_ahead(store, &series.reference, day..));
         changes.push(Change::set("entry", &series.reference, fields));
         return changes;
     };
@@ -252,15 +261,15 @@ pub fn change_every_one(store: &Store, series: &Entry, mut fields: Fields) -> Ve
     following.extend(fields! { "repeat": repeat });
     following.extend(fields);
     following.retain(|_, value| !value.is_null());
-    let mut changes = stop(store, series);
+    changes.extend(stop(store, series));
     changes.push(Change::set("entry", following_ref(&series.reference, day), following));
     changes
 }
 
-fn changed_ones_ahead(store: &Store, series: &str, from: Date) -> Vec<Change> {
+fn changed_ones_ahead(store: &Store, series: &str, days: impl RangeBounds<Date>) -> Vec<Change> {
     let is_open = |record: &&Record| record.fields.get("state").and_then(Value::as_str) == Some("open");
     let is_ahead = |record: &&Record| {
-        series_and_day(&record.reference).is_some_and(|(name, day)| name == series && day >= from)
+        series_and_day(&record.reference).is_some_and(|(name, day)| name == series && days.contains(&day))
     };
     let changed = store.records("entry").filter(is_open).filter(is_ahead);
     changed.map(|record| Change::set("entry", &record.reference, fields! { "state": "dropped" })).collect()
@@ -268,7 +277,7 @@ fn changed_ones_ahead(store: &Store, series: &str, from: Date) -> Vec<Change> {
 
 pub fn stop(store: &Store, series: &Entry) -> Vec<Change> {
     let mut changes = match series_of(series) {
-        Some((_, day)) => changed_ones_ahead(store, &series.reference, day),
+        Some((_, day)) => changed_ones_ahead(store, &series.reference, day..),
         None => Vec::new(),
     };
     let past =
@@ -288,6 +297,70 @@ pub fn let_go(store: &Store, entry: &Entry) -> Vec<Change> {
     let open = entry.subtasks.iter().filter(|subtask| subtask.is_open_task());
     let all = open.chain([entry]);
     all.map(|one| Change::set("entry", &one.reference, fields! { "state": "dropped" })).collect()
+}
+
+struct Usual {
+    kind: &'static str,
+    values: &'static [(&'static str, &'static str)],
+    today: &'static [&'static str],
+}
+
+const USUAL_WHEN_NEW: &[Usual] = &[
+    Usual { kind: "entry", values: &[("state", "open"), ("type", "task")], today: &[] },
+    Usual { kind: "goal", values: &[("state", "active")], today: &["begin"] },
+    Usual { kind: "habit", values: &[("state", "active")], today: &["since"] },
+    Usual { kind: "list", values: &[("state", "active")], today: &[] },
+    Usual { kind: "countdown", values: &[("state", "active")], today: &[] },
+    Usual { kind: "item", values: &[("state", "want")], today: &["added"] },
+];
+
+fn with_usual_values(change: Change, today: Date) -> Change {
+    let Change::Set { kind, reference, mut fields } = change else { return change };
+    for field in schema::kind(&kind).map_or(&[][..], |kind| kind.fields) {
+        let Some(Value::String(text)) = fields.get(field.name) else { continue };
+        let read = match field.field_type {
+            FieldType::Day if text.starts_with(char::is_alphabetic) => {
+                day_to_go(text, today, today).map(|day| day.to_string())
+            }
+            FieldType::ClockTime => {
+                minute_in(&format!("0{text}")).filter(|_| text.len() == 4).map(clock_time)
+            }
+            _ => None,
+        };
+        if let Some(read) = read {
+            fields.insert(field.name.to_owned(), Value::String(read));
+        }
+    }
+    let usual = USUAL_WHEN_NEW.iter().find(|usual| reference.is_none() && usual.kind == kind);
+    if let Some(Usual { values, today: days, .. }) = usual {
+        for (name, value) in *values {
+            fields.entry((*name).to_owned()).or_insert_with(|| Value::String((*value).to_owned()));
+        }
+        for name in *days {
+            fields.entry((*name).to_owned()).or_insert_with(|| Value::String(today.to_string()));
+        }
+    }
+    Change::Set { kind, reference, fields }
+}
+
+pub fn as_meant_or_told(store: &Store, given: Vec<Change>, today: Date) -> Result<Vec<Change>> {
+    let given: Vec<Change> = given.into_iter().map(|change| with_usual_values(change, today)).collect();
+    let meant = as_meant(store, given.clone(), today);
+    let Err(Error::Invalid(problems)) = store.validate(&meant) else { return Ok(meant) };
+    if given.len() < 2 || given.len() > MOST_CHECKED_ONE_BY_ONE {
+        return Err(Error::Invalid(problems));
+    }
+    let seen: Vec<Vec<String>> = (1..=given.len())
+        .map(|count| match store.validate(&as_meant(store, given[..count].to_vec(), today)) {
+            Err(Error::Invalid(problems)) => problems,
+            _ => Vec::new(),
+        })
+        .collect();
+    let numbered = problems.into_iter().map(|problem| {
+        let at = seen.iter().position(|seen| seen.contains(&problem));
+        at.map_or_else(|| problem.clone(), |at| format!("change {}: {problem}", at + 1))
+    });
+    Err(Error::Invalid(numbered.collect()))
 }
 
 pub fn as_meant(store: &Store, changes: Vec<Change>, today: Date) -> Vec<Change> {

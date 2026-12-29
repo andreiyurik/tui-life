@@ -1,5 +1,5 @@
 use super::{Page, Question, days_left, percent};
-use crate::money::{CategoryNow, River, Transaction, TransactionType, exact_text};
+use crate::money::{AccountNow, CategoryNow, River, Transaction, TransactionType, exact_text};
 use crate::series::days_between;
 use crate::text::shortened;
 use jiff::ToSpan;
@@ -16,11 +16,43 @@ const ENTRIES_OF_A_QUESTION: usize = 20;
 pub(crate) struct Slice {
     pub month: Date,
     pub category: Option<String>,
+    pub only: Option<Only>,
+}
+
+pub(crate) enum Only {
+    Transfers,
+    Account(String),
+}
+
+impl Only {
+    fn read(name: &str, accounts: &[AccountNow]) -> Option<Self> {
+        if ["transfer", "transfers"].contains(&name) {
+            return Some(Self::Transfers);
+        }
+        let is_named = |account: &&AccountNow| {
+            [&account.name, &account.title].iter().any(|own| own.to_lowercase() == name)
+        };
+        accounts.iter().find(is_named).map(|account| Self::Account(account.name.clone()))
+    }
+
+    fn holds(&self, one: &Transaction) -> bool {
+        match self {
+            Self::Transfers => one.transaction_type == TransactionType::Transfer,
+            Self::Account(name) => [&one.account, &one.to].contains(&&Some(name.clone())),
+        }
+    }
+
+    pub fn name(&self) -> &str {
+        match self {
+            Self::Transfers => "transfers",
+            Self::Account(name) => name,
+        }
+    }
 }
 
 pub(crate) fn slice(question: &crate::Snapshot, which: &str) -> Option<Slice> {
     let this_month = question.today.day.first_of_month();
-    let mut slice = Slice { month: this_month, category: None };
+    let mut slice = Slice { month: this_month, category: None, only: None };
     let mut names: Vec<&str> = Vec::new();
     for word in which.split_whitespace() {
         match format!("{word}-01").parse::<Date>() {
@@ -34,7 +66,11 @@ pub(crate) fn slice(question: &crate::Snapshot, which: &str) -> Option<Slice> {
     let name = names.join(" ").trim_start_matches('#').to_lowercase();
     let is_known = question.money.rivers.values().flat_map(|river| &river.categories);
     let mut known = is_known.chain(&question.money.categories);
-    slice.category = Some(known.find(|known| known.category.to_lowercase() == name)?.category.clone());
+    slice.category =
+        known.find(|known| known.category.to_lowercase() == name).map(|known| known.category.clone());
+    if slice.category.is_none() {
+        slice.only = Some(Only::read(&name, &question.money.accounts)?);
+    }
     Some(slice)
 }
 
@@ -43,7 +79,9 @@ pub(crate) fn transactions_of<'a>(snapshot: &'a crate::Snapshot, slice: &Slice) 
         let is_spent = one.transaction_type == TransactionType::Expense;
         let is_in_category =
             slice.category.as_ref().is_none_or(|category| is_spent && one.category_name() == category);
-        one.day.first_of_month() == slice.month && is_in_category
+        one.day.first_of_month() == slice.month
+            && is_in_category
+            && slice.only.as_ref().is_none_or(|only| only.holds(one))
     };
     snapshot.money.transactions.iter().filter(is_asked).collect()
 }
@@ -69,7 +107,15 @@ fn entry_line(one: &Transaction) -> String {
     let what = match one.transaction_type {
         TransactionType::Expense => one.category_name().to_owned(),
         TransactionType::Income => "income".to_owned(),
-        TransactionType::Transfer => "transfer".to_owned(),
+        TransactionType::Transfer => {
+            let side = |word: &str, account: &Option<String>| {
+                account
+                    .as_ref()
+                    .map(|account| format!(" {word} {}", shortened(account, 30)))
+                    .unwrap_or_default()
+            };
+            format!("transfer{}{}", side("from", &one.account), side("to", &one.to))
+        }
     };
     let sign = if one.transaction_type == TransactionType::Income { "+" } else { "" };
     format!(
@@ -78,7 +124,7 @@ fn entry_line(one: &Transaction) -> String {
         shortened(&one.text, 60),
         exact_text(one.amount),
         one.currency,
-        shortened(&what, 60),
+        shortened(&what, 90),
         one.reference
     )
 }
@@ -124,7 +170,7 @@ pub(super) fn this_month(question: &Question<'_>) -> Page {
     ));
     sums.extend(uncounted(river));
     if let Some((day, _)) = money.oldest_count.zip(money.balances_are_old(today)) {
-        sums.push(format!("Accounts were last counted on {day}, so sums may be off"));
+        sums.push(format!("At least one account was last counted on {day}, so sums may be off"));
     }
     page.part("", sums);
     page.some("Where it went", ["category", "categories"], by_spending(river), CATEGORIES);
@@ -154,12 +200,10 @@ pub(super) fn this_month(question: &Question<'_>) -> Page {
     let entries = money.transactions.iter().map(entry_line).collect();
     page.some("Last entries", ["entry before them", "entries before them"], entries, ENTRIES);
     let earlier = month.yesterday().unwrap_or(month).strftime("%Y-%m").to_string();
-    let example = river.categories.first().map_or("food", |category| category.category.as_str());
-    let narrower = format!(
-        "One month or category: {}, {}",
-        question.how("money", &earlier),
-        question.how("money", example)
-    );
+    let category = river.categories.first();
+    let category = category.map(|one| format!("One category: {}", question.how("money", &one.category)));
+    let month = format!("One month: {}", question.how("money", &earlier));
+    let narrower = std::iter::once(month).chain(category).collect::<Vec<_>>().join(". ");
     page.more = Some(match question.is_whole {
         true => narrower,
         false => format!("More: {}. {narrower}", question.how("money", "all")),
@@ -186,8 +230,9 @@ pub(super) fn money(question: &Question<'_>) -> Option<Page> {
     let empty = River::default();
     let river = money.rivers.get(&slice.month).unwrap_or(&empty);
     let entries = transactions_of(question.snapshot, &slice);
-    let title = match &slice.category {
-        Some(category) => format!("Money, {category}, {month}, in {}", money.currency),
+    let named = slice.category.as_deref().or_else(|| slice.only.as_ref().map(Only::name));
+    let title = match named {
+        Some(name) => format!("Money, {name}, {month}, in {}", money.currency),
         None => format!("Money, {month}, in {}", money.currency),
     };
     let mut page = question.page(&title);
@@ -204,9 +249,12 @@ pub(super) fn money(question: &Question<'_>) -> Option<Page> {
                 sums.push(format!("The month goes on, {left}"));
             }
         }
-        None => sums.push(in_and_out(river)),
+        None if slice.only.is_none() => sums.push(in_and_out(river)),
+        None => {}
     }
-    sums.extend(uncounted(river));
+    if slice.only.is_none() {
+        sums.extend(uncounted(river));
+    }
     page.part("", sums);
     match &slice.category {
         Some(name) => {
@@ -217,12 +265,14 @@ pub(super) fn money(question: &Question<'_>) -> Option<Page> {
             });
             page.part("Months before", before.collect());
         }
+        None if slice.only.is_some() => {}
         None => page.some("Where it went", ["category", "categories"], by_spending(river), 2 * CATEGORIES),
     }
     let count = match entries.len() {
         1 => "1 entry".to_owned(),
         count => format!("{count} entries"),
     };
+    let first = entries.first().map(|one| question.caller.record("transaction", &one.reference));
     let lines = entries.into_iter().map(entry_line).collect();
     page.some(
         &format!("{count}, the newest first"),
@@ -230,9 +280,9 @@ pub(super) fn money(question: &Question<'_>) -> Option<Page> {
         lines,
         ENTRIES_OF_A_QUESTION,
     );
-    page.more = Some(match question.is_whole {
-        true => format!("Everything raw: {}", question.caller.list("transaction")),
-        false => format!("More: {}", question.how("money", &format!("{which} all"))),
-    });
+    page.more = match question.is_whole {
+        true => first.map(|first| format!("One entry in full: {first}")),
+        false => Some(format!("More: {}", question.how("money", &format!("{which} all")))),
+    };
     Some(page)
 }

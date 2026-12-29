@@ -155,7 +155,7 @@ impl Ui {
         }
         let enter = match typing {
             Typing::GoToDay => "open",
-            Typing::Refusing(_) => "refuse",
+            Typing::Refusing => "refuse",
             _ => "save",
         };
         *self.0.typing.borrow_mut() = typing;
@@ -359,7 +359,7 @@ impl Ui {
             Typing::Thought(_, Thought::Takeaway) => "Takeaway".to_owned(),
             Typing::Value(asked) => with_capital(&asked.words),
             Typing::Naming(naming) => naming.title().to_owned(),
-            Typing::Refusing(_) => "What is wrong with it?".to_owned(),
+            Typing::Refusing => "What is wrong with it?".to_owned(),
             Typing::Waiting(_) => "What or whom do you wait for?".to_owned(),
             Typing::ProjectIn(stage) => format!("New project in {}", stage.title()),
             _ => String::new(),

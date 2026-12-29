@@ -569,15 +569,17 @@ prints what to copy into each app and changes nothing itself. The app gets the s
 
 | Key | What it does |
 | --- | --- |
-| `Enter` | Saves all of it, and one `u` takes it back. It works once the question has been open for a moment |
-| `Esc` | Refuses, and the assistant is told |
-| `r` | Refuses with your words, such as `it was 13.50` |
-| `l` | Later: it keeps waiting. A click beside the window and the back button do the same |
+| `Enter` | Saves exactly what the window shows, and one `u` takes it back. It works once the question has been open for a moment, and a held key answers one question only |
+| `r` | Refuses. A line opens for a reason such as `it was 13.50`; `Enter` refuses with or without words, `Esc` goes back. `u` right after it takes the refusal back |
+| `l` | Goes to the next question |
+| `Esc` | Later: the window closes and all keep waiting. A click beside the window and the back button do the same |
 | `j` `k` | Scroll a long one |
 
-A question waits 7 days on the computer where it was asked. `life waiting` lists what waits and tells what became of it, but only Life itself can say yes. An assistant can undo only its own small changes, never yours and never one you approved.
+If the change is another one by the time you press `Enter`, nothing is saved and the window shows it anew. Two equal requests are two questions, unless the app only sent the same one again.
 
-What the app reads goes to the company behind its model. The general account, `life context`, leaves money and health out and says so; they are told when they are asked for by name. This goes by the kind of a record: a task called "Pay back Marta 200" is a task. Other programs that run as you can write to `~/life` without Life, so all this stops mistakes, not an attacker.
+A question waits 7 days on the computer where it was asked. `life waiting` lists what waits and tells what became of it, but only Life itself can say yes. An assistant can undo only its own small changes while they are the last one, never yours, never those of another assistant and never one you approved. A question that still waits it can take back.
+
+What the app reads goes to the company behind its model. The general account, `life context`, leaves money and health out and says so; they are told when they are asked for by name. `life find` names what it found there without the sums. This goes by the kind of a record: a task called "Pay back Marta 200" is a task. Other programs that run as you can write to `~/life` without Life, so all this stops mistakes, not an attacker.
 
 ## Days of your life
 
@@ -632,6 +634,7 @@ life show focus "last week"
 life show statistics month
 life show projects
 life show project work
+life show pricing-page
 life show habits
 life show countdowns
 life status
@@ -644,9 +647,9 @@ life waiting
 life mcp --setup
 ```
 
-`life show` prints an area in short: what matters now, with a ref for each thing, and a last line that says what was left out. `all` after the area leaves nothing out. `--json` gives a program every field, so a script that reads `life show` needs `--json`. `life context` puts your day, goals, projects and what is stuck on one page for an assistant; `large` says more, and `money` and `health` add those.
+`life show` prints an area in short: what matters now, with a ref for each thing, and a last line that says what was left out. `all` after the area says much more, up to about four pages. `life show <ref>` tells one record in full. `--json` gives a program every field and leaves nothing out, so a script that reads `life show` needs `--json`. `life context` puts your day, goals, projects and what is stuck on one page for an assistant; `large` says more, and `money` and `health` add those.
 
-`life show tasks` prints the tasks of one list: `today`, `tomorrow`, `next`, `inbox`, `all`, `done`, `~work`, `#calls` or the name of a filter. For a list it counts the finished tasks and prints them only when asked, as in `"~work done"` or `"~work all"`. `life find` looks for words in everything and prints each match with its kind and ref. `life show board ~work by priority` prints the columns of a board, `life show matrix` the four fields with their rules, and `life show timeline` the tasks from their first to their last day, for the days you name. `life show calendar` prints some days with their things, how long they take and the free time between 7:00 and 21:00: `2026-12-28..2027-01-03`, `mon..fri`, `tomorrow`, `next` or `2027-01`. `life show focus` prints the focused time of `today`, `week`, `month`, `year` or `"last week"` by list, tag and task. `life show statistics` prints what the statistics show for the same periods, `life show habits` the amounts of every day, and `life show projects` each project with its stage, its next step, its open tasks and attached paths. `life show project work` prints everything about one project as Markdown for a person or an LLM, and `--json` gives the same facts to a program. `all` after it leaves nothing out but old finished tasks. `life due --notify` sends a desktop notification only when something is due: a bill, a deadline, the weekly review, a tape measurement or old account balances. `life remind` waits for reminders and sends each one on time; `life remind --once` sends what is due now and ends. `life status` counts the days of your life and the free ones among them. `life ledger` exports the money as an hledger journal. `--help` or `-h` after any command only prints the help, and a word such as `--halp` that a command does not know is refused: nothing is saved then. `life guide` prints a short guide for an LLM assistant and the names of its topics, `life guide money` one topic, and `life apply` lets it write many changes at once, all or nothing. With `--llm`, a big change such as money, a goal or a deletion waits for you instead of being saved.
+`life show tasks` prints the tasks of one list: `today`, `tomorrow`, `next`, `inbox`, `all`, `done`, `~work`, `#calls` or the name of a filter. For a list it counts the finished tasks and prints them only when asked, as in `"~work done"` or `"~work all"`. `life find` looks for words in everything and prints each match with its kind and ref. `life show board ~work by priority` prints the columns of a board, `life show matrix` the four fields with their rules, and `life show timeline` the tasks from their first to their last day, for the days you name. `life show calendar` prints some days with their things, how long they take and the free time between 7:00 and 21:00: `2026-12-28..2027-01-03`, `mon..fri`, `tomorrow`, `next` or `2027-01`. `life show focus` prints the focused time of `today`, `week`, `month`, `year` or `"last week"` by list, tag and task. `life show statistics` prints what the statistics show for the same periods, `life show habits` the amounts of every day, and `life show projects` each project with its stage, its next step, its open tasks and attached paths. `life show project work` prints everything about one project as Markdown for a person or an LLM, and `--json` gives the same facts to a program. `all` after it says more, and the last line counts what is still left out. `life show money` takes a month, a category, an account or `transfer`, as in `"savings 2026-11"`. `life due --notify` sends a desktop notification only when something is due: a bill, a deadline, the weekly review, a tape measurement or old account balances. `life remind` waits for reminders and sends each one on time; `life remind --once` sends what is due now and ends. `life status` counts the days of your life and the free ones among them. `life ledger` exports the money as an hledger journal. `--help` or `-h` after any command only prints the help, and a word such as `--halp` that a command does not know is refused: nothing is saved then. `life guide` prints a short guide for an LLM assistant and the names of its topics, `life guide money` one topic, and `life apply` lets it write many changes at once, all or nothing. With `--llm`, a big change such as money, a goal or a deletion waits for you instead of being saved.
 
 ## Parts
 

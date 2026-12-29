@@ -350,6 +350,10 @@ impl Book {
         self.accounts.iter().filter_map(|account| account.steps.first().map(|step| step.0)).min()
     }
 
+    pub fn is_a_measure(&self, measure: &str) -> bool {
+        measure == NET_WORTH || self.account(measure).is_some()
+    }
+
     pub fn values_of(&self, measure: &str, today: Date) -> Option<(String, Vec<Point>)> {
         if measure == NET_WORTH {
             let first = self.first_day()?;

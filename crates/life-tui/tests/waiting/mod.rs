@@ -1,5 +1,5 @@
 use super::*;
-use life_agent::outside::waits_instead;
+use life_agent::outside::{Client, waits_instead};
 use life_core::waiting::{Answer as Became, Question, Waiting};
 use life_tui::consent::Consent;
 
@@ -28,7 +28,8 @@ impl Stage {
     }
 
     fn ask(&self, by: &str, changes: &[Change]) -> Question {
-        waits_instead(&self.store(), changes, by, true, self.moment()).unwrap().unwrap()
+        let client = Client::named(by);
+        waits_instead(&self.store(), changes, client, true, self.moment()).unwrap().unwrap().question
     }
 
     fn ask_and_wait(&self, by: &str, changes: &[Change]) -> Question {
@@ -46,7 +47,7 @@ impl Stage {
     }
 
     fn read(&self) {
-        self.app.idle(Duration::from_millis(700));
+        self.app.idle(Duration::from_millis(900));
     }
 
     fn coffees(&self) -> usize {
@@ -69,7 +70,7 @@ fn a_change_from_outside_stands_first_in_needs_you() {
     assert_eq!(stage.selected(), RowId::Waiting);
     stage.press(&["enter"]);
     assert!(stage.shows("Save this change?") && stage.shows("Cocoa, 4 USD"), "{}", stage.app.text());
-    stage.press(&["l"]);
+    stage.press(&["escape"]);
     stage.app.resize(200, 55);
     stage.settle();
     assert!(stage.line_with("\"claude-desktop\" wants to save 1 change").contains("▲"));
@@ -79,8 +80,21 @@ fn a_change_from_outside_stands_first_in_needs_you() {
         assert!(stage.shows("1 change waits ga"), "{size:?}\n{}", stage.app.text());
         stage.click(&Hit::Key(Act::Waiting));
         assert!(stage.is_asking());
-        stage.press(&["l"]);
+        stage.press(&["escape"]);
     }
+}
+
+#[test]
+fn one_click_on_look_opens_it_also_when_another_row_is_chosen() {
+    let stage = Stage::new(130, 40, Page::Cockpit, true);
+    stage.ask_and_wait(APP, &[coffee()]);
+    assert_ne!(stage.selected(), RowId::Waiting);
+    let frame = stage.app.text();
+    let (y, line) = frame.lines().enumerate().find(|(_, line)| line.contains(" look")).expect("no look");
+    let x = line.chars().collect::<String>().split(" look").next().unwrap().chars().count() + 2;
+    stage.app.click(x as u16, y as u16);
+    stage.settle();
+    assert!(stage.is_asking(), "{frame}");
 }
 
 #[test]
@@ -115,7 +129,7 @@ fn enter_saves_all_of_it_and_one_u_takes_it_back() {
 }
 
 #[test]
-fn escape_refuses_and_r_sends_the_words_along() {
+fn must_4_r_refuses_with_or_without_words_and_escape_keeps_it() {
     let stage = Stage::demo(Page::Money);
     let first = stage.ask(APP, &[coffee()]);
     stage.clock.set(TODAY.at(12, 41, 0, 0));
@@ -123,30 +137,123 @@ fn escape_refuses_and_r_sends_the_words_along() {
     stage.app.type_text("ga");
     stage.settle();
     assert!(stage.shows("1 of 2"));
-    stage.click(&Hit::Consent(Consent::SayWhy));
+    stage.press(&["escape"]);
+    assert!(!stage.is_asking() && stage.became(&first).is_none());
+    stage.app.type_text("ga");
+    stage.settle();
+    stage.click(&Hit::Consent(Consent::Refuse));
     stage.press(&["escape"]);
     assert!(stage.is_asking() && stage.became(&first).is_none());
     stage.press(&["r"]);
     stage.enter("it was 13.50");
     assert!(matches!(stage.became(&first), Some(Became::Refused { said, .. }) if said == "it was 13.50"));
-    assert!(stage.shows("Water the fern") && stage.shows("\"claude-desktop\" will be told"));
-    stage.press(&["escape"]);
+    assert!(stage.shows("Water the fern") && stage.shows("Refused, the assistant is told. u takes it back"));
+    stage.press(&["r"]);
+    stage.press(&["enter"]);
     assert!(matches!(stage.became(&second), Some(Became::Refused { said, .. }) if said.is_empty()));
     assert!(!stage.is_asking() && stage.coffees() == 0 && !stage.has_task("Water the fern"));
 }
 
 #[test]
-fn words_left_empty_go_back_to_the_question_and_not_past_it() {
-    let stage = Stage::demo(Page::Cockpit);
-    let question = stage.ask_and_wait(APP, &[coffee()]);
+fn must_4_u_takes_a_refusal_back_inside_and_outside_the_window() {
+    let stage = Stage::demo(Page::Tasks);
+    stage.add("Water the fern");
+    let first = stage.ask(APP, &[coffee()]);
+    stage.clock.set(TODAY.at(12, 41, 0, 0));
+    let second = stage.ask_and_wait(APP, &[task("Call the bank")]);
+    let refuse = || {
+        stage.press(&["r"]);
+        stage.press(&["enter"]);
+    };
     stage.app.type_text("ga");
+    stage.settle();
+    refuse();
+    assert!(stage.became(&first).is_some() && stage.shows("Call the bank"));
+    stage.press(&["u"]);
+    assert!(stage.became(&first).is_none() && stage.shows("Cocoa, 4 USD"), "{}", stage.app.text());
+    refuse();
+    refuse();
+    assert!(!stage.is_asking() && stage.became(&second).is_some());
+    stage.press(&["u"]);
+    assert!(stage.is_asking() && stage.became(&second).is_none() && stage.has_task("Water the fern"));
+    stage.press(&["escape"]);
+    stage.press(&["u"]);
+    assert!(!stage.has_task("Water the fern"), "the next u is the usual one");
+}
+
+#[test]
+fn must_4_l_goes_to_the_next_request_and_comes_round() {
+    let stage = Stage::demo(Page::Cockpit);
+    stage.ask(APP, &[coffee()]);
+    stage.clock.set(TODAY.at(12, 41, 0, 0));
+    let second = stage.ask_and_wait(APP, &[task("Water the fern")]);
+    stage.app.type_text("ga");
+    stage.settle();
+    assert!(stage.shows("1 of 2") && stage.shows("Cocoa"));
+    stage.press(&["l"]);
+    assert!(stage.shows("2 of 2") && stage.shows("Water the fern"));
+    stage.click(&Hit::Consent(Consent::Next));
+    assert!(stage.shows("1 of 2"));
+    stage.press(&["l"]);
     stage.read();
-    stage.app.press("r");
-    stage.settle();
-    stage.app.press("enter");
-    stage.app.press("enter");
-    stage.settle();
-    assert!(stage.is_asking() && stage.became(&question).is_none());
+    stage.press(&["enter"]);
+    assert!(matches!(stage.became(&second), Some(Became::Saved { .. })));
+    assert!(stage.is_asking() && stage.shows("Cocoa") && !stage.shows("l next"), "{}", stage.app.text());
+}
+
+#[test]
+fn must_b_a_request_edited_in_its_file_is_shown_again_and_not_saved() {
+    for moves_a_new_file in [false, true] {
+        let stage = Stage::demo(Page::Tasks);
+        let question = stage.ask_and_wait(APP, &[coffee()]);
+        stage.app.type_text("ga");
+        stage.settle();
+        assert!(stage.shows("Cocoa, 4 USD"));
+        stage.read();
+        let path = stage.folder.path().join(format!("waiting/{}.json", question.reference));
+        let text = std::fs::read_to_string(&path).unwrap().replace("\"4\"", "\"4000\"");
+        if moves_a_new_file {
+            let beside = path.with_extension("new");
+            std::fs::write(&beside, text).unwrap();
+            std::fs::rename(beside, &path).unwrap();
+        } else {
+            std::fs::write(&path, text).unwrap();
+        }
+        stage.app.press("enter");
+        assert!(stage.became(&question).is_none() && stage.coffees() == 0);
+        stage.settle();
+        assert!(stage.shows("4 000 USD") || stage.shows("4000 USD"), "{}", stage.app.text());
+        assert!(stage.shows("the request itself has changed"), "{}", stage.app.text());
+        stage.app.press("enter");
+        assert!(stage.became(&question).is_none(), "the new one has to be read first");
+        stage.read();
+        stage.press(&["enter"]);
+        assert!(stage.coffees() == 1 && matches!(stage.became(&question), Some(Became::Saved { .. })));
+    }
+}
+
+#[test]
+fn a_held_enter_never_answers_a_second_request() {
+    for until_it_repeats in [250, 600] {
+        let stage = Stage::demo(Page::Tasks);
+        for count in 0..4 {
+            stage.clock.set(TODAY.at(12, 41 + count, 0, 0));
+            stage.ask(APP, &[coffee()]);
+        }
+        stage.app.idle(Duration::from_millis(1200));
+        stage.app.type_text("ga");
+        stage.read();
+        stage.app.press("enter");
+        stage.app.idle(Duration::from_millis(until_it_repeats));
+        for _ in 0..60 {
+            stage.app.press("enter");
+            stage.app.idle(Duration::from_millis(33));
+        }
+        assert_eq!(stage.coffees(), 1, "{until_it_repeats}");
+        stage.read();
+        stage.app.press("enter");
+        assert_eq!(stage.coffees(), 2);
+    }
 }
 
 #[test]
@@ -154,7 +261,7 @@ fn later_keeps_it_waiting() {
     let stage = Stage::demo(Page::Cockpit);
     let question = stage.ask_and_wait(APP, &[coffee()]);
     let leave: [&dyn Fn(); 4] = [
-        &|| stage.press(&["l"]),
+        &|| stage.press(&["escape"]),
         &|| stage.click(&Hit::Consent(Consent::Later)),
         &|| stage.app.click(1, 1),
         &|| stage.press(&["ctrl+c"]),
@@ -235,6 +342,8 @@ fn what_cannot_be_saved_any_more_is_told_to_both() {
     let question = stage.ask_and_wait(APP, &[Change::drop("entry", fern)]);
     stage.press(&["u"]);
     stage.app.type_text("ga");
+    stage.settle();
+    assert!(stage.shows("This is not there any more"), "{}", stage.app.text());
     stage.read();
     stage.press(&["enter"]);
     assert!(matches!(stage.became(&question), Some(Became::Failed { .. })));
@@ -248,8 +357,8 @@ fn two_windows_cannot_answer_twice() {
     stage.app.type_text("ga");
     stage.read();
     let at = stage.moment();
-    let refused = |_: &Question| Became::Refused { at, said: String::new() };
-    Waiting::beside(&stage.store()).answer(&question.reference, at, refused).unwrap().unwrap();
+    let refused = |_: &Question| Some(Became::Refused { at, said: String::new() });
+    Waiting::beside(&stage.store()).answer(&question, at, refused).unwrap();
     stage.app.press("enter");
     stage.settle();
     assert!(matches!(stage.became(&question), Some(Became::Refused { .. })) && stage.coffees() == 0);
@@ -259,14 +368,16 @@ fn two_windows_cannot_answer_twice() {
 #[test]
 fn ga_works_on_a_russian_layout() {
     let stage = Stage::demo(Page::Tasks);
-    let first = stage.ask_and_wait(APP, &[coffee()]);
+    let first = stage.ask(APP, &[coffee()]);
+    stage.clock.set(TODAY.at(12, 41, 0, 0));
+    stage.ask_and_wait(APP, &[task("Water the fern")]);
     stage.app.type_text("пф");
     stage.settle();
     assert!(stage.is_asking());
     stage.press(&["д"]);
-    assert!(!stage.is_asking());
-    stage.app.type_text("пф");
-    stage.settle();
+    assert!(stage.shows("2 of 2"));
+    stage.press(&["д"]);
+    assert!(stage.shows("1 of 2"));
     stage.press(&["к"]);
     stage.enter("нет");
     assert!(matches!(stage.became(&first), Some(Became::Refused { said, .. }) if said == "нет"));
@@ -318,7 +429,14 @@ fn a_long_one_begins_with_a_sum_and_scrolls() {
     stage.press(&["j"; 40]);
     assert!(stage.shows("Remove task") && stage.shows("the end"), "{}", stage.app.text());
     stage.press(&["k"]);
-    assert!(stage.shows("1 more line below"));
+    assert!(stage.shows("1 more line below") && stage.shows(" above"));
+    stage.press(&["g"]);
+    assert!(!stage.shows(" above") && !stage.shows("Remove task"));
+    stage.press(&["G"]);
+    assert!(stage.shows("Remove task") && stage.shows("the end"));
+    stage.press(&["home"]);
+    stage.press(&["end"]);
+    assert!(stage.shows("Remove task"));
 }
 
 #[test]

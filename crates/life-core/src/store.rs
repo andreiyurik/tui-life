@@ -1,6 +1,6 @@
 use crate::clock::{Stamp, is_device_name};
 use crate::error::{Error, Result};
-use crate::event::{Action, Author, Change, Event, Fields};
+use crate::event::{Action, Author, Change, Event, Fields, Origin};
 use crate::location::locked;
 use crate::matrix::Quarter;
 use crate::occurrence::{Spelled, series_and_day, spelled_out};
@@ -209,9 +209,20 @@ impl Store {
         if changes.is_empty() {
             return Ok(Vec::new());
         }
+        self.commit_from(author, None, |_| Ok(changes))
+    }
+
+    pub fn commit_from(
+        &mut self,
+        author: Author,
+        origin: Option<Origin>,
+        choose: impl FnOnce(&Self) -> Result<Vec<Change>>,
+    ) -> Result<Vec<String>> {
         let _lock = self.lock()?;
         self.refresh()?;
-        let (events, references) = self.draft(author, changes)?;
+        let changes = choose(self)?;
+        let (mut events, references) = self.draft(author, changes)?;
+        events.iter_mut().for_each(|event| event.origin.clone_from(&origin));
         self.append(&events)?;
         self.refresh()?;
         Ok(references)
@@ -242,6 +253,25 @@ impl Store {
             Action::Undo { .. } => None,
         });
         Some((last.by, kinds.collect()))
+    }
+
+    pub fn next_undo_origin(&self) -> Option<&Origin> {
+        self.last_change()?.origin.as_ref()
+    }
+
+    pub fn requests_answered(&self) -> BTreeSet<&str> {
+        self.events.values().filter_map(|event| event.origin.as_ref()?.request.as_deref()).collect()
+    }
+
+    pub fn answers_to(&self, request: &str) -> Vec<&Event> {
+        let is_it = |event: &&Event| {
+            event.origin.as_ref().and_then(|origin| origin.request.as_deref()) == Some(request)
+        };
+        self.events.values().filter(is_it).collect()
+    }
+
+    pub fn is_undone(&self, event: &Event) -> bool {
+        self.undone.contains(event.undo_key())
     }
 
     pub fn keep_everything_so_far(&mut self) {
@@ -316,7 +346,7 @@ impl Store {
                     Action::Drop { kind, reference }
                 }
             };
-            events.push(Event { id, by: author, batch: batch.clone(), action });
+            events.push(Event { id, by: author, batch: batch.clone(), origin: None, action });
         }
         problems.extend(self.dangling_references(&pending));
         problems.extend(self.nesting_problems(&pending));
@@ -380,7 +410,7 @@ impl Store {
         let reverted = self.describe(&subject);
         let latest = self.events.keys().next_back();
         let id = Stamp::next((self.clock)().as_millisecond(), latest, &self.device);
-        self.append(&[Event { id, by: author, batch: None, action: Action::Undo { target } }])?;
+        self.append(&[Event { id, by: author, batch: None, origin: None, action: Action::Undo { target } }])?;
         self.refresh()?;
         Ok(Some(reverted))
     }
@@ -592,7 +622,7 @@ impl Store {
             let problem = match LogLine::read(line, &device) {
                 LogLine::Empty => continue,
                 LogLine::Holds(event) => {
-                    file.events.push(event);
+                    file.events.push(*event);
                     continue;
                 }
                 LogLine::FromNewerLife(problem) => {
@@ -664,7 +694,7 @@ fn from_newer(words: &str) -> String {
 
 enum LogLine {
     Empty,
-    Holds(Event),
+    Holds(Box<Event>),
     FromNewerLife(String),
     Damaged(String),
 }
@@ -700,7 +730,7 @@ impl LogLine {
             Self::Damaged(format!("an event of \"{}\" is in the folder of another device", id.device))
         };
         let error = match serde_json::from_str::<Event>(line) {
-            Ok(event) if event.id.device == device => return Self::Holds(event),
+            Ok(event) if event.id.device == device => return Self::Holds(Box::new(event)),
             Ok(event) => return of_another(&event.id),
             Err(error) => error,
         };

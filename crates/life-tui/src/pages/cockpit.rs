@@ -267,9 +267,9 @@ fn paint_everything_in_one_list<'s>(
 }
 
 fn paint_needs_in_a_line(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) -> Area {
-    let waits = screen.waits.as_ref().map(|waits| (waits.first.as_str(), RowId::Waiting));
+    let waits = screen.waits.as_ref().map(|waits| (waits.sign(), RowId::Waiting));
     let needs = screen.data.needs.iter();
-    let needs = needs.map(|need| (need.text.as_str(), RowId::Need(need.need_type, need.about.clone())));
+    let needs = needs.map(|need| (need.text.clone(), RowId::Need(need.need_type, need.about.clone())));
     let mut all = waits.into_iter().chain(needs);
     let Some((first, id)) = all.next() else { return area };
     let count = all.count() + 1;
@@ -279,7 +279,7 @@ fn paint_needs_in_a_line(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Scree
     canvas.text(line.x, line.y, "▲", Ink::new(palette.warn));
     let x = canvas.text(line.x + 3, line.y, &canvas.fit(&told, line.width - 3), Ink::new(palette.text)) + 2;
     if line.right() - x > 12 {
-        canvas.text(x, line.y, &canvas.fit(first, line.right() - x), Ink::new(palette.muted));
+        canvas.text(x, line.y, &canvas.fit(&first, line.right() - x), Ink::new(palette.muted));
     }
     screen.mark(line, Hit::Row(id));
     Area::new(area.x, area.y, area.width, area.height - 1)
@@ -310,7 +310,13 @@ fn need_item(screen: &Screen, row: NeedRow) -> Item<'static> {
         let has_room = start + canvas.width_of(text) + 2 + canvas.width_of(does) <= line.right();
         let end = match () {
             () if is_chosen && has_room => canvas.button(line.right() + 1, line.y, does, Act::Toggle) - 1,
-            () if has_room => canvas.right(line.right(), line.y, does, Ink::new(palette.accent)) - 1,
+            () if has_room => {
+                let start = canvas.right(line.right(), line.y, does, Ink::new(palette.accent));
+                if does == LOOK {
+                    canvas.press(Area::new(start, line.y, line.right() - start, 1), Act::Waiting);
+                }
+                start - 1
+            }
             () => line.right(),
         };
         let text = canvas.fit(text, end - start);

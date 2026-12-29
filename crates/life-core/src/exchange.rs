@@ -1,9 +1,10 @@
 use crate::arrange::{Arrangement, Group, GroupKey, Grouping, columns, groups};
 use crate::brief;
 use crate::calendar::{Plan, day_to_go, period_from_text};
+use crate::caller::Caller;
 use crate::event::Fields;
 use crate::filter::Filter;
-use crate::find::{DayTyped, Index, State, Thing, day_told};
+use crate::find::{DayTyped, Index, State, Thing, What, day_told};
 use crate::focus::{Period, Share};
 use crate::habit::{HabitState, HabitToday};
 use crate::hours::{EVENING, LEAST_FREE, MORNING, UNKNOWN_LENGTH, clock, free_on};
@@ -16,11 +17,12 @@ use crate::series::days_between;
 use crate::short;
 use crate::short::life::items;
 use crate::short::money::{slice, transactions_of};
+use crate::short::{LETTERS_OF_A_SHORT_ANSWER, LETTERS_OF_A_WHOLE_ANSWER};
 use crate::snapshot::Snapshot;
 use crate::statistics::Statistics;
 use crate::store::{Record, Store};
 use crate::tasks::Tasks;
-use crate::text::{length_text, one_line};
+use crate::text::{length_text, one_line, shortened};
 use crate::today::Entry;
 use crate::views::TasksView;
 use jiff::civil::{Date, DateTime, Time};
@@ -53,6 +55,8 @@ pub const PERIODS: &str =
     "days like 2026-12-28..2027-01-03, mon..fri, tomorrow, next or 2027-01, at most 3 months";
 pub const FOCUS_PERIODS: &str = "today, week, month, year, last week, or week 2026-12-20";
 pub const COLUMNS: &str = "section, date, priority, list or tag";
+const LETTERS_FOUND: usize = 200;
+const FOUND_IN_A_SHORT_ANSWER: usize = 30;
 const DAYS_ON_THE_TIMELINE: i64 = 14;
 
 pub struct AskedFor<'a> {
@@ -62,7 +66,15 @@ pub struct AskedFor<'a> {
 }
 
 pub fn unknown_area(name: &str) -> String {
-    format!("unknown area \"{name}\": use one of {}", AREAS.join(", "))
+    format!("unknown area \"{name}\": use one of {}, or the ref of a record", AREAS.join(", "))
+}
+
+pub fn asks_for_a_record<'a>(area: &'a str, which: Option<&'a str>) -> Option<(Option<&'a str>, &'a str)> {
+    match which.map(str::trim).filter(|which| !which.is_empty()) {
+        _ if AREAS.contains(&area) => None,
+        None => Some((None, area)),
+        Some(which) => crate::schema::kind(area).map(|kind| (Some(kind.name), which)),
+    }
 }
 
 fn is_about_tasks(area: &str) -> bool {
@@ -135,14 +147,18 @@ fn show_exactly(snapshot: &Snapshot, name: &str, which: Option<&str>) -> Option<
         "money" => {
             let slice = slice(snapshot, which)?;
             let river = snapshot.money.rivers.get(&slice.month);
-            Some(json!({
+            let mut shown = json!({
                 "month": slice.month.strftime("%Y-%m").to_string(), "category": slice.category,
                 "currency": snapshot.money.currency,
                 "income": river.map(|river| river.income).unwrap_or_default(),
                 "spent": river.map(|river| river.spent).unwrap_or_default(),
                 "categories": river.map(|river| as_json(&river.categories)),
                 "transactions": transactions_of(snapshot, &slice),
-            }))
+            });
+            if let Some(only) = &slice.only {
+                shown["only"] = json!(only.name());
+            }
+            Some(shown)
         }
         "library" => Some(json!({ "which": which, "items": items(&snapshot.library, Some(which))? })),
         "review" => {
@@ -171,7 +187,7 @@ pub fn unclear(area: &str, which: &str) -> String {
             Filter::NAMES
         ),
         "money" => format!(
-            "unknown month or category \"{which}\": use a month like 2026-11, a category like food, or both"
+            "unknown month, category or account \"{which}\": use a month like 2026-11, a category like food, an account like bank or \"transfer\", or a month after one of them"
         ),
         "library" => format!("unknown part \"{which}\": use now, want, done, book, film or article"),
         "review" => format!("unclear week \"{which}\": use its Monday, like 2026-12-14"),
@@ -491,6 +507,8 @@ pub struct Found {
     pub day: Option<Date>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub line: Option<String>,
+    #[serde(skip)]
+    private: Option<Private>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -518,6 +536,10 @@ pub fn find(store: &Store, snapshot: &Snapshot, words: &str, most: usize) -> Fin
         place: thing.place.clone(),
         day: thing.day,
         line: thing.line_found(&typed).map(|(line, _)| line),
+        private: match &thing.what {
+            What::Goal(reference) => snapshot.private_goals.get(reference).copied(),
+            what => Private::of_kind(what.kind()),
+        },
     };
     Findings {
         words: words.trim().to_owned(),
@@ -529,20 +551,46 @@ pub fn find(store: &Store, snapshot: &Snapshot, words: &str, most: usize) -> Fin
 }
 
 impl Found {
+    fn is_a_record(&self) -> bool {
+        self.kind != "measure"
+    }
+
     pub fn told(&self, today: Date) -> String {
         let day = self.day.map(|day| day_told(day, today));
-        let place = Some(self.place.clone()).filter(|place| !place.is_empty());
+        let is_open = self.private.is_none();
+        let place = (is_open && !self.place.is_empty()).then(|| shortened(&self.place, LETTERS_FOUND));
         let state = self.state.map(str::to_owned);
         let about = [Some(self.sort.to_owned()), state, place, day].into_iter().flatten();
         let about = one_line(&about.collect::<Vec<_>>().join(", "));
-        let line = self.line.as_ref().map(|line| format!("\n    {}", one_line(line))).unwrap_or_default();
-        format!("{}: {about} ({} {}){line}", one_line(&self.title), self.kind, self.reference)
+        let line = self.line.as_ref().filter(|_| is_open);
+        let line = line.map(|line| format!("\n    {}", shortened(line, LETTERS_FOUND))).unwrap_or_default();
+        let title = match self.private.filter(|_| self.kind == "goal") {
+            Some(private) => format!("A goal about {}", private.name()),
+            None => shortened(&self.title, LETTERS_FOUND),
+        };
+        format!("{title}: {about} ({} {}){line}", self.kind, self.reference)
     }
 }
 
 impl Findings {
-    pub fn told(&self, today: Date) -> String {
-        let words = &self.words;
+    pub fn told(&self, today: Date, caller: Caller) -> String {
+        let letters = match self.things.len() {
+            0..=FOUND_IN_A_SHORT_ANSWER => LETTERS_OF_A_SHORT_ANSWER,
+            _ => LETTERS_OF_A_WHOLE_ANSWER,
+        };
+        let mut shown = self.things.len();
+        loop {
+            let text = self.first_told(shown, today, caller);
+            if shown == 0 || text.chars().count() <= letters {
+                return text;
+            }
+            shown -= 1;
+        }
+    }
+
+    fn first_told(&self, shown: usize, today: Date, caller: Caller) -> String {
+        let words = shortened(&self.words, LETTERS_FOUND);
+        let things = &self.things[..shown];
         let mut lines = Vec::new();
         if let Some(day) = self.day {
             lines.push(day.strftime("%A, %-d %B %Y: a day (calendar %Y-%m-%d)").to_string());
@@ -552,9 +600,16 @@ impl Findings {
             (_, true) => lines.push(format!("nothing has exactly \"{words}\", this is close:")),
             _ => {}
         }
-        lines.extend(self.things.iter().map(|thing| thing.told(today)));
-        if self.count > self.things.len() {
-            lines.push(format!("{} more, add a word to see less", self.count - self.things.len()));
+        lines.extend(things.iter().map(|thing| thing.told(today)));
+        if self.count > shown {
+            lines.push(format!("{} more, add a word to see less", self.count - shown));
+        }
+        let private = || things.iter().filter_map(|thing| Some((thing, thing.private?)));
+        let names = Private::ALL.into_iter().filter(|name| private().any(|(_, private)| private == *name));
+        let names: Vec<&str> = names.map(Private::name).collect();
+        if let Some((first, _)) = private().find(|(thing, _)| thing.is_a_record()) {
+            let how = caller.record(first.kind, &first.reference);
+            lines.push(format!("Sums about {} are left out. One of them: {how}", names.join(" and ")));
         }
         lines.join("\n")
     }
@@ -659,22 +714,26 @@ mod tests {
             place: String::new(),
             day: None,
             line: None,
+            private: None,
         };
         assert_eq!((found.things.len(), &found.things[0]), (3, &list));
-        let told = found.told(day);
+        let told = found.told(day, Caller::Command);
         assert!(told.starts_with("Work: list (list work)\n"), "{told}");
         assert!(told.ends_with(&format!("\n{} more, add a word to see less", found.count - 3)), "{told}");
-        let close = find(&store, &snapshot, "pricng", 10).told(day);
+        let close = find(&store, &snapshot, "pricng", 10).told(day, Caller::Command);
         assert!(
             close.starts_with(
                 "nothing has exactly \"pricng\", this is close:\nFinish the pricing page: task, "
             )
         );
         assert_eq!(
-            find(&store, &snapshot, "12 jan", 10).told(day),
+            find(&store, &snapshot, "12 jan", 10).told(day, Caller::Command),
             "Tuesday, 12 January 2027: a day (calendar 2027-01-12)"
         );
-        assert_eq!(find(&store, &snapshot, "xyzzy", 10).told(day), "nothing found for \"xyzzy\"");
+        assert_eq!(
+            find(&store, &snapshot, "xyzzy", 10).told(day, Caller::Command),
+            "nothing found for \"xyzzy\""
+        );
         let shown = as_json(&find(&store, &snapshot, "back up", 10));
         assert_eq!((&shown["things"][0]["kind"], &shown["count"]), (&json!("entry"), &json!(1)));
     }

@@ -1,5 +1,6 @@
-use crate::health::converted;
+use crate::health::{converted, is_about_the_body};
 use crate::money::Book;
+use crate::private::Private;
 use crate::series::{self, Point, Series, days_between};
 use crate::store::{Record, Store};
 use jiff::civil::Date;
@@ -74,6 +75,23 @@ pub struct Reached {
 fn in_state<'a>(store: &'a Store, state: &'a str) -> impl Iterator<Item = (&'a Record, GoalRecord)> {
     let goals = store.records("goal").filter_map(|record| Some((record, record.read::<GoalRecord>()?)));
     goals.filter(move |(_, goal)| goal.state == state)
+}
+
+pub fn private_ones(
+    store: &Store,
+    measures: &BTreeMap<String, Series>,
+    book: &Book,
+) -> BTreeMap<String, Private> {
+    let private = |record: &Record| {
+        let measure = record.fields.get("measure")?.as_str()?;
+        let follows_money = !measures.contains_key(measure) && book.is_a_measure(measure);
+        let kind = match follows_money {
+            true => Private::Money,
+            false => is_about_the_body(measure).then_some(Private::Health)?,
+        };
+        Some((record.reference.clone(), kind))
+    };
+    store.records("goal").filter_map(private).collect()
 }
 
 pub fn reached(store: &Store, measures: &BTreeMap<String, Series>, book: &Book, today: Date) -> Vec<Reached> {

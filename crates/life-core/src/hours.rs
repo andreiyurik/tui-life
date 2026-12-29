@@ -113,9 +113,24 @@ pub fn free_between(taken: impl IntoIterator<Item = Stretch>, within: Stretch, l
     free
 }
 
+fn daily_hours(plan: &Plan) -> Option<Stretch> {
+    plan.last_day?;
+    let from = minute_in(plan.time.as_deref()?)?;
+    Some(Stretch::new(from, from + plan.minutes.unwrap_or(UNKNOWN_LENGTH)))
+}
+
+pub fn hours_on(calendar: &Calendar, day: Date) -> Vec<(&Plan, Stretch)> {
+    let of_several_days = calendar.on(day).iter().filter_map(|plan| Some((plan, daily_hours(plan)?)));
+    let mut hours: Vec<(&Plan, Stretch)> = blocks_on(calendar, day);
+    hours.extend(of_several_days);
+    hours.retain(|(plan, _)| !plan.done);
+    hours.sort_by_key(|(_, stretch)| (stretch.from, std::cmp::Reverse(stretch.to)));
+    hours
+}
+
 pub fn free_on(calendar: &Calendar, day: Date) -> Vec<FreeTime> {
-    let open = blocks_on(calendar, day).into_iter().filter(|(plan, _)| !plan.done);
-    let free = free_between(open.map(|(_, stretch)| stretch), Stretch::new(MORNING, EVENING), LEAST_FREE);
+    let taken = hours_on(calendar, day).into_iter().map(|(_, stretch)| stretch);
+    let free = free_between(taken, Stretch::new(MORNING, EVENING), LEAST_FREE);
     free.into_iter()
         .map(|stretch| FreeTime {
             from: clock(stretch.from),

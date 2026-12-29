@@ -2,6 +2,7 @@ use crate::event::Value;
 use crate::focus::{self, Period, Sum};
 use crate::habit::{HabitDay, HabitToday};
 use crate::occurrence::series_and_day;
+use crate::series::days_between;
 use crate::snapshot::Snapshot;
 use crate::store::{Record, Store};
 use crate::tasks::{INBOX, Tasks};
@@ -32,6 +33,8 @@ pub struct FinishedTask {
     pub text: String,
     pub day: Date,
     pub was: Punctual,
+    #[serde(skip)]
+    pub days_late: i64,
     #[serde(skip)]
     at: DateTime,
     #[serde(skip)]
@@ -76,6 +79,7 @@ impl FinishedTask {
             reference: record.reference.clone(),
             text: text("text").unwrap_or_default().to_owned(),
             day: at.date(),
+            days_late: planned.map_or(0, |planned| days_between(planned, at.date()).max(0)),
             was: match planned {
                 None => Punctual::WithoutADate,
                 Some(planned) if at.date() <= planned => Punctual::OnTime,
@@ -95,6 +99,7 @@ impl FinishedTask {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Finishes {
     tasks: Vec<FinishedTask>,
+    places: BTreeMap<String, usize>,
 }
 
 impl Finishes {
@@ -102,7 +107,12 @@ impl Finishes {
         let read = |record: &Record| FinishedTask::read(record, tasks, zone);
         let mut finished: Vec<FinishedTask> = store.records("entry").filter_map(read).collect();
         finished.sort_by(|one, other| (one.at, &one.reference).cmp(&(other.at, &other.reference)));
-        Self { tasks: finished }
+        let places = finished.iter().enumerate().map(|(at, task)| (task.reference.clone(), at)).collect();
+        Self { tasks: finished, places }
+    }
+
+    pub fn of_task(&self, reference: &str) -> Option<&FinishedTask> {
+        self.tasks.get(*self.places.get(reference)?)
     }
 
     pub fn between(&self, first: Date, last: Date) -> &[FinishedTask] {

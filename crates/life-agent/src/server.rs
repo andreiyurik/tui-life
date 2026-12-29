@@ -1,14 +1,18 @@
+use crate::outside::Client;
 use crate::tools::Tools;
+use jiff::Timestamp;
 use life_core::caller::Caller;
 use life_core::guide;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::io::{self, BufRead, Write};
+use std::process;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 
 const WITHOUT_A_HANDSHAKE: &str = "2026-07-28";
 const REVISIONS: &[&str] = &["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
+const NOT_A_REQUEST: i64 = -32600;
 const METHOD_NOT_FOUND: i64 = -32601;
 const INVALID_PARAMS: i64 = -32602;
 const NOT_JSON: i64 = -32700;
@@ -44,6 +48,7 @@ struct Desk<Output> {
     output: Mutex<Output>,
     cancelled: Mutex<BTreeMap<String, bool>>,
     client: Mutex<String>,
+    session: String,
 }
 
 fn held<Held>(lock: &Mutex<Held>) -> MutexGuard<'_, Held> {
@@ -71,7 +76,7 @@ impl<Output: Write> Desk<Output> {
     }
 
     fn work(&self, id: &Value, message: &Value) {
-        let answer = (!self.is_cancelled(id)).then(|| match self.respond(message) {
+        let answer = (!self.is_cancelled(id)).then(|| match self.respond(id, message) {
             Ok(result) => json!({ "jsonrpc": "2.0", "id": id, "result": result }),
             Err(problem) => problem.answer(id),
         });
@@ -81,21 +86,22 @@ impl<Output: Write> Desk<Output> {
         }
     }
 
-    fn respond(&self, message: &Value) -> Result<Value, Problem> {
+    fn respond(&self, id: &Value, message: &Value) -> Result<Value, Problem> {
         let given = message.get("params").cloned().unwrap_or_default();
         let method = message.get("method").and_then(Value::as_str).unwrap_or_default();
         let about = given.get("_meta").cloned().unwrap_or_default();
         match about.get(VERSION).and_then(Value::as_str) {
-            Some(version) => self.respond_at_once(method, &given, &about, version),
+            Some(version) => self.respond_at_once(id, method, &given, &about, version),
             None if method == "server/discover" => {
                 Err(Problem::new(INVALID_PARAMS, format!("_meta needs {VERSION}")))
             }
-            None => self.respond_after_a_handshake(method, &given),
+            None => self.respond_after_a_handshake(id, method, &given),
         }
     }
 
     fn respond_at_once(
         &self,
+        id: &Value,
         method: &str,
         given: &Value,
         about: &Value,
@@ -116,7 +122,7 @@ impl<Output: Write> Desk<Output> {
                 "instructions": guide::core(Caller::Tool),
             }),
             "tools/list" => self.list(),
-            "tools/call" => self.call(given, about[CLIENT]["name"].as_str().unwrap_or_default()),
+            "tools/call" => self.call(id, given, about[CLIENT]["name"].as_str().unwrap_or_default()),
             method => return Err(unknown(method)),
         };
         if method != "tools/call" {
@@ -128,7 +134,7 @@ impl<Output: Write> Desk<Output> {
         Ok(result)
     }
 
-    fn respond_after_a_handshake(&self, method: &str, given: &Value) -> Result<Value, Problem> {
+    fn respond_after_a_handshake(&self, id: &Value, method: &str, given: &Value) -> Result<Value, Problem> {
         match method {
             "initialize" => {
                 let asked = given.get("protocolVersion").and_then(Value::as_str).unwrap_or_default();
@@ -146,7 +152,7 @@ impl<Output: Write> Desk<Output> {
             "tools/list" => Ok(self.list()),
             "tools/call" => {
                 let client = held(&self.client).clone();
-                Ok(self.call(given, &client))
+                Ok(self.call(id, given, &client))
             }
             method => Err(unknown(method)),
         }
@@ -168,8 +174,10 @@ impl<Output: Write> Desk<Output> {
         json!({ "tools": tools.collect::<Vec<_>>() })
     }
 
-    fn call(&self, given: &Value, client: &str) -> Value {
+    fn call(&self, id: &Value, given: &Value, client: &str) -> Value {
         let name = given.get("name").and_then(Value::as_str).unwrap_or_default();
+        let call = format!("{}/{id}", self.session);
+        let client = Client { name: client, call: Some(&call) };
         let result = self.tools.call_by(client, name, given.get("arguments").unwrap_or(&Value::Null));
         let is_error = result.is_err();
         let text = result.unwrap_or_else(|problem| problem);
@@ -195,6 +203,7 @@ pub fn serve(input: impl BufRead, output: impl Write + Send + 'static, tools: To
         output: Mutex::new(output),
         cancelled: Mutex::default(),
         client: Mutex::default(),
+        session: format!("{}-{}", process::id(), Timestamp::now().as_nanosecond()),
     });
     let mut running = Vec::new();
     for line in input.split(b'\n') {
@@ -210,6 +219,12 @@ pub fn serve(input: impl BufRead, output: impl Write + Send + 'static, tools: To
             desk.cancel(&message["params"]["requestId"]);
         }
         let is_a_request = message.get("method").is_some();
+        let is_an_answer = message.get("result").or(message.get("error")).is_some();
+        if !is_a_request && !is_an_answer {
+            let id = message.get("id").unwrap_or(&Value::Null);
+            desk.write(&Problem::new(NOT_A_REQUEST, "Send one request a line, with a method").answer(id));
+            continue;
+        }
         let Some(id) = message.get("id").filter(|id| is_a_request && !id.is_null()).cloned() else {
             continue;
         };

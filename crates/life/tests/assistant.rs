@@ -48,7 +48,7 @@ fn a_big_change_with_llm_waits_and_without_llm_is_saved_at_once() {
     assert!(told.starts_with("Waits for the person, nothing is saved yet (waiting "), "{told}");
     assert!(told.contains(&format!("life waiting {}", reference_of_the_question(&told))), "{told}");
     assert!(said(folder, &["list", "transaction"]).is_empty() && said(folder, &["list", "entry"]).is_empty());
-    assert_eq!(said(folder, &["add", "--llm", "Call Olga"]).lines().count(), 1);
+    assert_eq!(said(folder, &["add", "--llm", "Call Olga"]).lines().count(), 2);
     assert!(said(folder, &["add", "tea 3 usd"]).starts_with("added expense: "));
     let expense: Value = serde_json::from_str(&said(folder, &["list", "transaction"])).unwrap();
     let expense = expense["ref"].as_str().unwrap();
@@ -87,12 +87,60 @@ fn asking_before_every_change_counts_for_commands_too() {
 fn undo_with_llm_never_takes_back_what_the_person_did() {
     let folder = TempDir::new().unwrap();
     let folder = folder.path();
-    said(folder, &["add", "--llm", "Of the assistant"]);
+    let told = said(folder, &["add", "--llm", "Of the assistant", "Of it too"]);
+    let undo = told.lines().last().unwrap().strip_prefix("Undo: life ").unwrap();
+    let undo: Vec<&str> = undo.split(' ').collect();
     said(folder, &["add", "Of the person"]);
-    assert!(refused(folder, &["undo", "--llm"]).contains("made by the person"));
+    assert!(refused(folder, &undo).contains("made by the person"));
     assert_eq!(said(folder, &["undo"]), "undo: Of the person (entry)\n");
-    assert_eq!(said(folder, &["undo", "--llm"]), "undo: Of the assistant (entry)\n");
-    assert!(refused(folder, &["undo", "--llm"]).contains("nothing to undo"));
+    assert!(refused(folder, &["undo", "--llm"]).contains("undo needs a word"));
+    let undone = said(folder, &undo);
+    assert!(undone.starts_with("undo: ") && undone.ends_with(" (entry) and 1 more\n"), "{undone}");
+    assert!(refused(folder, &undo).contains("nothing to undo"));
+}
+
+#[test]
+fn must_c_undo_with_llm_never_takes_back_an_approved_change_whose_request_is_gone() {
+    let folder = TempDir::new().unwrap();
+    let folder = folder.path();
+    let task = said(folder, &["add", "Buy milk"]);
+    let task = task.trim_end().rsplit_once('(').unwrap().1.trim_end_matches(')').to_owned();
+    said(folder, &["drop", "--llm", "entry", &task]);
+    let mut store = Store::open(folder, "desktop").unwrap();
+    let question = Waiting::beside(&store).all().remove(0);
+    let now = jiff::Timestamp::now();
+    question.save(&mut store, now, |_, all| Ok(all));
+    let after_a_crash = said(folder, &["waiting", &question.reference]);
+    assert!(after_a_crash.contains(": saved at "), "{after_a_crash}");
+    let word = store.undo_word().unwrap();
+    let file = folder.join(format!("waiting/{}.json", question.reference));
+    std::fs::rename(file, folder.join("waiting/away")).unwrap();
+    assert!(refused(folder, &["undo", &word, "--llm"]).contains("The person approved that change"));
+    assert!(refused(folder, &["undo", "--llm"]).contains("The person approved that change"));
+}
+
+#[test]
+fn must_a_two_equal_expenses_wait_as_two_requests() {
+    let folder = TempDir::new().unwrap();
+    let folder = folder.path();
+    let first = said(folder, &["add", "--llm", "coffee 4 usd"]);
+    let second = said(folder, &["add", "--llm", "coffee 4 usd"]);
+    assert_ne!(reference_of_the_question(&first), reference_of_the_question(&second));
+    let waiting = said(folder, &["waiting"]);
+    assert_eq!(waiting.matches("New expense: coffee, 4 USD").count(), 2, "{waiting}");
+    let withdrawn = said(folder, &["undo", reference_of_the_question(&first), "--llm"]);
+    assert!(withdrawn.contains("Withdrawn"), "{withdrawn}");
+    assert_eq!(said(folder, &["waiting"]).matches("New expense").count(), 1);
+}
+
+#[test]
+fn a_missing_data_folder_is_an_error_and_is_never_made_by_an_assistant() {
+    let folder = TempDir::new().unwrap();
+    let lost = folder.path().join("lost");
+    for arguments in [&["context"][..], &["show", "tasks"], &["find", "milk"], &["add", "--llm", "Milk"]] {
+        assert!(refused(&lost, arguments).contains("there is no Life folder at"), "{arguments:?}");
+        assert!(!lost.exists());
+    }
 }
 
 #[test]
@@ -113,14 +161,19 @@ fn waiting_tells_what_became_of_it_and_cannot_answer() {
     let reference = reference_of_the_question(&told);
     assert_eq!(
         said(folder, &["waiting", reference]),
-        format!("{reference}: still waits, asked just now\nAnswer in Life: ga\n")
+        format!(
+            "{reference}: still waits, asked just now\n- New expense: coffee, 4 USD, {}\nAnswer in Life: ga\n",
+            jiff::Zoned::now().strftime("%a %-d %b %Y")
+        )
     );
     assert!(!life(folder, &["waiting", reference, "yes"]).status.success());
     let store = Store::open(folder, "desktop").unwrap();
     let now = jiff::Timestamp::now();
     let answer = Answer::Refused { at: now, said: "it was 13.50".to_owned() };
-    Waiting::beside(&store).answer(reference, now, |_| answer).unwrap();
-    assert!(said(folder, &["waiting", reference]).ends_with("They say: it was 13.50\n"));
+    let waiting = Waiting::beside(&store);
+    let shown = waiting.find(reference).unwrap();
+    waiting.answer(&shown, now, |_| Some(answer)).unwrap();
+    assert!(said(folder, &["waiting", reference]).contains("They say: it was 13.50\n"));
     assert_eq!(said(folder, &["waiting"]), "nothing waits\n");
     let json: Value = serde_json::from_str(&said(folder, &["waiting", reference, "--json"])).unwrap();
     assert_eq!(json[0]["answer"]["is"], "refused");

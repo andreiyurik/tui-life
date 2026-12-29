@@ -1,13 +1,16 @@
+use crate::caller::Caller;
 use crate::clock::Stamp;
 use crate::error::{Error, Result};
-use crate::event::{Author, Change, Fields, Value};
+use crate::event::{Action, Author, Change, Fields, Origin, Value};
 use crate::location::{locked, replace_file};
 use crate::need::counted;
+use crate::private::Private;
 use crate::store::Store;
 use crate::text::{one_line, shortened};
 use jiff::tz::TimeZone;
 use jiff::{Timestamp, ToSpan};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -19,6 +22,8 @@ pub const DAYS_TO_ANSWER: i64 = 7;
 const DAYS_KEPT: i64 = 30;
 pub const MOST_WAITING: usize = 20;
 const LETTERS_OF_A_NAME: usize = 40;
+const LETTERS_IN_ONE_LINE: usize = 80;
+const MOST_IN_ONE_LINE: usize = 3;
 const STAMPS_OF_A_QUESTION: u32 = 100_000;
 pub const ON_THE_COMMAND_LINE: &str = "an assistant on the command line";
 
@@ -40,6 +45,22 @@ pub enum Answer {
         at: Timestamp,
         why: String,
     },
+    Withdrawn {
+        at: Timestamp,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Answered {
+    Done(Answer),
+    Changed,
+    Gone,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Taken {
+    pub question: Question,
+    pub waited_already: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -50,6 +71,8 @@ pub struct Question {
     pub asked: Timestamp,
     pub device: String,
     by: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    call: Option<String>,
     pub changes: Vec<Change>,
     pub told: Vec<String>,
     before: Vec<Option<Fields>>,
@@ -59,6 +82,7 @@ pub struct Question {
 #[derive(Clone, Debug)]
 pub struct Asked<'a> {
     pub by: &'a str,
+    pub call: Option<&'a str>,
     pub changes: Vec<Change>,
     pub told: Vec<String>,
     pub now: Timestamp,
@@ -85,7 +109,8 @@ impl Question {
     }
 
     pub fn is_expired(&self, now: Timestamp) -> bool {
-        self.asked.saturating_add(days(DAYS_TO_ANSWER)).is_ok_and(|end| end <= now)
+        let is_from_the_future = self.asked.saturating_sub(days(1)).is_ok_and(|earliest| earliest > now);
+        is_from_the_future || self.asked.saturating_add(days(DAYS_TO_ANSWER)).is_ok_and(|end| end <= now)
     }
 
     fn is_forgotten(&self, now: Timestamp) -> bool {
@@ -109,9 +134,19 @@ impl Question {
         format!("{} wants to save {count}", self.quoted_asker())
     }
 
+    fn told_with_its_change(&self) -> impl Iterator<Item = (&Change, &str)> {
+        let taken_stars = self.told.len().saturating_sub(self.changes.len());
+        self.changes.iter().zip(self.told.iter().skip(taken_stars).map(String::as_str))
+    }
+
     pub fn is_changed_since(&self, at: usize, store: &Store) -> bool {
         let before = self.before.get(at).cloned().flatten();
         self.changes.get(at).is_some_and(|change| values_now(change, store) != before)
+    }
+
+    pub fn is_gone(&self, at: usize, store: &Store) -> bool {
+        let known = |change: &Change| store.record(change.kind(), &change.reference()?);
+        !self.is_new(at) && self.changes.get(at).is_some_and(|change| known(change).is_none())
     }
 
     pub fn is_new(&self, at: usize) -> bool {
@@ -122,29 +157,39 @@ impl Question {
         self.changes.iter().filter_map(Change::reference).collect()
     }
 
-    fn is_saved_already(&self, store: &Store) -> bool {
-        let holds = |change: &Change| match change {
-            Change::Drop { .. } => values_now(change, store).is_none(),
-            Change::Set { fields, .. } => values_now(change, store).as_ref() == Some(fields),
-        };
-        let makes = |change: &Change| matches!(change, Change::Set { .. });
-        self.changes.iter().any(makes) && self.changes.iter().all(holds)
+    pub fn is_asked_by(&self, by: &str) -> bool {
+        self.by == name_kept(by)
+    }
+
+    fn asks_for_the_same_as(&self, asked: &Asked<'_>) -> bool {
+        let is_the_same_call = self.call.is_some() && self.call.as_deref() == asked.call;
+        let names_every_record = asked.changes.iter().all(|change| change.reference().is_some());
+        let may_be_the_same = is_the_same_call || self.answer.is_none() && names_every_record;
+        may_be_the_same
+            && self.is_asked_by(asked.by)
+            && self.changes.len() == asked.changes.len()
+            && self.changes.iter().zip(&asked.changes).all(|(kept, given)| is_the_same_change(kept, given))
     }
 
     pub fn save(
         &self,
         store: &mut Store,
         now: Timestamp,
-        prepared: impl FnOnce(&Store, Vec<Change>) -> Vec<Change>,
+        prepared: impl FnOnce(&Store, Vec<Change>) -> Result<Vec<Change>>,
     ) -> Answer {
         if let Err(error) = store.refresh() {
             return Answer::Failed { at: now, why: error.to_string() };
         }
-        if self.is_saved_already(store) {
-            return Answer::Saved { at: now, refs: self.references(), undo: String::new() };
+        if let Some(saved) = saved_for(store, &self.reference) {
+            return saved;
         }
-        let changes = prepared(store, self.changes.clone());
-        match store.commit(Author::Llm, changes) {
+        if let Some(at) = (0..self.changes.len()).find(|at| self.is_gone(*at, store)) {
+            let gone = self.changes[at].reference().unwrap_or_default();
+            let why = format!("{} {gone} is not there any more", self.changes[at].kind());
+            return Answer::Failed { at: now, why };
+        }
+        let origin = Origin::of(&self.by).approved().answering(&self.reference);
+        match store.commit_from(Author::Llm, Some(origin), |store| prepared(store, self.changes.clone())) {
             Ok(_) => {
                 let undo = store.undo_word().unwrap_or_default();
                 Answer::Saved { at: now, refs: self.references(), undo }
@@ -154,31 +199,103 @@ impl Question {
     }
 }
 
+pub fn in_one_line(all: &[Question], caller: Caller) -> Option<String> {
+    let changes: usize = all.iter().map(|question| question.changes.len()).sum();
+    let by = match all {
+        [] => return None,
+        [one] => format!("{} (waiting {})", one.in_short(), one.reference),
+        many => format!(
+            "Assistants want to save {} in {} requests",
+            counted(changes as i64, "change"),
+            many.len()
+        ),
+    };
+    let every = || all.iter().flat_map(Question::told_with_its_change);
+    let is_of = |change: &Change, private| Private::of_kind(change.kind()) == Some(private);
+    let is_open = |change: &Change| Private::of_kind(change.kind()).is_none() && change.kind() != "goal";
+    let open: Vec<String> = every()
+        .filter(|(change, _)| is_open(change))
+        .map(|(_, told)| shortened(told, LETTERS_IN_ONE_LINE))
+        .collect();
+    let more = open.len().saturating_sub(MOST_IN_ONE_LINE);
+    let more = (more > 0).then(|| format!("{more} more"));
+    let goals = every().filter(|(change, _)| change.kind() == "goal").count();
+    let goals = (goals > 0).then(|| counted(goals as i64, "goal"));
+    let hidden = Private::ALL.into_iter().filter_map(|private| {
+        let count = every().filter(|(change, _)| is_of(change, private)).count();
+        (count > 0).then(|| format!("{count} about {}", private.name()))
+    });
+    let told: Vec<String> =
+        open.into_iter().take(MOST_IN_ONE_LINE).chain(more).chain(goals).chain(hidden).collect();
+    let how = match all {
+        [one] => caller.waiting(&one.reference),
+        _ => caller.waiting(""),
+    };
+    Some(format!("{by}: {}. In full: {}", told.join("; "), how.trim_end()))
+}
+
+fn name_kept(by: &str) -> String {
+    shortened(&one_line(by), LETTERS_OF_A_NAME)
+}
+
+fn is_the_same_change(kept: &Change, given: &Change) -> bool {
+    let has_the_same_reference = given.reference().is_none_or(|given| kept.reference() == Some(given));
+    match (kept, given) {
+        (Change::Set { fields: kept_fields, .. }, Change::Set { fields, .. }) => {
+            kept.kind() == given.kind() && has_the_same_reference && kept_fields == fields
+        }
+        _ => kept == given,
+    }
+}
+
+fn saved_for(store: &Store, request: &str) -> Option<Answer> {
+    let events = store.answers_to(request);
+    let first = events.first()?;
+    let references = events.iter().filter_map(|event| match &event.action {
+        Action::Set { reference, .. } | Action::Drop { reference, .. } => Some(reference.clone()),
+        Action::Undo { .. } => None,
+    });
+    Some(Answer::Saved {
+        at: Timestamp::from_millisecond(first.id.millis).unwrap_or_default(),
+        refs: references.collect(),
+        undo: first.undo_key().short_code(),
+    })
+}
+
 #[derive(Clone, Debug)]
 pub struct Waiting {
     folder: PathBuf,
+    saved: BTreeMap<String, Answer>,
 }
 
 impl Waiting {
     pub fn beside(store: &Store) -> Self {
-        Self { folder: store.root().join(FOLDER) }
+        let requests = store.requests_answered().into_iter();
+        let saved = requests.filter_map(|request| Some((request.to_owned(), saved_for(store, request)?)));
+        Self { folder: store.root().join(FOLDER), saved: saved.collect() }
     }
 
-    pub fn changed_at(&self) -> Option<SystemTime> {
-        fs::metadata(&self.folder).ok()?.modified().ok()
+    pub fn seen(store: &Store) -> Vec<(PathBuf, u64, SystemTime)> {
+        let files = files_in(&store.root().join(FOLDER));
+        let seen = files.into_iter().filter_map(|path| {
+            let about = fs::metadata(&path).ok()?;
+            Some((path, about.len(), about.modified().ok()?))
+        });
+        seen.collect()
     }
 
-    fn read(path: &Path) -> Option<Question> {
-        let question: Question = serde_json::from_str(&fs::read_to_string(path).ok()?).ok()?;
+    fn read(&self, path: &Path) -> Option<Question> {
+        let mut question: Question = serde_json::from_str(&fs::read_to_string(path).ok()?).ok()?;
         let is_its_name = path.file_stem().and_then(|stem| stem.to_str()) == Some(&question.reference);
+        if question.answer.is_none() {
+            question.answer = self.saved.get(&question.reference).cloned();
+        }
         (question.form == FORM && is_its_name && !question.changes.is_empty()).then_some(question)
     }
 
     pub fn all(&self) -> Vec<Question> {
-        let files = fs::read_dir(&self.folder).into_iter().flatten().filter_map(std::result::Result::ok);
-        let files = files.map(|file| file.path());
-        let files = files.filter(|path| path.extension().is_some_and(|extension| extension == "json"));
-        let mut all: Vec<Question> = files.filter_map(|path| Self::read(&path)).collect();
+        let mut all: Vec<Question> =
+            files_in(&self.folder).iter().filter_map(|path| self.read(path)).collect();
         all.sort_by(|one, other| (one.asked, &one.reference).cmp(&(other.asked, &other.reference)));
         all
     }
@@ -191,9 +308,9 @@ impl Waiting {
         self.all().into_iter().find(|question| question.reference == reference.trim())
     }
 
-    pub fn was_approved(&self, undo_word: &str) -> bool {
-        let is_it = |question: &Question| matches!(&question.answer, Some(Answer::Saved { undo, .. }) if undo == undo_word);
-        self.all().iter().any(is_it)
+    pub fn is_unreadable(&self, reference: &str) -> bool {
+        let is_it = |path: &PathBuf| path.file_stem().is_some_and(|stem| stem == reference.trim());
+        files_in(&self.folder).iter().any(|path| is_it(path) && self.read(path).is_none())
     }
 
     fn lock(&self) -> Result<fs::File> {
@@ -205,7 +322,7 @@ impl Waiting {
         replace_file(&self.folder, &format!("{}.json", question.reference), &(text + "\n"))
     }
 
-    pub fn ask(&self, store: &Store, asked: Asked<'_>) -> Result<Question> {
+    pub fn ask(&self, store: &Store, asked: Asked<'_>) -> Result<Taken> {
         fs::create_dir_all(&self.folder).map_err(Error::io(&self.folder))?;
         let _lock = self.lock()?;
         let (now, all) = (asked.now, self.all());
@@ -216,10 +333,11 @@ impl Waiting {
                 _ => {}
             }
         }
-        let open: Vec<&Question> = all.iter().filter(|question| question.is_open(now)).collect();
-        if let Some(same) = open.iter().find(|question| question.told == asked.told) {
-            return Ok((*same).clone());
+        let mut lasting = all.iter().filter(|question| !question.is_expired(now));
+        if let Some(same) = lasting.find(|question| question.asks_for_the_same_as(&asked)) {
+            return Ok(Taken { question: same.clone(), waited_already: true });
         }
+        let open: Vec<&Question> = all.iter().filter(|question| question.is_open(now)).collect();
         if open.len() >= MOST_WAITING {
             return Err(Error::invalid(format!(
                 "{MOST_WAITING} changes wait already. Ask the person to look at them first"
@@ -249,31 +367,70 @@ impl Waiting {
             reference: code(first),
             asked: now,
             device: store.device().to_owned(),
-            by: shortened(&one_line(asked.by), LETTERS_OF_A_NAME),
+            by: name_kept(asked.by),
+            call: asked.call.map(str::to_owned),
             before: changes.iter().map(|change| values_now(change, store)).collect(),
             changes,
             told: asked.told,
             answer: None,
         };
         self.write(&question)?;
-        Ok(question)
+        Ok(Taken { question, waited_already: false })
     }
 
     pub fn answer(
         &self,
-        reference: &str,
+        shown: &Question,
         now: Timestamp,
-        decide: impl FnOnce(&Question) -> Answer,
-    ) -> Result<Option<Answer>> {
+        decide: impl FnOnce(&Question) -> Option<Answer>,
+    ) -> Result<Answered> {
         let _lock = self.lock()?;
-        let Some(mut question) = self.find(reference).filter(|question| question.is_open(now)) else {
-            return Ok(None);
+        let Some(mut question) = self.find(&shown.reference).filter(|question| question.is_open(now)) else {
+            return Ok(Answered::Gone);
         };
-        let answer = decide(&question);
+        if question != *shown {
+            return Ok(Answered::Changed);
+        }
+        let Some(answer) = decide(&question) else { return Ok(Answered::Changed) };
         question.answer = Some(answer.clone());
         self.write(&question)?;
-        Ok(Some(answer))
+        Ok(Answered::Done(answer))
     }
+
+    pub fn ask_again(&self, reference: &str, now: Timestamp) -> Result<bool> {
+        let _lock = self.lock()?;
+        let refused = self.find(reference).filter(|question| {
+            matches!(question.answer, Some(Answer::Refused { .. })) && !question.is_expired(now)
+        });
+        let Some(refused) = refused else { return Ok(false) };
+        self.write(&Question { answer: None, ..refused })?;
+        Ok(true)
+    }
+
+    pub fn withdraw(&self, reference: &str, by: &str, now: Timestamp) -> Result<Option<Question>> {
+        let Some(shown) = self.find(reference).filter(|question| question.is_open(now)) else {
+            return Ok(None);
+        };
+        if !shown.is_asked_by(by) {
+            return Err(Error::invalid(format!(
+                "{} asked for that, only they or the person can take it back",
+                shown.quoted_asker()
+            )));
+        }
+        match self.answer(&shown, now, |_| Some(Answer::Withdrawn { at: now }))? {
+            Answered::Done(_) => Ok(Some(shown)),
+            Answered::Changed | Answered::Gone => Ok(None),
+        }
+    }
+}
+
+fn files_in(folder: &Path) -> Vec<PathBuf> {
+    let files = fs::read_dir(folder).into_iter().flatten().filter_map(std::result::Result::ok);
+    let files = files.map(|file| file.path());
+    let mut files: Vec<PathBuf> =
+        files.filter(|path| path.extension().is_some_and(|extension| extension == "json")).collect();
+    files.sort();
+    files
 }
 
 pub fn clock_of(at: Timestamp, now: Timestamp) -> String {

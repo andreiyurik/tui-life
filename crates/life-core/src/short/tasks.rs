@@ -1,4 +1,4 @@
-use super::{ALL, LETTERS_OF_A_TITLE, Page, Question, task_line};
+use super::{ALL, LETTERS_OF_A_TITLE, Page, Question, in_full, task_line};
 use crate::arrange::{Group, GroupKey};
 use crate::context::ProjectNow;
 use crate::exchange::{self, filter_and_part, groups_of};
@@ -9,6 +9,7 @@ use crate::text::{shortened, with_facts};
 use crate::today::Entry;
 use serde_json::Value;
 
+const NEWEST_FIRST: &str = "Done, the newest first";
 const TASKS: usize = 20;
 const DONE: usize = 5;
 const IN_A_COLUMN: usize = 5;
@@ -53,49 +54,43 @@ pub(super) fn tasks(question: &Question<'_>) -> Option<Page> {
     if question.which.is_none() {
         lists(question).iter().for_each(|lists| page.say(lists));
     }
+    let tells_all = question.is_whole && filter != Filter::All;
+    let told = |tasks: &[&Entry]| -> Vec<String> {
+        let more = |task: &&Entry| if tells_all { in_full(task) } else { String::new() };
+        let lines = lines(tasks, question, true).into_iter().zip(tasks);
+        lines.map(|(line, task)| line + &more(task)).collect()
+    };
     let mut room = TASKS;
-    let mut hides_something = false;
-    for group in &groups {
-        if is_done(group) != is_only_done && is_only_done {
-            continue;
-        }
-        let is_done = is_done(group);
-        let most = match (is_done, is_only_done) {
-            (true, true) => TASKS,
-            (true, false) => DONE,
-            _ => room,
-        };
-        if !is_done {
-            room = room.saturating_sub(group.tasks.len());
-        }
-        hides_something |= group.tasks.iter().any(|task| task.details.is_some() || !task.subtasks.is_empty());
-        let what = if is_done { ["done task", "done tasks"] } else { ["task", "tasks"] };
-        let title = match (is_done, group.title.as_str()) {
-            (true, _) => "Done, the newest first",
-            (_, title) => title,
-        };
-        page.some(title, what, lines(&group.tasks, question, true), most);
+    for group in groups.iter().filter(|group| !is_only_done && !is_done(group)) {
+        page.some(&group.title, ["task", "tasks"], told(&group.tasks), room);
+        room = room.saturating_sub(group.tasks.len());
     }
-    if hides_something {
+    let finished: Vec<&Entry> =
+        groups.iter().filter(|group| is_done(group)).flat_map(|group| group.tasks.iter().copied()).collect();
+    let most = if is_only_done { TASKS } else { DONE };
+    page.some(NEWEST_FIRST, ["done task", "done tasks"], told(&finished), most);
+    let hides_something = |group: &Group<'_>| {
+        group.tasks.iter().any(|task| task.details.is_some() || !task.subtasks.is_empty())
+    };
+    if !tells_all && groups.iter().any(hides_something) {
         page.never_tell("the texts of details and subtasks");
     }
     let name = filter.name();
-    page.more = Some(match (question.is_whole, &filter) {
-        (true, _) => format!(
-            "To read less at once: {}. One task in full: {}",
-            question.how("tasks", "today, next, inbox or ~list"),
-            question.caller.list("entry"),
-        ),
-        (false, Filter::All) => {
-            format!("More: {}. One list: {}", question.how("tasks", "all"), question.how("tasks", "~work"))
-        }
-        (false, Filter::List(_)) => format!(
-            "More: {}. Only finished ones: {}",
-            question.how("tasks", &format!("{name} all")),
-            question.how("tasks", &format!("{name} done"))
-        ),
-        (false, _) => format!("More: {}", question.how("tasks", &format!("{name} all"))),
-    });
+    let first = groups.iter().find(|group| !is_only_done || is_done(group));
+    let first = first.and_then(|group| group.tasks.first());
+    let one_task =
+        first.map(|task| format!("One task in full: {}", question.caller.record("entry", &task.reference)));
+    let one_list = question.one_list().map(|list| format!("One list: {}", question.how("tasks", &list)));
+    let hints = match (question.is_whole, &filter) {
+        (true, _) => [Some(format!("To read less at once: {}", question.how("tasks", "next"))), one_task],
+        (false, Filter::All) => [Some(format!("More: {}", question.how("tasks", "all"))), one_list],
+        (false, Filter::List(_)) if !is_only_done && done > 0 => [
+            Some(format!("More: {}", question.how("tasks", &format!("{name} all")))),
+            Some(format!("Only finished ones: {}", question.how("tasks", &format!("{name} done")))),
+        ],
+        (false, _) => [Some(format!("More: {}", question.how("tasks", &format!("{name} all")))), one_task],
+    };
+    page.more = Some(hints.into_iter().flatten().collect::<Vec<_>>().join(". "));
     Some(page)
 }
 
@@ -116,10 +111,9 @@ fn columns(
         }
     }
     page.never_tell("the texts of details and subtasks");
-    page.more = Some(match question.is_whole {
-        true => format!("One list: {}", question.how(area, "~work")),
-        false => format!("More: {}. One list: {}", question.how(area, &whole), question.how(area, "~work")),
-    });
+    let more = (!question.is_whole).then(|| format!("More: {}", question.how(area, &whole)));
+    let one_list = question.one_list().map(|list| format!("One list: {}", question.how(area, &list)));
+    page.more = Some(more.into_iter().chain(one_list).collect::<Vec<_>>().join(". "));
     page
 }
 
@@ -153,7 +147,7 @@ pub(super) fn matrix(question: &Question<'_>) -> Option<Page> {
     }
     let title = format!("Matrix, {}", matrix.filter.title(&question.snapshot.tasks));
     let mut page = columns(question, "matrix", &title, which, told);
-    page.never_tell(format!("the rules of the fields: {}", question.caller.list("matrix")));
+    page.never_tell("the rules of the fields");
     Some(page)
 }
 
@@ -178,7 +172,7 @@ pub(super) fn timeline(question: &Question<'_>) -> Option<Page> {
         format!("{days} {}", with_facts(&title, facts.collect()))
     };
     page.some("", ["task", "tasks"], tasks.iter().map(line).collect(), BARS);
-    page.more = Some(format!("Other days: {}", question.how("timeline", "2027-01")));
+    page.more = Some(format!("Other days: {}", question.how("timeline", &question.next_month())));
     Some(page)
 }
 
@@ -205,10 +199,9 @@ pub(super) fn projects(question: &Question<'_>) -> Page {
         page.never_tell(format!("{} without a stage", counted(others as i64, "list")));
     }
     page.never_tell("decisions, facts and paths");
-    let more = question.how("project", "website");
-    page.more = Some(match question.is_whole {
-        true => format!("One project in full: {more}"),
-        false => format!("More: {}. One project: {more}", question.how("projects", "all")),
-    });
+    let more = (!question.is_whole).then(|| format!("More: {}", question.how("projects", "all")));
+    let one =
+        question.one_project().map(|project| format!("One project: {}", question.how("project", project)));
+    page.more = Some(more.into_iter().chain(one).collect::<Vec<_>>().join(". "));
     page
 }

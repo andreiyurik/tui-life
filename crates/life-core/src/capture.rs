@@ -1656,6 +1656,15 @@ mod tests {
     }
 
     #[test]
+    fn from_and_until_at_the_end_make_an_event() {
+        for line in ["Meet the printer @fri 11:00-12:00", "Meet the printer 11:00-12:00 @fri"] {
+            let (kind, fields) = captured(line);
+            assert_eq!((kind, text(&fields, "text")), (CaptureKind::Event, "Meet the printer"), "{line}");
+            assert_eq!((text(&fields, "time"), fields["minutes"].as_u64()), ("11:00", Some(60)), "{line}");
+        }
+    }
+
+    #[test]
     fn a_leading_time_makes_an_event() {
         let (kind, fields) = captured("9:30 Dentist tomorrow");
         assert_eq!(kind, CaptureKind::Event);

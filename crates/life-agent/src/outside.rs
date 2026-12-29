@@ -6,14 +6,20 @@ use life_core::action::one_star_a_day;
 use life_core::caller::Caller;
 use life_core::need::counted;
 use life_core::store::Reverted;
-use life_core::text::one_line;
-use life_core::waiting::{Answer, Asked, DAYS_TO_ANSWER, Question, Waiting, clock_of};
+use life_core::text::{one_line, shortened};
+use life_core::waiting::{Answer, Asked, DAYS_TO_ANSWER, Question, Taken, Waiting, clock_of};
 use life_core::{Author, Change, Error, Store};
 
 pub const ANSWER_IN_LIFE: &str = "Answer in Life: ga";
 const LAST_ONE_ONLY: &str = "That change is not the last one any more, so it stays. Tell the person: they can undo step by step with u.";
 const WORD_IS_MISSING: &str =
-    "undo needs `change`: the word after \"Undo:\" in the receipt of the change you want to take back.";
+    "undo needs a word: the one after \"Undo:\" in the receipt of the change you want to take back.";
+const OF_ANOTHER: &str = "Another assistant made that change, or an older Life that did not write down which one. The person can press u to undo it.";
+const GONE: &str = "This is not there any more and cannot be changed";
+pub const IN_THE_CHAT: &str = "the assistant in Life";
+const LETTERS_OF_A_LINE: usize = 300;
+const MOST_LINES_OF_ONE: usize = 12;
+const MOST_LINES_OF_EACH: usize = 2;
 
 pub fn told(changes: &[Change], store: &Store) -> Vec<String> {
     changes.iter().map(|change| describe(change, store)).collect()
@@ -28,31 +34,64 @@ pub struct ToldNow {
 pub fn told_now(question: &Question, store: &Store, today: Date) -> Vec<ToldNow> {
     let all = one_star_a_day(store, question.changes.clone(), today);
     let before = all.len() - question.changes.len();
-    let line = |(at, change): (usize, &Change)| ToldNow {
-        text: one_line(&describe(change, store)),
-        is_changed_since: at.checked_sub(before).is_some_and(|at| question.is_changed_since(at, store)),
+    let line = |(at, change): (usize, &Change)| {
+        let own = at.checked_sub(before);
+        let is_gone = own.is_some_and(|at| question.is_gone(at, store));
+        let told = own.and_then(|at| question.told.get(question.told.len() - question.changes.len() + at));
+        let text = match told.filter(|_| is_gone) {
+            Some(told) => format!("{GONE}: {told}"),
+            None => describe(change, store),
+        };
+        ToldNow {
+            text: one_line(&text),
+            is_changed_since: !is_gone && own.is_some_and(|at| question.is_changed_since(at, store)),
+        }
     };
     all.iter().enumerate().map(line).collect()
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Client<'a> {
+    pub name: &'a str,
+    pub call: Option<&'a str>,
+}
+
+impl<'a> Client<'a> {
+    pub fn named(name: &'a str) -> Self {
+        Self { name, call: None }
+    }
+}
+
+pub fn told_exactly(
+    question: &Question,
+    shown: &[ToldNow],
+    store: &Store,
+    today: Date,
+) -> Option<Vec<Change>> {
+    let says_the_same = told_now(question, store, today) == shown;
+    says_the_same.then(|| one_star_a_day(store, question.changes.clone(), today))
 }
 
 pub fn waits_instead(
     store: &Store,
     changes: &[Change],
-    by: &str,
+    client: Client<'_>,
     asks_always: bool,
     now: Timestamp,
-) -> life_core::Result<Option<Question>> {
+) -> life_core::Result<Option<Taken>> {
     store.validate(changes)?;
     let today = now.to_zoned(jiff::tz::TimeZone::system()).date();
     let all = one_star_a_day(store, changes.to_vec(), today);
     if !asks_always && !needs_consent(&all, store) {
         return Ok(None);
     }
-    let asked = Asked { by, told: told(&all, store), changes: changes.to_vec(), now };
+    let Client { name: by, call } = client;
+    let asked = Asked { by, call, told: told(&all, store), changes: changes.to_vec(), now };
     Waiting::beside(store).ask(store, asked).map(Some)
 }
 
-pub fn told_that_it_waits(question: &Question, caller: Caller) -> String {
+pub fn told_that_it_waits(taken: &Taken, caller: Caller) -> String {
+    let question = &taken.question;
     let references = question.references();
     let last = question.told.len().saturating_sub(references.len());
     let lines = question.told.iter().enumerate().map(|(at, told)| {
@@ -65,12 +104,14 @@ pub fn told_that_it_waits(question: &Question, caller: Caller) -> String {
         }
     });
     let reference = &question.reference;
-    let how = match caller {
-        Caller::Command => format!("life waiting {reference}"),
-        Caller::Tool => format!("waiting ref={reference}"),
+    let [how, withdraw] = [caller.waiting(reference), caller.undo(reference)];
+    let begins = match (&question.answer, taken.waited_already) {
+        (Some(_), _) => "This request was sent before and is answered already",
+        (None, true) => "Waits for the person as before, the same request counts once, nothing is saved yet",
+        (None, false) => "Waits for the person, nothing is saved yet",
     };
     format!(
-        "Waits for the person, nothing is saved yet (waiting {reference}):\n{}\nTell them to open Life and press ga. Do not send it again. To see what became of it: {how}",
+        "{begins} (waiting {reference}):\n{}\nTell them to open Life and press ga. Do not send it again. To see what became of it: {how}. To withdraw it: {withdraw}",
         lines.collect::<Vec<_>>().join("\n")
     )
 }
@@ -85,10 +126,17 @@ fn ago(asked: Timestamp, now: Timestamp) -> String {
     }
 }
 
-pub fn became(question: &Question, now: Timestamp) -> String {
+fn is_taken_back(question: &Question, store: &Store) -> bool {
+    let events = store.answers_to(&question.reference);
+    !events.is_empty() && events.iter().all(|event| store.is_undone(event))
+}
+
+pub fn became(question: &Question, store: &Store, now: Timestamp) -> String {
     let told = match &question.answer {
         Some(Answer::Saved { at, refs, .. }) => {
-            format!("saved at {}, refs {}", clock_of(*at, now), refs.join(", "))
+            let since =
+                if is_taken_back(question, store) { ", and taken back by the person since" } else { "" };
+            format!("saved at {}, refs {}{since}", clock_of(*at, now), refs.join(", "))
         }
         Some(Answer::Refused { at, said }) if said.is_empty() => {
             format!("refused at {}, nothing was saved", clock_of(*at, now))
@@ -97,6 +145,7 @@ pub fn became(question: &Question, now: Timestamp) -> String {
             format!("refused at {}, nothing was saved. They say: {said}", clock_of(*at, now))
         }
         Some(Answer::Failed { why, .. }) => format!("not saved: {why}"),
+        Some(Answer::Withdrawn { at }) => format!("withdrawn at {}, nothing was saved", clock_of(*at, now)),
         None if question.is_expired(now) => {
             format!("nobody answered in {DAYS_TO_ANSWER} days, nothing was saved")
         }
@@ -105,42 +154,81 @@ pub fn became(question: &Question, now: Timestamp) -> String {
     format!("{}: {told}", question.reference)
 }
 
+pub fn with_what_was_asked(question: &Question, most: usize) -> String {
+    let lines =
+        question.told.iter().take(most).map(|line| format!("- {}", shortened(line, LETTERS_OF_A_LINE)));
+    let more = question.told.len().saturating_sub(most);
+    let more = (more > 0).then(|| format!("- and {more} more"));
+    lines.chain(more).collect::<Vec<_>>().join("\n")
+}
+
+pub fn told_of_waiting(
+    store: &Store,
+    reference: Option<&str>,
+    now: Timestamp,
+) -> Result<Option<String>, String> {
+    let all = all_that_waits(store, reference, now)?;
+    let most = if reference.is_some() { MOST_LINES_OF_ONE } else { MOST_LINES_OF_EACH };
+    let told = all
+        .iter()
+        .map(|question| format!("{}\n{}", became(question, store, now), with_what_was_asked(question, most)));
+    let told = told.collect::<Vec<_>>().join("\n");
+    Ok((!told.is_empty()).then_some(told))
+}
+
 pub fn all_that_waits(
     store: &Store,
     reference: Option<&str>,
     now: Timestamp,
 ) -> Result<Vec<Question>, String> {
     let waiting = Waiting::beside(store);
-    match reference {
-        Some(reference) => {
-            let found = waiting.find(reference);
-            Ok(vec![found.ok_or_else(|| format!("no change \"{reference}\" has asked the person"))?])
+    let Some(reference) = reference else { return Ok(waiting.open(now)) };
+    match waiting.find(reference) {
+        Some(found) => Ok(vec![found]),
+        None if waiting.is_unreadable(reference) => {
+            Err(format!("the request \"{reference}\" is damaged and cannot be read, send it again"))
         }
-        None => Ok(waiting.open(now)),
+        None => Err(format!("no change \"{reference}\" has asked the person")),
     }
 }
 
 pub fn undo_own(
     store: &mut Store,
     word: Option<&str>,
+    client: Client<'_>,
     needs_word: bool,
-    is_approved: impl FnOnce(&str) -> bool,
-) -> life_core::Result<Option<Reverted>> {
+    now: Timestamp,
+) -> life_core::Result<String> {
+    if let Some(word) = word {
+        store.refresh()?;
+        if let Some(question) = Waiting::beside(store).withdraw(word, client.name, now)? {
+            let asked = with_what_was_asked(&question, MOST_LINES_OF_EACH);
+            return Ok(format!("Withdrawn, the person is not asked any more:\n{asked}"));
+        }
+    }
     let may = |store: &Store| {
         let Some((author, kinds)) = store.next_undo() else {
             return Err(Error::invalid("there is nothing to undo"));
         };
         let last = store.undo_word().unwrap_or_default();
+        let origin = store.next_undo_origin();
         let refused = match (author, word) {
             (Author::Me, _) => "The last change was made by the person. They can press u to undo it.",
-            _ if !may_undo(kinds) || is_approved(&last) || Waiting::beside(store).was_approved(&last) => {
+            _ if !may_undo(kinds) || origin.is_some_and(|origin| origin.approved) => {
                 "The person approved that change. They can press u to undo it."
             }
+            _ if origin.is_none_or(|origin| origin.from != client.name) => OF_ANOTHER,
             (_, Some(word)) if word != last => LAST_ONE_ONLY,
             (_, None) if needs_word => WORD_IS_MISSING,
             _ => return Ok(()),
         };
         Err(Error::invalid(refused))
     };
-    store.undo_if(Author::Llm, may)
+    let reverted = store.undo_if(Author::Llm, may)?;
+    Ok(reverted.map_or_else(String::new, |reverted| told_undone(&reverted)))
+}
+
+pub fn told_undone(reverted: &Reverted) -> String {
+    let more = if reverted.count > 1 { format!(" and {} more", reverted.count - 1) } else { String::new() };
+    format!("{} ({}){more}", reverted.text, reverted.kind)
 }

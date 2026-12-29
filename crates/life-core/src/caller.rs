@@ -1,3 +1,4 @@
+use crate::exchange::AREAS;
 use std::fmt::Write as _;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -46,10 +47,26 @@ impl Caller {
         }
     }
 
-    pub fn list(self, kind: &str) -> String {
+    pub fn waiting(self, reference: &str) -> String {
         match self {
-            Self::Command => format!("life list {kind}"),
-            Self::Tool => format!("list kind={kind}"),
+            Self::Command => format!("life waiting {reference}"),
+            Self::Tool if reference.is_empty() => "waiting".to_owned(),
+            Self::Tool => format!("waiting ref={reference}"),
+        }
+    }
+
+    pub fn undo(self, word: &str) -> String {
+        match self {
+            Self::Command => format!("life undo {word} --llm"),
+            Self::Tool => format!("undo change={word}"),
+        }
+    }
+
+    pub fn record(self, kind: &str, reference: &str) -> String {
+        match self {
+            Self::Command if AREAS.contains(&reference) => format!("life show {kind} {reference}"),
+            Self::Command => format!("life show {reference}"),
+            Self::Tool => format!("show ref={reference}"),
         }
     }
 

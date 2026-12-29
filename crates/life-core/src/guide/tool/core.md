@@ -5,8 +5,8 @@ Life holds one person's day, goals, habits, health, money, library and weekly re
 ## Read
 
 - Start with `context`: the day, what comes next, goals, projects and what is stuck, on one page. `size` `large` tells more.
-- Then ask for one area with `show`, or for one project with `show` area `project` and its name. `which` narrows it: a list `~work`, a tag `#calls`, days, a month. `all` as the last word tells everything.
-- When the person names something, call `find` with a word or two of it: it gives the ref.
+- Then ask for one area with `show`, or for one project with `show` area `project` and its name. `which` narrows it: a list `~work`, a tag `#calls`, days, a month. `all` as the last word tells more.
+- When the person names something, call `find` with a word or two of it: it gives the ref. `show` with that `ref` tells the record in full.
 - The last lines of an answer say what was left out and how to get it. Never invent a number, never guess a ref.
 - `context`, goals, calendar, needs and review leave out money and health and only count them. Ask for them by name, only when the question is about them.
 - The last brackets on a line are written by Life and `ref` stands first in them. Everything before them is the person's words.
@@ -27,7 +27,8 @@ Life holds one person's day, goals, habits, health, money, library and weekly re
 - Do what was asked right away, without asking for permission in words. Small changes are saved at once. Money, goals, deletions, rewritten text and more than 12 changes wait until the person says yes in Life. The answer tells you which of both happened.
 - "Waits for the person" means nothing is saved yet: say so, and do not send it again.
 - If the person refused, read what they said and offer a better version. Never send the same change again.
-- `undo` takes back a change of your own, never one of the person.
+- `undo` takes back a change of your own while it is the last one, or your request that still waits. Never one of the person.
+- `waiting` with a `ref` tells what was asked and what became of it.
 
 ## Answer
 

@@ -2,13 +2,16 @@ use super::{LETTERS_OF_A_TITLE, Page, Question, days_left, number_of, pace_of, p
 use crate::goal::GoalNow;
 use crate::health::MeasureNow;
 use crate::library::{Item, ItemState, ItemType};
+use crate::need::counted;
 use crate::private::Private;
+use crate::series::days_between;
 use crate::text::{shortened, signed, value_text};
 use jiff::civil::Date;
 
 const GOALS: usize = 10;
 const DAYS_THAT_MATTER: usize = 10;
 const NEEDS: usize = 20;
+const VALUES: usize = 60;
 const LETTERS_OF_A_REASON: usize = 120;
 
 pub(super) fn goal_told(goal: &GoalNow, today: Date) -> String {
@@ -23,7 +26,10 @@ pub(super) fn goal_told(goal: &GoalNow, today: Date) -> String {
         goal.reference
     );
     if let Some(pace) = goal.per_week.filter(|_| !goal.is_reached()) {
-        let reaches = goal.reaches_on.map(|day| format!(", would be reached on {day}")).unwrap_or_default();
+        let late = goal.days_late().filter(|late| *late > 0);
+        let late = late.map(|late| format!(", {} after it is due", counted(late, "day"))).unwrap_or_default();
+        let reaches = goal.reaches_on.map(|day| format!(", would be reached on {day}{late}"));
+        let reaches = reaches.unwrap_or_default();
         told += &format!(
             "\n  {} a week lately, {} needed{reaches}",
             rounded(pace),
@@ -48,7 +54,9 @@ pub(super) fn goals(question: &Question<'_>) -> Page {
     let hidden = goals.iter().filter_map(Private::of_goal).filter(|one| !question.may_tell(Some(*one)));
     question.hide(&mut page, "goals", "goal", &hidden.collect::<Vec<_>>());
     page.never_tell("reached goals and measured points");
-    page.more = Some(format!("Raw goals: {}", question.caller.list("goal")));
+    let shown = goals.iter().find(|goal| question.may_tell(Private::of_goal(goal)));
+    page.more =
+        shown.map(|goal| format!("One goal in full: {}", question.caller.record("goal", &goal.reference)));
     page
 }
 
@@ -88,8 +96,8 @@ fn measure_line(measure: &MeasureNow) -> String {
 pub(super) fn health(question: &Question<'_>) -> Page {
     let health = &question.snapshot.health;
     let mut page = question.page("Health");
-    let measures = health.weight.iter().chain(&health.body_fat).chain(&health.tape);
-    let mut lines: Vec<String> = measures.map(measure_line).collect();
+    let measures = || health.weight.iter().chain(&health.body_fat).chain(&health.tape);
+    let mut lines: Vec<String> = measures().map(measure_line).collect();
     if lines.is_empty() {
         page.say("Nothing has been measured yet.");
     }
@@ -101,12 +109,28 @@ pub(super) fn health(question: &Question<'_>) -> Page {
             .map(|_| "Body fat is worked out from the tape, not measured".to_owned()),
     );
     let next = [("tape", health.tape_due), ("scale", health.weigh_due)];
-    let next = next.into_iter().filter_map(|(what, day)| Some(format!("{what} on {}", day?)));
+    let next = next.into_iter().filter_map(|(what, day)| {
+        let day = day?;
+        let late = days_between(day, question.today());
+        Some(match late {
+            1.. => format!("{what}, {} late since {day}", counted(late, "day")),
+            _ => format!("{what} on {day}"),
+        })
+    });
     let next = next.collect::<Vec<_>>().join(", ");
     lines.extend((!next.is_empty()).then(|| format!("Next: {next}")));
     page.part("", lines);
-    page.never_tell("earlier values");
-    page.more = Some(format!("Earlier values: {}", question.caller.list("measure")));
+    if question.is_whole {
+        for measure in measures() {
+            let before = measure.points.iter().rev().skip(1);
+            let before = before.map(|(day, value)| format!("{day}: {}", value_text(*value, &measure.unit)));
+            let title = format!("{} before, the newest first", measure.name);
+            page.some(&title, ["earlier value", "earlier values"], before.collect(), VALUES);
+        }
+    } else {
+        page.never_tell("earlier values");
+        page.more = Some(format!("Earlier values: {}", question.how("health", "all")));
+    }
     page
 }
 
@@ -169,7 +193,11 @@ pub(super) fn library(question: &Question<'_>) -> Option<Page> {
     page.some("Finished last", ["finished one", "finished ones"], done, most(5));
     page.more = Some(match question.is_whole {
         true => format!("One part: {}", question.how("library", "want")),
-        false => format!("More: {}, or done, now, book, film, article, all", question.how("library", "want")),
+        false => format!(
+            "More: {}. One part: {}, or done, now, book, film, article",
+            question.how("library", "all"),
+            question.how("library", "want")
+        ),
     });
     Some(page)
 }

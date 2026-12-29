@@ -1,20 +1,24 @@
 mod days;
 pub(crate) mod life;
 pub(crate) mod money;
+pub mod record;
 mod tasks;
 
 use crate::brief;
 use crate::caller::Caller;
 use crate::capture::trimmed;
 use crate::exchange::{self, AREAS};
+use crate::filter::Filter;
 use crate::goal::GoalNow;
 use crate::need::counted;
 use crate::private::Private;
 use crate::project::PROJECT;
 use crate::series::days_between;
 use crate::snapshot::Snapshot;
-use crate::text::{length_text, shortened, value_text, with_facts};
+use crate::tasks::List;
+use crate::text::{length_text, one_line, shortened, value_text, with_facts};
 use crate::today::{Entry, EntryState};
+use jiff::ToSpan;
 use jiff::civil::Date;
 
 pub const LETTERS_OF_A_TITLE: usize = 100;
@@ -22,8 +26,9 @@ pub const ALL: &str = "all";
 const LETTERS_OF_A_PLACE: usize = 60;
 const LETTERS_OF_A_TAG: usize = 30;
 const MOST_TAGS: usize = 4;
-const LETTERS_OF_A_SHORT_ANSWER: usize = 3_900;
-const LETTERS_OF_A_WHOLE_ANSWER: usize = 15_900;
+pub const LETTERS_OF_A_SHORT_ANSWER: usize = 3_900;
+const LETTERS_OF_A_PROJECT: usize = 5_900;
+pub const LETTERS_OF_A_WHOLE_ANSWER: usize = 15_900;
 const LINES_OF_A_WHOLE_ANSWER: usize = 200;
 
 #[derive(Clone, Debug, Default)]
@@ -36,6 +41,10 @@ struct Part {
 
 type What = [&'static str; 2];
 
+const EMPTY_ONES: What = ["empty part", "empty parts"];
+const LETTERS_OF_A_GOAL: usize = 40;
+const LETTERS_OF_DETAILS: usize = 2_000;
+
 #[derive(Clone, Debug)]
 pub struct Page {
     title: String,
@@ -44,6 +53,7 @@ pub struct Page {
     never_told: Vec<String>,
     more: Option<String>,
     is_whole: bool,
+    dropped: Vec<(What, usize)>,
 }
 
 impl Page {
@@ -55,6 +65,7 @@ impl Page {
             never_told: Vec::new(),
             more: None,
             is_whole: false,
+            dropped: Vec::new(),
         }
     }
 
@@ -98,10 +109,11 @@ impl Page {
 
     fn foot(&self) -> String {
         let mut counts: Vec<(What, usize)> = Vec::new();
-        for part in self.parts.iter().filter(|part| part.left_out > 0) {
-            match counts.iter_mut().find(|(what, _)| *what == part.what) {
-                Some((_, count)) => *count += part.left_out,
-                None => counts.push((part.what, part.left_out)),
+        let left_out = self.parts.iter().map(|part| (part.what, part.left_out));
+        for (left, more) in left_out.chain(self.dropped.iter().copied()).filter(|(_, count)| *count > 0) {
+            match counts.iter_mut().find(|(what, _)| *what == left) {
+                Some((_, count)) => *count += more,
+                None => counts.push((left, more)),
             }
         }
         let counts = counts.into_iter().map(|([one, many], count)| match count {
@@ -127,16 +139,32 @@ impl Page {
             let text = self.markdown();
             let lines = text.lines().count();
             let is_long = text.chars().count() > letters || lines > most_lines;
-            let longest = self.parts.iter_mut().max_by_key(|part| part.lines.len());
-            match longest.filter(|part| is_long && !part.lines.is_empty()) {
-                Some(part) => {
-                    let over = (text.chars().count().saturating_sub(letters) / 250)
-                        .max(lines.saturating_sub(most_lines) / 4)
-                        .clamp(1, part.lines.len());
-                    part.lines.truncate(part.lines.len() - over);
-                    part.left_out += over;
-                }
-                None => return text,
+            if !is_long {
+                return text;
+            }
+            let longest = (0..self.parts.len()).max_by_key(|at| self.parts[*at].lines.len());
+            let Some(at) = longest else { return text };
+            let part = &mut self.parts[at];
+            if part.lines.is_empty() {
+                self.parts.pop();
+                self.dropped.push((EMPTY_ONES, 1));
+                continue;
+            }
+            let (mut letters_over, mut lines_over) =
+                (text.chars().count().saturating_sub(letters), lines.saturating_sub(most_lines));
+            let mut most_removed = (part.lines.len() / 4).max(1);
+            while most_removed > 0
+                && (letters_over > 0 || lines_over > 0)
+                && let Some(line) = part.lines.pop()
+            {
+                letters_over = letters_over.saturating_sub(line.chars().count());
+                lines_over = lines_over.saturating_sub(line.lines().count());
+                part.left_out += 1;
+                most_removed -= 1;
+            }
+            if part.lines.is_empty() {
+                let part = self.parts.remove(at);
+                self.dropped.push((part.what, part.left_out));
             }
         }
     }
@@ -163,6 +191,27 @@ impl Question<'_> {
         self.caller.show(area, which)
     }
 
+    fn next_month(&self) -> String {
+        self.today().saturating_add(1.month()).strftime("%Y-%m").to_string()
+    }
+
+    fn one_list(&self) -> Option<String> {
+        let tasks = &self.snapshot.tasks;
+        let is_read_as_it = |list: &&List| {
+            let named = Filter::List(list.reference.clone());
+            Filter::read(&named.name(), tasks) == Some(named)
+        };
+        let known = || tasks.lists.iter().filter(|list| list.is_active()).filter(is_read_as_it);
+        let list = known().find(|list| list.open > 0).or_else(|| known().next())?;
+        Some(format!("~{}", list.reference))
+    }
+
+    fn one_project(&self) -> Option<&str> {
+        let projects = &self.snapshot.projects.all;
+        let named = projects.iter().find(|project| project.state.is_some()).or_else(|| projects.first())?;
+        Some(&named.list)
+    }
+
     fn may_tell(&self, private: Option<Private>) -> bool {
         private.is_none_or(|private| self.names.contains(&private))
     }
@@ -182,10 +231,9 @@ impl Question<'_> {
 pub fn told(snapshot: &Snapshot, area: &str, which: Option<&str>, caller: Caller) -> Result<String, String> {
     if area == PROJECT {
         let mut brief = brief::read(snapshot, which)?;
-        if caller == Caller::Tool {
-            brief.name_private_goals_by_their_kind(&snapshot.today.goals);
-        }
-        return Ok(brief.markdown_for(caller));
+        brief.name_private_goals_by_their_kind(&snapshot.private_goals);
+        let letters = if brief.is_whole() { LETTERS_OF_A_WHOLE_ANSWER } else { LETTERS_OF_A_PROJECT };
+        return Ok(brief.fitted(caller, letters));
     }
     if !AREAS.contains(&area) {
         return Err(exchange::unknown_area(area));
@@ -248,6 +296,16 @@ pub fn near(day: Date, today: Date) -> String {
     }
 }
 
+pub fn beside_what_fills_the_day(titles: &[&str]) -> String {
+    match titles {
+        [] => String::new(),
+        [first, others @ ..] => {
+            let more = if others.is_empty() { String::new() } else { format!(" and {} more", others.len()) };
+            format!(", but the day may be filled by {}{more}", shortened(first, LETTERS_OF_A_GOAL))
+        }
+    }
+}
+
 pub fn days_left(days: i64) -> String {
     match days {
         0.. => format!("{} left", counted(days, "day")),
@@ -274,11 +332,42 @@ pub fn facts_of(entry: &Entry, snapshot: &Snapshot) -> Vec<String> {
     facts.extend(entry.minutes.map(length_text));
     let place = snapshot.tasks.place_of(entry);
     facts.extend(place.map(|place| format!("in {}", shortened(&place, LETTERS_OF_A_PLACE))));
+    facts.extend(entry.goal.as_ref().map(|goal| for_its_goal(goal, snapshot)));
     facts.extend(entry.last_day.map(|last| format!("until {last}")));
     facts.extend(entry.repeat.as_ref().map(ToString::to_string));
     let tags = entry.tags.iter().take(MOST_TAGS);
     facts.extend(tags.map(|tag| format!("#{}", shortened(tag, LETTERS_OF_A_TAG))));
     facts
+}
+
+pub fn for_its_goal(reference: &str, snapshot: &Snapshot) -> String {
+    let goal = snapshot.today.goals.iter().find(|goal| goal.reference == reference);
+    match (snapshot.private_goals.get(reference), goal) {
+        (Some(private), _) => format!("for a goal about {}", private.name()),
+        (None, Some(goal)) => format!("for {}", shortened(&goal.title, LETTERS_OF_A_GOAL)),
+        (None, None) => format!("for goal {reference}"),
+    }
+}
+
+fn done_told(entry: &Entry, snapshot: &Snapshot) -> String {
+    let finished = snapshot.finishes.of_task(&entry.reference);
+    let day = finished.map(|finished| format!(" {}", finished.day)).unwrap_or_default();
+    let late = finished.map(|finished| finished.days_late).filter(|late| *late > 0);
+    let late = late.map(|late| format!(", {} late", counted(late, "day"))).unwrap_or_default();
+    format!("done{day}{late}")
+}
+
+fn in_full(entry: &Entry) -> String {
+    let details = entry
+        .details
+        .as_ref()
+        .map(|details| format!("\n  details: {}", shortened(&one_line(details), LETTERS_OF_DETAILS)));
+    let subtasks = entry.subtasks.iter().map(|subtask| {
+        let mark = if subtask.state == EntryState::Done { "x" } else { " " };
+        let text = shortened(&subtask.text, LETTERS_OF_A_TITLE);
+        format!("\n  - [{mark}] {text} (ref {})", subtask.reference)
+    });
+    details.into_iter().chain(subtasks).collect()
 }
 
 fn task_line(entry: &Entry, snapshot: &Snapshot, shows_its_day: bool) -> String {
@@ -287,12 +376,14 @@ fn task_line(entry: &Entry, snapshot: &Snapshot, shows_its_day: bool) -> String 
     let time = entry.time.as_ref().map(|time| format!(" {time}")).unwrap_or_default();
     let day = day.map(|day| format!("{}{time}", near(day, today)));
     let when = day.or_else(|| Some(format!("in {}", entry.month.as_ref()?)));
-    let done = (entry.state == EntryState::Done).then(|| "done".to_owned());
+    let is_done = entry.state == EntryState::Done;
+    let done = is_done.then(|| done_told(entry, snapshot));
     let (finished, all) = entry.subtasks_done_and_total();
     let subtasks = (all > 0).then(|| format!("{finished} of {all} subtasks done"));
     let details = entry.details.as_ref().map(|_| "has details".to_owned());
     let facts = std::iter::once(format!("ref {}", entry.reference));
-    let facts = facts.chain(done).chain(when.filter(|_| shows_its_day)).chain(facts_of(entry, snapshot));
+    let facts =
+        facts.chain(done).chain(when.filter(|_| shows_its_day && !is_done)).chain(facts_of(entry, snapshot));
     with_facts(&shortened(&entry.text, LETTERS_OF_A_TITLE), facts.chain(subtasks).chain(details).collect())
 }
 

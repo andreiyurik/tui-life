@@ -2,11 +2,13 @@ use crate::calendar::Calendar;
 use crate::capture::{Known, KnownHabit, KnownThing};
 use crate::countdown::Countdowns;
 use crate::focus::Focus;
+use crate::goal::private_ones;
 use crate::health::Health;
 use crate::journal::Journal;
 use crate::library::Library;
 use crate::money::{Book, Money};
 use crate::need::{Need, needs};
+use crate::private::Private;
 use crate::project::Projects;
 use crate::review::{Review, Sources, Weeks};
 use crate::series;
@@ -17,6 +19,7 @@ use crate::timer::Subject;
 use crate::today::{Entry, HabitToday, Today, every_entry, find_among};
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
+use std::collections::BTreeMap;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Snapshot {
@@ -36,6 +39,7 @@ pub struct Snapshot {
     pub countdowns: Countdowns,
     pub needs: Vec<Need>,
     pub known: Known,
+    pub private_goals: BTreeMap<String, Private>,
 }
 
 fn things(tasks: &Tasks, today: &Today) -> Vec<KnownThing> {
@@ -96,6 +100,7 @@ impl Snapshot {
         known.projects = Projects::recorded(store);
         Self {
             needs: needs(&today.goals, &projects, &health, &money, &review, day),
+            private_goals: private_ones(store, &measures, &book),
             known,
             focus,
             projects,

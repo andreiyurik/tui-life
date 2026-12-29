@@ -9,14 +9,16 @@ life today [--json]               show today and what needs you
 life context [large] [money] [health]   your day, goals and projects on one page for an assistant; money and
                                   health only when named; also as --json
 life show <area> [all]            one area in short: goals, countdowns, health, money, library, review, journal,
-                                  needs or one of those below; all tells everything, --json gives every field
-life show money [which]           a month like 2026-11, a category like food, or \"food 2026-11\"
+                                  needs or one of those below; all tells more, --json gives every field
+life show <ref>                    one record in full, by the ref that stands in brackets; also as --json
+life show money [which]           a month like 2026-11, a category like food, an account, transfer, or
+                                  \"food 2026-11\"
 life show library [which]         now, want, done, book, film or article
 life show journal <day>           one day like 2026-12-27; review takes the Monday of a week
 life show tasks [which]           every task, or today, tomorrow, next, inbox, all, done, \"~list\", \"#tag\";
                                   \"~list\" leaves out done tasks, \"~list all\" and \"~list done\" show them
 life show projects                every project with its stage, next step and numbers
-life show project <name> [all]    one project on one page, with all everything in it; also as --json
+life show project <name> [all]    one project on one page, with all more of it; also as --json
 life show board <list> [by date]  the columns of a board: a list as for tasks, by section, date, priority,
                                   list or tag
 life show matrix [which]          open tasks in the four fields of what is important and what is urgent
@@ -44,6 +46,8 @@ life set <kind> <ref|new> k=v ... change or create a record
 life drop <kind> <ref>            remove a record
 life apply                        read many changes from standard input, one JSON object per line
 life undo | life redo
+life undo <word> --llm            take back a change of an assistant by the word in its receipt, or a request
+                                  of it that still waits
 life waiting [ref] [--json]       changes of an assistant that wait for you, and what became of one;
                                   you answer them in the app: ga
 life check [--repair]             look for damaged data; --repair moves damaged lines into a file beside it
@@ -93,7 +97,7 @@ pub enum Command {
     List(String),
     Set { kind: String, reference: Option<String>, fields: Fields },
     Drop { kind: String, reference: String },
-    Undo,
+    Undo(Option<String>),
     Redo,
     Check { repair: bool },
     Schema,
@@ -192,7 +196,7 @@ pub fn parse(mut words: Vec<String>) -> Result<Arguments, String> {
             }
         }
         ("drop", 2) => Command::Drop { reference: rest.remove(1), kind: rest.remove(0) },
-        ("undo", 0) => Command::Undo,
+        ("undo", 0..=1) => Command::Undo(rest.pop()),
         ("redo", 0) => Command::Redo,
         ("check", 0) => Command::Check { repair: false },
         ("check", 1) if rest[0] == "--repair" => Command::Check { repair: true },

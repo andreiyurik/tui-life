@@ -20,6 +20,7 @@ use std::collections::BTreeMap;
 const TITLES: &[&str] = &["text", "title", "name", "category", "path"];
 const SPEAK_FOR_THEMSELVES: &[&str] =
     &["day", "category", "type", "time", "month", "value", "unit", "minutes", "tags", "repeat"];
+const LETTERS_BEFORE_AN_AMOUNT: usize = 60;
 const PLACE_BY_HAND: &str = "order";
 const EXPECTED_AT_FIRST: &[(&str, &str)] =
     &[("state", "open"), ("state", "active"), ("state", "want"), ("top", "false")];
@@ -58,9 +59,22 @@ pub fn describe(change: &Change, store: &Store) -> String {
         }
         (Change::Set { fields, .. }, Some(known)) => {
             let edits = edits(kind, known, fields, store);
-            format!("{} {}: {edits}", capitalized(&noun(kind, known)), title(kind, known, store))
+            let (noun, title) = (capitalized(&noun(kind, known)), title(kind, known, store));
+            match is_long(&title) {
+                true => format!("{noun}: {edits}, in {title}"),
+                false => format!("{noun} {title}: {edits}"),
+            }
         }
     }
+}
+
+fn is_long(text: &str) -> bool {
+    text.chars().count() > LETTERS_BEFORE_AN_AMOUNT
+}
+
+fn short_ones_first(mut parts: Vec<String>) -> Vec<String> {
+    parts.sort_by_key(|part| is_long(part));
+    parts
 }
 
 fn many(count: usize, noun: &str) -> String {
@@ -88,6 +102,12 @@ fn amount_of(fields: &Fields) -> Option<(String, Decimal)> {
 struct Alike {
     count: usize,
     amounts: BTreeMap<String, Decimal>,
+    amounts_after: BTreeMap<String, Decimal>,
+}
+
+fn told_amounts(amounts: &BTreeMap<String, Decimal>) -> String {
+    let told = amounts.iter().map(|(currency, amount)| format!("{} {currency}", exact_text(*amount)));
+    told.collect::<Vec<_>>().join(" and ")
 }
 
 pub fn sum_of(changes: &[Change], store: &Store) -> String {
@@ -103,16 +123,25 @@ pub fn sum_of(changes: &[Change], store: &Store) -> String {
         let noun = fields.map_or_else(|| change.kind().to_owned(), |fields| noun(change.kind(), fields));
         let alike = groups.entry((does, noun)).or_default();
         alike.count += 1;
-        let is_new_money = does == "new" && change.kind() == "transaction";
-        if let Some((currency, amount)) = fields.filter(|_| is_new_money).and_then(amount_of) {
+        if let Some((currency, amount)) = fields.and_then(amount_of) {
             *alike.amounts.entry(currency).or_default() += amount;
+        }
+        if let (Change::Set { fields, .. }, Some(known)) = (change, known) {
+            let mut after = known.clone();
+            after.extend(fields.clone());
+            if let Some((currency, amount)) = amount_of(&after) {
+                *alike.amounts_after.entry(currency).or_default() += amount;
+            }
         }
     }
     let told = groups.iter().map(|((does, noun), alike)| {
-        let amounts = alike.amounts.iter();
-        let amounts = amounts.map(|(currency, amount)| format!(" {} {currency}", exact_text(*amount)));
-        let amounts = amounts.collect::<Vec<_>>().join(" and");
-        format!("{does}: {}{}{amounts}", many(alike.count, noun), if amounts.is_empty() { "" } else { "," })
+        let (before, after) = (told_amounts(&alike.amounts), told_amounts(&alike.amounts_after));
+        let amounts = match (before.is_empty(), after.is_empty() || after == before) {
+            (true, true) => String::new(),
+            (false, true) => format!(", {before}"),
+            (_, false) => format!(", {before} → {after}"),
+        };
+        format!("{does}: {}{amounts}", many(alike.count, noun))
     });
     capitalized(&told.collect::<Vec<_>>().join(" · "))
 }
@@ -147,8 +176,17 @@ fn edits(kind: &str, known: &Fields, wanted: &Fields, store: &Store) -> String {
     let edits: Vec<String> = wanted
         .iter()
         .filter(|(name, value)| known.get(*name).unwrap_or(&Value::Null) != *value)
-        .map(|(name, value)| edit(kind, name, known.get(name), value, store))
+        .map(|(name, value)| {
+            let edit = edit(kind, name, known.get(name), value, store);
+            match known.get("currency").and_then(Value::as_str) {
+                Some(currency) if name == "amount" && !wanted.contains_key("currency") => {
+                    format!("{edit} {currency}")
+                }
+                _ => edit,
+            }
+        })
         .collect();
+    let edits = short_ones_first(edits);
     if edits.is_empty() { "stays as it is".to_owned() } else { edits.join(", ") }
 }
 
@@ -218,7 +256,8 @@ fn with_details(kind: &str, fields: &Fields, store: &Store, is_new: bool) -> Str
         let is_expected =
             is_new && EXPECTED_AT_FIRST.iter().any(|(name, usual)| *name == field.name && *usual == text);
         let is_said = text == title
-            || ["currency", "place", PLACE_BY_HAND].contains(&field.name)
+            || ["place", PLACE_BY_HAND].contains(&field.name)
+            || (field.name == "currency" && fields.contains_key("amount"))
             || (field.name == "type" && (noun(kind, fields).contains(&text) || kind == "countdown"))
             || (field.name == "unit" && kind == "habit");
         if text.is_empty() || is_expected || is_said {
@@ -243,10 +282,11 @@ fn with_details(kind: &str, fields: &Fields, store: &Store, is_new: bool) -> Str
         });
     }
     let noun = noun(kind, fields);
-    if details.is_empty() {
-        format!("{noun}: {title}")
-    } else {
-        format!("{noun}: {title}, {}", details.join(", "))
+    let details = short_ones_first(details).join(", ");
+    match details.is_empty() {
+        true => format!("{noun}: {title}"),
+        false if is_long(&title) => format!("{noun}: {details}, {title}"),
+        false => format!("{noun}: {title}, {details}"),
     }
 }
 
@@ -598,6 +638,32 @@ mod tests {
         store.commit(Author::Me, vec![trip]).unwrap();
         let longer = Change::set("entry", "trip", fields! { "last_day": "2027-01-10" });
         assert_eq!(describe(&longer, &store), "Task Trip: last day Sat 9 Jan 2027 → Sun 10 Jan 2027");
+    }
+
+    #[test]
+    fn amounts_stand_before_a_long_title() {
+        let (_folder, mut store) = store();
+        let title = "Paper for the printer ".repeat(12);
+        let expense = |amount: &str| {
+            fields! { "type": "expense", "text": title.trim(), "amount": amount, "currency": "USD", "day": "2026-12-27" }
+        };
+        let told = describe(&Change::create("transaction", expense("900")), &store);
+        assert!(told.starts_with("New expense: 900 USD, "), "{told}");
+        store.commit(Author::Me, vec![Change::set("transaction", "paper", expense("9"))]).unwrap();
+        let more = fields! { "amount": "900", "text": format!("{} again", title.trim()) };
+        let told = describe(&Change::set("transaction", "paper", more), &store);
+        assert!(told.starts_with("Expense: amount 9 → 900 USD, "), "{told}");
+        assert!(
+            describe(&Change::drop("transaction", "paper"), &store).starts_with("Remove expense: 9 USD, ")
+        );
+    }
+
+    #[test]
+    fn the_currency_of_a_new_account_is_told() {
+        let (_folder, store) = store();
+        let account = fields! { "name": "yen", "type": "cash", "currency": "JPY", "state": "open" };
+        let told = describe(&Change::set("account", "yen", account), &store);
+        assert!(told.contains("JPY"), "{told}");
     }
 
     #[test]

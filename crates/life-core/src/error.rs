@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 pub enum Error {
     Io { path: PathBuf, source: std::io::Error },
     Gone(PathBuf),
+    NoFolder(PathBuf),
     Invalid(Vec<String>),
     Encode(serde_json::Error),
     DeviceName(String),
@@ -52,6 +53,11 @@ impl fmt::Display for Error {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Io { path, source } => write!(formatter, "{} ({})", reason(source), told(path)),
+            Self::NoFolder(folder) => write!(
+                formatter,
+                "there is no Life folder at {}. If it was moved or its disk is away, put it back; on a new computer open Life and add something first",
+                told(folder)
+            ),
             Self::Gone(folder) => write!(formatter, "the folder is gone, put it back ({})", told(folder)),
             Self::Invalid(problems) => formatter.write_str(&problems.join("; ")),
             Self::Encode(source) => write!(formatter, "could not encode the change: {source}"),
@@ -67,7 +73,7 @@ impl std::error::Error for Error {
         match self {
             Self::Io { source, .. } => Some(source),
             Self::Encode(source) => Some(source),
-            Self::Gone(_) | Self::Invalid(_) | Self::DeviceName(_) => None,
+            Self::Gone(_) | Self::NoFolder(_) | Self::Invalid(_) | Self::DeviceName(_) => None,
         }
     }
 }

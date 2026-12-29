@@ -251,6 +251,18 @@ impl<'a> Parts<'a> {
             }
             return used;
         }
+        if self.time.is_none()
+            && !is_led_by_time
+            && !self.words.is_empty()
+            && word.matches(':').count() == 2
+            && let Some((time, Some(minutes))) = span(word)
+            && Self::has_no_words(&words[1..], setting)
+        {
+            self.time = Some(time);
+            self.minutes = Some(minutes);
+            self.is_event = !setting.is_subtask;
+            return 1;
+        }
         if self.place.is_none()
             && let Some(place) = Place::read(word, known)
         {

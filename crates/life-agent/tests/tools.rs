@@ -1,5 +1,6 @@
 use jiff::ToSpan;
 use life_agent::desk::{Answer, Desk, Note};
+use life_agent::outside::Client;
 use life_agent::server::serve;
 use life_agent::tools::{TOOLS, Tools};
 use life_core::caller::Caller;
@@ -124,14 +125,16 @@ fn a_refused_line_is_told_beside_what_was_saved_and_the_last_star_wins() {
 fn without_a_window_a_big_change_waits_in_a_file_and_nothing_is_saved() {
     let home = home();
     let before = home.count("transaction");
-    let told = home.tools.call_by("an app", "add", &json!({ "lines": ["coffee 4 usd"] })).unwrap();
+    let told =
+        home.tools.call_by(Client::named("an app"), "add", &json!({ "lines": ["coffee 4 usd"] })).unwrap();
     assert!(told.starts_with("Waits for the person, nothing is saved yet (waiting "), "{told}");
     assert!(told.contains("New expense: coffee, 4 USD") && told.contains("(will be ref "), "{told}");
     assert_eq!(home.count("transaction"), before);
     let waiting = home.tools.call("waiting", &json!({})).unwrap();
-    assert!(waiting.ends_with(": still waits, asked just now"), "{waiting}");
+    assert!(waiting.contains(": still waits, asked just now\n- New expense: coffee, 4 USD"), "{waiting}");
     let context = home.tools.call("context", &json!({})).unwrap();
-    assert!(context.contains("- \"an app\" wants to save 1 change\n"), "{context}");
+    assert!(context.contains("1 about money") && context.contains("In full: waiting ref="), "{context}");
+    assert!(!context.contains("coffee, 4 USD"), "{context}");
     let gone = home.tools.with_desk("/nowhere/desk".into());
     let problem = gone.call("add", &json!({ "lines": ["tea 4 usd"] })).unwrap_err();
     assert!(problem.contains("needs the person's consent"), "{problem}");
@@ -155,11 +158,11 @@ fn the_agent_cannot_take_back_what_the_person_did_or_approved() {
     let expense = json!({ "do": "set", "kind": "transaction", "fields": {
         "type": "expense", "text": "coffee", "amount": "4", "currency": "USD", "day": "2026-12-27", "account": account,
     }});
-    for (author, reason) in [(Author::Llm, "approved"), (Author::Me, "made by the person")] {
+    for (author, reason) in [(Author::Llm, "The person"), (Author::Me, "made by the person")] {
         let change = life_core::Change::from_json(expense.clone()).unwrap();
         home.store().commit(author, vec![change]).unwrap();
         let before = home.count("transaction");
-        let problem = home.tools.call("undo", &json!({})).unwrap_err();
+        let problem = home.tools.call("undo", &json!({ "change": home.store().undo_word() })).unwrap_err();
         assert!(problem.contains(reason), "{problem}");
         assert_eq!(home.count("transaction"), before);
     }
@@ -295,8 +298,7 @@ fn the_assistant_reads_the_same_brief_as_the_command() {
     let seen = Snapshot::of(&home.store(), today, today);
     for which in ["work", "Work all"] {
         let of_the_command = short::told(&seen, "project", Some(which), Caller::Command).unwrap();
-        assert!(of_the_command.contains("Save 12 000 USD"));
-        let of_the_command = of_the_command.replace("Save 12 000 USD", "a goal about money");
+        assert!(of_the_command.contains("a goal about money") && !of_the_command.contains("12 000"));
         let of_the_command =
             of_the_command.replace("life show project work all", "show area=project which=\"work all\"");
         let of_the_command =
@@ -335,4 +337,23 @@ fn a_brief_of_a_large_project_stays_under_five_thousand_characters() {
     assert!((2000..5000).contains(&told.chars().count()), "{} characters\n{told}", told.chars().count());
     let tasks = home.tools.call("show", &json!({ "area": "tasks", "which": "~work" })).unwrap();
     assert!(tasks.contains("1111 done") && tasks.chars().count() < 4_000, "{tasks}");
+}
+
+#[test]
+fn marks_of_direction_in_a_title_reach_no_agent_as_they_are() {
+    let home = home();
+    let title = "Evil \u{202e} title";
+    let task = json!({ "do": "set", "kind": "entry", "ref": "evil", "fields": {
+        "type": "task", "text": title, "state": "open",
+    }});
+    let change = life_core::Change::from_json(task).unwrap();
+    home.store().commit(Author::Me, vec![change]).unwrap();
+    for (tool, given) in [
+        ("list", json!({ "kind": "entry", "text": "Evil" })),
+        ("show", json!({ "ref": "evil" })),
+        ("find", json!({ "words": "evil" })),
+    ] {
+        let told = home.tools.call(tool, &given).unwrap();
+        assert!(told.contains("Evil") && !told.contains('\u{202e}'), "{tool}: {told}");
+    }
 }

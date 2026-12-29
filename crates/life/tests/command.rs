@@ -51,10 +51,10 @@ fn a_task_added_after_its_list_in_one_command_keeps_the_other_sections() {
 #[test]
 fn a_mistake_is_explained_and_changes_nothing() {
     let folder = TempDir::new().unwrap();
-    let wrong = life(folder.path(), &["set", "habit", "new", "title=Run", "per_week=9"]);
+    let wrong = life(folder.path(), &["set", "habit", "new", "since=2026-12-01", "per_week=9"]);
     let problem = String::from_utf8_lossy(&wrong.stderr).into_owned();
     assert!(!wrong.status.success());
-    assert!(problem.contains("a number from 1 to 7") && problem.contains("needs \"since\""), "{problem}");
+    assert!(problem.contains("a number from 1 to 7") && problem.contains("needs \"title\""), "{problem}");
     assert!(text(&life(folder.path(), &["check"])).starts_with("0 events, 0 problems"));
 }
 

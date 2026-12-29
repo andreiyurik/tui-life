@@ -157,7 +157,7 @@ enum Typing {
     Amount(String, Date),
     Naming(Naming),
     Waiting(Wait),
-    Refusing(String),
+    Refusing,
     ProjectIn(Stage),
     Choosing,
     Writing,
@@ -390,6 +390,7 @@ impl Ui {
         app.on_key_capture(move |cx, key| {
             ui.forget_problem();
             ui.note_place();
+            ui.feel_enter(key);
             if key.modifiers.contains(Modifiers::CTRL) || key.modifiers.contains(Modifiers::ALT) {
                 ui.forget_half_a_command();
             }
@@ -578,6 +579,7 @@ impl Ui {
     fn try_commit(&self, changes: Vec<Change>) -> Result<Vec<String>, String> {
         self.0.focus_note.take();
         self.0.filter_note.take();
+        self.forget_the_refusal();
         let watched = self.watch_the_filter();
         let asked = changes.len();
         let changes = action::one_star_a_day(&self.0.store.borrow(), changes, self.today());
@@ -777,7 +779,7 @@ impl Ui {
             Typing::Naming(naming) => self.told_name(naming),
             Typing::Value(asked) => self.told_value(text, asked),
             Typing::Waiting(_) => self.told_wait(text),
-            Typing::Refusing(_) => HOW_TO_SAY_WHY.to_owned(),
+            Typing::Refusing => HOW_TO_SAY_WHY.to_owned(),
             _ => self.preview_of(text),
         };
         self.read_line(text, &preview);
@@ -994,7 +996,8 @@ impl Ui {
         self.close_capture();
         self.begin_to_read_again();
         let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
-        let may_be_empty = matches!(typing, Typing::Naming(Naming::Filter) | Typing::Thought(..));
+        let may_be_empty =
+            matches!(typing, Typing::Naming(Naming::Filter) | Typing::Thought(..) | Typing::Refusing);
         if text.is_empty() && !may_be_empty {
             return;
         }
@@ -1028,7 +1031,7 @@ impl Ui {
             Typing::Naming(naming) => self.give_name(naming, &text),
             Typing::New | Typing::Step(_) => self.add(understood, &text),
             Typing::Waiting(wait) => self.save_wait(wait, &text),
-            Typing::Refusing(question) => self.refuse_question(&question, &text),
+            Typing::Refusing => self.refuse_question(&text),
             Typing::ProjectIn(stage) => self.add_project_in(stage, understood, &text),
             Typing::Value(asked) if asked.value_in(&text).is_empty() => {}
             Typing::Value(asked) if understood.is_none() => {

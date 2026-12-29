@@ -1,28 +1,36 @@
 use super::pointer::Press;
 use super::talk::TIME_TO_READ;
 use super::{Typing, Ui};
-use crate::consent::{Asking, Consent, MOST_LINES_WITHOUT_A_SUM, Waits};
+use crate::consent::{Asking, Consent, Waits};
 use crate::history::Turn;
 use crate::keys::on_us_layout;
 use crate::screen::Hit;
 use jiff::Timestamp;
 use life_agent::describe::sum_of;
-use life_agent::outside::told_now;
+use life_agent::outside::{told_exactly, told_now};
+use life_core::Error;
 use life_core::action::one_star_a_day;
 use life_core::text::one_line;
-use life_core::waiting::{Answer, Question, Waiting};
-use opentui::input::{KeyCode, KeyEvent, MouseButton, MouseEvent, MouseEventKind};
+use life_core::waiting::{Answer, Answered, Question, Waiting};
+use opentui::input::{KeyCode, KeyEvent, KeyEventKind, MouseButton, MouseEvent, MouseEventKind};
 use std::cell::{Cell, RefCell};
-use std::time::{Instant, SystemTime};
+use std::path::PathBuf;
+use std::time::{Duration, Instant, SystemTime};
 
+const ROWS_OF_A_PAGE: isize = 10;
 const ROWS_OF_A_WHEEL: isize = 3;
-pub(super) const HOW_TO_SAY_WHY: &str = "Enter refuses with these words, Esc goes back";
+const PAUSE_BEFORE_ENTER: Duration = Duration::from_millis(800);
+const ANSWERED_ALREADY: &str = "That question was answered, taken back or has expired";
+pub(super) const HOW_TO_SAY_WHY: &str = "Enter refuses, with or without a reason. Esc goes back";
 
 #[derive(Default)]
 pub(super) struct Questions {
     open: RefCell<Vec<Question>>,
-    looked_at: Cell<Option<SystemTime>>,
+    looked_at: RefCell<Vec<(PathBuf, u64, SystemTime)>>,
     shown_at: Cell<Option<Instant>>,
+    entered_at: Cell<Option<Instant>>,
+    is_enter_held: Cell<bool>,
+    refused: RefCell<Option<String>>,
 }
 
 impl Ui {
@@ -35,14 +43,23 @@ impl Ui {
     }
 
     pub(super) fn look_for_questions(&self, is_a_new_minute: bool) {
-        let waiting = Waiting::beside(&self.0.store.borrow());
-        let changed_at = waiting.changed_at();
-        if changed_at != self.0.questions.looked_at.replace(changed_at) || is_a_new_minute {
+        let seen = Waiting::seen(&self.0.store.borrow());
+        let has_changed = seen != self.0.questions.looked_at.replace(seen.clone());
+        if has_changed || is_a_new_minute {
             self.read_questions();
         }
     }
 
-    fn read_questions(&self) {
+    pub(super) fn feel_enter(&self, key: &KeyEvent) {
+        if key.code == KeyCode::Enter && key.kind != KeyEventKind::Release {
+            let now = self.0.app.now();
+            let before = self.0.questions.entered_at.replace(Some(now));
+            let is_soon = before.is_some_and(|before| now.duration_since(before) < PAUSE_BEFORE_ENTER);
+            self.0.questions.is_enter_held.set(is_soon || key.kind == KeyEventKind::Repeat);
+        }
+    }
+
+    fn read_questions(&self) -> bool {
         let open = Waiting::beside(&self.0.store.borrow()).open(self.moment());
         let waits = open.first().map(|first| Waits {
             changes: open.iter().map(|question| question.changes.len()).sum(),
@@ -52,7 +69,7 @@ impl Ui {
         if self.0.screen.with(|screen| screen.waits != waits) {
             self.0.screen.update(|screen| screen.tell_of_waiting(waits));
         }
-        self.renew_question();
+        self.renew_question()
     }
 
     fn asking_about(&self, reference: &str) -> Option<Asking> {
@@ -66,13 +83,13 @@ impl Ui {
             day if day == today => asked.strftime("today %H:%M"),
             _ => asked.strftime("%a %-d %b %H:%M"),
         };
-        let is_long = lines.len() > MOST_LINES_WITHOUT_A_SUM;
         Some(Asking {
-            reference: reference.to_owned(),
+            question: question.clone(),
             asker: question.quoted_asker(),
             when: when.to_string(),
             changes: lines.len(),
-            sum: is_long.then(|| sum_of(&one_star_a_day(&store, question.changes.clone(), today), &store)),
+            sum: sum_of(&one_star_a_day(&store, question.changes.clone(), today), &store),
+            has_changed: false,
             lines,
             place: at + 1,
             count: open.len(),
@@ -83,26 +100,29 @@ impl Ui {
 
     pub(super) fn renew_question(&self) -> bool {
         let Some(shown) = self.0.screen.with(|screen| screen.asking.clone()) else { return false };
-        let Some(now) = self.asking_about(&shown.reference) else {
+        let Some(now) = self.asking_about(&shown.question.reference) else {
             self.leave_the_words();
             self.show_question(None);
-            self.say("That question was answered or has expired");
+            self.say(ANSWERED_ALREADY);
             return true;
         };
         if now.says_the_same_as(&shown) {
             now.from.set(shown.from.get());
             now.is_readable.set(shown.is_readable.get());
+            let now = Asking { has_changed: shown.has_changed, ..now };
             if now != shown {
                 self.0.screen.update(|screen| screen.asking = Some(now));
             }
             return false;
         }
-        self.show_question(Some(now));
+        let has_changed = now.question.changes != shown.question.changes;
+        self.leave_the_words();
+        self.show_question(Some(Asking { has_changed, ..now }));
         true
     }
 
     fn leave_the_words(&self) {
-        if matches!(*self.0.typing.borrow(), Typing::Refusing(_)) {
+        if matches!(*self.0.typing.borrow(), Typing::Refusing) {
             self.close_capture();
         }
     }
@@ -120,9 +140,12 @@ impl Ui {
         }
     }
 
-    fn show_the_first_question(&self) -> bool {
-        let first = self.0.questions.open.borrow().first().map(|question| question.reference.clone());
-        let asking = first.and_then(|reference| self.asking_about(&reference));
+    fn show_the_question_at(&self, at: usize) -> bool {
+        let reference = {
+            let open = self.0.questions.open.borrow();
+            open.get(at).or_else(|| open.first()).map(|question| question.reference.clone())
+        };
+        let asking = reference.and_then(|reference| self.asking_about(&reference));
         let is_there = asking.is_some();
         self.show_question(asking);
         is_there
@@ -131,7 +154,7 @@ impl Ui {
     pub(super) fn open_questions(&self) {
         self.forget_half_a_command();
         self.read_questions();
-        if !self.show_the_first_question() {
+        if !self.show_the_question_at(0) {
             self.say("No change waits for you");
         }
     }
@@ -139,10 +162,18 @@ impl Ui {
     pub(super) fn answer_question_with(&self, key: &KeyEvent) {
         let key = on_us_layout(key);
         match key.code {
-            _ if key.matches("escape") => self.consent(Consent::Refuse),
+            _ if key.matches("escape") => self.consent(Consent::Later),
             _ if key.matches("ctrl+c") => self.consent(Consent::Later),
             _ if key.matches("ctrl+o") || key.matches("alt+left") => self.turn(Turn::Back),
+            _ if key.matches("return") && self.0.questions.is_enter_held.get() => self.begin_to_read_again(),
             _ if key.matches("return") => self.consent(Consent::Save),
+            _ if key.matches("u") => {
+                self.take_back_a_refusal();
+            }
+            _ if key.matches("shift+g") || key.matches("end") => self.scroll_question(isize::MAX),
+            _ if key.matches("g") || key.matches("home") => self.scroll_question(isize::MIN),
+            _ if key.matches("pagedown") || key.matches("ctrl+d") => self.scroll_question(ROWS_OF_A_PAGE),
+            _ if key.matches("pageup") || key.matches("ctrl+u") => self.scroll_question(-ROWS_OF_A_PAGE),
             _ if key.matches("j") || key.matches("down") => self.scroll_question(1),
             _ if key.matches("k") || key.matches("up") => self.scroll_question(-1),
             KeyCode::Char(typed) if key.matches(&typed.to_string()) => {
@@ -185,16 +216,37 @@ impl Ui {
     }
 
     pub(super) fn consent(&self, answer: Consent) {
-        let Some(reference) = self.0.screen.with(|screen| Some(screen.asking.as_ref()?.reference.clone()))
-        else {
-            return;
-        };
+        let place = self.0.screen.with(|screen| screen.asking.as_ref().map(|asking| asking.place));
+        let Some(place) = place else { return };
         match answer {
-            Consent::Save => self.save_question(&reference),
-            Consent::Refuse => self.refuse_question(&reference, ""),
-            Consent::SayWhy => self.open_capture(Typing::Refusing(reference), ""),
+            Consent::Save => self.save_question(),
+            Consent::Refuse => self.open_capture(Typing::Refusing, ""),
+            Consent::Next if self.0.questions.open.borrow().len() < 2 => self.say("No other change waits"),
+            Consent::Next => {
+                self.show_the_question_at(place);
+            }
             Consent::Later => self.show_question(None),
         }
+    }
+
+    pub(super) fn forget_the_refusal(&self) {
+        self.0.questions.refused.take();
+    }
+
+    pub(super) fn take_back_a_refusal(&self) -> bool {
+        let Some(reference) = self.0.questions.refused.take() else { return false };
+        let asked = Waiting::beside(&self.0.store.borrow()).ask_again(&reference, self.moment());
+        self.read_questions();
+        match asked {
+            Ok(true) => {
+                let asking = self.asking_about(&reference);
+                self.show_question(asking);
+                self.say("Not refused any more, it waits for your answer again");
+            }
+            Ok(false) => self.say("That refusal cannot be taken back any more"),
+            Err(error) => self.complain(&error.not_saved()),
+        }
+        true
     }
 
     fn may_be_saved(&self) -> bool {
@@ -206,48 +258,65 @@ impl Ui {
                 .with(|screen| screen.asking.as_ref().is_some_and(|asking| asking.is_readable.get()))
     }
 
-    fn save_question(&self, reference: &str) {
+    fn save_question(&self) {
         if !self.may_be_saved() {
+            self.begin_to_read_again();
             return;
         }
         if let Err(error) = self.0.store.borrow_mut().refresh() {
             self.complain(&format!("Not saved: {error}"));
             return;
         }
-        if self.renew_question() {
+        if self.read_questions() {
             return;
         }
+        let Some(shown) = self.0.screen.with(|screen| screen.asking.clone()) else { return };
         let (now, today) = (self.moment(), self.today());
-        self.settle_question(reference, |ui, question| {
-            let prepared = |store: &life_core::Store, changes| one_star_a_day(store, changes, today);
-            question.save(&mut ui.0.store.borrow_mut(), now, prepared)
+        self.settle_question(|ui, question| {
+            let mut says_the_same = true;
+            let prepared = |store: &life_core::Store, _| {
+                let changes = told_exactly(question, &shown.lines, store, today);
+                says_the_same = changes.is_some();
+                changes.ok_or_else(|| Error::invalid("it says something else now"))
+            };
+            let answer = question.save(&mut ui.0.store.borrow_mut(), now, prepared);
+            says_the_same.then_some(answer)
         });
     }
 
-    pub(super) fn refuse_question(&self, reference: &str, said: &str) {
+    pub(super) fn refuse_question(&self, said: &str) {
         let answer = Answer::Refused { at: self.moment(), said: one_line(said) };
-        self.settle_question(reference, |_, _| answer);
+        self.settle_question(|_, _| Some(answer));
     }
 
-    fn settle_question(&self, reference: &str, decide: impl FnOnce(&Self, &Question) -> Answer) {
+    fn settle_question(&self, decide: impl FnOnce(&Self, &Question) -> Option<Answer>) {
+        let Some(shown) = self.0.screen.with(|screen| screen.asking.clone()) else { return };
         let waiting = Waiting::beside(&self.0.store.borrow());
-        let asker = self.0.screen.with(|screen| screen.asking.as_ref().map(|asking| asking.asker.clone()));
-        let count = self.0.screen.with(|screen| screen.asking.as_ref().map_or(0, |asking| asking.changes));
-        let answered = waiting.answer(reference, self.moment(), |question| decide(self, question));
+        let answered = waiting.answer(&shown.question, self.moment(), |question| decide(self, question));
+        if matches!(answered, Ok(Answered::Changed)) {
+            self.reload();
+            self.read_questions();
+            return;
+        }
         self.show_question(None);
         self.reload();
         self.read_questions();
-        self.show_the_first_question();
+        self.show_the_question_at(shown.place.saturating_sub(1));
+        self.forget_the_refusal();
         match answered {
-            Ok(Some(Answer::Saved { .. })) => {
-                let changes = if count == 1 { "the change".to_owned() } else { format!("{count} changes") };
+            Ok(Answered::Done(Answer::Saved { .. })) => {
+                let changes = match shown.changes {
+                    1 => "the change".to_owned(),
+                    count => format!("{count} changes"),
+                };
                 self.say(&format!("Saved {changes}. Press u to undo"));
             }
-            Ok(Some(Answer::Refused { .. })) => {
-                self.say(&format!("Refused, and {} will be told", asker.unwrap_or_default()));
+            Ok(Answered::Done(Answer::Refused { .. })) => {
+                self.0.questions.refused.replace(Some(shown.question.reference.clone()));
+                self.say("Refused, the assistant is told. u takes it back");
             }
-            Ok(Some(Answer::Failed { why, .. })) => self.complain(&format!("Not saved: {why}")),
-            Ok(None) => self.say("That question was answered or has expired"),
+            Ok(Answered::Done(Answer::Failed { why, .. })) => self.complain(&format!("Not saved: {why}")),
+            Ok(_) => self.say(ANSWERED_ALREADY),
             Err(error) => self.complain(&format!("The answer could not be written: {error}")),
         }
     }

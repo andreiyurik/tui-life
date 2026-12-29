@@ -771,6 +771,9 @@ impl Ui {
     }
 
     fn step_history(&self, forward: bool) {
+        if !forward && self.take_back_a_refusal() {
+            return;
+        }
         let result = {
             let mut store = self.0.store.borrow_mut();
             if forward { store.redo(Author::Me) } else { store.undo(Author::Me) }

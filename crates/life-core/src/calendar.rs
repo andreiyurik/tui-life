@@ -68,12 +68,20 @@ pub struct Plan {
     #[serde(skip)]
     pub first_day: Date,
     #[serde(skip)]
+    pub goal: Option<String>,
+    #[serde(skip)]
     pub repeats: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Calendar {
     days: BTreeMap<Date, Vec<Plan>>,
+}
+
+impl Plan {
+    pub fn fills_the_day(&self) -> bool {
+        self.kind == PlanKind::Event && self.time.is_none() && !self.done
+    }
 }
 
 impl Calendar {
@@ -107,6 +115,7 @@ impl Calendar {
                     done: entry.state == EntryState::Done,
                     expected: false,
                     first_day: day,
+                    goal: entry.goal.clone(),
                     repeats: entry.comes_from_a_series(),
                 };
                 for other in entry.other_days(Date::MIN, last, today) {
@@ -190,6 +199,7 @@ fn due(kind: PlanKind, reference: &str, text: String, day: Date) -> Plan {
         done: false,
         expected: false,
         first_day: day,
+        goal: None,
         repeats: matches!(kind, PlanKind::Bill | PlanKind::Countdown),
     }
 }

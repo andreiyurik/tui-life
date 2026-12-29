@@ -9,9 +9,11 @@ mod service;
 use arguments::{Command, Staying, USAGE};
 use jiff::civil::Date;
 use jiff::{Timestamp, Zoned};
-use life_agent::outside::{self, ANSWER_IN_LIFE, all_that_waits, became, told_that_it_waits};
+use life_agent::outside::{
+    self, ANSWER_IN_LIFE, Client, all_that_waits, told_of_waiting, told_that_it_waits,
+};
 use life_agent::preferences::Preferences;
-use life_core::action::{as_meant, one_star_a_day};
+use life_core::action::{as_meant_or_told, one_star_a_day};
 use life_core::caller::Caller;
 use life_core::capture;
 use life_core::context::{Asked, Context};
@@ -23,9 +25,10 @@ use life_core::location::{Location, state_folder};
 use life_core::money::Book;
 use life_core::need::counted;
 use life_core::remind::notify_desktop;
+use life_core::short::record;
 use life_core::store::SetAside;
-use life_core::waiting::{ON_THE_COMMAND_LINE, Question, Waiting};
-use life_core::{Author, Change, Snapshot, Store, schema, short};
+use life_core::waiting::{ON_THE_COMMAND_LINE, Waiting, in_one_line};
+use life_core::{Author, Change, Origin, Snapshot, Store, schema, short};
 use output::{complain, say, say_as_it_is_laid_out, say_json, say_json_line};
 use std::error::Error;
 use std::io::{self, Read};
@@ -54,15 +57,36 @@ fn save(store: &mut Store, author: Author, changes: Vec<Change>, day: Date) -> R
         store.validate(&changes).map_err(|error| with_topic(&error.to_string(), author, topic))?;
         let asks_always = Preferences::load(&state_folder()).asks_always;
         let now = Timestamp::now();
-        let waits = outside::waits_instead(store, &changes, ON_THE_COMMAND_LINE, asks_always, now)?;
-        if let Some(question) = waits {
-            return Ok(Saved::Waits(told_that_it_waits(&question, Caller::Command)));
+        let client = Client::named(ON_THE_COMMAND_LINE);
+        let waits = outside::waits_instead(store, &changes, client, asks_always, now)?;
+        if let Some(taken) = waits {
+            return Ok(Saved::Waits(told_that_it_waits(&taken, Caller::Command)));
         }
     }
     let asked = changes.len();
     let changes = one_star_a_day(store, changes, day);
     let taken_stars = changes.len() - asked;
-    Ok(Saved::Now(store.commit(author, changes)?.split_off(taken_stars)))
+    let origin = (author == Author::Llm).then(|| Origin::of(ON_THE_COMMAND_LINE));
+    let mut references = store.commit_from(author, origin, |_| Ok(changes))?;
+    Ok(Saved::Now(references.split_off(taken_stars)))
+}
+
+fn say_how_to_undo(store: &Store, author: Author) {
+    if let Some(word) = store.undo_word().filter(|_| author == Author::Llm) {
+        say(format!("Undo: {}", Caller::Command.undo(&word)));
+    }
+}
+
+fn reads_for_an_assistant(command: &Command) -> bool {
+    matches!(
+        command,
+        Command::Today
+            | Command::Context(_)
+            | Command::Show { .. }
+            | Command::Find(_)
+            | Command::List(_)
+            | Command::Waiting(_)
+    )
 }
 
 fn open_interface(arguments: &[String]) -> Result<(), Box<dyn Error>> {
@@ -147,6 +171,9 @@ fn run(command: Command, author: Author, wants_json: bool) -> Result<ExitCode, B
         }
         command => command,
     };
+    if (author == Author::Llm || reads_for_an_assistant(&command)) && !location.root.is_dir() {
+        return Err(life_core::Error::NoFolder(location.root).into());
+    }
     let mut store = Store::open(location.root, &location.device)?;
     let day = Zoned::now().date();
     match command {
@@ -168,6 +195,7 @@ fn run(command: Command, author: Author, wants_json: bool) -> Result<ExitCode, B
                         let reference = references.by_ref().take(count).last().unwrap_or_default();
                         say(format!("added {summary} ({reference})"));
                     }
+                    say_how_to_undo(&store, author);
                 }
             }
             hints.iter().for_each(say);
@@ -190,8 +218,8 @@ fn run(command: Command, author: Author, wants_json: bool) -> Result<ExitCode, B
             let context = {
                 let now = Zoned::now();
                 let waiting = Waiting::beside(&store).open(now.timestamp());
-                let waiting: Vec<String> = waiting.iter().map(Question::in_short).collect();
-                Context::of(&snapshot, now.datetime(), &waiting, asked, Caller::Command)
+                let waiting = in_one_line(&waiting, Caller::Command);
+                Context::of(&snapshot, now.datetime(), waiting.as_slice(), asked, Caller::Command)
             };
             if wants_json {
                 say_json(&serde_json::to_value(&context)?);
@@ -209,6 +237,16 @@ fn run(command: Command, author: Author, wants_json: bool) -> Result<ExitCode, B
         }
         Command::Show { area, which } => {
             let snapshot = Snapshot::of(&store, day, day);
+            if let Some((kind, reference)) = exchange::asks_for_a_record(&area, which.as_deref()) {
+                let unknown = || exchange::unknown_area(&area);
+                if wants_json {
+                    say_json(&record::as_json(&store, kind, reference).ok_or_else(unknown)?);
+                } else {
+                    let told = record::told(&store, &snapshot, kind, reference);
+                    say_as_it_is_laid_out(told.ok_or_else(unknown)?);
+                }
+                return Ok(ExitCode::SUCCESS);
+            }
             if wants_json {
                 say_json(&exchange::show(&snapshot, &area, which.as_deref())?);
             } else {
@@ -222,7 +260,7 @@ fn run(command: Command, author: Author, wants_json: bool) -> Result<ExitCode, B
             if wants_json {
                 say_json(&serde_json::to_value(&findings)?);
             } else {
-                say(findings.told(day));
+                say(findings.told(day, Caller::Command));
             }
         }
         Command::Due { notify: wants_notification } => {
@@ -243,10 +281,14 @@ fn run(command: Command, author: Author, wants_json: bool) -> Result<ExitCode, B
         Command::Apply => {
             let mut text = String::new();
             io::stdin().read_to_string(&mut text)?;
-            let changes = as_meant(&store, changes_from(&text)?, day);
+            let changes = as_meant_or_told(&store, changes_from(&text)?, day)
+                .map_err(|error| with_topic(&error.to_string(), author, None))?;
             match save(&mut store, author, changes, day)? {
                 Saved::Waits(told) => say(told),
-                Saved::Now(references) => say(format!("saved {} changes", references.len())),
+                Saved::Now(references) => {
+                    say(format!("saved {} changes", references.len()));
+                    say_how_to_undo(&store, author);
+                }
             }
         }
         Command::Ledger => say_as_it_is_laid_out(hledger_journal(&Book::of(&store))),
@@ -261,11 +303,14 @@ fn run(command: Command, author: Author, wants_json: bool) -> Result<ExitCode, B
         Command::Set { kind, reference, mut fields } => {
             schema::coerce(&kind, &mut fields);
             let change = Change::Set { kind, reference, fields };
-            let changes = as_meant(&store, vec![change], day);
+            let topic = guide::topic_of_kind(change.kind());
+            let changes = as_meant_or_told(&store, vec![change], day)
+                .map_err(|error| with_topic(&error.to_string(), author, topic))?;
             match save(&mut store, author, changes, day)? {
                 Saved::Waits(told) => say(told),
                 Saved::Now(references) => {
                     references.iter().for_each(|reference| say(format!("saved {reference}")));
+                    say_how_to_undo(&store, author);
                 }
             }
         }
@@ -280,26 +325,30 @@ fn run(command: Command, author: Author, wants_json: bool) -> Result<ExitCode, B
             let all = all_that_waits(&store, reference.as_deref(), now)?;
             if wants_json {
                 say_json(&serde_json::to_value(&all)?);
-            } else if all.is_empty() {
-                say("nothing waits");
-            } else {
-                all.iter().for_each(|question| say(became(question, now)));
+            } else if let Some(told) = told_of_waiting(&store, reference.as_deref(), now)? {
+                say_as_it_is_laid_out(told + "\n");
                 if all.iter().any(|question| question.is_open(now)) {
                     say(ANSWER_IN_LIFE);
                 }
+            } else {
+                say("nothing waits");
             }
         }
         Command::Redo if author == Author::Llm => return Err("Only the person can redo.".into()),
-        Command::Undo | Command::Redo => {
-            let is_undo = matches!(command, Command::Undo);
-            let reverted = match (is_undo, author) {
-                (true, Author::Llm) => outside::undo_own(&mut store, None, false, |_| false)?,
-                (true, Author::Me) => store.undo(author)?,
-                (false, _) => store.redo(author)?,
-            };
+        Command::Undo(word) if author == Author::Llm => {
+            let client = Client::named(ON_THE_COMMAND_LINE);
+            let told = outside::undo_own(&mut store, word.as_deref(), client, true, Timestamp::now())?;
+            say(format!("undo: {told}"));
+        }
+        Command::Undo(Some(_)) => {
+            return Err("life undo takes back your last change and needs no word".into());
+        }
+        Command::Undo(None) | Command::Redo => {
+            let is_undo = matches!(command, Command::Undo(_));
+            let reverted = if is_undo { store.undo(author)? } else { store.redo(author)? };
             let verb = if is_undo { "undo" } else { "redo" };
             match reverted {
-                Some(reverted) => say(format!("{verb}: {} ({})", reverted.text, reverted.kind)),
+                Some(reverted) => say(format!("{verb}: {}", outside::told_undone(&reverted))),
                 None => say(format!("nothing to {verb}")),
             }
         }

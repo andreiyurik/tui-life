@@ -1,13 +1,17 @@
-use super::{LETTERS_OF_A_TITLE, Page, Question, facts_of, percent, rounded, task_line};
+use super::{
+    LETTERS_OF_A_TITLE, Page, Question, beside_what_fills_the_day, facts_of, for_its_goal, percent, rounded,
+    task_line,
+};
 use crate::calendar::{Plan, period_from_text};
 use crate::capture::trimmed;
 use crate::exchange::{now_on, period_and_day};
-use crate::focus::{Share, Statistics as FocusSeen};
-use crate::hours::free_on;
+use crate::focus::{Session, Share, Statistics as FocusSeen};
+use crate::hours::{Stretch, UNKNOWN_LENGTH, free_on, hours_on};
 use crate::journal::Journal;
 use crate::need::counted;
 use crate::private::Private;
 use crate::review::{CountedIn, ReviewNote, monday_of};
+use crate::snapshot::Snapshot;
 use crate::statistics::{Counted, Statistics};
 use crate::text::{length_text, shortened, signed_amount, with_facts};
 use crate::today::{EntryState, EntryType};
@@ -21,6 +25,7 @@ const WRITTEN: usize = 20;
 const LATER: usize = 5;
 const SHARES: usize = 8;
 const HABITS: usize = 15;
+const RECORDS: usize = 60;
 const REVIEWS: usize = 4;
 const LETTERS_OF_AN_ANSWER: usize = 90;
 
@@ -41,7 +46,8 @@ pub(super) fn calendar(question: &Question<'_>) -> Option<Page> {
             .into_iter()
             .partition(|plan| question.may_tell(Private::of_plan(plan, &snapshot.today.goals)));
         hidden.extend(private.iter().filter_map(|plan| Private::of_plan(plan, &snapshot.today.goals)));
-        let mut lines: Vec<String> = shown.iter().map(|plan| plan_line(plan)).collect();
+        let hours = hours_on(&snapshot.calendar, day);
+        let mut lines: Vec<String> = shown.iter().map(|plan| plan_line(plan, &hours, snapshot)).collect();
         let more = lines.len().saturating_sub(THINGS_OF_A_DAY);
         if more > 0 && !question.is_whole {
             lines.truncate(THINGS_OF_A_DAY);
@@ -53,15 +59,26 @@ pub(super) fn calendar(question: &Question<'_>) -> Option<Page> {
         if lines.is_empty() && question.which.is_none() && question.is_whole {
             continue;
         }
-        lines.push(if free.is_empty() { "No free time".to_owned() } else { format!("Free: {free}") });
+        let filling: Vec<&str> =
+            shown.iter().filter(|plan| plan.fills_the_day()).map(|plan| plan.text.as_str()).collect();
+        let beside = beside_what_fills_the_day(&filling);
+        lines.push(match free.is_empty() {
+            true => "No free time".to_owned(),
+            false => format!("Free: {free}{beside}"),
+        });
         page.part(&day.strftime("%A %Y-%m-%d").to_string(), lines);
     }
     question.hide(&mut page, "calendar", "thing", &hidden);
-    page.more = Some(format!("Other days: {}", question.how("calendar", "2027-01")));
+    page.more = Some(format!("Other days: {}", question.how("calendar", &question.next_month())));
     Some(page)
 }
 
-fn plan_line(plan: &Plan) -> String {
+fn plan_line(plan: &Plan, hours: &[(&Plan, Stretch)], snapshot: &Snapshot) -> String {
+    let is_it = |other: &Plan| other.reference == plan.reference;
+    let own = hours.iter().find(|(other, _)| is_it(other)).map(|(_, stretch)| *stretch);
+    let meets = |stretch: &Stretch| own.is_some_and(|own| own.meets(*stretch));
+    let at_once = hours.iter().find(|(other, stretch)| !is_it(other) && meets(stretch));
+    let has_no_length = own.is_some() && plan.minutes.is_none();
     let until = plan.until.as_ref().map(|until| format!(" to {until}")).unwrap_or_default();
     let time = plan.time.as_ref().map(|time| format!("{time}{until} ")).unwrap_or_default();
     let kind = serde_json::to_value(plan.kind).unwrap_or_default();
@@ -71,6 +88,9 @@ fn plan_line(plan: &Plan) -> String {
         plan.top.then(|| "the one thing".to_owned()),
         plan.priority.map(|priority| format!("{} priority", priority.name())),
         plan.minutes.map(length_text),
+        has_no_length.then(|| format!("no length given, {} counted", length_text(UNKNOWN_LENGTH))),
+        at_once.map(|(other, _)| format!("at the same time as {}", shortened(&other.text, 40))),
+        plan.goal.as_ref().map(|goal| for_its_goal(goal, snapshot)),
         plan.last_day.map(|last| format!("until {last}")),
         plan.done.then(|| "done".to_owned()),
     ];
@@ -107,11 +127,12 @@ pub(super) fn journal(question: &Question<'_>) -> Option<Page> {
     let later = journal.later.iter().filter(|entry| entry.day.is_some());
     let later = later.map(|entry| task_line(entry, snapshot, true)).collect();
     page.some("Comes later", ["thing that comes later", "things that come later"], later, LATER);
-    page.more = Some(format!(
-        "Another day: {}. Long notes in full: {}",
-        question.how("journal", &day.yesterday().unwrap_or(day).to_string()),
-        question.caller.list("entry"),
-    ));
+    let another =
+        format!("Another day: {}", question.how("journal", &day.yesterday().unwrap_or(day).to_string()));
+    let long = journal.entries.iter().find(|entry| entry.details.is_some());
+    let long =
+        long.map(|entry| format!("One in full: {}", question.caller.record("entry", &entry.reference)));
+    page.more = Some(std::iter::once(another).chain(long).collect::<Vec<_>>().join(". "));
     Some(page)
 }
 
@@ -150,15 +171,23 @@ pub(super) fn focus(question: &Question<'_>) -> Option<Page> {
     page.some("By list", ["list", "lists"], shares(&seen.lists), SHARES);
     page.some("By task", ["task", "tasks"], shares(&seen.tasks), SHARES);
     page.some("By tag", ["tag", "tags"], shares(&seen.tags), SHARES);
-    let records = snapshot.focus.between(seen.first, seen.last).count();
-    if records > 0 {
-        page.never_tell(counted(records as i64, "single record"));
+    let records: Vec<&Session> = snapshot.focus.between(seen.first, seen.last).collect();
+    let mut more = Vec::new();
+    if question.is_whole {
+        let line = |one: &&Session| {
+            let time = one.time.as_ref().map(|time| format!(" {time}")).unwrap_or_default();
+            let title = shortened(one.name(), LETTERS_OF_A_TITLE);
+            format!("{}{time} {}, {title} (ref {})", one.day, length_text(one.minutes), one.reference)
+        };
+        let lines = records.iter().rev().map(line).collect();
+        page.some("Records, the newest first", ["record", "records"], lines, RECORDS);
+    } else if !records.is_empty() {
+        page.never_tell(counted(records.len() as i64, "single record"));
+        let which = format!("{} all", question.which.unwrap_or("week"));
+        more.push(format!("Records: {}", question.how("focus", &which)));
     }
-    page.more = Some(format!(
-        "Records: {}. Other periods: {}",
-        question.caller.list("focus"),
-        question.how("focus", "last week")
-    ));
+    more.push(format!("Other periods: {}", question.how("focus", "last week")));
+    page.more = Some(more.join(". "));
     Some(page)
 }
 
@@ -231,7 +260,12 @@ pub(super) fn habits(question: &Question<'_>) -> Option<Page> {
     }
     page.never_tell("the amount of each day");
     page.more = Some(match question.is_whole {
-        true => format!("Each time: {}", question.caller.list("portion")),
+        true => match today.habits.first() {
+            Some(habit) => {
+                format!("One habit, day by day: {}", question.caller.record("habit", &habit.reference))
+            }
+            None => String::new(),
+        },
         false => {
             format!(
                 "More: {}. Other periods: {}",
