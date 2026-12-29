@@ -4,7 +4,7 @@
 | --- | --- |
 | `Call Anna tomorrow`, `9:30 Dentist @fri`, `- An idea` | task, event, note |
 | `Write the report ~work/website #writing !high for 45m` | task in the list Work, section Website, with a tag, a priority and a length. A list or section that does not exist yet is created |
-| `decision One page first ~website`, `fact Olga makes the photos ~website`, or `- One page first ~website #decision` | note in the list Website with a tag: a decision or a fact of the project. Only a list that exists already counts, any other note stays exactly as typed |
+| `decision: One page first ~website`, `fact: Olga makes the photos ~website/texts`, or `- One page first ~website #decision` | note in the list Website with a tag: a decision or a fact of the project. Only a list that exists already counts, any other note stays exactly as typed |
 | `Write the page #launch` | task for the goal whose title has the word "launch", when no task uses the tag yet |
 | `Call Anna at 15:00 for 30m`, `15:00-16:30 Planning` | task planned at a time, event with an end |
 | `Water the plants every 3 days`, `Pay rent every month on 5`, `Yoga at 19:00 every mon, thu`, `Send the report every last fri` | task or event that repeats. Also `every weekday`, `every 2 weeks`, `every year on 03-08`, `every month on last day` |

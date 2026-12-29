@@ -8,7 +8,7 @@ use crate::store::{Record, Store};
 use crate::today::{Entry, EntryState, EntryType};
 use jiff::civil::Date;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub const INBOX: &str = "Inbox";
 
@@ -99,18 +99,22 @@ impl Tasks {
                 .list
                 .as_ref()
                 .and_then(|reference| tasks.lists.iter_mut().find(|list| list.reference == *reference));
-            if let Some(list) = list {
-                if let Some(section) = &entry.section
-                    && !list.sections.contains(section)
-                {
-                    list.sections.push(section.clone());
-                }
-                list.open += usize::from(entry.is_open_task() && entry.parent.is_none());
+            if let Some(list) = list
+                && let Some(section) = &entry.section
+                && !list.sections.contains(section)
+            {
+                list.sections.push(section.clone());
             }
             if entry.entry_type == EntryType::Task && entry.stands_alone() {
                 let is_open = entry.state == EntryState::Open;
                 if is_open { &mut tasks.open } else { &mut tasks.done }.push(entry.clone());
             }
+        }
+        let open: BTreeSet<&str> = tasks.open.iter().map(|entry| entry.reference.as_str()).collect();
+        let is_inside = |entry: &Entry| entry.parent.as_deref().is_some_and(|parent| open.contains(parent));
+        for list in &mut tasks.lists {
+            let own = tasks.open.iter().filter(|entry| entry.list.as_ref() == Some(&list.reference));
+            list.open = own.filter(|entry| !is_inside(entry)).count();
         }
         tasks
     }

@@ -356,7 +356,11 @@ impl Projects {
     }
 
     pub fn recorded(store: &Store) -> BTreeSet<String> {
-        let is_shown = |record: &&Record| text_of(record, "state") != Some(OFF);
+        let is_shown = |record: &&Record| {
+            let stage = text_of(record, "state");
+            let has_a_stage = Stage::ALL.iter().any(|known| Some(known.name()) == stage);
+            has_a_stage && store.record("list", &record.reference).is_some()
+        };
         store.records(PROJECT).filter(is_shown).map(|record| record.reference.clone()).collect()
     }
 

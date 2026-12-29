@@ -1,9 +1,9 @@
 use super::{CAPTURE_PROMPT, CapturePanel, Typing, Ui};
 use crate::suggestions::SuggestionList;
 use crate::typing_window::PADDING;
+use life_core::capture::starts_a_kept_note;
 use life_core::complete::{Completion, complete, complete_day, every_command};
 use life_core::layout::on_us_layout;
-use life_core::project::{DECISION, FACT};
 use opentui::prelude::*;
 
 impl Ui {
@@ -35,9 +35,7 @@ impl Ui {
         if self.has_more_to_show() {
             let mut commands = every_command();
             if self.0.screen.with(|screen| screen.is_on_projects() && screen.project().is_some()) {
-                commands
-                    .suggestions
-                    .sort_by_key(|command| ![DECISION, FACT].contains(&command.text.as_str()));
+                commands.suggestions.sort_by_key(|command| !starts_a_kept_note(&command.text));
             }
             self.offer(commands);
         }

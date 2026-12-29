@@ -15,7 +15,7 @@ pub const DAYS_BACK: i64 = 14;
 const ACTIVE: &str = "active";
 const DAYS_WITHOUT_A_YEAR: i64 = 300;
 const HOW_TO_DECIDE: &str =
-    "None yet. Press a and type decision One page first, or fact Olga makes the photos";
+    "None yet. Press a and type decision: One page first, or fact: Olga makes the photos";
 const ALL: &str = "all";
 const TASKS: usize = 12;
 const EVENTS: usize = 10;

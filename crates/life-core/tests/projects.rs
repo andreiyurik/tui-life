@@ -3,7 +3,7 @@ use jiff::ToSpan;
 use jiff::civil::{Date, date};
 use life_core::action::as_meant;
 use life_core::brief::{self, Brief, Reader};
-use life_core::capture::{CaptureKind, Known, Target, parse, parse_into, parse_lines};
+use life_core::capture::{CaptureKind, Known, Target, parse, parse_into, parse_lines, refusal_into};
 use life_core::exchange;
 use life_core::lists::drop_list;
 use life_core::need::NeedType;
@@ -476,7 +476,7 @@ fn a_note_goes_to_a_list_that_exists_and_stays_as_typed_otherwise() {
         (&"site".into(), Some("decision"))
     );
     assert_eq!(note.summary, "One page first, in Site, #decision");
-    for typed in ["About ~7 people #later", "Ask ~nobody #decision", "Just #one word"] {
+    for typed in ["About ~7 people #later", "Ask ~nobody #later", "Just #one word"] {
         let note = parse(&format!("- {typed}"), TODAY, &known).unwrap();
         assert_eq!(field(&note.changes[0], "text").unwrap(), typed);
         assert_eq!(field(&note.changes[0], "list"), None);
@@ -777,38 +777,149 @@ fn reached_and_dropped_goals_stand_in_both_forms() {
     assert!(text.contains("for Goal won"), "{text}");
 }
 
-#[test]
-fn decision_and_fact_start_a_kept_note_only_with_a_project() {
+fn desk_with_sections() -> Desk {
     let mut desk = Desk::new();
-    desk.save(vec![new_list("Site", &[]), new_list("Home", &[])]);
-    let known = desk.seen().known;
-    let read = |line: &str, target: &Target| parse_into(line, target, TODAY, &known).unwrap();
-    let kept = |line: &str, target: &Target| {
-        let changes = read(line, target).changes;
-        let text = |name: &str| field(&changes[0], name).map(ToString::to_string).unwrap_or_default();
-        [text("type"), text("text"), text("list"), text("tags")].join(" ").replace('"', "")
-    };
-    let nothing = Target::default();
-    let site = Target { list: Some("site".to_owned()), is_about_projects: true, ..Target::default() };
-    assert_eq!(kept("decision Use Shopify ~site", &nothing), "note Use Shopify site [decision]");
-    assert_eq!(kept("Decision Use Shopify #shop", &site), "note Use Shopify site [decision,shop]");
-    assert_eq!(kept("fact Olga makes the photos ~home", &site), "note Olga makes the photos home [fact]");
-    assert_eq!(read("decision Use Shopify", &nothing).kind, CaptureKind::Task);
-    assert_eq!(kept("decision Use Shopify ~site", &nothing), kept("- Use Shopify ~site #decision", &nothing));
+    let sections = ["Website".to_owned(), "Big clients".to_owned()];
+    desk.save(vec![new_list("Work", &sections), new_list("Home", &[])]);
+    desk
 }
 
 #[test]
-fn a_mistyped_list_of_a_decision_gets_a_hint() {
-    let mut desk = Desk::new();
-    desk.save(vec![new_list("Site", &[])]);
-    let hints = |line: &str| parse_lines([line], TODAY, desk.seen().known).hints;
-    assert_eq!(
-        hints("- Tomatoes ~nolist #decision"),
-        ["There is no list \"nolist\", so no project got this: use one of ~site"]
-    );
-    assert_eq!(hints("fact Tomatoes ~nolist").len(), 1);
-    assert_eq!(hints("- Tomatoes #fact"), ["No project is named, so none got this: use one of ~site"]);
-    for line in ["- Tomatoes ~site #decision", "- Tomatoes ~nolist", "Buy tomatoes ~nolist"] {
-        assert!(hints(line).is_empty(), "{line}");
+fn the_window_the_message_and_the_record_of_a_kept_note_agree() {
+    let mut desk = desk_with_sections();
+    let nothing = Target::default();
+    let home = Target { list: Some("home".to_owned()), is_about_projects: true, ..Target::default() };
+    let in_section =
+        Target { list: Some("work".to_owned()), section: Some("Website".to_owned()), ..Target::default() };
+    for (line, target, wanted) in [
+        ("decision: Blue ~work/website", &nothing, "Blue|work|Website|decision"),
+        ("decision: Blue ~work/website", &home, "Blue|work|Website|decision"),
+        ("DECISION: Blue ~Work/big-clients #color", &nothing, "Blue|work|Big clients|decision,color"),
+        ("decision:Blue ~work", &nothing, "Blue|work||decision"),
+        ("вусшышщтЖ Синий ~work", &nothing, "Синий|work||decision"),
+        ("Афсе: Синий ~work", &nothing, "Синий|work||fact"),
+        ("fact: Olga makes the photos", &home, "Olga makes the photos|home||fact"),
+        ("fact: Olga makes the photos", &in_section, "Olga makes the photos|work|Website|fact"),
+        ("- Blue ~work/website #decision", &home, "Blue|work|Website|decision"),
+        ("- Blue #decision", &home, "Blue|home||decision"),
+        ("fact: Ask ~7 people ~work", &nothing, "Ask ~7 people|work||fact"),
+    ] {
+        let known = desk.seen().known;
+        assert_eq!(refusal_into(line, target, TODAY, &known), None, "{line}");
+        let capture = parse_into(line, target, TODAY, &known).unwrap();
+        assert_eq!(capture.kind, CaptureKind::Note, "{line}");
+        let told = capture.told(TODAY);
+        desk.save(capture.changes);
+        let seen = desk.seen();
+        let kept = seen.entries.last().unwrap();
+        let (list, section) = (kept.list.clone().unwrap(), kept.section.clone().unwrap_or_default());
+        assert_eq!([&kept.text, &list, &section, &kept.tags.join(",")].map(String::as_str).join("|"), wanted);
+        let place = seen.tasks.place_of(kept).unwrap();
+        assert!(told.starts_with(&format!("note: {}, in {place}, #", kept.text)), "{told}");
     }
+}
+
+#[test]
+fn a_kept_note_for_a_name_that_is_not_there_is_refused_with_the_nearest() {
+    let desk = desk_with_sections();
+    let home = Target { list: Some("home".to_owned()), is_about_projects: true, ..Target::default() };
+    for (line, reason) in [
+        ("decision: Two pages ~hoem", "There is no list \"hoem\". The nearest is ~home"),
+        ("- Two pages ~hoem #fact", "There is no list \"hoem\". The nearest is ~home"),
+        ("fact: Two ~work/webiste", "There is no section \"webiste\" in Work. The nearest is ~work/website"),
+        ("fact: Two ~work/web", "There is no section \"web\" in Work. The nearest is ~work/website"),
+        ("fact: Two ~garden", "There is no list \"garden\". Use one of ~work, ~work/website"),
+        ("decision: ~work", "Write the decision after decision: in the same line"),
+    ] {
+        let known = desk.seen().known;
+        assert_eq!(parse_into(line, &home, TODAY, &known), None, "{line}");
+        let told = refusal_into(line, &home, TODAY, &known).unwrap();
+        assert!(told.starts_with(reason), "{line}: {told}");
+        let read = parse_lines([line], TODAY, known);
+        assert!(read.captures.is_empty() && read.hints.is_empty() && read.refused[0].contains(reason));
+    }
+    let read = parse_lines(["decision: Two pages"], TODAY, desk.seen().known);
+    assert!(
+        read.captures.is_empty() && read.refused[0].contains("No project is named. Use one of ~work, ~home")
+    );
+}
+
+#[test]
+fn without_a_colon_the_words_start_an_ordinary_task() {
+    let known = desk_with_sections().seen().known;
+    for line in ["Fact check the prices ~work 45m", "decision about the venue tomorrow", "Fact-check ~work"] {
+        let read = parse_lines([line], TODAY, known.clone());
+        assert_eq!(read.captures[0].kind, CaptureKind::Task, "{line}");
+        assert!(read.hints.is_empty() && read.refused.is_empty(), "{line}");
+    }
+    let read = parse_lines(["- Tomatoes #fact"], TODAY, known);
+    assert_eq!(read.captures[0].summary, "Tomatoes #fact");
+    assert_eq!(read.hints, ["No project is named, so none got this. Use one of ~work, ~home"]);
+}
+
+#[test]
+fn a_project_made_again_over_a_leftover_record_stands_on_the_board() {
+    for (line, fields) in [
+        (
+            "project Site",
+            fields! { "list": "site", "state": "waiting", "waiting_for": "x", "purpose": "Old" },
+        ),
+        ("project Site ~/S", fields! { "list": "site", "state": "active", "purpose": "Old" }),
+    ] {
+        let mut desk = Desk::new();
+        desk.save(vec![new_list("Site", &[])]);
+        desk.save(vec![Change::drop("list", "site")]);
+        let folder = desk.folder.path().join("events/phone");
+        fs::create_dir_all(&folder).unwrap();
+        let event = json!({
+            "id": format!("{}/9/phone", now().strftime("%Y-%m-%dT%H:%M:%S.000Z")), "by": "me", "do": "set",
+            "kind": "project", "ref": "site", "fields": fields,
+        });
+        fs::write(folder.join("2026-12.jsonl"), format!("{event}\n")).unwrap();
+        desk.store.refresh().unwrap();
+        assert_eq!(desk.store.records("project").count(), 1);
+        desk.type_line(line);
+        let site = desk.project("site");
+        assert_eq!((site.state, site.state_is_assumed), (Some(Stage::Active), false), "{line}");
+        assert!(is_clean(&site), "{site:?}");
+    }
+}
+
+fn subtask(reference: &str, parent: &str, more: Fields) -> Change {
+    let mut fields = fields! { "type": "task", "text": reference, "state": "open", "parent": parent };
+    fields.extend(more);
+    Change::set("entry", reference, fields)
+}
+
+#[test]
+fn open_tasks_are_counted_in_one_way_and_a_subtask_of_a_dropped_task_is_not_lost() {
+    let mut desk = desk_with_sections();
+    desk.save(vec![
+        task("Parent", "work", fields! {}),
+        subtask("Dated", "Parent", fields! { "day": TODAY }),
+        subtask("Undated", "Parent", fields! {}),
+        subtask("Finished", "Parent", fields! { "state": "done" }),
+        task("Other", "work", fields! {}),
+        subtask("Inside", "Other", fields! { "day": TODAY }),
+    ]);
+    let counts = |desk: &Desk| {
+        let seen = desk.seen();
+        let project = seen.projects.get("work").unwrap();
+        (project.open_tasks, brief(desk, "work").tasks_open, seen.tasks.list("work").unwrap().open)
+    };
+    assert_eq!(counts(&desk), (2, 2, 2));
+    desk.save(vec![Change::set("entry", "Parent", fields! { "state": "dropped" })]);
+    assert_eq!(counts(&desk), (3, 3, 3));
+    let text = brief(&desk, "work").markdown();
+    for line in ["- [ ] Dated (", "- [ ] Undated (", "- [ ] Other ("] {
+        assert!(text.contains(line), "{line} in {text}");
+    }
+    let shown: Vec<String> = desk.seen().tasks.open.iter().map(|task| task.text.clone()).collect();
+    assert!(shown.contains(&"Undated".to_owned()) && !text.contains("Finished"), "{shown:?}");
+    desk.save(vec![Change::set("entry", "Parent", fields! { "state": "done" })]);
+    let (project, brief, list) = counts(&desk);
+    assert_eq!((project, list), (brief, brief));
+    desk.save(vec![Change::set("entry", "Parent", fields! { "state": "open" })]);
+    assert_eq!(counts(&desk), (2, 2, 2));
+    assert_eq!(desk.seen().tasks.find("Parent").unwrap().subtasks.len(), 3);
 }

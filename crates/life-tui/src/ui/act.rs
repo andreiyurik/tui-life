@@ -621,10 +621,11 @@ impl Ui {
         if self.stop_repeating(&id) {
             return;
         }
+        if self.drop_with_its_subtasks(&id) {
+            return;
+        }
         let (change, said) = match id {
-            RowId::Entry(reference) | RowId::Leftover(reference) | RowId::Candidate(reference) => {
-                (Change::set("entry", reference, fields! { "state": "dropped" }), "Dropped")
-            }
+            RowId::Entry(_) | RowId::Leftover(_) | RowId::Candidate(_) => return,
             RowId::Goal(reference) => {
                 (Change::set("goal", reference, fields! { "state": "dropped" }), "Dropped")
             }
@@ -682,6 +683,14 @@ impl Ui {
         }
     }
 
+    fn drop_with_its_subtasks(&self, id: &RowId) -> bool {
+        let (RowId::Entry(reference) | RowId::Leftover(reference) | RowId::Candidate(reference)) = id else {
+            return false;
+        };
+        self.drop_named(reference);
+        true
+    }
+
     fn stop_repeating(&self, id: &RowId) -> bool {
         let (RowId::Entry(reference) | RowId::Leftover(reference) | RowId::Candidate(reference)) = id else {
             return false;
@@ -729,7 +738,7 @@ impl Ui {
             if entry.is_repeating() {
                 return action::skip(entry, self.today());
             }
-            vec![Change::set("entry", &entry.reference, fields! { "state": "dropped" })]
+            action::let_go(&self.0.store.borrow(), entry)
         };
         let leftovers = self.0.screen.with(|screen| screen.data.today.leftovers.clone());
         let changes: Vec<Change> = leftovers.iter().flat_map(let_go).collect();

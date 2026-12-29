@@ -388,11 +388,17 @@ fn paint_cards(
         let facts = projects.iter().map(|project| Facts::of(materials.palette, screen, project));
         facts.map(|facts| facts.lines(canvas, shape, area.width - 3, rows_of_a_step)).collect()
     };
-    let full = lines_of(canvas, ROWS_OF_A_LONG_STEP);
-    let height = full.iter().map(|lines| lines.len() as i32 + gap).sum::<i32>();
     let has_foot = screen.has_older() && column.stage == Stage::Done;
     let room = area.height + gap - i32::from(has_foot);
-    let cards = if height <= room { full } else { lines_of(canvas, 1) };
+    let mut cards = lines_of(canvas, 1);
+    let mut spare = room - cards.iter().map(|lines| lines.len() as i32 + gap).sum::<i32>();
+    for (card, full) in cards.iter_mut().zip(lines_of(canvas, ROWS_OF_A_LONG_STEP)) {
+        let more = full.len() as i32 - card.len() as i32;
+        if more <= spare {
+            spare -= more;
+            *card = full;
+        }
+    }
     let height_of = |at: usize| cards.get(at).map_or(1, |lines| lines.len() as i32 + gap);
     let chosen = screen.project().and_then(|own| projects.iter().position(|card| card.list == own.list));
     let shelves = &screen.board.shelves;

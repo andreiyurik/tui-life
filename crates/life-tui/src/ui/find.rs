@@ -547,7 +547,7 @@ impl Ui {
         self.return_to_found();
     }
 
-    fn drop_named(&self, reference: &str) {
+    pub(super) fn drop_named(&self, reference: &str) {
         let Some(entry) = self.entry_now(reference) else { return };
         let changes = action::let_go(&self.0.store.borrow(), &entry);
         if self.commit(changes).is_some() {

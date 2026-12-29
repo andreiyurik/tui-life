@@ -288,7 +288,7 @@ pub const SHORTCUTS: &[Shortcut] = &[
     hidden(Act::Go(Page::Review), &["9"]),
     on_desk(Act::Open, "Enter", "open, or into the project"),
     on_board(Act::Open, "Enter", "its tasks"),
-    on_board(Act::Add, "a", "step, decision or fact"),
+    on_board(Act::Add, "a", "step, decision: or fact:"),
     on_board(Act::Tomorrow, ">", "to the next stage"),
     on_board(Act::NoDay, "<", "stage before, or off"),
     told(Where::OnBoard, shortcut(Act::Finish, &["shift+d"], "D", "finished, to Done")),

@@ -205,9 +205,22 @@ pub fn every_entry(store: &Store, today: Date) -> Vec<Entry> {
         .filter(|entry| named.contains(entry.reference.as_str()))
         .map(|entry| (entry.reference.clone(), (entry.list.clone(), entry.section.clone())))
         .collect();
+    let let_go: BTreeSet<String> = entries
+        .iter()
+        .filter(|entry| entry.state == EntryState::Dropped && named.contains(entry.reference.as_str()))
+        .map(|entry| entry.reference.clone())
+        .collect();
     let mut subtasks: BTreeMap<String, Vec<Entry>> = BTreeMap::new();
     for entry in &mut entries {
         let Some(parent) = entry.parent.clone() else { continue };
+        if entry.is_open_task() && let_go.contains(&parent) {
+            if let Some((list, section)) = places.get(&parent).filter(|_| entry.list.is_none()) {
+                entry.list.clone_from(list);
+                entry.section.clone_from(section);
+            }
+            entry.parent = None;
+            continue;
+        }
         if let Some((list, section)) = places.get(&parent) {
             entry.list.clone_from(list);
             entry.section.clone_from(section);

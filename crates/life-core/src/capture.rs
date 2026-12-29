@@ -10,7 +10,7 @@ use crate::lifetime::{BORN, birth_date};
 use crate::money::{
     AccountType, Book, NET_WORTH, Transaction, TransactionType, amount_text, capitalized, parse_amount, plain,
 };
-use crate::project::{DECISION, FACT, PROJECT, Stage};
+use crate::project::{PROJECT, Stage};
 use crate::repeat::weekday_named;
 use crate::schema::{self, MOST_DAYS_LONG, slug};
 use crate::series::{Series, days_between};
@@ -24,6 +24,7 @@ use task::{list, task_or_event};
 mod countdown;
 mod focus;
 mod habit;
+mod note;
 mod project;
 mod spent;
 mod task;
@@ -32,6 +33,7 @@ pub use countdown::day_of_countdown;
 pub use focus::KnownThing;
 pub(crate) use focus::time_and_length_at_start;
 pub use habit::KnownHabit;
+pub use note::{kept_note_without_a_list, kept_word_without_a_colon, starts_a_kept_note};
 pub(crate) use task::clock_time;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -183,8 +185,8 @@ pub const RECIPES: &[Recipe] = &[
     recipe("since", "since Quit smoking 2026-02-20", "countdown", None),
     recipe("list", "list Work: To do, Waiting", "list", Some("list")),
     recipe("project", "project Blog ~/Documents/blog", "project", None),
-    recipe("decision", "decision One page first ~work", "note", None),
-    recipe("fact", "fact Olga makes the photos ~work", "note", None),
+    recipe("decision:", "decision: One page first ~work", "note", None),
+    recipe("fact:", "fact: Olga makes the photos ~work", "note", None),
     recipe("", "coffee 4 usd #food", "expense", None),
     recipe("", "+2500 usd salary", "income", None),
     recipe("balance", "balance mono 12000 uah", "account", Some("account")),
@@ -220,11 +222,22 @@ pub fn is_unclear_birth_date(input: &str, today: Date) -> bool {
 }
 
 pub fn refusal(input: &str, today: Date, known: &Known) -> Option<String> {
+    refusal_for(input, None, today, known)
+}
+
+pub fn refusal_into(input: &str, target: &Target, today: Date, known: &Known) -> Option<String> {
+    refusal_for(input, Some(target), today, known)
+}
+
+fn refusal_for(input: &str, target: Option<&Target>, today: Date, known: &Known) -> Option<String> {
     if is_unclear_birth_date(input, today) {
         return Some(BIRTH_DATE_WANTED.to_owned());
     }
-    let context = Context { today, planned: today, known, parent: None, target: None };
+    let context = Context { today, planned: today, known, parent: None, target };
     let input = input.split_whitespace().collect::<Vec<_>>().join(" ");
+    if let note::Read::Refused(reason) = note::read(&input, context) {
+        return Some(reason);
+    }
     let line = Line::read(after_a_ready_word(&input, context), context);
     let is_goal_unfinished = is_goal(&line) && command(&line, context).is_none();
     is_goal_unfinished.then(|| GOAL_WANTED.to_owned()).or_else(|| unclear_measure(&line.words, known))
@@ -838,8 +851,10 @@ fn parse_in(input: &str, context: Context<'_>) -> Option<Capture> {
     if input.is_empty() {
         return None;
     }
-    if let Some(note) = note(&input, context) {
-        return Some(note);
+    match note::read(&input, context) {
+        note::Read::Note(note) => return Some(*note),
+        note::Read::Refused(_) => return None,
+        note::Read::SomethingElse => {}
     }
     if is_unclear_birth_date(&input, today) {
         return None;
@@ -1144,98 +1159,6 @@ fn library(input: &str, context: Context<'_>) -> Option<Capture> {
     }
     let made = Capture::one(kind, format!("{title} to the library"), None, Change::create("item", fields));
     Some(made.with_parts(vec![Part::new("to the library")]))
-}
-
-const KEPT_NOTES: [&str; 2] = [DECISION, FACT];
-
-fn kept_word(input: &str) -> Option<(&'static str, &str)> {
-    let (word, rest) = input.trim_start().split_once(char::is_whitespace)?;
-    let kept = KEPT_NOTES.into_iter().find(|kept| word.eq_ignore_ascii_case(kept))?;
-    Some((kept, rest.trim_start()))
-}
-
-fn typed_note(input: &str) -> Option<&str> {
-    ["- ", "– ", "note "].iter().find_map(|prefix| strip_prefix_ignoring_case(input, prefix))
-}
-
-pub fn kept_note_without_a_list(input: &str, known: &Known) -> Option<String> {
-    let input = input.trim();
-    let words = || input.split_whitespace();
-    let is_tagged = || {
-        typed_note(input).is_some()
-            && words().any(|word| {
-                KEPT_NOTES
-                    .iter()
-                    .any(|kept| word.strip_prefix('#').is_some_and(|tag| tag.eq_ignore_ascii_case(kept)))
-            })
-    };
-    if kept_word(input).is_none() && !is_tagged() {
-        return None;
-    }
-    let name = words().find_map(|word| word.strip_prefix('~').filter(|name| !name.is_empty()));
-    let is_there = |name: &str| known.lists.iter().any(|list| list.is_named(name));
-    let lists: Vec<&str> =
-        known.lists.iter().filter(|list| list.is_active()).map(|list| list.reference.as_str()).collect();
-    let choices = match lists.as_slice() {
-        [] => "there is none yet, project Website makes one".to_owned(),
-        lists => format!("use one of ~{}", lists.join(", ~")),
-    };
-    if words().filter_map(|word| word.strip_prefix('~')).any(is_there) {
-        return None;
-    }
-    match name {
-        Some(name) => Some(format!("There is no list \"{name}\", so no project got this: {choices}")),
-        None => Some(format!("No project is named, so none got this: {choices}")),
-    }
-}
-
-fn note(input: &str, context: Context<'_>) -> Option<Capture> {
-    let kept = kept_word(input);
-    let typed = kept.map(|(_, rest)| rest).or_else(|| typed_note(input))?;
-    let known = &context.known.lists;
-    let words: Vec<&str> = typed.split(' ').collect();
-    let list_in = |word: &str| {
-        let name = word.strip_prefix('~')?;
-        let mut named = known.iter().filter(|list| list.is_named(name));
-        named.clone().find(|list| list.is_active()).or_else(|| named.next())
-    };
-    let named = words.iter().enumerate().find_map(|(at, word)| Some((at, list_in(word)?)));
-    let of_target = || {
-        let target = context.target.filter(|target| target.is_about_projects)?;
-        known.iter().find(|list| Some(&list.reference) == target.list.as_ref())
-    };
-    let list = named.map(|(_, list)| list).or_else(of_target);
-    let is_tag = |word: &str| word.starts_with('#') && !slug(word).is_empty();
-    let is_read = |at: usize| named.is_some_and(|(place, _)| place == at) || is_tag(words[at]);
-    let is_empty = (0..words.len()).all(is_read);
-    if kept.is_some() && (list.is_none() || is_empty) {
-        return None;
-    }
-    let day = context.planned;
-    let mut fields = fields! { "type": "note", "state": "open", "day": day };
-    let mut parts = Vec::new();
-    let mut text = typed.to_owned();
-    if let Some(list) = list.filter(|_| !is_empty) {
-        let mut tags: Vec<String> = kept.iter().map(|(tag, _)| (*tag).to_owned()).collect();
-        for tag in words.iter().filter(|word| is_tag(word)).map(|word| slug(word)) {
-            if !tags.contains(&tag) {
-                tags.push(tag);
-            }
-        }
-        let kept: Vec<&str> = (0..words.len()).filter(|at| !is_read(*at)).map(|at| words[at]).collect();
-        text = kept.join(" ");
-        fields.extend(fields! { "list": list.reference });
-        parts.push(Part::new(format!("in {}", list.title)));
-        if !tags.is_empty() {
-            parts.push(Part::new(tags.iter().map(|tag| format!("#{tag}")).collect::<Vec<_>>().join(" ")));
-            fields.extend(fields! { "tags": tags });
-        }
-    }
-    let told = std::iter::once(text.as_str()).chain(parts.iter().map(|part| part.text.as_str()));
-    let summary = told.collect::<Vec<_>>().join(", ");
-    fields.extend(fields! { "text": text });
-    let change = Change::create("entry", fields);
-    Some(Capture::one(CaptureKind::Note, summary, Some(day), change).with_parts(parts))
 }
 
 fn income(line: &Line<'_>, context: Context<'_>) -> Option<Capture> {

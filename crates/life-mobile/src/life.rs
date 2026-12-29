@@ -213,11 +213,7 @@ impl Life {
     pub fn drop_entry(&self, reference: String) -> Said {
         let mut desk = self.desk();
         let entry = desk.entry(&reference)?;
-        let changes = if entry.is_repeating() {
-            action::stop(&desk.store, &entry)
-        } else {
-            vec![Change::set("entry", &reference, fields! { "state": "dropped" })]
-        };
+        let changes = action::let_go(&desk.store, &entry);
         desk.save(changes)?;
         Ok(format!("Dropped: {}", entry.text))
     }

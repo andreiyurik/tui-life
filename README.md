@@ -245,7 +245,7 @@ A card says what to do next, when, how much is done, the focused time of this we
 | `e` | Its stage, what it is for, what it waits for |
 | `z` | Shows and hides older finished projects |
 
-A decision or a fact worth keeping is one line: press `a` on the chosen project and type `decision One page first` or `fact Olga makes the photos`. From any other page name the project, as in `decision One page first ~website`. `Space` shows them on the page of the project, and the Journal keeps the day.
+A decision or a fact worth keeping is one line: press `a` on the chosen project and type `decision: One page first` or `fact: Olga makes the photos`. From any other page name the project, or a section of it, as in `decision: One page first ~website/texts`. A name that is not there is not saved: the window says which one is the nearest. Without the colon the line is an ordinary task. `Space` shows them on the page of the project, and the Journal keeps the day.
 
 Waiting asks one question: `photos from Olga 8 jan`. Without a day Life asks again in a week.
 

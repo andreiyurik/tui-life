@@ -54,7 +54,10 @@ use jiff::{Timestamp, ToSpan, Zoned};
 use library::Rated;
 use life_core::action;
 use life_core::calendar::day_to_go;
-use life_core::capture::{self, Capture, CaptureKind, Target, kept_note_without_a_list, recipe_for, trimmed};
+use life_core::capture::{
+    self, Capture, CaptureKind, Target, kept_note_without_a_list, kept_word_without_a_colon, recipe_for,
+    starts_a_kept_note, trimmed,
+};
 use life_core::filter::Filter;
 use life_core::focus::Period;
 use life_core::project::Stage;
@@ -676,41 +679,42 @@ impl Ui {
         matches!(*self.0.typing.borrow(), Typing::New | Typing::Subtask(_) | Typing::Step(_))
     }
 
+    fn target_of_the_line(&self, screen: &Screen) -> Target {
+        let is_journal = screen.page == Page::Journal && !screen.is_focused;
+        let wanted_on = screen.asks_for_the_one_on().filter(|_| *self.0.typing.borrow() == Typing::New);
+        let planned =
+            if is_journal { screen.data.journal.day } else { wanted_on.unwrap_or(screen.data.today.day) };
+        let target = if screen.is_on_tasks() {
+            Self::target_of_new(screen)
+        } else if screen.is_on_calendar() {
+            screen.target_on_calendar()
+        } else if let Some(project) = screen.project().filter(|_| screen.is_on_projects()) {
+            let stage = match &*self.0.typing.borrow() {
+                Typing::ProjectIn(stage) => Some(*stage),
+                _ => None,
+            };
+            Target { list: Some(project.list.clone()), is_about_projects: true, stage, ..Target::default() }
+        } else {
+            let is_about_money = screen.page == Page::Money && !screen.is_focused;
+            Target {
+                day: Some(planned),
+                is_about_money,
+                is_about_library: screen.is_on_library(),
+                ..Target::default()
+            }
+        };
+        match &*self.0.typing.borrow() {
+            Typing::Step(goal) => screen.target_of_a_step(goal),
+            _ => target,
+        }
+    }
+
     fn understand(&self, text: &str) -> Option<Capture> {
         let is_new = *self.0.typing.borrow() == Typing::New;
         self.0.screen.with(|screen| {
             let (today, known) = (screen.data.today.day, &screen.data.known);
             let wanted_on = screen.asks_for_the_one_on().filter(|_| is_new);
-            let is_journal = screen.page == Page::Journal && !screen.is_focused;
-            let planned = if is_journal { screen.data.journal.day } else { wanted_on.unwrap_or(today) };
-            let target = if screen.is_on_tasks() {
-                Self::target_of_new(screen)
-            } else if screen.is_on_calendar() {
-                screen.target_on_calendar()
-            } else if let Some(project) = screen.project().filter(|_| screen.is_on_projects()) {
-                let stage = match &*self.0.typing.borrow() {
-                    Typing::ProjectIn(stage) => Some(*stage),
-                    _ => None,
-                };
-                Target {
-                    list: Some(project.list.clone()),
-                    is_about_projects: true,
-                    stage,
-                    ..Target::default()
-                }
-            } else {
-                let is_about_money = screen.page == Page::Money && !screen.is_focused;
-                Target {
-                    day: Some(planned),
-                    is_about_money,
-                    is_about_library: screen.is_on_library(),
-                    ..Target::default()
-                }
-            };
-            let target = match &*self.0.typing.borrow() {
-                Typing::Step(goal) => screen.target_of_a_step(goal),
-                _ => target,
-            };
+            let target = self.target_of_the_line(screen);
             let lines = || text.split(LINE_MARK).map(str::trim).filter(|line| !line.is_empty());
             match &*self.0.typing.borrow() {
                 Typing::Subtask(parent) if text.contains(LINE_MARK) => {
@@ -893,6 +897,12 @@ impl Ui {
         if let Some(hint) = self.lacks_a_project(text) {
             return format!("{described}. {hint}");
         }
+        let without_a_colon = kept_word_without_a_colon(text);
+        if let Some(kept) =
+            without_a_colon.filter(|_| capture.kind == CaptureKind::Task && self.is_on_board())
+        {
+            return format!("{described}. {kept}: saves a {kept}");
+        }
         if self.may_be_an_event(&capture) {
             return format!("{described}. Type event before it to make it an event");
         }
@@ -908,7 +918,7 @@ impl Ui {
         self.0.screen.with(|screen| {
             let goes_to_the_chosen = screen.is_on_projects() && screen.project().is_some();
             let hint = kept_note_without_a_list(text, &screen.data.known);
-            hint.filter(|_| !goes_to_the_chosen || text.contains('~'))
+            hint.filter(|_| !goes_to_the_chosen)
         })
     }
 
@@ -927,7 +937,13 @@ impl Ui {
     }
 
     fn refusal_of(&self, text: &str) -> Option<String> {
-        self.0.screen.with(|screen| capture::refusal(text, screen.data.today.day, &screen.data.known))
+        if text.contains(LINE_MARK) && text.split(LINE_MARK).any(starts_a_kept_note) {
+            return Some("A decision or a fact is one line. Add them one by one".to_owned());
+        }
+        self.0.screen.with(|screen| {
+            let target = self.target_of_the_line(screen);
+            capture::refusal_into(text, &target, screen.data.today.day, &screen.data.known)
+        })
     }
 
     fn submit(&self, text: &str) {
@@ -1020,7 +1036,8 @@ impl Ui {
             self.complain(&format!("Nothing added yet. Type a value after {words}"));
             return;
         }
-        if let Some(reason) = self.refusal_of(text) {
+        let is_a_note = understood.as_ref().is_some_and(|capture| capture.kind == CaptureKind::Note);
+        if let Some(reason) = self.refusal_of(text).filter(|_| !is_a_note) {
             self.0.is_unsaved.set(true);
             self.complain(&format!("Not saved. {reason}"));
             return;

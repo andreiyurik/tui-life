@@ -599,11 +599,11 @@ fn a_decision_is_found_in_tab_and_saved_for_the_chosen_project() {
     let stage = Stage::on_board(SIZES[0]);
     stage.select(card("website"));
     stage.press(&["space"]);
-    stage.must_show(&["Decisions and facts", "decision One page first"]);
+    stage.must_show(&["Decisions and facts", "decision: One page first"]);
     stage.press(&["escape", "a", "tab"]);
-    stage.must_show(&["decision One page first", "fact Olga makes the photos"]);
+    stage.must_show(&["decision: One page first", "fact: Olga makes the photos"]);
     stage.press(&["tab"]);
-    assert_eq!(stage.ui.capture_text(), "decision ");
+    assert_eq!(stage.ui.capture_text(), "decision: ");
     stage.app.type_text("Two pages, no more");
     stage.must_show(&["note", "in Website", "#decision"]);
     stage.press(&["enter"]);
@@ -623,12 +623,90 @@ fn a_decision_is_found_in_tab_and_saved_for_the_chosen_project() {
     assert!(is_listed(&stage));
 }
 
+fn with_sections() -> Vec<Change> {
+    let mut changes = seven_projects();
+    changes.push(Change::set("list", "website", fields! { "sections": ["Texts", "Pictures"] }));
+    changes
+}
+
 #[test]
-fn a_decision_for_an_unknown_project_says_so_before_it_is_saved() {
+fn a_decision_goes_exactly_where_the_window_says_from_every_page() {
+    for page in ["0", "1", "2", "3", "4", "5"] {
+        for (line, told, list, section, text) in [
+            ("decision: One price ~website/texts", "in Website / Texts", "website", "Texts", "One price"),
+            ("Fact: Blue ~shop", "in Shop", "shop", "", "Blue"),
+            ("вусшышщтЖ Синий ~website/pictures", "in Website / Pictures", "website", "Pictures", "Синий"),
+            ("- Two pages ~website/texts #decision", "in Website / Texts", "website", "Texts", "Two pages"),
+        ] {
+            let stage = Stage::on_board_with(with_sections(), SIZES[0]);
+            stage.select(card("office"));
+            stage.press(&[page, "a", "ctrl+u"]);
+            stage.app.type_text(line);
+            stage.must_show(&["note", told]);
+            stage.press(&["enter"]);
+            let entries = stage.saved().entries;
+            let kept = entries.iter().find(|entry| entry.text == text).unwrap();
+            let kept = (kept.list.as_deref(), kept.section.as_deref().unwrap_or_default());
+            assert_eq!(kept, (Some(list), section), "{page} {line}");
+        }
+    }
+}
+
+#[test]
+fn a_decision_for_a_name_that_is_not_there_is_not_saved_and_the_window_stays() {
+    for page in ["0", "1", "2", "5"] {
+        for (line, nearest) in [
+            ("decision: Two pages ~websiet", "There is no list \"websiet\". The nearest is ~website"),
+            ("fact: Two pages ~website/textes", "The nearest is ~website/texts"),
+            ("- Two pages ~webiste #fact", "The nearest is ~website"),
+        ] {
+            let stage = Stage::on_board_with(with_sections(), SIZES[0]);
+            stage.select(card("shop"));
+            stage.press(&[page, "a", "ctrl+u"]);
+            let before = stage.saved().entries.len();
+            stage.app.type_text(line);
+            stage.must_show(&[nearest]);
+            stage.press(&["enter"]);
+            stage.must_show(&[nearest]);
+            assert_eq!(stage.ui.capture_text(), line, "{page}");
+            let saved = stage.saved();
+            assert_eq!((saved.entries.len(), saved.tasks.lists.len()), (before, 8), "{page} {line}");
+        }
+    }
+}
+
+#[test]
+fn without_a_colon_the_line_is_a_task_and_only_the_board_tells_of_the_colon() {
     let stage = Stage::on_board(SIZES[0]);
+    stage.select(card("website"));
+    stage.press(&["a"]);
+    stage.app.type_text("Fact check the prices");
+    stage.must_show(&["task", "in Website", "fact: saves a fact"]);
+    stage.press(&["enter"]);
+    let entries = stage.saved().entries;
+    let task = entries.iter().find(|entry| entry.text == "Fact check the prices").unwrap();
+    assert!(task.is_open_task() && task.tags.is_empty());
     stage.press(&["1", "a"]);
-    stage.app.type_text("decision Two pages ~websit");
-    stage.must_show(&["There is no list \"websit\""]);
+    stage.app.type_text("Decision about the venue tomorrow");
+    stage.must_show(&["task"]);
+    assert!(!stage.shows("saves a decision") && !stage.shows("No project is named"));
+}
+
+#[test]
+fn a_task_dropped_in_the_cockpit_takes_its_open_subtasks_with_it() {
+    let mut changes = seven_projects();
+    changes.push(Change::set(
+        "entry",
+        "inside",
+        fields! { "type": "task", "text": "Inside", "state": "open", "parent": "Write-the-first-page" },
+    ));
+    let stage = Stage::on_board_with(changes, SIZES[0]);
+    stage.press(&["1"]);
+    stage.select(RowId::Entry("Write-the-first-page".to_owned()));
+    stage.press(&["d", "d"]);
+    assert!(stage.saved().tasks.find("inside").is_none());
+    stage.press(&["u"]);
+    assert_eq!(stage.saved().tasks.find("Write-the-first-page").unwrap().subtasks.len(), 1);
 }
 
 #[test]
@@ -660,6 +738,18 @@ fn a_long_step_and_a_long_reason_take_a_second_line() {
         .collect();
     let stage = Stage::on_board_with(crowded, (130, 40));
     assert!(!stage.shows("about prices"));
+    let few: Vec<Change> = (0..5)
+        .flat_map(|at| {
+            let list = format!("p{at}");
+            let step = fields! {
+                "type": "task", "text": "Write the very first page about prices", "state": "open", "list": list,
+            };
+            in_stage(&list, InStage::Active).into_iter().chain([Change::set("entry", format!("t{at}"), step)])
+        })
+        .collect();
+    let stage = Stage::on_board_with(few, (130, 35));
+    let shown = stage.app.text().matches("page about prices").count();
+    assert!((1..5).contains(&shown), "{shown}\n{}", stage.app.text());
 }
 
 #[test]
@@ -718,7 +808,7 @@ fn the_form_offers_the_stages_and_forgets_what_a_moved_project_waited_for() {
 fn the_keys_of_the_board_name_decisions_and_the_day_to_ask_is_written_with_its_reason() {
     let stage = Stage::on_board(SIZES[0]);
     stage.press(&["?"]);
-    stage.must_show(&["step, decision or fact", "finished, to Done", "finished ones from before"]);
+    stage.must_show(&["step, decision: or fact:", "finished, to Done", "finished ones from before"]);
     stage.press(&["escape"]);
     stage.select(card("loan"));
     stage.press(&["m", "l", "enter"]);
