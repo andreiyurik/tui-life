@@ -70,6 +70,17 @@ pub struct LibraryPage {
     first_rack: Cell<usize>,
 }
 
+impl LibraryPage {
+    pub fn scrolled(&self) -> ([usize; RackType::COUNT], usize) {
+        (self.first_piles.get(), self.first_rack.get())
+    }
+
+    pub fn scroll_to(&self, first_piles: [usize; RackType::COUNT], first_rack: usize) {
+        self.first_piles.set(first_piles);
+        self.first_rack.set(first_rack);
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Sizes {
     pub pitch: i32,

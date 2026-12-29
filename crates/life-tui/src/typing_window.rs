@@ -9,6 +9,7 @@ pub const MOST_ROWS_READ: i32 = 2;
 const GAP: i32 = 3;
 const LEAST_CHIP: i32 = 4;
 const REVEALED: f32 = 1.0;
+const SAVED: &str = " ✓ Saved ";
 const WHITE: Rgb = Rgb(255, 255, 255);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -64,6 +65,7 @@ pub struct TypingWindow {
     pub rows: Rows,
     pub is_framed: bool,
     pub is_showing_more: bool,
+    pub is_taking: bool,
     pub enter: &'static str,
     pub drawn: f32,
     pub outcome: Outcome,
@@ -83,6 +85,7 @@ impl TypingWindow {
             rows: Rows::ROOMY,
             is_framed: true,
             is_showing_more: false,
+            is_taking: false,
             enter: "save",
             drawn: REVEALED,
             outcome: Outcome::Open,
@@ -133,14 +136,17 @@ impl TypingWindow {
         let title = format!(" {} ", canvas.fit(&self.title, area.width - 6));
         canvas.fill(Area::new(2, 0, canvas.width_of(&title), 1), self.palette.raised);
         canvas.text(2, 0, &title, Ink::new(self.border_color()).bold());
+        let y = area.height - 1;
         if self.outcome == Outcome::Saved {
+            canvas.fill(Area::new(2, y, SAVED.chars().count() as i32, 1), self.palette.raised);
+            canvas.text(2, y, SAVED, Ink::new(self.palette.good).bold());
             return;
         }
-        let y = area.height - 1;
+        let does = if self.is_taking { "take" } else { self.enter };
         let width = |key: &str, does: &str| (key.len() + does.len() + 3) as i32;
-        let enter = Area::new(2, y, width("Enter", self.enter), 1);
+        let enter = Area::new(2, y, width("Enter", does), 1);
         let close = width("Esc", "close");
-        self.label(canvas, enter, ("Enter", self.enter, Press::Enter));
+        self.label(canvas, enter, ("Enter", does, Press::Enter));
         self.label(canvas, Area::new(area.width - 2 - close, y, close, 1), ("Esc", "close", Press::Close));
         if self.is_showing_more {
             let more = Area::new(enter.right() + 1, y, width("Tab", "shows more"), 1);

@@ -247,9 +247,9 @@ pub struct Screen {
     pub writing: Option<(Detail, i32)>,
     pub writing_hint: Option<Message>,
     pub can_undo: bool,
-    chosen: BTreeMap<Page, RowId>,
+    pub(crate) chosen: BTreeMap<Page, RowId>,
     hits: RefCell<Vec<(Area, Hit)>>,
-    scrolled: RefCell<BTreeMap<ListPlace, Scrolled>>,
+    pub(crate) scrolled: RefCell<BTreeMap<ListPlace, Scrolled>>,
 }
 
 impl Screen {

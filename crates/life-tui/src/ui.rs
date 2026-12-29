@@ -1,5 +1,6 @@
 mod act;
 mod answers;
+mod back;
 mod board;
 mod calendar;
 mod carry;
@@ -31,6 +32,7 @@ mod writing;
 
 use crate::bookcase::Thought;
 use crate::form::{Context, Form};
+use crate::history::{History, Means, Turn};
 use crate::keys::{SHORTCUTS, on_us_layout};
 use crate::lanes::takes_new;
 use crate::outside::Outside;
@@ -41,6 +43,7 @@ use crate::suggestions::SuggestionList;
 use crate::theme::Palette;
 use crate::typing_window::{self, PADDING, TypingWindow};
 use answers::Answerer;
+use back::turn_by;
 use board::Wait;
 use choose::Chooser;
 use filters::{Draft, FilterStep};
@@ -180,12 +183,17 @@ struct Inner {
     clicked_day: Cell<Option<pointer::DayClicked>>,
     rated: RefCell<Option<Rated>>,
     opened_from: RefCell<Option<(Page, RowId)>>,
+    history: RefCell<History>,
     message_number: Cell<u64>,
     is_unreadable: Cell<bool>,
     is_unsaved: Cell<bool>,
     is_saved: Cell<bool>,
     preview: RefCell<String>,
     refused: RefCell<String>,
+    typed_for_you: RefCell<String>,
+    left_line: RefCell<String>,
+    is_left_line_told: Cell<bool>,
+    is_telling_left_line: Cell<bool>,
     across: Cell<i32>,
     anchor: Cell<Option<Anchor>>,
     movement: Cell<u64>,
@@ -271,12 +279,17 @@ impl Ui {
             clicked_day: Cell::new(None),
             rated: RefCell::default(),
             opened_from: RefCell::default(),
+            history: RefCell::default(),
             message_number: Cell::new(0),
             is_unreadable: Cell::new(false),
             is_unsaved: Cell::new(false),
             is_saved: Cell::new(false),
             preview: RefCell::default(),
             refused: RefCell::default(),
+            typed_for_you: RefCell::default(),
+            left_line: RefCell::default(),
+            is_left_line_told: Cell::new(false),
+            is_telling_left_line: Cell::new(false),
             across: Cell::new(1),
             anchor: Cell::new(None),
             movement: Cell::new(0),
@@ -355,7 +368,21 @@ impl Ui {
             .forget();
 
         let ui = self.clone();
-        app.on_key_capture(move |_, _| ui.forget_problem());
+        app.on_key_capture(move |cx, key| {
+            ui.forget_problem();
+            ui.note_place(Some(Means::Key));
+            if ui.is_typing() && on_us_layout(key).matches("ctrl+o") && !ui.is_in_a_series() {
+                ui.turn(Turn::Back);
+                cx.stop_propagation();
+                cx.prevent_default();
+            }
+        });
+        let ui = self.clone();
+        app.on_mouse(move |_, event| {
+            if let Some(turn) = turn_by(event) {
+                ui.turn(turn);
+            }
+        });
         let ui = self.clone();
         app.on_key(move |cx, key| {
             ui.0.touched_at.set(Some(ui.0.app.now()));
@@ -408,6 +435,7 @@ impl Ui {
         let ui = self.clone();
         self.0.screen.on_mouse(move |_, event| {
             if event.kind == MouseEventKind::Down(MouseButton::Left) {
+                ui.note_place(Some(Means::Click(i32::from(event.x), i32::from(event.y))));
                 ui.forget_problem();
                 ui.leave_chat_for(&ui.0.screen);
                 let closes_a_window = ui.is_finding() || ui.is_choosing();
@@ -911,14 +939,17 @@ impl Ui {
                 }
             }
             Typing::Thought(reference, thought) => self.save_thought(reference, thought, &text),
-            Typing::GoToDay => match self.typed_day(&text) {
+            Typing::GoToDay => match self.typed_day(&text).inspect(|_| self.0.history.borrow_mut().jumps()) {
                 Some(day) if self.is_on_calendar() => self.go_on_calendar(day),
                 Some(day) if self.is_on_timeline() => self.go_on_timeline(day),
                 Some(day) if self.is_on_focus_statistics() => self.look_at(Period::Day, day),
                 Some(day) if self.is_on_review() => self.go_to_week(day),
                 Some(day) if self.is_on_a_habit() => self.choose_habit_day(day),
                 Some(day) => self.open_day(day),
-                None => self.complain(&format!("{text} is not a day. Try fri, 15 or 15 jan")),
+                None => {
+                    self.0.is_unsaved.set(true);
+                    self.complain(&format!("{text} is not a day. Try fri, 15 or 15 jan"));
+                }
             },
             Typing::Subtask(parent) => {
                 if let Some(capture) = understood
@@ -1293,7 +1324,7 @@ fn latest_meant(typed: &str, day: Date, today: Date) -> Date {
 }
 
 fn in_one_line(text: &str) -> Option<String> {
-    let lines: Vec<&str> = text.lines().filter(|line| !line.trim().is_empty()).collect();
+    let lines: Vec<&str> = text.split(['\n', '\r']).filter(|line| !line.trim().is_empty()).collect();
     (lines.len() > 1).then(|| lines.join(&format!(" {LINE_MARK} ")))
 }
 

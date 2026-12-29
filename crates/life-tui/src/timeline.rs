@@ -18,7 +18,7 @@ pub struct Timeline {
     pub area: Cell<Area>,
     pub has_room_to_plan: Cell<bool>,
     pub pointed_row: Cell<Option<i32>>,
-    first: Cell<Option<Date>>,
+    pub(crate) first: Cell<Option<Date>>,
     window: Cell<Window>,
     today: Date,
 }

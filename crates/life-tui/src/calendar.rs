@@ -97,6 +97,10 @@ impl Draft {
         matches!(self.way, Way::Held(_))
     }
 
+    pub fn is_nudged(&self) -> bool {
+        self.way == Way::Nudged
+    }
+
     pub fn is_about(&self, reference: &str) -> bool {
         self.reference.as_deref() == Some(reference)
     }
@@ -149,15 +153,15 @@ pub struct CalendarPage {
     pub waiting: Vec<WaitingRow>,
     pub folded: BTreeSet<Filter>,
     pub came_from: Option<CalendarView>,
-    first: Date,
+    pub(crate) first: Date,
     today: Date,
-    beside: Column,
+    pub(crate) beside: Column,
     entry: Option<Entry>,
-    detail_at: RowId,
-    waiting_at: Option<RowId>,
+    pub(crate) detail_at: RowId,
+    pub(crate) waiting_at: Option<RowId>,
     shown: Cell<CalendarView>,
     height: Cell<i32>,
-    is_fresh: Cell<bool>,
+    pub(crate) is_fresh: Cell<bool>,
     is_a_strip: Cell<bool>,
     room: Cell<(i32, i32, i32)>,
 }

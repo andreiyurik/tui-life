@@ -39,7 +39,28 @@ impl<Key> Default for Shelves<Key> {
     }
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct ShelvesPlace<Key: Ord = GroupKey> {
+    first_lane: usize,
+    is_free: bool,
+    starts: BTreeMap<Key, usize>,
+}
+
 impl<Key: Clone + Ord> Shelves<Key> {
+    pub fn place(&self) -> ShelvesPlace<Key> {
+        ShelvesPlace {
+            first_lane: self.first_lane.get(),
+            is_free: self.is_free.get(),
+            starts: self.starts.borrow().clone(),
+        }
+    }
+
+    pub fn stand_at(&self, place: &ShelvesPlace<Key>) {
+        self.first_lane.set(place.first_lane);
+        self.is_free.set(place.is_free);
+        self.starts.borrow_mut().clone_from(&place.starts);
+    }
+
     pub fn follow(&self) {
         self.is_free.set(false);
     }

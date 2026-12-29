@@ -11,17 +11,18 @@ pub struct SuggestionList {
     pub palette: Palette,
     completion: Completion,
     at: usize,
+    first: usize,
     is_chosen: bool,
 }
 
 impl SuggestionList {
     pub fn new(palette: Palette) -> Self {
-        Self { palette, completion: Completion::default(), at: 0, is_chosen: false }
+        Self { palette, completion: Completion::default(), at: 0, first: 0, is_chosen: false }
     }
 
     pub fn show(&mut self, completion: Completion) {
         self.completion = completion;
-        self.at = 0;
+        (self.at, self.first) = (0, 0);
         self.is_chosen = false;
     }
 
@@ -54,7 +55,14 @@ impl SuggestionList {
     }
 
     fn first_shown(&self, rows: usize) -> usize {
-        (self.at + 1).saturating_sub(rows)
+        self.first.clamp((self.at + 1).saturating_sub(rows.max(1)), self.at)
+    }
+
+    pub fn turn(&mut self, by: isize, height: usize) {
+        let rows = height.saturating_sub(1).max(1);
+        let last = self.completion.suggestions.len().saturating_sub(rows);
+        self.first = self.first_shown(rows).saturating_add_signed(by).min(last);
+        self.at = self.at.clamp(self.first, self.first + rows - 1);
     }
 
     pub fn point_at(&mut self, row: usize, height: usize) -> bool {
@@ -98,6 +106,11 @@ impl Component for SuggestionList {
             let start = 1 + names + GAP;
             let about = canvas.fit(&suggestion.about, (area.width - KEY_WIDTH - start).max(0));
             canvas.text(start, y, &about, Ink::new(palette.muted));
+        }
+        let below = suggestions.len().saturating_sub(first + rows);
+        if below > 0 {
+            canvas.legible_on(Some(palette.raised));
+            canvas.text(1, area.height - 1, &format!("↓ {below} more"), Ink::new(palette.muted));
         }
     }
 }

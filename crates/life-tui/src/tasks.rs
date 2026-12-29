@@ -84,7 +84,7 @@ impl TaskRow {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Scroll {
     pub offset: i32,
     pub is_free: bool,
@@ -134,10 +134,10 @@ pub struct TasksPage {
     pub timeline: Timeline,
     kept: Option<String>,
     pub scrolls: [Cell<Scroll>; 3],
-    list_at: RowId,
+    pub(crate) list_at: RowId,
     pub(crate) task_at: Option<RowId>,
     stands_for: Option<(RowId, RowId)>,
-    detail_at: RowId,
+    pub(crate) detail_at: RowId,
     anchor: Option<String>,
     marked_before: BTreeSet<String>,
     remembered: BTreeMap<Filter, RowId>,

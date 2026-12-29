@@ -135,6 +135,9 @@ impl Ui {
     }
 
     fn read_brief(&self, is_reading: bool) {
+        if !is_reading {
+            self.0.history.borrow_mut().returns();
+        }
         self.0.screen.update(|screen| {
             screen.board.is_reading = is_reading;
             screen.board.scrolled.set(0);

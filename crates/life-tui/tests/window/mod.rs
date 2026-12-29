@@ -351,3 +351,180 @@ fn a_task_added_on_a_chosen_day_goes_there() {
     assert_eq!(stage.planned("Call Anna"), Some(date(2027, 1, 12)));
     assert!(matches!(stage.selected(), RowId::Entry(_)));
 }
+
+impl Stage {
+    fn chosen_on_calendar(&self) -> Area {
+        let chosen = self.ui.screen().with(|screen| screen.chosen_place.get());
+        chosen.unwrap_or_else(|| panic!("nothing chosen in\n{}", self.app.text()))
+    }
+
+    fn row_of_the_input(&self) -> usize {
+        self.app.text().lines().position(|line| line.contains("│  › ")).unwrap()
+    }
+}
+
+fn is_apart(one: Area, two: Area) -> bool {
+    one.bottom() <= two.y || two.bottom() <= one.y || one.right() <= two.x || two.right() <= one.x
+}
+
+#[test]
+fn an_open_list_never_covers_the_chosen_day_or_hour() {
+    for size in [(80, 24), (130, 40), (200, 55)] {
+        for view in CalendarView::ALL {
+            let stage = Stage::new(size.0, size.1, Page::Calendar, true);
+            stage.ui.screen().update(|screen| {
+                screen.tasks.views.calendar_mut().view = Some(view);
+                screen.show_view(view);
+            });
+            stage.settle();
+            for day in ["", "4 jan", "13 jan", "20 jan", "30 jan", "13 sep"] {
+                if !day.is_empty() {
+                    stage.press(&["g", "d"]);
+                    stage.enter(day);
+                }
+                for keys in [&[][..], &["j", "j", "j"], &["j", "j", "j", "j"], &["k", "k", "k", "k", "k"]] {
+                    stage.press(keys);
+                    stage.press(&["a"]);
+                    stage.app.type_text("Call Anna ");
+                    stage.settle();
+                    let row = stage.row_of_the_input();
+                    let closed = stage.window().unwrap();
+                    for typed in ["@", "", "tab"] {
+                        match typed {
+                            "@" => stage.app.type_text("@"),
+                            "" => stage.app.press("ctrl+u"),
+                            key => stage.app.press(key),
+                        }
+                        stage.settle();
+                        let (chosen, window) = (stage.chosen_on_calendar(), stage.window().unwrap());
+                        let told = format!("{size:?} {view:?} {day} {keys:?} {typed}\n{}", stage.app.text());
+                        assert!(is_apart(window, chosen), "{chosen:?} {window:?} {told}");
+                        assert_eq!(stage.row_of_the_input(), row, "{told}");
+                        assert!(typed.is_empty() || window.height >= closed.height + 3, "{told}");
+                        assert!(window.y >= 0 && window.bottom() <= i32::from(size.1) - 2, "{told}");
+                    }
+                    stage.press(&["escape"]);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_small_window_stands_under_the_chosen_hour_and_not_on_the_names_of_the_days() {
+    let stage = Stage::new(80, 24, Page::Calendar, true);
+    stage.press(&["g", "d"]);
+    stage.enter("20 jan");
+    for _ in 0..12 {
+        stage.press(&["a"]);
+        let (chosen, window) = (stage.chosen_on_calendar(), stage.window().unwrap());
+        assert!(window.y >= 5, "{chosen:?} {window:?}\n{}", stage.app.text());
+        assert!(chosen.bottom() + 10 > 22 || window.y >= chosen.bottom(), "{}", stage.app.text());
+        stage.press(&["escape", "j"]);
+    }
+}
+
+#[test]
+fn enter_is_told_to_take_while_a_suggestion_is_chosen() {
+    let stage = Stage::demo(Page::Cockpit);
+    stage.press(&["a", "tab"]);
+    assert!(stage.shows("Enter save"));
+    stage.press(&["down", "down"]);
+    assert!(stage.shows("Enter take") && !stage.shows("Enter save"));
+    stage.press(&["enter"]);
+    assert!(stage.ui.is_typing() && stage.shows("Enter save") && !stage.shows("Enter take"));
+}
+
+#[test]
+fn a_finished_currency_is_not_continued() {
+    let stage = Stage::demo(Page::Cockpit);
+    stage.press(&["a"]);
+    stage.app.type_text("coffee 4 us");
+    stage.settle();
+    assert!(stage.shows("usdt"));
+    stage.app.type_text("d");
+    stage.settle();
+    assert!(!stage.shows("usdt") && !stage.shows("usdc"), "{}", stage.app.text());
+}
+
+#[test]
+fn a_day_that_is_not_understood_keeps_the_window_and_the_text() {
+    let stage = Stage::demo(Page::Calendar);
+    let palette = Palette::default().on_paper(paper(Palette::default()));
+    stage.press(&["g", "d"]);
+    stage.enter("blah");
+    assert!(stage.ui.is_typing() && stage.shows("blah is not a day"), "{}", stage.app.text());
+    assert_eq!(stage.ui.capture_text(), "blah");
+    assert_eq!(stage.color_of_the_border(), Some(palette.warn));
+    assert!(stage.shows("Go to a day"));
+    stage.press(&["ctrl+u"]);
+    stage.enter("12 jan");
+    assert!(!stage.ui.is_typing());
+    assert_eq!(stage.ui.screen().with(|screen| screen.calendar.day), date(2027, 1, 12));
+}
+
+#[test]
+fn up_brings_back_the_line_that_escape_left_and_it_is_told_once() {
+    let stage = Stage::demo(Page::Cockpit);
+    stage.press(&["a"]);
+    stage.app.type_text("Call Anna tomorrow");
+    stage.press(&["escape"]);
+    assert!(!stage.ui.is_typing());
+    stage.press(&["a"]);
+    assert_eq!(stage.ui.capture_text(), "");
+    assert!(stage.shows("Up brings back: Call Anna tomorrow"), "{}", stage.app.text());
+    stage.press(&["escape", "a"]);
+    assert!(!stage.shows("Up brings back"));
+    stage.press(&["up"]);
+    assert_eq!(stage.ui.capture_text(), "Call Anna tomorrow");
+    assert!(stage.shows("○ task   Mon 28 Dec"));
+    stage.press(&["enter"]);
+    assert_eq!(stage.planned("Call Anna"), Some(date(2026, 12, 28)));
+    stage.press(&["a", "up"]);
+    assert_eq!(stage.ui.capture_text(), "");
+}
+
+#[test]
+fn a_long_list_tells_how_much_is_below_and_the_wheel_scrolls_it() {
+    let stage = Stage::new(80, 24, Page::Cockpit, true);
+    stage.press(&["a", "tab"]);
+    let first = stage.line_with("↓");
+    assert!(first.contains(" more"), "{}", stage.app.text());
+    let window = stage.window().unwrap();
+    let wheel = |code: u8| {
+        stage.app.feed(format!("\x1b[<{code};{};{}M", window.x + 10, window.y + 7).as_bytes());
+        stage.settle();
+    };
+    wheel(65);
+    wheel(65);
+    assert_ne!(stage.line_with("↓"), first);
+    assert!(stage.shows("Enter save"));
+    for _ in 0..40 {
+        wheel(65);
+    }
+    assert!(!stage.app.text().lines().any(|line| line.contains('↓') && line.contains(" more")));
+    for _ in 0..50 {
+        wheel(64);
+    }
+    assert_eq!(stage.line_with("↓"), first);
+}
+
+#[test]
+fn a_saved_line_says_so_in_the_border() {
+    let stage = Stage::demo(Page::Cockpit);
+    stage.press(&["a"]);
+    stage.app.type_text("Buy stamps");
+    stage.app.press("enter");
+    assert!(stage.app.text().contains("✓ Saved"));
+    stage.settle();
+    assert!(!stage.shows("✓ Saved"));
+}
+
+#[test]
+fn lines_pasted_with_carriage_returns_stay_apart() {
+    let stage = Stage::demo(Page::Cockpit);
+    stage.press(&["a"]);
+    stage.app.feed(b"\x1b[200~Call Olga\rBuy stamps\x1b[201~");
+    stage.settle();
+    assert!(stage.shows("○ 2 tasks"), "{}", stage.app.text());
+}

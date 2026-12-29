@@ -12,6 +12,7 @@ impl Ui {
         match () {
             () if key.matches("escape") || key.matches("ctrl+c") => self.leave_capture(),
             () if key.matches("ctrl+k") && self.capture_text().is_empty() => self.open_finder(),
+            () if key.matches("up") && !has_choice && self.bring_back_the_left_one() => {}
             () if key.matches("tab") && has_choice => self.accept(),
             () if key.matches("tab") => self.offer_every_command(),
             () if key.matches("right") && has_choice => self.accept(),
@@ -66,14 +67,50 @@ impl Ui {
     fn offer(&self, completion: Completion) {
         let is_showing_more = completion.is_empty() && self.has_more_to_show();
         self.0.capture.list.update(|list| list.show(completion));
-        self.0.capture.window.update(|window| window.is_showing_more = is_showing_more);
+        self.0.capture.window.update(|window| {
+            window.is_showing_more = is_showing_more;
+            window.is_taking = false;
+        });
         self.place_windows();
         self.show_ghost();
     }
 
     fn step_suggestion(&self, by: isize) {
         self.0.capture.list.update(|list| list.step(by));
+        let is_taking = self.0.capture.list.with(SuggestionList::is_chosen);
+        self.0.capture.window.update(|window| window.is_taking = is_taking);
         self.show_ghost();
+    }
+
+    pub(super) fn turn_suggestions(&self, by: isize, height: usize) {
+        self.0.capture.list.update(|list| list.turn(by, height));
+        self.show_ghost();
+    }
+
+    pub(super) fn keep_the_left_one(&self) {
+        let text = self.capture_text();
+        let is_own = text.trim() != self.0.typed_for_you.borrow().trim();
+        if is_own && !text.trim().is_empty() && *self.0.typing.borrow() == Typing::New {
+            *self.0.left_line.borrow_mut() = text;
+            self.0.is_left_line_told.set(false);
+        }
+    }
+
+    pub(super) fn hint_about_the_left_one(&self, text: &str) -> Option<String> {
+        let left = self.0.left_line.borrow();
+        let is_asked = text.is_empty() && *self.0.typing.borrow() == Typing::New && !left.is_empty();
+        (is_asked && self.0.is_telling_left_line.get()).then(|| format!("Up brings back: {left}"))
+    }
+
+    fn bring_back_the_left_one(&self) -> bool {
+        let is_asked = self.capture_text().is_empty() && *self.0.typing.borrow() == Typing::New;
+        let left = if is_asked { self.0.left_line.take() } else { String::new() };
+        if !left.is_empty() {
+            self.0.capture.input.set_value(&left);
+            self.show_preview(&left);
+            self.suggest(&left);
+        }
+        !left.is_empty()
     }
 
     pub(super) fn accept(&self) {

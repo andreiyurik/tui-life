@@ -556,10 +556,11 @@ fn currencies(typed: &str, known: &Known) -> Choices {
             None => "currency".to_owned(),
         }
     };
-    Choices::from(
-        0,
-        used.iter().copied().chain(others).map(|code| suggestion(code.to_lowercase(), about(code))),
-    )
+    let mut codes: Vec<&str> = used.iter().copied().chain(others).collect();
+    if let Some(finished) = codes.iter().copied().find(|code| code.eq_ignore_ascii_case(typed)) {
+        codes = vec![finished];
+    }
+    Choices::from(0, codes.into_iter().map(|code| suggestion(code.to_lowercase(), about(code))))
 }
 
 fn phrases(input: &str, known: &Known) -> Vec<Suggestion> {
@@ -745,6 +746,13 @@ mod tests {
     fn a_measure_or_a_target_never_offers_a_currency() {
         assert_eq!(offered("target weight 80 u"), Vec::<String>::new());
         assert_eq!(offered("weight 80 e"), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_finished_currency_is_offered_nothing_longer() {
+        assert_eq!(offered("coffee 4 usd"), Vec::<String>::new());
+        assert_eq!(offered("coffee 4 гыв"), ["usd"]);
+        assert!(offered("coffee 4 us").contains(&"usdt".to_owned()));
     }
 
     #[test]

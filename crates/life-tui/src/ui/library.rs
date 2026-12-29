@@ -190,6 +190,7 @@ impl Ui {
     }
 
     pub(super) fn leave_capture(&self) {
+        self.keep_the_left_one();
         let left = self.0.typing.borrow().clone();
         self.close_capture();
         if let Typing::Thought(reference, thought) = left {

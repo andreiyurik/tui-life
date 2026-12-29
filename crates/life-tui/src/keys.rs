@@ -86,6 +86,8 @@ pub enum Act {
     Find,
     Help,
     Close,
+    Back,
+    Forward,
     Quit,
 }
 
@@ -115,6 +117,8 @@ impl Act {
                 | Self::Farther
                 | Self::Find
                 | Self::Close
+                | Self::Back
+                | Self::Forward
         )
     }
 }
@@ -407,6 +411,8 @@ pub const SHORTCUTS: &[Shortcut] = &[
     shortcut(Act::Find, &["ctrl+k"], "^k", "any command"),
     shortcut(Act::Help, &["?"], "?", "all keys"),
     shortcut(Act::Close, &["escape"], "Esc", "back"),
+    shortcut(Act::Back, &["ctrl+o", "alt+left"], "Alt+← →", "go back and forward"),
+    hidden(Act::Forward, &["ctrl+i", "alt+right"]),
     shortcut(Act::Quit, &["q"], "q", "quit"),
 ];
 

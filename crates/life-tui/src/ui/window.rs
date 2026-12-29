@@ -1,6 +1,8 @@
+use super::back::turn_by;
 use super::{CAPTURE_PROMPT, CapturePanel, Typing, Ui, is_the_one_thing, rows_of};
 use crate::bookcase::Thought;
 use crate::canvas::Area;
+use crate::history::Means;
 use crate::screen::Cover;
 use crate::suggestions::SuggestionList;
 use crate::typing_window::{MOST_ROWS_READ, Outcome, PADDING, Press, Reading, Rows, Tone, Understood};
@@ -19,6 +21,7 @@ const LEAST_BESIDE: i32 = 50;
 const ROWS_AT_THE_BOTTOM: i32 = 2;
 const ROWS_FOR_SUGGESTIONS: i32 = 7;
 const LEAST_SUGGESTIONS: i32 = 5;
+const MOST_SUGGESTIONS_ABOVE: i32 = 11;
 const PLAIN_ROWS_KEPT_FREE: i32 = 4;
 const DRAWING: Duration = Duration::from_millis(150);
 const FLASH: Duration = Duration::from_millis(150);
@@ -33,6 +36,7 @@ pub(super) struct Anchor {
     top: i32,
     width: i32,
     most_suggestions: i32,
+    is_list_above: bool,
 }
 
 struct Sizes {
@@ -56,39 +60,53 @@ fn overlap(window: Area, chosen: Area) -> bool {
         && chosen.y < window.bottom()
 }
 
-fn anchored((across, height): (i32, i32), chosen: Option<Area>) -> Anchor {
-    let tall = sizes(height).tall;
-    let width = MOST_WIDTH.min(across - 2);
+fn standing_at(place: Area, (across, height): (i32, i32), chosen: Option<Area>) -> Anchor {
     let bottom = height - ROWS_AT_THE_BOTTOM;
-    let usual = Area::new((across - width) / 2, (height - tall) / 3, width, tall);
-    let at = |place: Area| Anchor {
+    let chosen = chosen.filter(|chosen| place.x < chosen.right() && chosen.x < place.right());
+    let end = chosen.map(|chosen| chosen.y).filter(|top| *top >= place.bottom()).unwrap_or(bottom);
+    let start = chosen.map(Area::bottom).filter(|end| *end <= place.y).unwrap_or(0);
+    let (below, above) = (end - place.bottom(), (place.y - start).min(MOST_SUGGESTIONS_ABOVE));
+    let is_list_above = below < ROWS_FOR_SUGGESTIONS && above > below;
+    Anchor {
         room: (across, height),
         left: place.x,
         top: place.y,
         width: place.width,
-        most_suggestions: bottom - place.bottom(),
-    };
-    let Some(chosen) = chosen.filter(|chosen| overlap(usual, *chosen)) else { return at(usual) };
-    let below = chosen.bottom() + i32::from(chosen.bottom() + tall < bottom);
-    if below + tall + ROWS_FOR_SUGGESTIONS <= bottom {
-        return at(Area { y: below, ..usual });
+        most_suggestions: if is_list_above { above } else { below },
+        is_list_above,
     }
-    if chosen.y >= tall {
-        let top = (chosen.y - tall - ROWS_FOR_SUGGESTIONS).clamp(0, usual.y.max(0));
-        let place = Area { y: top, ..usual };
-        let free = (chosen.y - place.bottom()).max(LEAST_SUGGESTIONS);
-        return Anchor { most_suggestions: free, ..at(place) };
-    }
-    if below + tall <= bottom {
-        return at(Area { y: below, ..usual });
-    }
+}
+
+fn anchored(room: (i32, i32), chosen: Option<Area>) -> Anchor {
+    let (across, height) = room;
+    let Sizes { rows, tall } = sizes(height);
+    let width = MOST_WIDTH.min(across - 2);
+    let bottom = height - ROWS_AT_THE_BOTTOM;
+    let usual = Area::new((across - width) / 2, (height - tall) / 3, width, tall);
+    let Some(chosen) = chosen else { return standing_at(usual, room, None) };
+    let gap = i32::from(chosen.bottom() + tall < bottom);
+    let below = Area { y: chosen.bottom() + gap, ..usual };
+    let just_below = Area { y: chosen.bottom(), ..usual };
+    let far_above = Area { y: (chosen.y - tall - ROWS_FOR_SUGGESTIONS).min(usual.y), ..usual };
+    let near_above = Area { y: chosen.y - tall, ..usual };
     let (before, after) = (chosen.x - 1, across - chosen.right() - 1);
     let beside = before.max(after).min(MOST_WIDTH) - 1;
-    match () {
-        () if beside < LEAST_BESIDE => at(usual),
-        () if after >= before => at(Area { x: chosen.right() + 1, width: beside, ..usual }),
-        () => at(Area { x: chosen.x - 1 - beside, width: beside, ..usual }),
-    }
+    let left = if after >= before { chosen.right() + 1 } else { chosen.x - 1 - beside };
+    let beside = Area { x: left, width: beside, ..usual };
+    let (places, wanted) = match rows {
+        Rows::TIGHT => ([below, just_below, usual, near_above, far_above, beside], LEAST_SUGGESTIONS),
+        _ => ([usual, below, just_below, far_above, near_above, beside], ROWS_FOR_SUGGESTIONS),
+    };
+    let is_free = |place: &Area| {
+        place.y >= 0 && place.bottom() <= bottom && place.width >= LEAST_BESIDE && !overlap(*place, chosen)
+    };
+    let free: Vec<Anchor> =
+        places.into_iter().filter(is_free).map(|place| standing_at(place, room, Some(chosen))).collect();
+    let with_room = |rows: i32| free.iter().find(|anchor| anchor.most_suggestions >= rows).copied();
+    with_room(wanted)
+        .or_else(|| with_room(LEAST_SUGGESTIONS))
+        .or_else(|| free.iter().copied().max_by_key(|anchor| anchor.most_suggestions))
+        .unwrap_or_else(|| standing_at(usual, room, None))
 }
 
 fn day_in_short(day: Date, today: Date) -> String {
@@ -131,6 +149,10 @@ pub(super) fn chip(text: impl Into<String>, tone: Tone) -> Understood {
 impl Ui {
     pub(super) fn open_capture(&self, typing: Typing, text: &str) {
         let title = self.title_of_line(&typing, text);
+        text.clone_into(&mut self.0.typed_for_you.borrow_mut());
+        if typing == Typing::New && text.is_empty() {
+            self.0.is_telling_left_line.set(!self.0.is_left_line_told.replace(true));
+        }
         let enter = if typing == Typing::GoToDay { "open" } else { "save" };
         *self.0.typing.borrow_mut() = typing;
         let CapturePanel { panel, input, window, .. } = &self.0.capture;
@@ -271,6 +293,9 @@ impl Ui {
         self.0.anchor.set(Some(anchor));
         let Sizes { rows, tall } = sizes(height);
         let offered = list.with(|list| list.height_within(anchor.most_suggestions));
+        let above = if anchor.is_list_above { offered } else { 0 };
+        let list_at = if anchor.is_list_above { rows.line } else { rows.list };
+        let rows = Rows { line: rows.line + above, reading: rows.reading + above, list: list_at };
         list.visible(offered > 0).height(offered as u32).position(Edge::Top, rows.list as u32);
         line.position(Edge::Top, rows.line as u32);
         ghost.position(Edge::Top, rows.line as u32);
@@ -279,7 +304,7 @@ impl Ui {
             .width(anchor.width as u32)
             .height((tall + offered) as u32)
             .position(Edge::Left, anchor.left.max(0) as u32)
-            .position(Edge::Top, anchor.top.max(0) as u32);
+            .position(Edge::Top, (anchor.top - above).max(0) as u32);
     }
 
     pub(super) fn place_the_line_again_soon(&self) {
@@ -290,6 +315,7 @@ impl Ui {
         self.0.app.set_timeout(UNTIL_REPAINTED, move |_| {
             ui.0.anchor.take();
             ui.place_capture();
+            ui.show_preview(&ui.capture_text());
         });
     }
 
@@ -350,6 +376,10 @@ impl Ui {
         let has_chips = understood.is_some();
         let (understood, words) = understood.unwrap_or_else(|| (Vec::new(), preview.to_owned()));
         let placeholder = if has_chips { example.as_str() } else { "" };
+        let words = match self.hint_about_the_left_one(text) {
+            Some(hint) if has_chips => hint,
+            _ => words,
+        };
         self.0.capture.input.placeholder(placeholder);
         self.0.capture.window.update(|window| {
             window.reading = Reading { understood, words };
@@ -383,9 +413,15 @@ impl Ui {
     pub(super) fn listen_to_window(&self) {
         let ui = self.clone();
         self.0.capture.panel.on_mouse(move |cx, event| {
+            if turn_by(event).is_some() {
+                return;
+            }
             cx.stop_propagation();
             if !ui.0.typing.borrow().is_a_line() {
                 ui.0.capture.panel.visible(false);
+                if event.kind == MouseEventKind::Down(MouseButton::Left) {
+                    ui.note_place(Some(Means::Click(i32::from(event.x), i32::from(event.y))));
+                }
                 ui.point(event);
                 cx.prevent_default();
                 return;
@@ -410,13 +446,22 @@ impl Ui {
         });
         let ui = self.clone();
         self.0.capture.list.on_mouse(move |cx, event| {
-            if event.kind == MouseEventKind::Down(MouseButton::Left) {
-                let list = &ui.0.capture.list;
-                let rect = list.rect();
-                let row = (f64::from(event.y) - rect.screen_y).max(0.0) as usize;
-                if list.update(|list| list.point_at(row, rect.height as usize)) {
-                    ui.accept();
+            if turn_by(event).is_some() {
+                return;
+            }
+            let list = &ui.0.capture.list;
+            let rect = list.rect();
+            let height = rect.height as usize;
+            match event.kind {
+                MouseEventKind::Down(MouseButton::Left) => {
+                    let row = (f64::from(event.y) - rect.screen_y).max(0.0) as usize;
+                    if list.update(|list| list.point_at(row, height)) {
+                        ui.accept();
+                    }
                 }
+                MouseEventKind::ScrollUp => ui.turn_suggestions(-1, height),
+                MouseEventKind::ScrollDown => ui.turn_suggestions(1, height),
+                _ => {}
             }
             cx.prevent_default();
             cx.stop_propagation();

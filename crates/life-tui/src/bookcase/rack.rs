@@ -39,7 +39,7 @@ pub enum RackType {
 }
 
 impl RackType {
-    pub(super) const COUNT: usize = 4;
+    pub const COUNT: usize = 4;
 
     pub fn takes(self) -> Option<ItemType> {
         match self {

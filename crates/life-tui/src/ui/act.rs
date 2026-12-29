@@ -1,5 +1,6 @@
 use super::{Typing, Ui, row_for};
 use crate::habits::OnHabit;
+use crate::history::Turn;
 use crate::keys::Act;
 use crate::page::Page;
 use crate::screen::{DayRow, RowId, Screen, counted};
@@ -40,8 +41,23 @@ fn is_left_over(entry: &Entry, today: Date) -> bool {
     entry.state == EntryState::Open && entry.final_day().is_some_and(|planned| planned < today)
 }
 
+fn turn_of(act: Act) -> Option<Turn> {
+    match act {
+        Act::Back => Some(Turn::Back),
+        Act::Forward => Some(Turn::Forward),
+        _ => None,
+    }
+}
+
 impl Ui {
     pub fn perform(&self, act: Act) {
+        if let Some(turn) = turn_of(act) {
+            self.turn(turn);
+            return;
+        }
+        if act == Act::Close {
+            self.0.history.borrow_mut().returns();
+        }
         if self.0.screen.with(|screen| screen.help) {
             self.0.screen.update(|screen| screen.help = false);
             if matches!(act, Act::Help | Act::Close | Act::Quit) {
@@ -142,7 +158,7 @@ impl Ui {
             Act::Help => self.0.screen.update(|screen| screen.help = true),
             Act::Close => self.back(),
             Act::Quit => self.0.app.quit(),
-            Act::CloseDay => {}
+            Act::CloseDay | Act::Back | Act::Forward => {}
             Act::Fill => self.say("That key fills the day of a habit. Choose a habit first"),
             Act::Fold if self.page() == Page::Goals => self.say("Nothing is put away here yet"),
             Act::MoveDown | Act::MoveUp | Act::Fold | Act::NextGroup | Act::PreviousGroup | Act::Arrange => {
@@ -475,6 +491,7 @@ impl Ui {
     }
 
     fn take_care(&self, need_type: NeedType, about: String) {
+        self.0.history.borrow_mut().jumps();
         let show = |page: Page, id: RowId| {
             self.go(page);
             self.select(Some(id));

@@ -146,7 +146,7 @@ impl Ui {
                 MouseEventKind::ScrollDown => list.update(|list| list.leap(1)),
                 MouseEventKind::Down(MouseButton::Left) if point() => ui.follow_found(),
                 MouseEventKind::Down(MouseButton::Right) if point() => ui.offer_deeds(),
-                MouseEventKind::Down(_) => {}
+                MouseEventKind::Down(MouseButton::Left | MouseButton::Right | MouseButton::Middle) => {}
                 _ => return,
             }
             ui.tell_in_finder();
@@ -413,6 +413,7 @@ impl Ui {
                 }
             }
             Some(Target::File(path)) => {
+                self.0.history.borrow_mut().jumps();
                 self.leave_everything_open();
                 self.go(Page::Projects);
                 self.0.screen.update(|screen| screen.show_file(&path));
@@ -546,6 +547,7 @@ impl Ui {
     }
 
     pub(super) fn open_found(&self, what: &What) {
+        self.0.history.borrow_mut().jumps();
         self.leave_everything_open();
         self.0.screen.update(|screen| screen.message = None);
         self.remember_as_recent(what.name());
@@ -608,6 +610,7 @@ impl Ui {
     }
 
     pub(super) fn show_entry(&self, reference: &str) -> bool {
+        self.0.history.borrow_mut().jumps();
         let Some(entry) = self.entry_now(reference) else {
             self.say("It is gone");
             return true;

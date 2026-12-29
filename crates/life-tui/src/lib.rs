@@ -20,6 +20,7 @@ pub mod focus;
 pub mod form;
 pub mod goals;
 pub mod habits;
+pub mod history;
 pub mod keys;
 pub mod lanes;
 pub mod list;

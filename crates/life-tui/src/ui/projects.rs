@@ -460,6 +460,9 @@ impl Ui {
     }
 
     fn look_closer(&self, is_large: bool) {
+        if !is_large {
+            self.0.history.borrow_mut().returns();
+        }
         self.0.screen.update(|screen| screen.projects.look_closer(is_large));
     }
 
