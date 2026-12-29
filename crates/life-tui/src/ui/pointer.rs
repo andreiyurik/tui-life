@@ -114,6 +114,8 @@ impl Ui {
             MouseEventKind::ScrollRight if self.wheel_on_library(x, y, 1, true) => {}
             MouseEventKind::ScrollUp if self.wheel_on_list(x, y, -1) => {}
             MouseEventKind::ScrollDown if self.wheel_on_list(x, y, 1) => {}
+            MouseEventKind::ScrollUp if self.wheel_on_money(x, y, -1) => {}
+            MouseEventKind::ScrollDown if self.wheel_on_money(x, y, 1) => {}
             MouseEventKind::ScrollUp => self.wheel(hit.as_ref(), -1),
             MouseEventKind::ScrollDown => self.wheel(hit.as_ref(), 1),
             _ => {}

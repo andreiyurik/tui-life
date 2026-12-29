@@ -117,6 +117,7 @@ pub fn compact(amount: Decimal) -> String {
     let value = plain(amount);
     let size = value.abs();
     match size {
+        _ if size >= 999_950_000.0 => format!("{:.1}b", value / 1_000_000_000.0),
         _ if size >= 999_950.0 => format!("{:.1}m", value / 1_000_000.0),
         _ if size >= 99_950.0 => format!("{:.0}k", value / 1000.0),
         _ if size >= 1000.0 => format!("{:.1}k", value / 1000.0),
@@ -132,6 +133,7 @@ mod tests {
     fn large_amounts_become_short() {
         let shown = |amount: i64| compact(Decimal::from(amount));
         assert_eq!([shown(0), shown(950), shown(-12_430)], ["0", "950", "-12.4k"]);
+        assert_eq!([shown(999_949_999), shown(98_000_000_000)], ["999.9m", "98.0b"]);
         assert_eq!([shown(250_000), shown(1_240_000)], ["250k", "1.2m"]);
     }
 }

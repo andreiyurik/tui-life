@@ -1,10 +1,11 @@
+use crate::canvas::Area;
 use crate::flow::{self, Course, Edge, Span};
 use crate::screen::{RowId, Screen};
-use crate::theme::Rgb;
+use crate::theme::{Palette, Rgb};
 use jiff::ToSpan;
 use jiff::civil::Date;
 use life_core::money::{CategoryNow, River, Transaction, TransactionType, UNSORTED};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 const RECENT_SHOWN: usize = 60;
@@ -69,12 +70,22 @@ pub struct MoneyPage {
     pub category: Option<String>,
     pub shows_worth: bool,
     pub shows_year: bool,
+    pub river_at: Cell<Area>,
     laid: RefCell<Vec<Laid>>,
+    colors: RefCell<Option<(Palette, Rc<Vec<Rgb>>)>>,
 }
 
 impl MoneyPage {
+    fn colors(&self, palette: Palette) -> Rc<Vec<Rgb>> {
+        let mut known = self.colors.borrow_mut();
+        if known.as_ref().is_none_or(|(of, _)| *of != palette) {
+            *known = Some((palette, Rc::new(palette.of_categories())));
+        }
+        known.as_ref().map(|(_, colors)| Rc::clone(colors)).unwrap_or_default()
+    }
+
     pub fn paths(&self, courses: Vec<Course>, columns: usize, exact: Edge) -> Paths {
-        const MOST_LAID: usize = 6;
+        const MOST_LAID: usize = 64;
         let mut laid = self.laid.borrow_mut();
         let known = laid
             .iter()
@@ -145,8 +156,20 @@ impl Screen {
         self.money.category.as_ref().or(selected).map(String::as_str)
     }
 
-    pub fn colors_of_categories(&self, palette: crate::theme::Palette) -> impl Fn(&str) -> Rgb {
-        let colors = palette.of_categories();
+    pub fn category_beside(&self, by: isize) -> Option<String> {
+        let categories = self.categories_by_size();
+        let chosen = self.category_in_sight();
+        let at = chosen.and_then(|chosen| categories.iter().position(|one| one.category == chosen));
+        let next = match at {
+            Some(at) => at.checked_add_signed(by)?,
+            None if by > 0 => 0,
+            None => return None,
+        };
+        categories.get(next).map(|one| one.category.clone())
+    }
+
+    pub fn colors_of_categories(&self, palette: Palette) -> impl Fn(&str) -> Rgb {
+        let colors = self.money.colors(palette);
         let first_seen = &self.data.money.first_seen;
         move |category| {
             let at = first_seen.iter().position(|seen| seen == category);
@@ -269,19 +292,16 @@ impl Screen {
     }
 
     pub fn hints_on_money(&self) -> Vec<(&'static str, &'static str)> {
+        let step = if self.money.shows_year { "year" } else { "month" };
         let mut hints = vec![("?", "all keys"), ("a", "add")];
         if self.money.shows_worth {
-            hints.extend([("w", "back"), ("[ ]", "month"), ("u", "undo"), ("c", "ask")]);
+            hints.extend([("w", "back"), ("[ ]", step), ("u", "undo"), ("c", "ask")]);
             return hints;
         }
         let has_row = self.selected().is_some();
         hints.extend(has_row.then(|| ("Space", self.space_does())));
         hints.extend(self.money.category.is_some().then_some(("Esc", "every entry")));
-        hints.extend([
-            ("Tab", "next part"),
-            ("w", "net worth"),
-            ("[ ]", if self.money.shows_year { "year" } else { "month" }),
-        ]);
+        hints.extend([("Tab", "next part"), ("w", "net worth"), ("[ ]", step)]);
         hints.extend((!self.is_now_on_money()).then_some(("t", "this month")));
         hints.push(("y", if self.money.shows_year { "month" } else { "year" }));
         if has_row {

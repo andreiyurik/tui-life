@@ -637,6 +637,10 @@ impl Screen {
             return;
         }
         match self.first_open() {
+            Some(RowId::Budget(_)) => {
+                self.money.category = None;
+                self.chosen.remove(&self.place());
+            }
             Some(id) => self.choose_row(id),
             None => {
                 self.chosen.remove(&self.place());

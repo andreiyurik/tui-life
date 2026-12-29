@@ -120,7 +120,10 @@ struct Plan {
 pub fn paint(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
     let before = canvas.legible_on(Some(canvas.palette.base));
     let is_empty = screen.data.money.transactions.is_empty() && screen.rows().is_empty();
-    match Shape::of(area) {
+    let shape = Shape::of(area);
+    let river = shape.as_ref().filter(|_| !is_empty).map(|shape| shape.river);
+    screen.money.river_at.set(river.unwrap_or_default());
+    match shape {
         _ if is_empty => paint_start(canvas, area, screen),
         None => {
             canvas.legible_on(before);
@@ -636,28 +639,32 @@ fn paint_river(canvas: &mut Canvas<'_, '_>, shape: &Shape, screen: &Screen) {
             to: (from, to),
             is_joined,
         };
-        let mut push = |course: Course, is_chosen: bool| {
-            let color = tones.stream(source.color, is_chosen);
+        let mut push = |course: Course, light: f32| {
+            let color = tones.stream(source.color, false).mix(tones.stream(source.color, true), light);
             courses.push(course);
             bands.push(Band { colors: (color, color), turns_by: 1.0, hit: source.hit.clone() });
         };
+        let within = |place: f32| start + (place - bar_top) / plan.whole * (end - start);
+        let lit = chosen.map(|(from, to)| (within(from), within(to)));
         let thinnest = THINNEST as f32;
-        let lit =
-            chosen.map(|(from, to)| (from.max(start), to.min(end))).filter(|(from, to)| to - from > 0.5);
-        match lit.filter(|_| end - start > 2.0 * thinnest) {
-            Some((from, to)) => {
+        match lit {
+            Some((from, to)) if end - start > 2.0 * thinnest => {
                 let to = to.max(from + thinnest).min(end);
                 let from = from.min(to - thinnest);
                 let has_above = from - start > 0.5;
+                let from = if has_above { from } else { start };
+                let has_below = end - to > 0.5;
+                let to = if has_below { to } else { end };
                 if has_above {
-                    push(part(start, from, false), false);
+                    push(part(start, from, false), 0.0);
                 }
-                push(part(from, to, has_above), true);
-                if end - to > 0.5 {
-                    push(part(to, end, true), false);
+                push(part(from, to, has_above), 1.0);
+                if has_below {
+                    push(part(to, end, true), 0.0);
                 }
             }
-            None => push(part(start, end, false), lit.is_some()),
+            Some((from, to)) => push(part(start, end, false), (to - from) / (end - start)),
+            None => push(part(start, end, false), 0.0),
         }
         start = end;
     }
@@ -876,7 +883,13 @@ fn paint_big_stays(canvas: &mut Canvas<'_, '_>, names: Area, block: &Block, amou
     let row = (block.middle_row() - 1).max(block.row);
     let y = names.y + row.min(block.row + block.rows - ROWS_OF_A_BIG_NUMBER);
     let number = big_amount(amount, names.width - canvas.width_of(WORD) - 1);
-    let after = big_number(canvas, names.x, y, &number, good, good) + 1;
+    let after = match number {
+        Some(number) => big_number(canvas, names.x, y, &number, good, good) + 1,
+        None => {
+            let number = fitting_amount(canvas, amount, names.width - canvas.width_of(WORD) - 1);
+            canvas.text(names.x, y + 1, &number, Ink::new(good).bold()) + 1
+        }
+    };
     canvas.text(after, y + 1, WORD, Ink::new(good).bold());
     canvas.text(after, y + 2, &percent_of(amount, total), Ink::new(canvas.palette.muted));
 }
@@ -933,10 +946,9 @@ fn paint_category_list(canvas: &mut Canvas<'_, '_>, place: Area, screen: &Screen
     list::paint(canvas, place, screen, &items);
 }
 
-fn big_amount(amount: Decimal, room: i32) -> String {
-    let whole = amount_text(amount);
-    let width = crate::bigtext::render(&whole).map(|rows| rows[0].chars().count() as i32);
-    if width.is_some_and(|width| width <= room) { whole } else { compact(amount) }
+fn big_amount(amount: Decimal, room: i32) -> Option<String> {
+    let fits = |text: &String| crate::bigtext::width(text).is_some_and(|width| width as i32 <= room);
+    [amount_text(amount), compact(amount)].into_iter().find(fits)
 }
 
 fn paint_title(canvas: &mut Canvas<'_, '_>, line: Area, title: &str, aside: &str, is_active: bool) -> i32 {

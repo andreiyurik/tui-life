@@ -560,3 +560,65 @@ fn y_shows_the_whole_year_and_every_way_leads_back_to_the_month() {
         assert!(stage.shows("‹ December ›"));
     }
 }
+
+#[test]
+fn the_page_opens_at_rest_also_without_an_account() {
+    for size in [(130, 40), (80, 24)] {
+        let lines =
+            ["+3000 usd Salary", "Rent 850 usd #home", "Fuel 90 usd #car", "Old 7 usd #tea @2026-11-20"];
+        let stage = Stage::with_tasks(size, &lines);
+        stage.press(&["7"]);
+        let is_at_rest = || {
+            let screen = stage.ui.screen();
+            screen.with(|screen| screen.selected().is_none() && screen.money.category.is_none())
+        };
+        assert!(is_at_rest(), "{}", stage.app.text());
+        assert!(stage.shows("Coming payments") && !stage.shows("Home in"), "{}", stage.app.text());
+        stage.press(&["["]);
+        assert!(is_at_rest(), "{}", stage.app.text());
+        stage.press(&["]", "j"]);
+        assert_eq!(stage.selected(), budget("home"));
+        stage.press(&["["]);
+        assert!(is_at_rest(), "home is not in November\n{}", stage.app.text());
+    }
+}
+
+#[test]
+fn the_wheel_over_the_river_goes_through_the_categories_and_scrolls_the_lists_below() {
+    for size in [(130, 40), (80, 24)] {
+        let stage = Stage::new(size.0, size.1, Page::Money, true);
+        let names = stage.categories();
+        let on_the_names = (size.0 - 20, 8);
+        let on_a_stream = (size.0 / 2 - 10, 9);
+        for (place, name) in [on_the_names, on_a_stream, on_the_names].into_iter().zip(&names) {
+            stage.wheel(true, place);
+            assert_eq!(stage.selected(), budget(name), "{size:?}\n{}", stage.app.text());
+        }
+        stage.wheel(false, on_a_stream);
+        assert_eq!(stage.selected(), budget(&names[1]));
+        for _ in 0..names.len() + 2 {
+            stage.wheel(true, on_a_stream);
+        }
+        assert_eq!(stage.selected(), budget(names.last().unwrap()));
+        stage.press(&["escape"]);
+        let newest = stage.ui.screen().with(|screen| screen.entries_of_money()[0].reference.clone());
+        stage.select(RowId::Transaction(newest));
+        let (chosen, before) = (stage.selected(), stage.app.text());
+        stage.wheel(true, (10, size.1 - 4));
+        assert_eq!(stage.selected(), chosen);
+        assert_ne!(stage.app.text(), before, "the list scrolls");
+    }
+}
+
+#[test]
+fn a_very_large_sum_that_stays_keeps_its_word_and_the_year_is_named_in_the_footer() {
+    for sum in ["980000000", "245000000"] {
+        let line = format!("+{sum} usd Sale");
+        let stage = Stage::money((130, 40), &[&line, "Tea 5 usd #tea"]);
+        assert!(stage.shows("came in"), "{line}");
+        assert!(stage.shows("stays") && stage.shows("99%"), "{}", stage.app.text());
+    }
+    let stage = Stage::new(130, 40, Page::Money, true);
+    stage.press(&["y", "w"]);
+    assert!(stage.footer().contains("[ ] year"), "{}", stage.footer());
+}

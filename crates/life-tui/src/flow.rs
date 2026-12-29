@@ -136,7 +136,7 @@ fn is_drawable((top, bottom): Span) -> bool {
 }
 
 fn spans_near((top, bottom): (f32, f32), ceiling: i32, is_joined: bool) -> Vec<Span> {
-    const AROUND: i32 = 8;
+    const AROUND: i32 = 6;
     let (middle, foot) = (top.round() as i32, bottom.round() as i32);
     let size = (bottom - top).round() as i32;
     let free_from = next_row(ceiling);
@@ -157,7 +157,7 @@ fn spans_near((top, bottom): (f32, f32), ceiling: i32, is_joined: bool) -> Vec<S
 }
 
 pub fn paths(courses: &[Course], columns: usize, exact: Edge) -> Vec<Vec<Span>> {
-    const MOST_KEPT: usize = 24;
+    const MOST_KEPT: usize = 12;
     const FROM_ITS_PLACE: f32 = 0.06;
     const FROM_ITS_SIZE: f32 = 0.35;
     const A_HOLE: f32 = 0.25;
@@ -203,42 +203,65 @@ pub fn paths(courses: &[Course], columns: usize, exact: Edge) -> Vec<Vec<Span>> 
             if from_block == 0 && block.0 >= ceiling && is_drawable(block) {
                 spans = vec![block];
             }
-            let options = spans.into_iter().map(|span| {
+            let mut spans: Vec<(f32, Span)> = spans
+                .into_iter()
+                .map(|span| {
+                    let (top, bottom) = span;
+                    let off = square(top as f32 - wanted.0) + square(bottom as f32 - wanted.1);
+                    let extra = (bottom - top) as f32 - (wanted.1 - wanted.0);
+                    let outside =
+                        square((bottom - lowest).max(0) as f32) + square((highest - top).max(0) as f32);
+                    let hole = hole.map_or(0.0, |hole| ((top - ceiling) as f32 - hole).max(0.0));
+                    let is_loose_at_the_bar = above.is_some() && from_block == columns - 1 && top != ceiling;
+                    let own = if is_loose_at_the_bar { A_LOOSE_START } else { 0.0 }
+                        + FROM_ITS_PLACE * off
+                        + sizes_matter * square(extra)
+                        + OUTSIDE * outside
+                        + A_HOLE * square(hole);
+                    (own, span)
+                })
+                .collect();
+            spans.sort_by(|one, two| one.0.total_cmp(&two.0));
+            let least_before = before.and_then(|before| before.first()).map_or(0.0, |step| step.cost);
+            let mut options: Vec<Step> = Vec::with_capacity(MOST_KEPT + 1);
+            for (own, span) in spans {
+                let is_full = options.len() == MOST_KEPT;
+                if is_full && options.last().is_some_and(|last| own + least_before >= last.cost) {
+                    break;
+                }
                 let (top, bottom) = span;
-                let off = square(top as f32 - wanted.0) + square(bottom as f32 - wanted.1);
-                let extra = (bottom - top) as f32 - (wanted.1 - wanted.0);
-                let outside = square((bottom - lowest).max(0) as f32) + square((highest - top).max(0) as f32);
-                let hole = hole.map_or(0.0, |hole| ((top - ceiling) as f32 - hole).max(0.0));
-                let is_loose_at_the_bar = above.is_some() && from_block == columns - 1 && top != ceiling;
-                let own = if is_loose_at_the_bar { A_LOOSE_START } else { 0.0 }
-                    + FROM_ITS_PLACE * off
-                    + sizes_matter * square(extra)
-                    + OUTSIDE * outside
-                    + A_HOLE * square(hole);
-                let way = before.zip(motion).map(|(before, motion)| {
-                    let costs = before.iter().enumerate().map(|(index, step)| {
-                        let (old_top, old_bottom) = step.span;
-                        let jump = square((top - old_top) as f32 - motion.0)
-                            + square((bottom - old_bottom) as f32 - motion.1);
-                        let shared = bottom.min(old_bottom) - top.max(old_top);
-                        let apart = match shared {
-                            ..0 => A_BREAK,
-                            0 => A_CORNER,
-                            _ => 0.0,
-                        };
-                        let is_parting =
-                            ceiling_before.is_some_and(|before| (old_top == before) != (top == ceiling));
-                        let parting = if is_parting { A_PARTING } else { 0.0 };
-                        (step.cost + A_JUMP * jump + apart + parting, index)
-                    });
-                    costs.min_by(|one, two| one.0.total_cmp(&two.0)).unwrap_or_default()
-                });
-                let (cost, came_from) = way.unwrap_or_default();
-                Step { span, cost: cost + own, came_from }
-            });
-            let mut options: Vec<Step> = options.collect();
-            options.sort_by(|one, two| one.cost.total_cmp(&two.cost));
-            options.truncate(MOST_KEPT);
+                let mut cheapest = (f32::INFINITY, 0);
+                match before.zip(motion) {
+                    None => cheapest.0 = 0.0,
+                    Some((before, motion)) => {
+                        for (index, step) in before.iter().enumerate() {
+                            if step.cost >= cheapest.0 {
+                                break;
+                            }
+                            let (old_top, old_bottom) = step.span;
+                            let jump = square((top - old_top) as f32 - motion.0)
+                                + square((bottom - old_bottom) as f32 - motion.1);
+                            let shared = bottom.min(old_bottom) - top.max(old_top);
+                            let apart = match shared {
+                                ..0 => A_BREAK,
+                                0 => A_CORNER,
+                                _ => 0.0,
+                            };
+                            let is_parting =
+                                ceiling_before.is_some_and(|before| (old_top == before) != (top == ceiling));
+                            let parting = if is_parting { A_PARTING } else { 0.0 };
+                            let cost = step.cost + A_JUMP * jump + apart + parting;
+                            if cost < cheapest.0 {
+                                cheapest = (cost, index);
+                            }
+                        }
+                    }
+                }
+                let cost = cheapest.0 + own;
+                let at = options.partition_point(|option| option.cost <= cost);
+                options.insert(at, Step { span, cost, came_from: cheapest.1 });
+                options.truncate(MOST_KEPT);
+            }
             steps.push(options);
         }
         let mut path: Vec<Span> = Vec::with_capacity(columns);
@@ -251,10 +274,69 @@ pub fn paths(courses: &[Course], columns: usize, exact: Edge) -> Vec<Vec<Span>> 
         path.reverse();
         paths.push(path);
     }
+    part_softly(&mut paths, columns);
     if exact == Edge::First {
         keep_inside_where_they_meet(&mut paths, lowest, columns);
     }
     paths
+}
+
+fn needs_two_colors_at_most(spans: impl Iterator<Item = Span>) -> bool {
+    let mut edges_in = (i32::MIN, 0);
+    let mut last_edge = i32::MIN;
+    for edge in spans.flat_map(|(top, bottom)| [top, bottom]) {
+        if edge == last_edge || edge.rem_euclid(EIGHTHS) == 0 {
+            continue;
+        }
+        last_edge = edge;
+        let cell = edge.div_euclid(EIGHTHS);
+        edges_in = if edges_in.0 == cell { (cell, edges_in.1 + 1) } else { (cell, 1) };
+        if edges_in.1 > 1 {
+            return false;
+        }
+    }
+    true
+}
+
+fn part_softly(paths: &mut [Vec<Span>], columns: usize) {
+    const NOT_SEEN: i32 = 3;
+    let touches = |paths: &[Vec<Span>], upper: usize, column: usize| {
+        paths[upper][column].1 == paths[upper + 1][column].0
+    };
+    for upper in 0..paths.len().saturating_sub(1) {
+        for column in 1..columns {
+            let (joined, parted, away) =
+                match (touches(paths, upper, column - 1), touches(paths, upper, column)) {
+                    (true, false) => (column - 1, column, 1),
+                    (false, true) => (column, column - 1, -1),
+                    _ => continue,
+                };
+            let jump = paths[upper + 1][parted].0 - paths[upper + 1][joined].0;
+            if jump <= NOT_SEEN {
+                continue;
+            }
+            for (first, direction) in [(joined, -away), (parted, away)] {
+                for (more, distance) in (1..=jump / 2).rev().zip(0isize..) {
+                    let Some(at) = first.checked_add_signed(distance * direction) else { break };
+                    if at == 0 || at + 1 >= columns || touches(paths, upper, at) != (first == joined) {
+                        break;
+                    }
+                    let (over, under) = (paths[upper][at], paths[upper + 1][at]);
+                    paths[upper][at].1 += more;
+                    if first == joined {
+                        paths[upper + 1][at].0 += more;
+                    }
+                    let is_thick = paths[upper + 1][at].1 - paths[upper + 1][at].0 >= THINNEST;
+                    let is_apart = paths[upper][at].1 <= paths[upper + 1][at].0;
+                    if !(is_thick && is_apart && needs_two_colors_at_most(paths.iter().map(|path| path[at])))
+                    {
+                        (paths[upper][at], paths[upper + 1][at]) = (over, under);
+                        break;
+                    }
+                }
+            }
+        }
+    }
 }
 
 fn keep_inside_where_they_meet(paths: &mut [Vec<Span>], lowest: &Course, columns: usize) {
@@ -369,6 +451,22 @@ mod tests {
         let courses = [course((16.0, 40.0), (0.0, 24.0)), course((40.0, 90.0), (72.0, 122.0))];
         for path in paths(&courses, 45, Edge::Last) {
             assert!(path.windows(2).all(|pair| (pair[1].0 - pair[0].0).abs() <= 3), "{path:?}");
+        }
+    }
+
+    #[test]
+    fn no_stream_drops_by_a_row_at_once() {
+        for weights in months() {
+            for (height, columns, most) in [(11, 18, 7), (18, 46, 5), (24, 97, 5)] {
+                let whole = whole_that_fits(&[(&weights, height)], (height * EIGHTHS) as f32 * 0.74);
+                let blocks = stack(&weights, whole, 0, height, true);
+                for path in paths(&courses(&weights, whole, &blocks), columns, Edge::Last) {
+                    for pair in path.windows(2) {
+                        let step = (pair[1].0 - pair[0].0).abs().max((pair[1].1 - pair[0].1).abs());
+                        assert!(step <= most, "{height} {pair:?}");
+                    }
+                }
+            }
         }
     }
 

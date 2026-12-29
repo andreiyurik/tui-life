@@ -11,6 +11,86 @@ use std::path::PathBuf;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Rgb(pub u8, pub u8, pub u8);
 
+type Light = [f32; 3];
+type Weights = [Light; 3];
+
+fn weighed(weights: Weights, light: Light) -> Light {
+    weights.map(|row| row.iter().zip(light).map(|(weight, value)| weight * value).sum())
+}
+
+fn oklab(light: Light) -> Light {
+    const TO_CONES: Weights =
+        [[0.412_22, 0.536_33, 0.051_45], [0.211_9, 0.680_7, 0.107_4], [0.088_3, 0.281_72, 0.629_98]];
+    const TO_LAB: Weights =
+        [[0.210_45, 0.793_62, -0.004_07], [1.978, -2.428_59, 0.450_59], [0.025_9, 0.782_77, -0.808_68]];
+    weighed(TO_LAB, weighed(TO_CONES, light).map(f32::cbrt))
+}
+
+fn distance(one: Light, two: Light) -> f32 {
+    one.iter().zip(two).map(|(one, two)| (one - two).powi(2)).sum::<f32>().sqrt()
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Seen {
+    color: Rgb,
+    fully: Light,
+    without_red_or_green: [Light; 2],
+}
+
+impl Seen {
+    fn new(color: Rgb) -> Self {
+        const DEUTERANOPIA: Weights =
+            [[0.367_32, 0.860_65, -0.227_97], [0.280_09, 0.672_5, 0.047_41], [-0.011_82, 0.042_94, 0.968_88]];
+        const PROTANOPIA: Weights =
+            [[0.152_29, 1.052_58, -0.204_87], [0.114_5, 0.786_28, 0.099_22], [-0.003_88, -0.048_12, 1.052]];
+        let light = color.linear();
+        let without = |weights: Weights| oklab(weighed(weights, light).map(|value| value.clamp(0.0, 1.0)));
+        Self {
+            color,
+            fully: oklab(light),
+            without_red_or_green: [without(DEUTERANOPIA), without(PROTANOPIA)],
+        }
+    }
+
+    fn distance(&self, other: &Self) -> f32 {
+        distance(self.fully, other.fully)
+    }
+
+    fn distance_in_hue(&self, other: &Self) -> f32 {
+        const A_DIFFERENCE_IN_LIGHT_COUNTS: f32 = 0.35;
+        let without_light = |[light, green_red, blue_yellow]: Light| {
+            [light * A_DIFFERENCE_IN_LIGHT_COUNTS, green_red, blue_yellow]
+        };
+        distance(without_light(self.fully), without_light(other.fully))
+    }
+
+    fn is_colorful(&self) -> bool {
+        chroma(self.fully) >= 0.05
+    }
+
+    fn has_the_hue_of(&self, other: &Self) -> bool {
+        const COSINE_OF_THIRTY_DEGREES: f32 = 0.866;
+        let shared = self.fully[1] * other.fully[1] + self.fully[2] * other.fully[2];
+        shared > COSINE_OF_THIRTY_DEGREES * chroma(self.fully) * chroma(other.fully)
+    }
+
+    fn weak_distance(&self, other: &Self) -> f32 {
+        let pairs = self.without_red_or_green.into_iter().zip(other.without_red_or_green);
+        pairs.map(|(one, two)| distance(one, two)).fold(f32::INFINITY, f32::min)
+    }
+}
+
+fn chroma([_, green_red, blue_yellow]: Light) -> f32 {
+    green_red.hypot(blue_yellow)
+}
+
+struct Apart {
+    from_signs: f32,
+    from_others: f32,
+    weakly_from_good: f32,
+    weakly_from_others: f32,
+}
+
 impl Rgb {
     pub fn parse(text: &str) -> Option<Self> {
         let digits = text.strip_prefix('#').filter(|digits| digits.len() == 6 && digits.is_ascii())?;
@@ -37,21 +117,8 @@ impl Rgb {
         0.2126 * red + 0.7152 * green + 0.0722 * blue
     }
 
-    fn oklab(self) -> [f32; 3] {
-        let mixed = |weights: [f32; 3], of: [f32; 3]| {
-            weights.iter().zip(of).map(|(weight, value)| weight * value).sum::<f32>()
-        };
-        let light = self.linear();
-        let cones =
-            [[0.412_22, 0.536_33, 0.051_45], [0.211_9, 0.680_7, 0.107_4], [0.088_3, 0.281_72, 0.629_98]]
-                .map(|weights| mixed(weights, light).cbrt());
-        [[0.210_45, 0.793_62, -0.004_07], [1.978, -2.428_59, 0.450_59], [0.025_9, 0.782_77, -0.808_68]]
-            .map(|weights| mixed(weights, cones))
-    }
-
     pub fn distance(self, other: Self) -> f32 {
-        let pairs = self.oklab().into_iter().zip(other.oklab());
-        pairs.map(|(one, two)| (one - two).powi(2)).sum::<f32>().sqrt()
+        distance(oklab(self.linear()), oklab(other.linear()))
     }
 
     pub fn contrast(self, other: Self) -> f32 {
@@ -218,10 +285,14 @@ impl Palette {
     }
 
     pub fn of_categories(&self) -> Vec<Rgb> {
-        const NEAREST_IN_THEME: f32 = 0.05;
-        const NEAREST_MADE: f32 = 0.07;
-        const FROM_SIGNS_IN_THEME: f32 = 0.07;
-        const FROM_SIGNS_MADE: f32 = 0.11;
+        const OF_THE_THEME: Apart =
+            Apart { from_signs: 0.07, from_others: 0.05, weakly_from_good: 0.12, weakly_from_others: 0.05 };
+        const MADE: Apart =
+            Apart { from_signs: 0.11, from_others: 0.07, weakly_from_good: 0.12, weakly_from_others: 0.05 };
+        const SIMILAR: Apart =
+            Apart { from_signs: 0.07, from_others: 0.05, weakly_from_good: 0.12, weakly_from_others: 0.025 };
+        const REST: Apart =
+            Apart { from_signs: 0.07, from_others: 0.05, weakly_from_good: 0.08, weakly_from_others: 0.025 };
         let [_, orange, yellow, _, cyan, blue, magenta, pink] = self.lists;
         let own = [blue, orange, magenta, yellow, pink, cyan];
         let between = [
@@ -232,36 +303,54 @@ impl Palette {
             (magenta, pink),
             (yellow, cyan),
         ];
-        let made = between.into_iter().map(|(one, two)| one.mix(two, 0.5));
-        let made = made.chain(own.map(|color| color.mix(self.text, 0.5)));
-        let mut kept: Vec<Rgb> = Vec::new();
-        for (colors, from_signs, nearest) in [
-            (own.to_vec(), FROM_SIGNS_IN_THEME, NEAREST_IN_THEME),
-            (made.collect(), FROM_SIGNS_MADE, NEAREST_MADE),
-        ] {
-            let is_no_sign =
-                |color: &Rgb| [self.good, self.alarm].iter().all(|sign| color.distance(*sign) >= from_signs);
-            let mut left: Vec<Rgb> = colors.into_iter().filter(is_no_sign).collect();
-            while !left.is_empty() {
-                let apart = |color: Rgb| {
-                    let taken = kept.iter().chain([&self.muted]);
-                    taken.map(|other| color.distance(*other)).fold(f32::INFINITY, f32::min)
-                };
-                let farthest = |best: usize, at: usize| {
-                    if apart(left[at]) > apart(left[best]) { at } else { best }
-                };
-                let best = if kept.is_empty() { 0 } else { (0..left.len()).fold(0, farthest) };
-                let is_apart = apart(left[best]) >= nearest;
-                let color = left.remove(best);
-                kept.extend(is_apart.then_some(color));
-            }
+        let light = between.map(|(one, two)| one.mix(two, 0.5)).into_iter();
+        let light: Vec<Rgb> = light.chain(own.map(|color| color.mix(self.text, 0.5))).collect();
+        let all = || own.iter().chain(&light);
+        let deep =
+            [0.25, 0.45].into_iter().flat_map(|depth| all().map(move |color| color.mix(self.base, depth)));
+        let made: Vec<Rgb> = deep.chain(light.iter().copied()).collect();
+        let rest: Vec<Rgb> = own.iter().chain(&made).copied().collect();
+        let mut kept: Vec<Seen> = Vec::new();
+        for (colors, apart) in
+            [(own.to_vec(), OF_THE_THEME), (made, MADE), (rest.clone(), SIMILAR), (rest, REST)]
+        {
+            self.keep_the_farthest(&mut kept, colors, &apart);
         }
         if kept.is_empty() {
-            kept.push(self.accent);
+            return vec![self.accent, self.accent.mix(self.base, 0.35)];
         }
-        let darker: Vec<Rgb> = kept.iter().map(|color| color.mix(self.base, 0.35)).collect();
-        kept.extend(darker);
-        kept
+        kept.into_iter().map(|seen| seen.color).collect()
+    }
+
+    fn keep_the_farthest(&self, kept: &mut Vec<Seen>, colors: Vec<Rgb>, apart: &Apart) {
+        const A_WEAK_DISTANCE_COUNTS: f32 = 1.5;
+        let (good, alarm, muted) = (Seen::new(self.good), Seen::new(self.alarm), Seen::new(self.muted));
+        let is_no_sign = |seen: &Seen| {
+            seen.distance(&good).min(seen.distance(&alarm)) >= apart.from_signs
+                && seen.weak_distance(&good) >= apart.weakly_from_good
+                && seen.is_colorful()
+                && !seen.has_the_hue_of(&good)
+        };
+        let mut left: Vec<Seen> = colors.into_iter().map(Seen::new).filter(is_no_sign).collect();
+        while !left.is_empty() {
+            let space_around = |seen: &Seen| {
+                let counted = |other: &Seen| {
+                    seen.distance_in_hue(other).min(seen.weak_distance(other) * A_WEAK_DISTANCE_COUNTS)
+                };
+                let nearest = kept.iter().chain([&muted]).map(counted).fold(f32::INFINITY, f32::min);
+                nearest.min(seen.weak_distance(&good) * A_WEAK_DISTANCE_COUNTS)
+            };
+            let spaces: Vec<f32> = left.iter().map(space_around).collect();
+            let farther = |best: usize, at: usize| if spaces[at] > spaces[best] { at } else { best };
+            let best = if kept.is_empty() { 0 } else { (0..left.len()).fold(0, farther) };
+            let seen = left.remove(best);
+            let is_apart = seen.distance(&muted) >= apart.from_others
+                && kept.iter().all(|other| {
+                    seen.distance(other) >= apart.from_others
+                        && seen.weak_distance(other) >= apart.weakly_from_others
+                });
+            kept.extend(is_apart.then_some(seen));
+        }
     }
 
     pub fn is_dark(&self) -> bool {
@@ -321,7 +410,7 @@ mod tests {
     }
 
     #[test]
-    fn category_colors_differ_from_each_other_and_from_good_and_alarm_in_three_themes() {
+    fn category_colors_differ_in_three_themes_also_without_seeing_red_or_green() {
         let light = "accent = \"#1e66f5\"\nbackground = \"#eff1f5\"\nforeground = \"#4c4f69\"\nred = \"#d20f39\"\n\
             yellow = \"#df8e1d\"\ngreen = \"#40a02b\"\nblue = \"#04a5e5\"\nmuted = \"#8c8fa1\"";
         let green = "accent = \"#e8918a\"\nbackground = \"#0f1a1b\"\nforeground = \"#e4e2d6\"\nred = \"#dd6f66\"\n\
@@ -329,14 +418,18 @@ mod tests {
             orange = \"#e2874d\"\nbright_magenta = \"#dda9c5\"\nmuted = \"#6d8784\"";
         for theme in [None, Some(light), Some(green)] {
             let palette = theme.map_or_else(Palette::default, |theme| Palette::from_colors(theme).unwrap());
-            let colors = palette.of_categories();
+            let colors: Vec<Seen> = palette.of_categories().into_iter().map(Seen::new).collect();
             assert!(colors.len() >= 10, "{theme:?} {}", colors.len());
-            for (index, color) in colors[..colors.len() / 2].iter().enumerate() {
-                for sign in [palette.good, palette.alarm] {
-                    assert!(color.distance(sign) >= 0.07, "{theme:?} {color:?}");
+            let (good, alarm) = (Seen::new(palette.good), Seen::new(palette.alarm));
+            let muted = Seen::new(palette.muted);
+            for (index, color) in colors.iter().enumerate() {
+                assert!(color.distance(&good).min(color.distance(&alarm)) >= 0.07, "{theme:?} {color:?}");
+                assert!(color.weak_distance(&good) >= 0.08, "{theme:?} {color:?}");
+                for other in colors[..index].iter().chain([&muted]) {
+                    assert!(color.distance(other) >= 0.05, "{theme:?} {color:?} {other:?}");
                 }
-                for other in colors[..index].iter().chain([&palette.muted]) {
-                    assert!(color.distance(*other) >= 0.05, "{theme:?} {color:?} {other:?}");
+                for other in colors[..index].iter().filter(|_| index < 4) {
+                    assert!(color.weak_distance(other) >= 0.05, "{theme:?} {color:?} {other:?}");
                 }
             }
         }

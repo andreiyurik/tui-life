@@ -76,6 +76,17 @@ impl Ui {
         }
     }
 
+    pub(super) fn wheel_on_money(&self, x: i32, y: i32, by: isize) -> bool {
+        let next = self.0.screen.with(|screen| {
+            let is_over = screen.is_on_money() && screen.money.river_at.get().contains(x, y);
+            is_over.then(|| screen.category_beside(by))
+        });
+        if let Some(Some(category)) = &next {
+            self.select(Some(RowId::Budget(category.clone())));
+        }
+        next.is_some()
+    }
+
     pub(super) fn do_on_money(&self, what: OnMoney) {
         match what {
             OnMoney::Month(month) => {

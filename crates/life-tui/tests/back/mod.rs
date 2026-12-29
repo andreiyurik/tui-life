@@ -355,7 +355,7 @@ fn a_click_in_help_tells_the_keys_of_the_history() {
 const DECEMBER: (i16, i8) = (2026, 12);
 
 impl Stage {
-    fn wheel(&self, down: bool, (x, y): (u16, u16)) {
+    pub fn wheel(&self, down: bool, (x, y): (u16, u16)) {
         let code = if down { 65 } else { 64 };
         self.app.feed(format!("\x1b[<{code};{};{}M", x + 1, y + 1).as_bytes());
         self.app.idle(std::time::Duration::from_millis(400));
