@@ -105,7 +105,11 @@ fn flags_of(command: &str) -> &'static [&'static str] {
 
 fn refuse_unknown_flags(command: &str, words: &[String]) -> Result<(), String> {
     let is_known = |word: &str| ["--llm", "--json"].contains(&word) || flags_of(command).contains(&word);
-    match words.iter().find(|word| word.starts_with("--") && !is_known(word)) {
+    let is_a_flag = |word: &str| {
+        let is_short = word.strip_prefix('-').is_some_and(|rest| rest.starts_with(char::is_alphabetic));
+        word.starts_with("--") || (is_short && !word.contains(char::is_whitespace))
+    };
+    match words.iter().find(|word| is_a_flag(word) && !is_known(word)) {
         Some(word) => Err(format!("\"{word}\" is not known here, nothing was done")),
         None => Ok(()),
     }
@@ -279,7 +283,7 @@ mod tests {
             }
         }
         for command in &commands[..commands.len() - 1] {
-            for flag in ["--halp", "--force", "--dry-run"] {
+            for flag in ["--halp", "--force", "--dry-run", "-help"] {
                 let refused = parsed(&[command, "goal", "x", "title=1", flag]);
                 assert!(refused.is_err_and(|told| told.contains(flag)), "{command} {flag}");
             }
@@ -289,6 +293,7 @@ mod tests {
             assert!(parsed(&["undo", flag]).is_err(), "{flag}");
         }
         assert_eq!(parsed(&["add", "- An idea"]).unwrap().command, Command::Add(vec!["- An idea".into()]));
+        assert_eq!(parsed(&["add", "-5 kg"]).unwrap().command, Command::Add(vec!["-5 kg".into()]));
         assert_eq!(parsed(&["check", "--repair"]).unwrap().command, Command::Check { repair: true });
         assert_eq!(parsed(&["due", "--notify"]).unwrap().command, Command::Due { notify: true });
     }

@@ -491,7 +491,11 @@ impl Spent {
 
 fn tone_of(palette: Palette, tones: &Tones, category: &CategoryNow, is_chosen: bool) -> Rgb {
     let tone = if category.is_over() { tones.over } else { tones.out };
-    if is_chosen { tone.mix(palette.bright, 0.35) } else { tone }
+    match () {
+        () if !is_chosen => tone,
+        () if category.is_over() && !palette.is_dark() => palette.lists[1],
+        () => tone.mix(palette.bright, 0.35),
+    }
 }
 
 fn is_chosen(screen: &Screen, category: &CategoryNow) -> bool {

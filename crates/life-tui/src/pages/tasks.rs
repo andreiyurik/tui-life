@@ -5,7 +5,7 @@ pub mod timeline;
 pub use lanes::{is_low, lists_told, title_of_list};
 
 use crate::canvas::{Area, Canvas, Ink};
-use crate::details::{self, Detail, DetailRow, Look, Measure, Tone};
+use crate::details::{self, CHANGE, Detail, DetailRow, Look, Measure, Tone};
 use crate::goals::color_of;
 use crate::keys::Act;
 use crate::list;
@@ -28,6 +28,7 @@ const GAP: i32 = 2;
 const SIDE: i32 = 3;
 const LABEL: i32 = 10;
 const ROOM_FOR_FACTS: i32 = 34;
+const SHORT_GOAL: i32 = 10;
 const LEAST_TITLE: i32 = 16;
 const DROP_LINE: &str = "─";
 const EVERY_COLUMN_BESIDE_A_VIEW_FROM: i32 = 180;
@@ -468,8 +469,12 @@ struct RoomLeft {
 }
 
 impl RoomLeft {
+    fn fits(&self, width: i32) -> bool {
+        self.is_wide && width + 2 <= self.left
+    }
+
     fn take(&mut self, width: i32) -> bool {
-        let fits = self.is_wide && width + 2 <= self.left;
+        let fits = self.fits(width);
         if fits {
             self.left -= width + 2;
         }
@@ -540,25 +545,26 @@ fn paint_task(canvas: &mut Canvas<'_, '_>, line: Area, screen: &Screen, entry: &
     }
     let left = end - x - canvas.width_of(&entry.text);
     let mut room = RoomLeft { left, is_wide: line.width >= ROOM_FOR_FACTS };
-    let has_arrow = facts.goal.is_some() && room.take(1);
     if let Some((place, ink)) = facts.place {
         let place = canvas.fit(&place, line.width / 3);
         if room.take(canvas.width_of(&place)) {
             end = canvas.right(end, line.y, &place, ink) - 2;
         }
     }
+    let least = canvas.width_of(facts.goal.as_ref().map_or("", |(goal, _)| goal)).min(SHORT_GOAL);
+    let least = if room.fits(least) { least } else { 1 };
+    let goal = facts.goal.filter(|_| room.take(least));
     let notes: Vec<String> =
         facts.notes.into_iter().filter(|note| room.take(canvas.width_of(note))).collect();
     if !facts.tags.is_empty() && room.take(canvas.width_of(&facts.tags)) {
         end = canvas.right(end, line.y, &facts.tags, muted) - 2;
     }
-    if let Some((goal, ink)) = facts.goal.filter(|_| has_arrow) {
-        let goal = canvas.fit(&goal, line.width / 3);
-        let is_told = room.left + 1 >= canvas.width_of(&goal);
-        end = canvas.right(end, line.y, if is_told { &goal } else { "→" }, ink) - 2;
-    }
     let title = canvas.fit(&entry.text, end - x);
-    let x = canvas.text(x, line.y, &title, ink_of_title(palette, entry));
+    let mut x = canvas.text(x, line.y, &title, ink_of_title(palette, entry));
+    if let Some((goal, ink)) = goal {
+        let goal = list::goal_within(canvas, &goal, (room.left + least).min(line.width / 2));
+        x = canvas.text(x + 2, line.y, &goal, ink);
+    }
     canvas.text(x + 2, line.y, &notes.join("  "), muted);
 }
 
@@ -700,15 +706,19 @@ fn paint_detail(
                 canvas.text(line.x + 3, y, text.trim_end(), ink);
             }
         }
-        Look::Field { label, value, tone: Tone::Goal } => {
-            canvas.text(line.x, line.y, label, muted);
-            let change = canvas.right(line.right(), line.y, "change", muted);
-            screen.mark(Area::new(change, line.y, line.right() - change, 1), Hit::Chip(Detail::Goal));
+        Look::Goal(lines) => {
+            if is_visible(line.y) {
+                canvas.text(line.x, line.y, "Goal", muted);
+                let change = canvas.right(line.right(), line.y, CHANGE, muted);
+                screen.mark(Area::new(change, line.y, line.right() - change, 1), Hit::Chip(Detail::Goal));
+            }
             let (x, ink) = (line.x + LABEL, ink_of(Tone::Goal, palette, screen, entry));
-            let end = canvas.text(x, line.y, &canvas.fit(&format!("→ {value}"), change - x - 2), ink);
-            if let Some(goal) = &entry.goal {
-                let link = Hit::ShowOnGoals(RowId::Goal(goal.clone()));
-                screen.mark(Area::new(x, line.y, end - x, 1), link);
+            for (y, text) in (line.y..).zip(lines).filter(|(y, _)| is_visible(*y)) {
+                let end = canvas.text(x, y, text.trim_end(), ink);
+                if let Some(goal) = &entry.goal {
+                    let link = Hit::ShowOnGoals(RowId::Goal(goal.clone()));
+                    screen.mark(Area::new(x, y, end - x, 1), link);
+                }
             }
         }
         Look::Field { label, value, tone } => {

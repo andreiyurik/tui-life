@@ -409,6 +409,11 @@ impl Store {
                 let usual = || Quarter::named(reference).map(|quarter| quarter.usual_title().to_owned());
                 title(kind, reference).or_else(usual).unwrap_or_else(|| reference.to_owned())
             }
+            "attachment" => {
+                let path = || self.once_known(kind, reference)?.fields.get("path")?.as_str();
+                let written = || reference.split_once('/').map(|(_, path)| path);
+                path().or_else(written).unwrap_or(reference).to_owned()
+            }
             _ => title(kind, reference).unwrap_or_else(|| reference.to_owned()),
         };
         let state = self.record(kind, reference).map(|record| record.fields.get("state"));

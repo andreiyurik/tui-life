@@ -690,3 +690,15 @@ fn one_task_a_day_has_the_star_and_a_mistyped_value_is_refused() {
     let alone = life(folder.path(), &["add", "neck 6j"]);
     assert!(!alone.status.success() && text(&alone).is_empty());
 }
+
+#[test]
+fn adding_tells_the_day_and_a_refused_flag_is_told_last() {
+    let folder = TempDir::new().unwrap();
+    let added = text(&life(folder.path(), &["add", "Hotel 120 usd @2025-12-31", "Call Anna tomorrow"]));
+    assert!(added.contains("added expense: Hotel, 120 USD, Wednesday 31 December 2025 ("), "{added}");
+    assert!(added.contains("added task: Call Anna, tomorrow ("), "{added}");
+    let refused = life(folder.path(), &["add", "-help"]);
+    assert!(!refused.status.success());
+    let told = String::from_utf8_lossy(&refused.stderr).into_owned();
+    assert!(told.trim_end().ends_with("\"-help\" is not known here, nothing was done"), "{told}");
+}

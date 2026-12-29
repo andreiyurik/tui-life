@@ -1,3 +1,4 @@
+use crate::desk::Zone;
 use crate::managers::Manager;
 use crate::page::Page;
 use crate::preview::{Preview, can_be_shown};
@@ -14,6 +15,7 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 
 const FILES_AT_FIRST: usize = 200;
+const MOST_PILES: usize = 3;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PlaceNow {
@@ -129,6 +131,10 @@ impl Contents {
 
     pub fn of(&self, file_type: FileType) -> &[FileNow] {
         self.groups.get(&file_type).map_or(&[], Vec::as_slice)
+    }
+
+    pub fn is_nowhere(&self) -> bool {
+        !self.places.is_empty() && self.places.values().all(|place| *place == PlaceNow::Missing)
     }
 
     pub fn total(&self) -> usize {
@@ -283,11 +289,19 @@ impl Screen {
 
     pub fn collection(&self) -> Option<FileType> {
         match self.projects.chosen {
-            Some(Chosen::All(file_type)) if !self.projects.everything.of(file_type).is_empty() => {
-                Some(file_type)
-            }
+            Some(Chosen::All(file_type)) => self.pile_with(file_type),
             _ => None,
         }
+    }
+
+    fn pile_with(&self, file_type: FileType) -> Option<FileType> {
+        let piles = self.collections();
+        let holds = |pile: &FileType| self.kinds_in(*pile).contains(&file_type);
+        piles
+            .iter()
+            .find(|pile| **pile == file_type)
+            .or_else(|| piles.iter().find(|pile| holds(pile)))
+            .copied()
     }
 
     pub fn project(&self) -> Option<&Project> {
@@ -377,11 +391,34 @@ impl Screen {
         tasks
     }
 
-    pub fn collections(&self) -> Vec<FileType> {
+    fn kinds_by_count(&self) -> Vec<FileType> {
         let everything = &self.projects.everything;
         let is_there =
             |file_type: &FileType| *file_type != FileType::Other && !everything.of(*file_type).is_empty();
-        FileType::ALL.into_iter().filter(is_there).collect()
+        let mut kinds: Vec<FileType> = FileType::ALL.into_iter().filter(is_there).collect();
+        kinds.sort_by_key(|file_type| Reverse(everything.of(*file_type).len()));
+        kinds
+    }
+
+    pub fn collections(&self) -> Vec<FileType> {
+        let kinds = self.kinds_by_count();
+        let own = if kinds.len() > MOST_PILES { &kinds[..MOST_PILES - 1] } else { &kinds[..] };
+        let is_joined = own.len() < kinds.len();
+        let has_a_pile =
+            |file_type: &FileType| own.contains(file_type) || (is_joined && *file_type == FileType::Other);
+        FileType::ALL.into_iter().filter(has_a_pile).collect()
+    }
+
+    pub fn kinds_in(&self, pile: FileType) -> Vec<FileType> {
+        if pile != FileType::Other {
+            return vec![pile];
+        }
+        let piles = self.collections();
+        self.kinds_by_count().into_iter().filter(|file_type| !piles.contains(file_type)).collect()
+    }
+
+    pub fn files_in(&self, pile: FileType) -> impl Iterator<Item = &FileNow> {
+        self.kinds_in(pile).into_iter().flat_map(|file_type| self.projects.everything.of(file_type))
     }
 
     pub fn side_lines(&self) -> Vec<Line> {
@@ -409,20 +446,27 @@ impl Screen {
 
     fn collected(&self, file_type: FileType) -> Vec<Section> {
         let contents = &self.projects.everything;
-        let (files, families) = (contents.of(file_type), contents.families(file_type));
+        let kinds = self.kinds_in(file_type);
+        let families: Vec<(&[FileNow], &Family)> = contents
+            .by_change
+            .iter()
+            .filter(|(kind, _)| kinds.contains(kind))
+            .map(|(kind, at)| (contents.of(*kind), &contents.families(*kind)[*at]))
+            .collect();
         let shown = if self.projects.is_unfolded(file_type) { families.len() } else { FILES_AT_FIRST };
         let zone = TimeZone::system();
-        let month =
-            |family: &Family| files[family.newest].changed.to_zoned(zone.clone()).date().first_of_month();
+        let month = |(files, family): &(&[FileNow], &Family)| {
+            files[family.newest].changed.to_zoned(zone.clone()).date().first_of_month()
+        };
         let mut sections = Vec::new();
         let mut before = 0;
         while let Some(first) = families.get(before).filter(|_| before < shown) {
             let this = month(first);
-            let group: Vec<&Family> =
-                families[before..].iter().take_while(|family| month(family) == this).collect();
-            let count: usize = group.iter().map(|family| 1 + family.older.len()).sum();
+            let group: Vec<&(&[FileNow], &Family)> =
+                families[before..].iter().take_while(|one| month(one) == this).collect();
+            let count: usize = group.iter().map(|(_, family)| 1 + family.older.len()).sum();
             let seen = group.iter().take(shown - before);
-            let rows = seen.flat_map(|family| self.rows_of_family(files, family)).collect();
+            let rows = seen.flat_map(|(files, family)| self.rows_of_family(files, family)).collect();
             sections.push(Section { title: format!("{}  {count}", this.strftime("%B %Y")), rows });
             before += group.len();
         }
@@ -439,7 +483,9 @@ impl Screen {
         for goal in tasks.iter().filter_map(|task| task.goal.as_deref()) {
             *counts.entry(goal).or_default() += 1;
         }
-        let mut goals: Vec<&GoalNow> = counts.keys().filter_map(|goal| self.goal(goal)).collect();
+        let open = self.data.today.goals.iter();
+        let mut goals: Vec<&GoalNow> =
+            open.filter(|goal| counts.contains_key(goal.reference.as_str())).collect();
         goals.sort_by_key(|goal| Reverse(counts[goal.reference.as_str()]));
         goals
     }
@@ -448,7 +494,13 @@ impl Screen {
         let Some(project) = self.project() else { return Vec::new() };
         let goals = self.goals_of_project().into_iter().map(|goal| RowId::Goal(goal.reference.clone()));
         let tasks = self.tasks_of(&project.list).into_iter();
-        goals.chain(tasks.map(|task| RowId::Entry(task.reference.clone()))).collect()
+        tasks.map(|task| RowId::Entry(task.reference.clone())).chain(goals).collect()
+    }
+
+    pub fn lines_of_the_note(&self) -> i32 {
+        let rows = self.note_rows();
+        let has_goals = matches!(rows.last(), Some(RowId::Goal(_)));
+        rows.len() as i32 + i32::from(has_goals)
     }
 
     pub fn sections(&self) -> Vec<Section> {
@@ -492,10 +544,12 @@ impl Screen {
 
     pub fn hidden_files(&self, file_type: FileType) -> usize {
         let Some(contents) = self.contents() else { return 0 };
-        let others = contents.families(file_type).len();
         if self.collection().is_some() {
-            return others.saturating_sub(FILES_AT_FIRST);
+            let kinds = self.kinds_in(file_type);
+            let count = contents.by_change.iter().filter(|(kind, _)| kinds.contains(kind)).count();
+            return count.saturating_sub(FILES_AT_FIRST);
         }
+        let others = contents.families(file_type).len();
         contents.by_change.len().saturating_sub(FILES_AT_FIRST) + others
     }
 
@@ -519,6 +573,19 @@ impl Screen {
 
     pub fn is_among_projects(&self) -> bool {
         matches!(self.selected(), None | Some(RowId::Project(_) | RowId::Collection(_)))
+    }
+
+    pub fn near_on_the_desk(&self, place: Option<usize>) -> Option<RowId> {
+        let gone = self.selected().filter(|_| self.is_on_projects())?;
+        let is_alike = |row: &&RowId| match gone {
+            RowId::Entry(_) => matches!(row, RowId::Entry(_)),
+            _ => Zone::of(row) == Zone::of(gone),
+        };
+        let rows = self.rows_of_project();
+        let before = self.rows().len() - rows.len();
+        let (above, below) = rows.split_at(place?.saturating_sub(before).min(rows.len()));
+        let near = below.iter().find(is_alike).or_else(|| above.iter().rfind(is_alike));
+        near.cloned().or_else(|| self.chosen_row())
     }
 
     pub fn put_contents(&mut self, list: String, contents: Contents) {
@@ -558,7 +625,17 @@ impl Screen {
         let chosen = self.selected();
         match chosen {
             None => return hints,
-            Some(RowId::Project(_)) => hints.extend([("Enter", "go in"), ("Tab", "tasks"), ("+", "attach")]),
+            Some(RowId::Project(_)) => {
+                let has = |zone: Zone| self.rows_of_project().iter().any(|row| Zone::of(row) == zone);
+                hints[1] = ("a", "add a task");
+                hints.push(("Enter", "go in"));
+                if has(Zone::Things) {
+                    hints.push(("Tab", "files"));
+                } else if has(Zone::Note) {
+                    hints.push(("Tab", "tasks"));
+                }
+                hints.push(("+", "attach"));
+            }
             Some(RowId::Goal(_)) => {
                 hints.extend([("Enter", "open the goal"), ("Esc", "folders")]);
                 return hints;

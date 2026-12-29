@@ -148,6 +148,12 @@ fn about_project(screen: &Screen) -> Vec<(String, Tone)> {
         return vec![(help.to_owned(), Tone::Help)];
     }
     match screen.contents() {
+        Some(contents) if contents.is_nowhere() => {
+            let them = if contents.paths.len() == 1 { "Its folder is" } else { "Its folders are" };
+            let text =
+                format!("{them} not on this computer. The project may be on another one, or it was moved");
+            vec![(text, Tone::Warning)]
+        }
         Some(contents) if contents.total() > 0 => vec![(types_told(contents), Tone::Quiet)],
         Some(_) => vec![("The folders are empty".to_owned(), Tone::Quiet)],
         None => Vec::new(),
@@ -158,7 +164,7 @@ fn paint_shares(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
     let Some(file_type) = screen.collection() else { return };
     let palette = canvas.palette;
     let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
-    for file in screen.projects.everything().of(file_type) {
+    for file in screen.files_in(file_type) {
         if let Some(project) = screen.project_with(&file.path) {
             *counts.entry(&project.list).or_default() += 1;
         }

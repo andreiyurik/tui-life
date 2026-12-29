@@ -13,6 +13,7 @@ use jiff::ToSpan;
 use jiff::civil::{Date, Time};
 use std::borrow::Cow;
 
+const EVENT: &str = "event";
 const MOST_TEXTS_TOLD: usize = 3;
 const ONE_DAY_EACH_TIME: &str = "one day each time";
 const NEVER_AFTER_A_LEADING_REPEAT: &[&str] = &["of", "is"];
@@ -274,7 +275,7 @@ impl<'a> Parts<'a> {
         }
         if self.time.is_none()
             && !is_led_by_time
-            && word.eq_ignore_ascii_case("at")
+            && matches!(word.to_lowercase().as_str(), "at" | "в")
             && let Some((time, minutes)) = words.get(1).and_then(|word| span(word))
         {
             self.time = Some(time);
@@ -316,6 +317,13 @@ pub(super) fn task_or_event(line: &Line<'_>, context: Context<'_>) -> Option<Cap
         parts.is_top |= target.is_top;
         let meant = context.known.goals.iter().find(|goal| Some(&goal.reference) == target.goal.as_ref());
         parts.goal = parts.goal.or(meant);
+    }
+    let is_at_a_chosen_time = context.parent.is_none()
+        && parts.time.is_none()
+        && context.target.is_some_and(|target| target.time.is_some());
+    if is_at_a_chosen_time && parts.words.len() > 1 && parts.words[0].eq_ignore_ascii_case(EVENT) {
+        parts.words.remove(0);
+        parts.is_event = true;
     }
     let day = line.day.or(parts.day);
     let text = parts.words.join(" ");
@@ -538,10 +546,29 @@ fn length(words: &[&str]) -> Option<(u32, usize)> {
 
 pub(super) fn span(word: &str) -> Option<(String, Option<u32>)> {
     let Some((start, end)) = word.split_once(['-', '–']) else { return Some((clock_time(word)?, None)) };
-    let (start, end) = (clock_time(start)?, clock_time(end)?);
+    let (start, end) = match (clock_time(start), clock_time(end)) {
+        (Some(start), Some(end)) => (start, end),
+        (Some(first), None) => (first, bare_hour(end)?),
+        (None, Some(last)) => (bare_hour_before(start, end, &last)?, last),
+        (None, None) => return None,
+    };
     let minute = |time: &str| time.parse::<Time>().ok().map(minute_of);
     let minutes = (minute(&end)? + MOST_MINUTES - minute(&start)?) % MOST_MINUTES;
     Some((start, (minutes > 0).then_some(minutes)))
+}
+
+fn bare_hour(word: &str) -> Option<String> {
+    let is_short = matches!(word.len(), 1 | 2) && word.bytes().all(|byte| byte.is_ascii_digit());
+    is_short.then(|| clock_time(&format!("{word}:00"))).flatten()
+}
+
+fn bare_hour_before(word: &str, end: &str, last: &str) -> Option<String> {
+    let hour = bare_hour(word)?;
+    if !end.to_lowercase().ends_with("pm") {
+        return Some(hour);
+    }
+    let afternoon = clock_time(&format!("{word}pm")).filter(|afternoon| afternoon.as_str() < last);
+    Some(afternoon.unwrap_or(hour))
 }
 
 fn minute_of(time: Time) -> u32 {
@@ -1031,5 +1058,25 @@ mod tests {
         let one = parse_several("- Milk\n\n".lines(), &list, SUNDAY, &known).unwrap();
         assert_eq!(one.told(SUNDAY), "task: Milk, in Work, without a date");
         assert_eq!(parse_several("\n  \n".lines(), &list, SUNDAY, &known), None);
+    }
+
+    #[test]
+    fn a_time_may_leave_the_minutes_out_on_one_side() {
+        for (word, start, minutes) in [
+            ("9:30-10", "09:30", 30),
+            ("9-10:30", "09:00", 90),
+            ("9-5pm", "09:00", 480),
+            ("1-2pm", "13:00", 60),
+            ("11-1pm", "11:00", 120),
+            ("10-12pm", "10:00", 120),
+            ("9-11am", "09:00", 120),
+        ] {
+            assert_eq!(span(word), Some((start.to_owned(), Some(minutes))), "{word}");
+        }
+        for word in ["9-10", "2026-12", "9:30-", "-10:00", "9:30-100", "A-10:00"] {
+            assert_eq!(span(word), None, "{word}");
+        }
+        let bank = parse("9:30-10 Bank", date(2026, 12, 27), &Known::default()).unwrap();
+        assert_eq!((bank.kind, bank.summary.as_str()), (CaptureKind::Event, "09:30 Bank, 30 min"));
     }
 }

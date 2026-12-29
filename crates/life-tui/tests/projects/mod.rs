@@ -55,7 +55,7 @@ impl Stage {
 fn a_project_lies_on_the_desk_with_its_tasks_and_its_files_the_newest_first() {
     let stage = Stage::on_projects(130, 44);
     assert_eq!(stage.selected(), RowId::Project("work".to_owned()));
-    stage.must_show(&["0 Projects", "To do in Work", "Website", "8 files", "Tables 5", "Photos 4"]);
+    stage.must_show(&["0 Projects", "To do in Work", "Website", "8 files", "Tables", "Photos"]);
     stage.must_show(&["4 tables, 3 photos, 2 documents", "9 files, newest first", "+ Attach", "y tfm"]);
     assert_eq!(stage.line_with("Send the invoice").matches("Work").count(), 0);
     let frame = stage.app.text();
@@ -72,10 +72,14 @@ fn a_project_lies_on_the_desk_with_its_tasks_and_its_files_the_newest_first() {
 fn a_project_names_the_goals_of_its_tasks_and_a_click_goes_there() {
     for size in [(130, 40), (80, 24)] {
         let stage = Stage::on_projects(size.0, size.1);
+        let goal = stage.ui.screen().with(|screen| screen.goals_of_project()[0].reference.clone());
+        stage.select(RowId::Goal(goal));
         stage.click_text("→ Launch the product");
         assert_eq!(stage.page(), Page::Goals);
         assert_eq!(stage.selected_title(), "Launch the product");
-        stage.press(&["0", "g", "g", "tab", "tab"]);
+        stage.press(&["0"]);
+        stage.select(RowId::Project("work".to_owned()));
+        stage.press(&["tab", "tab", "shift+g"]);
         assert!(matches!(stage.selected(), RowId::Goal(_)));
         stage.press(&["enter"]);
         assert_eq!(stage.page(), Page::Goals);
@@ -97,7 +101,7 @@ fn hjkl_go_by_position_over_folders_files_and_the_note() {
         stage.press(&["k", "k"]);
         assert_eq!(stage.selected(), RowId::Project("work".to_owned()));
         stage.press(&["j", "l", "l", "l", "l", "l"]);
-        assert!(matches!(stage.selected(), RowId::Goal(_)), "right of the files is the note");
+        assert!(matches!(stage.selected(), RowId::Entry(_)), "right of the files is the note");
         stage.press(&["j", "j"]);
         assert!(matches!(stage.selected(), RowId::Entry(_)));
         stage.press(&["h"]);
@@ -111,9 +115,9 @@ fn hjkl_go_by_position_over_folders_files_and_the_note() {
         stage.press(&["g", "g", "tab"]);
         assert_eq!(stage.selected(), website);
         stage.press(&["tab"]);
-        assert!(matches!(stage.selected(), RowId::Goal(_)));
+        assert!(matches!(stage.selected(), RowId::Entry(_)));
         stage.press(&["tab", "shift+tab"]);
-        assert!(matches!(stage.selected(), RowId::Goal(_)));
+        assert!(matches!(stage.selected(), RowId::Entry(_)));
         stage.press(&["escape"]);
         assert_eq!(stage.selected(), RowId::Project("work".to_owned()));
         stage.press(&["escape"]);
@@ -123,15 +127,15 @@ fn hjkl_go_by_position_over_folders_files_and_the_note() {
 
 #[test]
 fn many_projects_are_counted_beside_the_folders_and_reached_by_keys_and_clicks() {
-    for size in [(130, 40), (80, 24)] {
+    for (size, more) in [((130, 40), "5 more ›"), ((80, 24), "6 more ›")] {
         let stage = Stage::on_projects(size.0, size.1);
         for name in ["Aaa", "Bbb", "Ccc", "Ddd", "Eee", "Fff"] {
             stage.commit(vec![Change::create("list", fields! { "title": name, "state": "active" })]);
         }
         let all = stage.ui.screen().with(|screen| screen.project_rows());
         stage.press(&["g", "g"]);
-        stage.must_show(&["6 more ›", "+ New project"]);
-        stage.click_text("6 more ›");
+        stage.must_show(&[more, "+ New project"]);
+        stage.click_text(more);
         stage.must_show(&["‹ "]);
         stage.press(&["g", "g"]);
         for row in all {
@@ -391,6 +395,8 @@ fn files_of_other_types_are_counted_and_open_with_enter() {
         stage.select(RowId::MoreFiles(FileType::Other));
         stage.press(&["enter"]);
         stage.must_show(&["drawing.step", "Show fewer"]);
+        assert_eq!(stage.selected(), stage.file("Home/Kitchen/drawing.step"));
+        stage.select(RowId::MoreFiles(FileType::Other));
         stage.press(&["enter"]);
         assert!(!stage.shows("drawing.step"));
     }
@@ -556,7 +562,7 @@ fn a_picture_stands_in_its_place_and_leaves_with_the_page() {
 #[test]
 fn tables_and_photos_of_all_projects_stand_together() {
     let stage = Stage::on_projects(130, 44);
-    stage.must_show(&["Tables 5", "Photos 4", "Documents 2"]);
+    stage.must_show(&["Tables", "Photos", "Documents"]);
     stage.press(&["l", "l", "l"]);
     assert_eq!(stage.selected(), RowId::Collection(FileType::Table));
     stage.must_show(&[
@@ -610,8 +616,8 @@ fn a_collection_without_files_gives_way_to_a_project() {
         stage.press(&["d", "d"]);
         stage.wait_for_files();
     }
-    assert!(!stage.shows("Photos 4"));
-    stage.must_show(&["Tables 1"]);
+    assert!(!stage.shows("Photos"));
+    stage.must_show(&["Tables"]);
 }
 
 #[test]
@@ -677,6 +683,145 @@ fn a_month_with_many_photos_tells_how_many_there_are_and_not_how_many_are_shown(
     stage.must_show(&["234 photos", "December 2026  233"]);
     stage.press(&["enter", "shift+g"]);
     assert_eq!(stage.selected(), RowId::MoreFiles(FileType::Photo));
-    stage.press(&["enter", "shift+g", "h"]);
+    stage.press(&["enter"]);
+    assert!(matches!(stage.selected(), RowId::File(_)), "the first new one is chosen");
+    stage.press(&["shift+g", "h"]);
     assert_eq!(stage.selected(), stage.file("Work/Website/photos/Logo.png"));
+}
+
+#[test]
+fn a_adds_a_task_to_the_chosen_folder_and_the_words_on_the_note_are_a_button() {
+    for size in [(130, 40), (80, 24)] {
+        let stage = Stage::on_projects(size.0, size.1);
+        let list = fields! { "title": "Dacha", "state": "active" };
+        stage.commit(vec![Change::set("list", "dacha", list)]);
+        stage.select(RowId::Project("dacha".to_owned()));
+        stage.click_text("adds a task");
+        assert_eq!(stage.ui.capture_text(), "");
+        stage.must_show(&["Goes to Dacha"]);
+        stage.enter("Buy nails");
+        stage.must_show(&["To do in Dacha", "Buy nails"]);
+        assert!(!stage.shows("adds a task"));
+        let task = stage.saved().tasks.open.into_iter().find(|task| task.text == "Buy nails").unwrap();
+        assert_eq!(task.list.as_deref(), Some("dacha"));
+        stage.click(&Hit::OnDesk(OnDesk::NewProject));
+        assert_eq!(stage.ui.capture_text(), "project ");
+        stage.enter("Garden");
+        assert!(stage.saved().projects.get("garden").is_some());
+    }
+}
+
+#[test]
+fn projects_come_before_the_piles_and_small_kinds_share_one() {
+    for (size, folders) in [((130, 40), 4), ((80, 24), 3)] {
+        let stage = Stage::on_projects(size.0, size.1);
+        for name in ["Aaa", "Bbb", "Ccc", "Ddd"] {
+            stage.commit(vec![Change::create("list", fields! { "title": name, "state": "active" })]);
+        }
+        for name in ["clip.mp4", "song.mp3", "words.md", "more.md", "last.md", "strange.xyz"] {
+            stage.write(&format!("Work/Website/{name}"));
+        }
+        stage.come_back();
+        let mut shown: Vec<RowId> = stage
+            .hits()
+            .into_iter()
+            .filter_map(|(_, hit)| match hit {
+                Hit::Row(id @ (RowId::Project(_) | RowId::Collection(_))) => Some(id),
+                _ => None,
+            })
+            .collect();
+        shown.sort_by_key(|id| format!("{id:?}"));
+        shown.dedup();
+        let count = shown.iter().filter(|id| matches!(id, RowId::Project(_))).count();
+        assert!(count >= folders, "{size:?} {shown:?}\n{}", stage.app.text());
+        let piles = stage.ui.screen().with(|screen| screen.collections());
+        assert_eq!(piles, [FileType::Table, FileType::Document, FileType::Other]);
+        assert!(piles.into_iter().all(|pile| shown.contains(&RowId::Collection(pile))));
+        stage.select(RowId::Collection(FileType::Other));
+        stage.must_show(&["Other files  6 files", "clip.mp4", "song.mp3"]);
+        assert!(!stage.shows("strange.xyz") && !stage.shows("words.md"));
+        stage.press(&["enter"]);
+        assert!(matches!(stage.selected(), RowId::File(_)));
+        assert_eq!(stage.ui.screen().with(|screen| screen.collection()), Some(FileType::Other));
+    }
+}
+
+#[test]
+fn a_goal_on_the_note_stands_under_the_tasks_and_is_never_dropped_here() {
+    let stage = Stage::on_projects(130, 44);
+    let frame = stage.app.text();
+    let at = |text: &str| frame.find(text).unwrap_or_else(|| panic!("no {text} in\n{frame}"));
+    assert!(at("Ask two clients") < at("→ Launch the product"));
+    assert!(stage.line_with("Write the launch").contains('→'));
+    let goal = stage.ui.screen().with(|screen| screen.goals_of_project()[0].reference.clone());
+    stage.select(RowId::Goal(goal.clone()));
+    stage.press(&["d", "d"]);
+    stage.must_show(&["A goal is dropped on Goals"]);
+    let is_there = |stage: &Stage| {
+        stage.ui.screen().with(|screen| screen.goals_of_project().iter().any(|one| one.reference == goal))
+    };
+    assert!(is_there(&stage));
+    stage.press(&["enter"]);
+    assert_eq!(stage.page(), Page::Goals);
+    let wide = Stage::on_projects(200, 55);
+    assert!(wide.line_with("Send the invoice").contains("→ Save 12 000 USD"), "{}", wide.app.text());
+}
+
+#[test]
+fn what_undo_brings_back_on_the_desk_is_chosen_again() {
+    let stage = Stage::on_projects(130, 44);
+    let folder = RowId::Attachment("home/~/Home/Kitchen".to_owned());
+    stage.select(RowId::Project("home".to_owned()));
+    stage.wait_for_files();
+    stage.select(folder.clone());
+    stage.press(&["d", "d"]);
+    stage.wait_for_files();
+    assert_eq!(stage.selected(), RowId::Project("home".to_owned()));
+    stage.press(&["u"]);
+    stage.wait_for_files();
+    assert_eq!(stage.selected(), folder);
+    stage.must_show(&["Undone: ~/Home/Kitchen"]);
+    let task = stage.ui.screen().with(|screen| screen.note_rows()[0].clone());
+    stage.select(task.clone());
+    stage.press(&["space"]);
+    assert_ne!(stage.selected(), task);
+    stage.press(&["u"]);
+    assert_eq!(stage.selected(), task);
+}
+
+#[test]
+fn a_project_with_a_missing_folder_says_so_and_the_footer_tells_where_tab_goes() {
+    let stage = Stage::on_projects(130, 44);
+    stage.must_show(&["Tab files"]);
+    stage.add("project Far ~/Nowhere");
+    stage.wait_for_files();
+    stage.must_show(&["Far  not on this computer", "Its folder is not on this"]);
+    assert!(!stage.shows("0 files") && !stage.shows("folders are empty"));
+    stage.commit(vec![Change::set("list", "bare", fields! { "title": "Bare", "state": "active" })]);
+    stage.select(RowId::Project("bare".to_owned()));
+    assert!(!stage.shows("Tab files") && !stage.shows("Tab tasks"));
+    stage.add("Think");
+    stage.press(&["escape"]);
+    stage.select(RowId::Project("bare".to_owned()));
+    stage.must_show(&["Tab tasks"]);
+    stage.press(&["tab"]);
+    assert!(matches!(stage.selected(), RowId::Entry(_)));
+}
+
+#[test]
+fn a_long_line_leaves_no_scroll_for_the_next_one() {
+    let stage = Stage::on_projects(130, 40);
+    stage.add(&format!("project Long ~/{}", "very long folder name/".repeat(8)));
+    stage.click(&Hit::OnDesk(OnDesk::NewProject));
+    assert!(stage.line_with("› ").contains("› project"), "{}", stage.app.text());
+}
+
+#[test]
+fn small_sheets_keep_the_end_of_a_name() {
+    let stage = Stage::on_projects(80, 24);
+    for name in ["scan-45.pdf", "scan-35.pdf"] {
+        stage.write(&format!("Work/Website/{name}"));
+    }
+    stage.come_back();
+    stage.must_show(&["-45.pdf", "-35.pdf"]);
 }

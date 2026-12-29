@@ -54,6 +54,8 @@ pub struct Session {
     pub title: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub list: Option<String>,
+    #[serde(skip)]
+    pub list_reference: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub tags: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -297,6 +299,7 @@ impl Focus {
                 round: read.round,
                 title,
                 list: entry.and_then(|entry| entry.list.clone()),
+                list_reference: None,
                 tags: entry.map(|entry| entry.tags.clone()).unwrap_or_default(),
                 entry: read.entry,
                 habit: read.habit,
@@ -323,6 +326,7 @@ impl Focus {
         }
         for session in &mut sessions {
             let list = session.list.as_deref().and_then(|list| tasks.list(list));
+            session.list_reference = list.map(|list| list.reference.clone());
             session.list = list.map(|list| list.title.clone());
         }
         focus.sessions = sessions;
@@ -404,7 +408,10 @@ impl Focus {
             (None, None, None) => NO_TASK.to_owned(),
         };
         let tags = sessions.iter().flat_map(|session| {
-            session.tags.iter().map(move |tag| (tag.clone(), (format!("#{tag}"), None, session.minutes)))
+            session
+                .tags
+                .iter()
+                .map(move |tag| (tag.clone(), (format!("#{tag}"), Some(tag.clone()), session.minutes)))
         });
         Statistics {
             period,
@@ -417,7 +424,9 @@ impl Focus {
             hours,
             lists: shares(sessions.iter().map(|session| {
                 let list = list_of(session);
-                (list.clone(), (list, None, session.minutes))
+                let own = session.list_reference.clone();
+                let key = own.as_ref().map_or_else(|| list.clone(), |own| format!("{list} {own}"));
+                (key, (list, own, session.minutes))
             })),
             tags: shares(tags),
             tasks: shares(sessions.iter().map(|session| {

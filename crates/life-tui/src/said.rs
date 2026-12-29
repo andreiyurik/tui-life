@@ -2,7 +2,7 @@ const DONE: &str = ", u to undo";
 const TAKEN_BACK: &str = ". u takes it back";
 const AFTER_DONE: [&str; 3] = [". Next on ", ". That was the last one", ". Less than "];
 const PRESS: &str = "Press ";
-const KEYS: [&str; 27] = [
+const KEYS: [&str; 29] = [
     "u to undo",
     "u to undo, P shows it",
     "u to undo, n skips just one",
@@ -25,8 +25,10 @@ const KEYS: [&str; 27] = [
     "Space to type it, then T sets a target",
     "Space to type the first one",
     "Enter in the list to put it at the chosen time",
+    "Enter in the list to put it on the chosen day",
     "Enter to put it at the chosen time",
     "Enter to put it on the chosen day",
+    "Enter to open it there",
     "2 or 3",
     "2, then v goes to the next view",
     "i to set a new one",

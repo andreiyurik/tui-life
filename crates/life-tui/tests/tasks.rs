@@ -450,7 +450,7 @@ fn the_selection_goes_on_after_finishing_and_stays_when_things_change() {
     assert_eq!(stage.selected_title(), "Cancel the old phone plan");
     stage.must_show("Done: Back up the photos, u to undo");
     stage.press(&["u"]);
-    assert_eq!(stage.selected_title(), "Cancel the old phone plan");
+    assert_eq!(stage.selected_title(), "Back up the photos", "what came back is chosen");
     assert_eq!(stage.rows()[0], "v Left from earlier 2");
     stage.choose("Book the dentist");
     stage.write_elsewhere(vec![task("Aaa", fields! { "day": TODAY, "top": true })]);
@@ -1356,5 +1356,47 @@ fn a_task_points_at_its_goal_and_the_goal_in_the_details_opens_it() {
         assert_eq!(stage.selected(), RowId::Detail(Detail::Goal));
         stage.press(&["g", "l"]);
         assert_eq!(stage.selected(), goal);
+    }
+}
+
+#[test]
+fn a_goal_never_takes_the_place_of_the_list_and_is_whole_in_the_details() {
+    let stage = Stage::demo();
+    let goal = "Speak Spanish well enough for the exam in June";
+    stage.press(&["a"]);
+    stage.enter(&format!("goal {goal} 0..100 % @06-01"));
+    let store = Store::open(stage.folder.path(), "desktop").unwrap();
+    let spanish = store.records("goal").find(|record| record.fields["title"] == goal).unwrap();
+    let link = fields! { "goal": spanish.reference };
+    let mut phone = Store::open(stage.folder.path(), "phone").unwrap();
+    phone
+        .commit(Author::Me, vec![Change::set("entry", stage.reference("Send the invoice to Acme"), link)])
+        .unwrap();
+    stage.app.idle(Duration::from_millis(1500));
+    stage.choose("Send the invoice to Acme");
+    let frame = stage.app.text();
+    let line = frame.lines().find(|line| line.contains("Send the invoice") && line.contains("Work")).unwrap();
+    let (arrow, list) = (line.find('→').expect(&frame), line.rfind("Work").unwrap());
+    assert!(arrow < list && line.contains("→ Speak"), "{line}");
+    stage.press(&["enter"]);
+    let words: Vec<&str> = goal.split(' ').collect();
+    let whole = words.iter().all(|word| stage.shows(word));
+    assert!(whole && stage.shows("change"), "{}", stage.app.text());
+}
+
+#[test]
+fn days_in_plain_words_are_understood_in_tasks() {
+    let stage = Stage::demo();
+    for (line, text, day, time) in [
+        ("Pay tax 15 jan", "Pay tax", "2027-01-15", Value::Null),
+        ("Meet Ann fri 15:00", "Meet Ann", "2027-01-01", "15:00".into()),
+        ("Plan next monday", "Plan", "2026-12-28", Value::Null),
+        ("Buy milk in 3 days", "Buy milk", "2026-12-30", Value::Null),
+        ("купить гвозди завтра", "купить гвозди", "2026-12-28", Value::Null),
+        ("Позвонить маме завтра в 18:00", "Позвонить маме", "2026-12-28", "18:00".into()),
+    ] {
+        stage.press(&["a"]);
+        stage.enter(line);
+        assert_eq!((stage.field(text, "day"), stage.field(text, "time")), (day.into(), time), "{line}");
     }
 }

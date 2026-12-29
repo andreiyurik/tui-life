@@ -178,26 +178,31 @@ fn paint_piles(canvas: &mut Canvas<'_, '_>, desk: &Desk, materials: Materials, s
     for (file_type, place) in &desk.piles {
         let id = RowId::Collection(*file_type);
         let is_selected = screen.is_selected(&id);
-        let count = screen.projects.everything().of(*file_type).len();
-        let words = format!("{} {count}", file_type.title());
+        let count = screen.files_in(*file_type).count();
+        let count_told = count.to_string();
         let ink = Ink::new(if is_selected { palette.bright } else { palette.text });
         let ink = if screen.collection() == Some(*file_type) { ink.bold() } else { ink };
         if desk.sizes.is_wide {
             let mark = mark_of(*file_type, palette);
             let sheet = Piece::sheet(SHEET, *file_type, materials, false, mark);
-            Piece::pile(SHEET, &sheet, materials).paint(canvas, place.x + 3, place.y, *place);
+            let piece = if count > 1 { Piece::pile(SHEET, &sheet, materials) } else { sheet };
+            piece.paint(canvas, place.x + 1, place.y, *place);
         }
-        let line = Area::new(place.x, place.bottom() - 1, place.width, 1);
+        let height = if desk.sizes.is_wide { 2 } else { 1 };
+        let line = Area::new(place.x, place.bottom() - height, place.width, height);
         let before = canvas.legible_on(Some(if is_selected { palette.selection } else { palette.base }));
         if is_selected {
             canvas.fill(line, palette.selection);
         }
         if desk.sizes.is_wide {
-            canvas.centered(line, line.y, &words, ink);
+            canvas.centered(line, line.y, file_type.title(), ink);
+            canvas.centered(line, line.y + 1, &count_told, Ink::new(palette.muted));
         } else {
             let (mark, color) = mark_of(*file_type, palette);
             canvas.text(line.x, line.y, mark, Ink::new(color));
-            canvas.text(line.x + 2, line.y, &canvas.fit(&words, line.width - 2), ink);
+            let room = line.width - 3 - canvas.width_of(&count_told);
+            let end = canvas.text(line.x + 2, line.y, &canvas.fit(file_type.title(), room), ink);
+            canvas.text(end + 1, line.y, &count_told, ink);
         }
         canvas.legible_on(before);
         screen.mark_row(*place, id);
@@ -230,7 +235,8 @@ fn files_told(screen: &Screen) -> String {
     }
     match (screen.contents(), collection) {
         (None, _) => "looking…".to_owned(),
-        (Some(contents), Some(file_type)) => counted(contents.of(file_type).len(), file_type.name()),
+        (Some(_), Some(file_type)) => counted(screen.files_in(file_type).count(), file_type.name()),
+        (Some(contents), None) if contents.is_nowhere() => "not on this computer".to_owned(),
         (Some(contents), None) => {
             let more = if contents.is_cut { "more than " } else { "" };
             format!("{more}{}", counted(contents.total(), "file"))
@@ -299,7 +305,7 @@ fn paint_thing(
         if is_selected {
             canvas.fill(Area { height: 1, ..names }, palette.selection);
         }
-        let name = canvas.fit_middle(&shown.name, names.width);
+        let name = canvas.fit_file(&shown.name, names.width);
         let ink = Ink::new(if is_selected { palette.bright } else { palette.text });
         canvas.centered(names, names.y, &name, if is_selected { ink.bold() } else { ink });
         canvas.legible_on(before);
@@ -412,19 +418,25 @@ fn paint_tasks(
         let place = Area::new(inner.x, inner.y + top, inner.width, inner.height - top);
         let items = note_items(screen);
         if items.is_empty() {
-            canvas.hint(place.x, place.y, &canvas.fit("a adds a task", place.width), Ink::new(palette.muted));
+            let end = canvas.text(place.x, place.y, "a", Ink::new(palette.accent).bold());
+            let end = canvas.text(end + 1, place.y, "adds a task", Ink::new(palette.text));
+            canvas.press(Area::new(place.x, place.y, end - place.x, 1), Act::Add);
         }
         list::paint(canvas, place, screen, &items);
     });
 }
 
 fn note_items(screen: &Screen) -> Vec<Item<'_>> {
-    let rows = screen.note_rows().into_iter();
-    rows.map(|id| {
+    let mut items = Vec::new();
+    let mut has_goals = false;
+    for id in screen.note_rows() {
+        if matches!(id, RowId::Goal(_)) && !std::mem::replace(&mut has_goals, true) {
+            items.push(Item::Gap);
+        }
         let row = id.clone();
-        Item::row(id, move |canvas, line| paint_row(canvas, line, screen, &row))
-    })
-    .collect()
+        items.push(Item::row(id, move |canvas, line| paint_row(canvas, line, screen, &row)));
+    }
+    items
 }
 
 fn paint_one_list(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
@@ -501,7 +513,7 @@ fn paint_collection(canvas: &mut Canvas<'_, '_>, line: Area, screen: &Screen, fi
     let palette = canvas.palette;
     let (mark, color) = mark_of(file_type, palette);
     canvas.text(line.x, line.y, mark, Ink::new(color));
-    let count = screen.projects.everything().of(file_type).len().to_string();
+    let count = screen.files_in(file_type).count().to_string();
     let end = canvas.right(line.right(), line.y, &count, Ink::new(palette.muted)) - 1;
     let is_chosen = screen.collection() == Some(file_type);
     let ink = if is_chosen { Ink::new(palette.bright).bold() } else { Ink::new(palette.text) };
@@ -509,7 +521,10 @@ fn paint_collection(canvas: &mut Canvas<'_, '_>, line: Area, screen: &Screen, fi
 }
 
 fn title_of_all(file_type: FileType) -> String {
-    format!("All {}", file_type.title().to_lowercase())
+    match file_type {
+        FileType::Other => file_type.title().to_owned(),
+        _ => format!("All {}", file_type.title().to_lowercase()),
+    }
 }
 
 fn paint_name(canvas: &mut Canvas<'_, '_>, line: Area, screen: &Screen, project: &Project) {

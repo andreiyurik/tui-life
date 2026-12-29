@@ -97,7 +97,7 @@ impl Screen {
                 "habit "
             }
             Some(RowId::Countdown(_) | RowId::Shelf(Shelf::Countdowns)) if self.is_on_goals() => "countdown ",
-            Some(RowId::Project(_) | RowId::Collection(_)) | None => self.page.first_words(),
+            Some(RowId::Collection(_)) | None => self.page.first_words(),
             _ if self.is_on_projects() => "",
             _ => self.page.first_words(),
         }

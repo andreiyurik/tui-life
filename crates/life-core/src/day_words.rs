@@ -4,6 +4,7 @@ use jiff::ToSpan;
 use jiff::civil::{Date, Weekday};
 
 const YEARS_BETWEEN_LEAP_DAYS: i16 = 8;
+const MOST_DAYS_AHEAD: i32 = 366;
 const RUSSIAN_WEEKDAYS: [(Weekday, &[&str]); 7] = [
     (Weekday::Monday, &["пн", "понедельник"]),
     (Weekday::Tuesday, &["вт", "вторник"]),
@@ -120,9 +121,29 @@ pub(crate) struct DayInWords {
     pub used: usize,
 }
 
+fn days_from_now(words: &[String], today: Date) -> Option<(Date, usize)> {
+    let days_in = |word: &str| match word {
+        "day" | "days" | "день" | "дня" | "дней" => Some(1),
+        "week" | "weeks" | "неделю" | "недели" | "недель" => Some(7),
+        _ => None,
+    };
+    let word = |at: usize| words.get(at).map(String::as_str);
+    let (count, unit, used) = match (word(0)?, word(1)?) {
+        ("через", unit) if days_in(unit).is_some() => (1, unit, 2),
+        ("in", "a") => (1, word(2)?, 3),
+        ("in" | "через", count) => (count.parse::<u16>().ok().filter(|count| *count > 0)?, word(2)?, 3),
+        _ => return None,
+    };
+    let days = i32::from(count).checked_mul(days_in(unit)?).filter(|days| *days <= MOST_DAYS_AHEAD)?;
+    Some((today.checked_add(days.days()).ok()?, used))
+}
+
 pub(crate) fn read(before: Option<&str>, words: &[&str], today: Date) -> Option<DayInWords> {
     let lower: Vec<String> = words.iter().take(5).map(|word| word.to_lowercase()).collect();
     let is = |at: usize, wanted: &[&str]| lower.get(at).is_some_and(|word| wanted.contains(&word.as_str()));
+    if let Some((day, used)) = days_from_now(&lower, today) {
+        return Some(DayInWords { day, used });
+    }
     let is_led = is(0, &BEFORE_A_DAY);
     let mut at = usize::from(is_led);
     let named = match lower.get(at)?.as_str() {
@@ -169,6 +190,10 @@ mod tests {
             ("в следующую среду", date(2026, 12, 30), 3),
             ("чт", date(2026, 12, 31), 1),
             ("8 января", date(2027, 1, 8), 2),
+            ("in 3 days", date(2026, 12, 30), 3),
+            ("in a week", date(2027, 1, 3), 3),
+            ("через 2 недели", date(2027, 1, 10), 3),
+            ("через неделю", date(2027, 1, 3), 2),
         ] {
             let words: Vec<&str> = typed.split(' ').collect();
             let read = read(Some("Olga"), &words, SUNDAY).unwrap_or_else(|| panic!("{typed}"));
@@ -181,6 +206,8 @@ mod tests {
             ("Buy", "15 apples"),
             ("Buy", "mar"),
             ("Book", "31 feb"),
+            ("Sleep", "in 3 beds"),
+            ("Sleep", "in 0 days"),
         ] {
             let words: Vec<&str> = typed.split(' ').collect();
             assert!(read(Some(before), &words, SUNDAY).is_none(), "{before} {typed}");

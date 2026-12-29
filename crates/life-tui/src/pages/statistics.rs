@@ -397,17 +397,19 @@ fn paint_year(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen, numbers:
     mosaic.paint(canvas, Area::new(x, inner.y, LONGEST_MONTH * cell, height), 0);
 }
 
-fn mark_tasks_of(screen: &Screen, place: Area, title: &str) {
-    let filter = match title.strip_prefix('#') {
-        Some(tag) => Some(Filter::Tag(tag.to_owned())),
-        None if title == INBOX => Some(Filter::Inbox),
-        None => {
-            let mut lists = screen.data.tasks.lists.iter();
-            lists.find(|list| list.title == title).map(|list| Filter::List(list.reference.clone()))
+fn mark_tasks_of_list(screen: &Screen, place: Area, title: &str, reference: Option<&str>) {
+    match reference {
+        Some(list) if screen.data.tasks.list(list).is_some() => {
+            screen.mark(place, Hit::ShowTasks(Filter::List(list.to_owned())));
         }
-    };
-    if let Some(filter) = filter {
-        screen.mark(place, Hit::ShowTasks(filter));
+        None if title == INBOX => screen.mark(place, Hit::ShowTasks(Filter::Inbox)),
+        _ => {}
+    }
+}
+
+fn mark_tasks_with(screen: &Screen, place: Area, tag: Option<&str>) {
+    if let Some(tag) = tag {
+        screen.mark(place, Hit::ShowTasks(Filter::Tag(tag.to_owned())));
     }
 }
 
@@ -420,7 +422,8 @@ fn mark_share(screen: &Screen, place: Area, split: Split, share: &Share) {
             screen.mark(place, Hit::ShowTask(thing.clone()));
         }
         (Split::Tasks, _) => {}
-        (Split::Lists | Split::Tags, _) => mark_tasks_of(screen, place, &share.title),
+        (Split::Lists, list) => mark_tasks_of_list(screen, place, &share.title, list.as_deref()),
+        (Split::Tags, tag) => mark_tasks_with(screen, place, tag.as_deref()),
     }
 }
 

@@ -1,4 +1,5 @@
 use crate::focus::progress_lines;
+use crate::panel::LABEL;
 use crate::screen::Screen;
 use crate::tasks::Scroll;
 use life_core::arrange::{Span, day_title};
@@ -10,6 +11,8 @@ use life_core::text::length_text;
 use life_core::today::{Entry, EntryState, EntryType, Priority};
 use std::cell::Cell;
 
+pub const CHANGE: &str = "change";
+const MOST_LINES_OF_A_GOAL: usize = 2;
 const LEAST_ROWS_TO_WRITE: i32 = 6;
 const SCROLL_MARGIN: i32 = 1;
 const CHIP_GAP: i32 = 2;
@@ -77,6 +80,7 @@ pub enum Look {
     Gap,
     Title(Vec<String>),
     Field { label: &'static str, value: String, tone: Tone },
+    Goal(Vec<String>),
     Chips(Vec<(Detail, i32, i32)>),
     Heading { title: &'static str, aside: String },
     Subtask(usize),
@@ -251,7 +255,13 @@ pub fn rows(screen: &Screen, entry: &Entry, room: Room<'_>, measure: Measure<'_>
         rows.push(field(Detail::Tags, "Tags", tags, Tone::Plain));
     }
     if let Some(goal) = entry.goal.as_deref().and_then(|goal| screen.data.today.goal_title(goal)) {
-        rows.push(field(Detail::Goal, "Goal", goal.to_owned(), Tone::Goal));
+        let width = room.width - LABEL - measure(CHANGE) - 2;
+        let mut lines = wrap(&format!("→ {goal}"), width, measure);
+        if lines.len() > MOST_LINES_OF_A_GOAL {
+            let rest = lines.split_off(MOST_LINES_OF_A_GOAL - 1).concat();
+            lines.push(cut(&rest, width, measure));
+        }
+        rows.push(DetailRow::of(Detail::Goal, lines.len() as i32, Look::Goal(lines)));
     }
     rows.push(DetailRow::still(Look::Gap));
     rows.extend(chips(missing(screen, entry), room.width, measure));
@@ -275,6 +285,17 @@ pub fn rows(screen: &Screen, entry: &Entry, room: Room<'_>, measure: Measure<'_>
     };
     rows.push(DetailRow::of(Detail::Notes, height, Look::Notes(notes)));
     rows
+}
+
+fn cut(text: &str, width: i32, measure: Measure<'_>) -> String {
+    let mut kept = String::new();
+    for character in text.chars() {
+        if measure(&kept) + 2 > width {
+            break;
+        }
+        kept.push(character);
+    }
+    format!("{}…", kept.trim_end())
 }
 
 pub fn stops(rows: &[DetailRow]) -> Vec<Detail> {

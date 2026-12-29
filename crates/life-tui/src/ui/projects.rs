@@ -410,6 +410,9 @@ impl Ui {
             Act::Arrange => self.choose_manager(),
             Act::ShowInList if !is_on_a_task => self.show_tasks_of_project(),
             Act::Priority if matches!(selected, Some(RowId::Project(_))) => self.choose_color(),
+            Act::Drop if matches!(selected, Some(RowId::Goal(_))) => {
+                self.say("A goal is dropped on Goals. Press Enter to open it there");
+            }
             Act::Edit => match selected {
                 Some(id @ RowId::Project(_)) => self.rename(id),
                 Some(RowId::Attachment(_) | RowId::File(_)) => {
@@ -573,9 +576,14 @@ impl Ui {
         match id {
             RowId::Project(_) | RowId::Collection(_) => self.enter_project(),
             RowId::File(path) => self.open_file(path),
-            RowId::MoreFiles(file_type) => {
-                self.0.screen.update(|screen| screen.projects.fold(*file_type));
-            }
+            RowId::MoreFiles(file_type) => self.0.screen.update(|screen| {
+                let place = screen.rows_of_project().iter().position(|row| row == id);
+                screen.projects.fold(*file_type);
+                let next = place.and_then(|place| screen.rows_of_project().into_iter().nth(place));
+                if let Some(first) = next.filter(|row| matches!(row, RowId::File(_))) {
+                    screen.choose_row(first);
+                }
+            }),
             RowId::Attachment(reference) => {
                 if let Some(path) = self.path_of(reference) {
                     if path.is_file() {
@@ -602,7 +610,10 @@ impl Ui {
             return;
         }
         let note = link_to_note(&(self.0.options.outside.vaults)(), path);
-        let link = note.clone().unwrap_or_else(|| path.to_string_lossy().into_owned());
+        let Some(link) = note.clone().or_else(|| path.to_str().map(str::to_owned)) else {
+            self.complain("Life cannot open a file with such a name. y opens its folder");
+            return;
+        };
         let place = if note.is_some() { " in Obsidian" } else { "" };
         match (self.0.options.open_link)(&link) {
             Ok(()) => self.say(&format!("Opened {}{place}", name_of(path))),

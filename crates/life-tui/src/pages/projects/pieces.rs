@@ -3,6 +3,8 @@ use crate::theme::{Palette, Rgb};
 use life_core::files::FileType;
 
 const WHITE: Rgb = Rgb(255, 255, 255);
+const YELLOW: Rgb = Rgb(255, 232, 120);
+const BLACK: Rgb = Rgb(0, 0, 0);
 
 type Cell = (char, Rgb, Rgb);
 
@@ -22,7 +24,7 @@ impl Materials {
         let is_dark = palette.is_dark();
         let (deep, edge) = if is_dark { (0.085, 0.22) } else { (0.10, 0.30) };
         let paper = palette.base.mix(palette.text.mix(palette.warn, 0.25), 0.66);
-        let note = if is_dark { palette.base.mix(palette.warn, 0.74) } else { WHITE.mix(palette.warn, 0.35) };
+        let note = if is_dark { palette.base.mix(YELLOW, 0.82) } else { YELLOW };
         Self {
             palette,
             desk: palette.base.mix(wood, deep),
@@ -101,11 +103,9 @@ impl Piece {
             FileType::Table => piece.draw_table(height, materials, paper),
             FileType::Document => piece.draw_text(height, materials, paper),
             FileType::Photo => piece.draw_landscape(height, materials.palette, paper),
-            FileType::Video | FileType::Sound | FileType::Other => {
-                let (symbol, color) = mark;
-                let symbol = symbol.chars().next().unwrap_or(' ');
-                piece.put(width / 2, height / 2, (symbol, color.legible_on(paper, 4.5), paper));
-            }
+            FileType::Video => piece.draw_film(height, materials, paper, mark),
+            FileType::Sound => piece.draw_wave(height, materials, paper),
+            FileType::Other => piece.draw_blank(height, materials, paper, mark),
         }
         piece
     }
@@ -146,6 +146,40 @@ impl Piece {
                 self.put(x, y, ('─', line, paper));
             }
         }
+        self.put(self.width - 1, 0, ('◣', paper.mix(materials.ink, 0.3), materials.desk));
+    }
+
+    fn put_mark(&mut self, height: i32, (symbol, color): (&str, Rgb), paper: Rgb) {
+        let symbol = symbol.chars().next().unwrap_or(' ');
+        self.put(self.width / 2, height / 2, (symbol, color.legible_on(paper, 4.5), paper));
+    }
+
+    fn draw_film(&mut self, height: i32, materials: Materials, paper: Rgb, mark: (&str, Rgb)) {
+        let film = paper.mix(BLACK, if materials.palette.is_dark() { 0.5 } else { 0.72 });
+        self.fill(Area::new(0, 0, self.width, height), film);
+        for x in (1..self.width - 1).step_by(2) {
+            self.put(x, 0, ('▪', paper, film));
+            self.put(x, height - 1, ('▪', paper, film));
+        }
+        self.put_mark(height, (mark.0, mark.1.mix(WHITE, 0.4)), film);
+    }
+
+    fn draw_wave(&mut self, height: i32, materials: Materials, paper: Rgb) {
+        const REACH: [f32; 8] = [0.25, 0.6, 0.35, 1.0, 0.7, 0.45, 0.85, 0.3];
+        let color = paper.mix(materials.palette.warn, 0.75);
+        let middle = height - 1;
+        for x in 1..self.width - 1 {
+            let reach = (REACH[x as usize % REACH.len()] * middle as f32).round() as i32;
+            let is_in = |half: i32| (half - middle).abs() < reach.max(1);
+            for y in 0..height {
+                let shade = |half: i32| if is_in(half) { color } else { paper };
+                self.put(x, y, ('▀', shade(2 * y), shade(2 * y + 1)));
+            }
+        }
+    }
+
+    fn draw_blank(&mut self, height: i32, materials: Materials, paper: Rgb, mark: (&str, Rgb)) {
+        self.put_mark(height, mark, paper);
         self.put(self.width - 1, 0, ('◣', paper.mix(materials.ink, 0.3), materials.desk));
     }
 
@@ -207,7 +241,7 @@ mod tests {
     fn every_kind_of_sheet_looks_different_and_a_pile_stays_in_its_place() {
         let materials = Materials::of(Palette::default());
         let sheet = |file_type| Piece::sheet((12, 7), file_type, materials, false, ("·", WHITE));
-        let all = [FileType::Table, FileType::Document, FileType::Photo, FileType::Other].map(sheet);
+        let all = FileType::ALL.map(sheet);
         for (at, one) in all.iter().enumerate() {
             assert!(all[at + 1..].iter().all(|other| one.cells != other.cells));
             assert_eq!(one.cells.len(), 84);

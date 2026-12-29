@@ -342,6 +342,7 @@ const MOST_WORDS_BEFORE_CENTS: usize = 2;
 const MOST_WHOLE_DIGITS: usize = 9;
 const YEARS_BETWEEN_LEAP_DAYS: i16 = 8;
 const MOST_DAYS_GUESSED: i64 = 183;
+const DAYS_SOON: i64 = 7;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct KnownAccount {
@@ -676,7 +677,7 @@ impl<'a> Line<'a> {
         let mut line = Self::read(input, context);
         let today = context.today;
         let written = line.day_word.filter(|_| line.day.is_some_and(|day| day > today));
-        if let Some(past) = written.and_then(|word| dated_before(word, today)) {
+        if let Some(past) = written.and_then(|word| dated_of_spending(word, today)) {
             line.day = Some(past);
         }
         if line.day.is_none()
@@ -1361,6 +1362,11 @@ fn dated(word: &str, today: Date) -> Option<Date> {
     years.filter_map(|year| Date::new(year, month, day).ok()).find(|date| *date >= today)
 }
 
+fn dated_of_spending(word: &str, today: Date) -> Option<Date> {
+    let is_soon = |day: &Date| days_between(today, *day) <= DAYS_SOON;
+    dated(word, today).filter(is_soon).or_else(|| dated_before(word, today))
+}
+
 fn dated_before(word: &str, today: Date) -> Option<Date> {
     let (month, day) = month_and_day(word)?;
     let years = (today.year().saturating_sub(YEARS_BETWEEN_LEAP_DAYS)..=today.year()).rev();
@@ -1374,7 +1380,7 @@ fn spent_on(word: &str, today: Date) -> Option<Date> {
         "yesterday" | "вчера" => today.yesterday().ok(),
         marked if marked.len() < lower.len() => {
             let (day, month) = marked.split_once('-')?;
-            dated_before(&format!("{month}-{day}"), today)
+            dated_of_spending(&format!("{month}-{day}"), today)
         }
         _ => None,
     }
@@ -1778,9 +1784,11 @@ mod tests {
             ("taxi 12.30 today", "2026-12-27"),
             ("yesterday taxi 12.30", "2026-12-26"),
             ("taxi 12.30 @26-12", "2026-12-26"),
-            ("taxi 12.30 @28-12", "2025-12-28"),
+            ("taxi 12.30 usd @28-12", "2026-12-28"),
+            ("taxi 12.30 usd @01-03", "2027-01-03"),
             ("taxi 12.30 usd @12-20", "2026-12-20"),
-            ("taxi 12.30 @12-28", "2025-12-28"),
+            ("taxi 12.30 usd @12-28", "2026-12-28"),
+            ("taxi 12.30 @01-04", "2026-01-04"),
             ("taxi 12.30 @2026-12-01", "2026-12-01"),
         ] {
             let (kind, fields) = captured(input);
@@ -1788,7 +1796,9 @@ mod tests {
             assert!(!text(&fields, "text").contains(' '), "{input}: {}", text(&fields, "text"));
         }
         assert_eq!(text(&captured("+500 usd Acme вчера").1, "day"), "2026-12-26");
-        for task in ["Call Anna yesterday", "Read 12 pages yesterday", "Pay the rent @28-12"] {
+        for task in
+            ["Call Anna yesterday", "Read 12 pages yesterday", "Pay the rent @28-12", "taxi 12.30 @28-12"]
+        {
             assert_eq!(captured(task).0, CaptureKind::Task, "{task}");
         }
     }

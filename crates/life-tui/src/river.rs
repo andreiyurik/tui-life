@@ -154,6 +154,9 @@ impl Screen {
     }
 
     pub fn show_money_of(&mut self, month: Date) {
+        if month != self.money_month() {
+            self.forget_every_scroll();
+        }
         self.money.month = Some(month).filter(|month| *month != self.this_month());
         self.choose_something();
     }

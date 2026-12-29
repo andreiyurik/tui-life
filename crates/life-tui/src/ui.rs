@@ -601,6 +601,7 @@ impl Ui {
     fn open_capture(&self, typing: Typing, text: &str) {
         *self.0.typing.borrow_mut() = typing;
         self.0.capture.panel.visible(true);
+        self.0.capture.input.set_value("");
         self.0.capture.input.set_value(text);
         self.0.capture.input.focus();
         self.show_preview(text);
@@ -711,7 +712,12 @@ impl Ui {
             let measure = screen.data.known.measures.get(&asked.words)?;
             Some(value_text(measure.latest?, measure.unit.as_deref().unwrap_or_default()))
         });
-        let example = if asked.words.starts_with("rate ") { "1.08 usd" } else { "82.4" };
+        let example = if asked.words.starts_with("rate ") {
+            let main = self.0.screen.with(|screen| screen.data.known.currency.to_lowercase());
+            format!("1.08 {main}")
+        } else {
+            "82.4".to_owned()
+        };
         match latest {
             Some(latest) => format!("Type the new value, the last one is {latest}"),
             None => format!("Type the value, like {example}"),
@@ -793,6 +799,9 @@ impl Ui {
             }
         });
         match place.filter(|_| is_new) {
+            Some(place) if self.chosen_hour().is_some() => {
+                format!("Goes to {place}. Try: Call Anna for a task, event Dentist for an event")
+            }
             Some(place) => format!("Goes to {place}. Try: Call Anna, or Write for 45m"),
             None => CAPTURE_HINT.to_owned(),
         }
@@ -816,12 +825,29 @@ impl Ui {
         }
         let Some(capture) = self.understand(text) else { return self.hint() };
         let described = self.told(&capture);
+        if self.may_be_an_event(&capture) {
+            return format!("{described}. Type event before it to make it an event");
+        }
         match recipe {
             Some(recipe) if capture.kind == CaptureKind::Task => {
                 format!("{described}. For a {}: {}", recipe.makes, recipe.example)
             }
             _ => described,
         }
+    }
+
+    fn chosen_hour(&self) -> Option<String> {
+        self.0.screen.with(|screen| screen.target_on_calendar().time.filter(|_| screen.is_on_calendar()))
+    }
+
+    fn may_be_an_event(&self, capture: &Capture) -> bool {
+        let time_of = |change: &Change| match change {
+            Change::Set { fields, .. } => fields.get("time")?.as_str().map(str::to_owned),
+            Change::Drop { .. } => None,
+        };
+        let is_a_new_task = *self.0.typing.borrow() == Typing::New && capture.kind == CaptureKind::Task;
+        let hour = self.chosen_hour().filter(|_| is_a_new_task && capture.count == 1);
+        hour.is_some() && capture.changes.last().and_then(time_of) == hour
     }
 
     fn refusal_of(&self, text: &str) -> Option<String> {
@@ -1221,6 +1247,7 @@ fn row_for(change: &Change, reference: &str) -> Option<RowId> {
         "transaction" => RowId::Transaction(reference),
         "item" => RowId::Item(reference),
         "list" => RowId::List(Filter::List(reference)),
+        "attachment" if fields.is_empty() => RowId::Attachment(reference),
         "attachment" => RowId::Project(fields.get("list")?.as_str()?.to_owned()),
         "filter" => RowId::List(Filter::Own(reference)),
         "account" | "target" => RowId::Account(reference),

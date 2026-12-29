@@ -894,7 +894,8 @@ impl Screen {
                 hints.push(("Esc", "back"));
             }
             _ if page.column == Column::Lists => {
-                let puts = if page.shows_hours() { "put at the chosen time" } else { "put on the day" };
+                let has_an_hour = self.chosen_when().minute.is_some();
+                let puts = if has_an_hour { "put at the chosen time" } else { "put on the chosen day" };
                 hints.extend([("Enter", puts), ("Space", "done"), ("z", "fold"), ("Tab", "calendar")]);
                 hints.push(("P", "close"));
             }

@@ -574,7 +574,8 @@ impl Ui {
         let changes = action::move_this_one(&entry, day, self.today());
         let is_only_this_one = entry.expected
             || matches!(changes.first(), Some(Change::Set { reference: Some(own), .. }) if *own != entry.reference);
-        if changes.is_empty() {
+        let is_there_already = entry.day == Some(day) && entry.last_day.is_none() && !entry.is_repeating();
+        if changes.is_empty() || is_there_already {
             self.say(&format!("{} is already planned for this day", entry.text));
         } else if self.commit(changes).is_some() {
             let only = if is_only_this_one { ", only this one" } else { "" };
@@ -707,8 +708,9 @@ impl Ui {
         }
     }
 
-    fn select_what_came_back(&self, reverted: &Reverted) {
-        if !reverted.was_gone {
+    fn select_what_came_back(&self, reverted: &Reverted, forward: bool) {
+        let is_back = reverted.was_gone || (!forward && reverted.kind == "entry");
+        if !is_back {
             return;
         }
         let change = Change::set(&reverted.kind, &reverted.reference, fields! {});
@@ -729,7 +731,7 @@ impl Ui {
         match result {
             Ok(Some(reverted)) => {
                 self.reload();
-                self.select_what_came_back(&reverted);
+                self.select_what_came_back(&reverted, forward);
                 self.bring_back_in_focus(&reverted, forward);
                 let text = match (reverted.kind.as_str(), reverted.reference.parse::<Date>()) {
                     ("review", Ok(week)) => {

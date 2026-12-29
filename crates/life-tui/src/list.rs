@@ -13,6 +13,8 @@ use life_core::today::{Entry, EntryState, EntryType, HabitToday};
 
 const SCROLL_MARGIN: i32 = 2;
 const ROOM_FOR_FACTS: i32 = 48;
+const LEAST_GOAL: i32 = 8;
+const LEAST_BESIDE_A_GOAL: i32 = 14;
 const INDENT: i32 = 3;
 const LEAST_TITLE: i32 = 10;
 const ROOM_FOR_DAYS: i32 = 40;
@@ -404,12 +406,22 @@ pub fn paint_entry(canvas: &mut Canvas<'_, '_>, line: Area, screen: &Screen, ent
             end = canvas.right(end, line.y, &text, ink) - 2;
         }
     }
-    let is_too_long = |notes: &str| canvas.width_of(&entry.text) + canvas.width_of(notes) + 2 > end - x;
-    let notes = if (screen.is_on_cockpit() || screen.is_on_projects()) && is_too_long(&notes) {
+    let width_of_title = canvas.width_of(&entry.text);
+    let is_too_long = |notes: &str, end: i32| width_of_title + notes.chars().count() as i32 + 2 > end - x;
+    let notes = if (screen.is_on_cockpit() || screen.is_on_projects()) && is_too_long(&notes, end) {
         String::new()
     } else {
         notes
     };
+    let goal = goal_of(palette, screen, entry)
+        .filter(|_| screen.is_on_projects() && end - x >= LEAST_BESIDE_A_GOAL)
+        .map(|(goal, ink)| {
+            let left = end - x - canvas.width_of(&entry.text) - 2;
+            let goal = goal_within(canvas, &goal, left.min(line.width / 2));
+            end = canvas.right(end, line.y, &goal, ink) - 2;
+            goal
+        });
+    let notes = if goal.is_some() && is_too_long(&notes, end) { String::new() } else { notes };
     let room_for_text = end - x - if notes.is_empty() { 0 } else { canvas.width_of(&notes) + 2 };
     let open_ink = match entry.entry_type {
         EntryType::Note => Ink::new(palette.text).italic(),
@@ -482,6 +494,10 @@ pub fn place(palette: Palette, screen: &Screen, entry: &Entry) -> Option<(String
     Some((list.title.clone(), Ink::new(palette.of_list(list))))
 }
 
+pub fn goal_within(canvas: &Canvas<'_, '_>, goal: &str, width: i32) -> String {
+    if width < LEAST_GOAL { "→".to_owned() } else { canvas.fit(goal, width) }
+}
+
 pub fn goal_of(palette: Palette, screen: &Screen, entry: &Entry) -> Option<(String, Ink)> {
     let reference = entry.goal.as_deref()?;
     let title = screen.data.today.goal_title(reference)?;
@@ -512,7 +528,7 @@ fn facts(palette: Palette, screen: &Screen, entry: &Entry, done: bool) -> Vec<(S
         let tags = entry.tags.iter().map(|tag| format!("#{tag}")).collect::<Vec<_>>().join(" ");
         facts.push((tags, muted));
     }
-    if let Some((goal, ink)) = goal_of(palette, screen, entry) {
+    if let Some((goal, ink)) = goal_of(palette, screen, entry).filter(|_| !screen.is_on_projects()) {
         let is_first = screen.is_on_cockpit();
         let ink = if is_first && entry.top && !done { ink } else { muted };
         facts.insert(if is_first { 0 } else { facts.len() }, (goal, ink));

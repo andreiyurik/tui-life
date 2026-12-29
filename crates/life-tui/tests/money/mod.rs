@@ -189,6 +189,7 @@ fn money_without_a_rate_is_told_beside_the_river_and_a_click_asks_the_rate() {
             assert!(stage.shows("500 UAH out, no rate yet"), "{size:?}\n{}", stage.app.text());
             stage.click(&Hit::OnMoney(OnMoney::Rate("UAH".to_owned())));
             assert_eq!(stage.ui.capture_text(), "rate uah ");
+            assert!(stage.shows("like 1.08 usd"));
         }
     }
 }
@@ -368,4 +369,20 @@ fn a_dropped_entry_of_a_filtered_list_comes_back_selected() {
     assert!(stage.shows("Food in December"));
     stage.press(&["u"]);
     assert_eq!((stage.latest().len(), stage.selected()), (count, chosen));
+}
+
+#[test]
+fn the_example_of_a_rate_names_the_main_currency_and_is_accepted() {
+    let stage = Stage::money((130, 40), &["currency uah", "balance bank 100 uah", "Taxi 5 usd #car"]);
+    stage.click(&Hit::OnMoney(OnMoney::Rate("USD".to_owned())));
+    assert!(stage.shows("like 1.08 uah"), "{}", stage.app.text());
+    stage.enter("1.08 uah");
+    assert!(!stage.shows("no rate yet"), "{}", stage.app.text());
+}
+
+#[test]
+fn a_day_soon_to_come_is_this_year_for_an_expense() {
+    let stage = Stage::money((130, 40), &["balance bank 100 usd", "Hotel 120 usd @31-12"]);
+    let days: Vec<String> = stage.saved().money.transactions.iter().map(|one| one.day.to_string()).collect();
+    assert_eq!(days, ["2026-12-31"]);
 }

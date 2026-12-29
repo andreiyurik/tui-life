@@ -250,3 +250,37 @@ fn the_range_and_the_words_over_the_records_are_buttons() {
     stage.press(&["enter"]);
     assert_eq!(stage.look().2, date(2026, 12, 10));
 }
+
+#[test]
+fn a_list_in_the_statistics_opens_itself_and_not_another_with_the_same_name() {
+    let list = |reference: &str, title: &str| {
+        Change::set("list", reference, fields! { "title": title, "state": "active" })
+    };
+    let folder = TempDir::new().unwrap();
+    let mut store = Store::open(folder.path(), "desktop").unwrap().with_clock(this_morning);
+    let lists = vec![list("one", "Work"), list("two", "Work"), list("three", "Inbox")];
+    store.commit(Author::Me, lists).unwrap();
+    let task = |text: &str, list: &str| {
+        let fields = fields! { "type": "task", "text": text, "list": list, "state": "open", "day": TODAY };
+        Change::create("entry", fields)
+    };
+    store.commit(Author::Me, vec![task("Send it", "two"), task("Sort it", "three")]).unwrap();
+    let stage = Stage::with(folder, store, (130, 44), Page::Tasks, false);
+    for text in ["Send it", "Sort it"] {
+        stage.select(stage.entry(text));
+        stage.press(&["space"]);
+    }
+    stage.open_statistics();
+    let opened: Vec<Filter> = stage
+        .hits()
+        .into_iter()
+        .filter_map(|(_, hit)| if let Hit::ShowTasks(filter) = hit { Some(filter) } else { None })
+        .collect();
+    let list = |reference: &str| Filter::List(reference.to_owned());
+    assert!(
+        opened.contains(&list("two")) && opened.contains(&list("three")),
+        "{opened:?}\n{}",
+        stage.app.text()
+    );
+    assert!(!opened.contains(&list("one")) && !opened.contains(&Filter::Inbox), "{opened:?}");
+}

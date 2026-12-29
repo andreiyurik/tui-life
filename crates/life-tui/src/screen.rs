@@ -652,6 +652,10 @@ impl Screen {
     pub fn stand_near(&mut self, place: Option<usize>) {
         let rows = self.rows();
         if self.selected().is_none_or(|id| !rows.contains(id)) {
+            if let Some(near) = self.near_on_the_desk(place) {
+                self.select(near);
+                return;
+            }
             match place.and_then(|place| rows.get(place.min(rows.len().saturating_sub(1)))) {
                 Some(id) => self.select(id.clone()),
                 None => self.choose_something(),
@@ -995,6 +999,10 @@ impl Screen {
             Hit::List(place) => Some(*place),
             _ => None,
         })
+    }
+
+    pub fn forget_every_scroll(&self) {
+        self.scrolled.borrow_mut().clear();
     }
 
     pub fn forget_scrolled(&self, places: &[ListPlace]) {

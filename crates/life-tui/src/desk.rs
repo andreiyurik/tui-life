@@ -6,8 +6,9 @@ use std::path::PathBuf;
 
 const LEAST: (i32, i32) = (60, 17);
 const WIDE_FROM: (i32, i32) = (104, 30);
-const PILES_IN_A_COLUMN: usize = 3;
-const WIDTH_OF_A_NAMED_PILE: i32 = 14;
+const WIDTH_OF_A_PILE: i32 = 11;
+const WIDTH_OF_A_NAMED_PILE: i32 = 17;
+const WIDTH_BESIDE: i32 = 13;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Way {
@@ -53,9 +54,9 @@ pub struct Sizes {
 
 impl Sizes {
     const WIDE: Self =
-        Self { folder: (17, 6), folder_step: 20, sheet: (12, 7), name: 14, step: 17, gap: 2, is_wide: true };
+        Self { folder: (17, 6), folder_step: 19, sheet: (12, 7), name: 14, step: 17, gap: 2, is_wide: true };
     const SMALL: Self =
-        Self { folder: (13, 3), folder_step: 15, sheet: (8, 4), name: 10, step: 12, gap: 1, is_wide: false };
+        Self { folder: (13, 3), folder_step: 14, sheet: (8, 4), name: 10, step: 12, gap: 1, is_wide: false };
 
     pub fn height_of_a_thing(&self) -> i32 {
         self.sheet.1 + 2
@@ -93,16 +94,16 @@ pub struct Desk {
 }
 
 fn folders_in(room: Area, sizes: Sizes, lists: &[String], chosen: usize) -> Folders {
-    let fitting = ((room.width + sizes.folder_step - sizes.folder.0) / sizes.folder_step).max(1) as usize;
+    let fitting = ((room.width - WIDTH_BESIDE) / sizes.folder_step).max(1) as usize;
     let place = |at: usize| {
         let x = room.x + at as i32 * sizes.folder_step;
         Area::new(x, room.y, sizes.folder.0, sizes.folder.1)
     };
-    let shown = if lists.len() < fitting { lists.len() } else { (fitting - 1).max(1) };
+    let shown = lists.len().min(fitting);
     let first = (chosen + 1).saturating_sub(shown);
     let end = (first + shown).min(lists.len());
     let places = lists[first..end].iter().enumerate().map(|(at, list)| (list.clone(), place(at))).collect();
-    let beside = place(shown);
+    let beside = Area { width: WIDTH_BESIDE, ..place(shown) };
     Folders {
         places,
         before: first.checked_sub(1).map(|at| (first, lists[at].clone())),
@@ -114,12 +115,10 @@ fn folders_in(room: Area, sizes: Sizes, lists: &[String], chosen: usize) -> Fold
 fn piles_in(row: Area, sizes: Sizes, collections: &[FileType]) -> Vec<(FileType, Area)> {
     let place = |at: usize| {
         if sizes.is_wide {
-            let from = row.right() - (collections.len() - at) as i32 * WIDTH_OF_A_NAMED_PILE;
-            return Area::new(from, row.y, WIDTH_OF_A_NAMED_PILE, 5);
+            let from = row.right() - (collections.len() - at) as i32 * WIDTH_OF_A_PILE;
+            return Area::new(from, row.y, WIDTH_OF_A_PILE, row.height);
         }
-        let columns = collections.len().div_ceil(PILES_IN_A_COLUMN);
-        let from = row.right() - (columns - at / PILES_IN_A_COLUMN) as i32 * WIDTH_OF_A_NAMED_PILE;
-        Area::new(from, row.y + (at % PILES_IN_A_COLUMN) as i32, WIDTH_OF_A_NAMED_PILE - 1, 1)
+        Area::new(row.right() - WIDTH_OF_A_NAMED_PILE, row.y + at as i32, WIDTH_OF_A_NAMED_PILE, 1)
     };
     collections.iter().enumerate().map(|(at, file_type)| (*file_type, place(at))).collect()
 }
@@ -168,10 +167,10 @@ impl Desk {
         let sizes = if is_wide { Sizes::WIDE } else { Sizes::SMALL };
         let row = Area::new(body.x, body.y + i32::from(is_wide), body.width, sizes.folder.1);
         let piles = piles_in(row, sizes, &screen.collections());
-        let until = piles.iter().map(|(_, area)| area.x).min().unwrap_or(body.right() + 2);
+        let until = piles.iter().map(|(_, area)| area.x).min().unwrap_or(body.right() + 1);
         let lists: Vec<String> = screen.data.projects.all.iter().map(|one| one.list.clone()).collect();
         let chosen = screen.project().and_then(|one| lists.iter().position(|list| *list == one.list));
-        let room = Area { width: until - 2 - row.x, ..row };
+        let room = Area { width: until - 1 - row.x, ..row };
         let folders = folders_in(room, sizes, &lists, chosen.unwrap_or_default());
         let top = row.bottom() + if is_wide { 2 } else { 1 };
         let aside =
@@ -181,7 +180,7 @@ impl Desk {
         let heading = Area::new(body.x, top, width, 1);
         let under = top + if is_wide { 2 } else { 1 };
         let grid = Area::new(body.x, under, width, body.bottom() - under);
-        let notes = screen.note_rows().len() as i32;
+        let notes = screen.lines_of_the_note();
         let has_note = screen.collection().is_none();
         let beneath = Area::new(right.x, under, aside, body.bottom() - under);
         let around = if is_wide { 4 } else { 3 };

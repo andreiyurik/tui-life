@@ -292,6 +292,14 @@ impl<'c, 'p> Canvas<'c, 'p> {
         self.fit_with_end(name, width, (width / 3).min(LONGEST_END))
     }
 
+    pub fn fit_file(&self, name: &str, width: i32) -> String {
+        const DIGITS_BEFORE_THE_ENDING: i32 = 3;
+        const LEAST_BEGINNING: i32 = 3;
+        let ending = name.rfind('.').filter(|at| *at > 0).map_or(0, |at| self.width_of(&name[at..]));
+        let kept = (ending + DIGITS_BEFORE_THE_ENDING).min(width - LEAST_BEGINNING).max(width / 2);
+        self.fit_with_end(name, width, kept)
+    }
+
     pub fn fit_middle(&self, name: &str, width: i32) -> String {
         self.fit_with_end(name, width, width / 2)
     }

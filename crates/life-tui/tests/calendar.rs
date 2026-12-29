@@ -918,3 +918,48 @@ fn the_title_the_hours_the_arrows_and_the_line_under_a_month_answer_a_click() {
     stage.settle();
     assert_eq!(stage.ui.screen().with(|screen| screen.calendar.view()), CalendarView::Day);
 }
+
+#[test]
+fn the_line_says_event_or_task_at_a_chosen_hour() {
+    for size in [USUAL, SMALL] {
+        let stage = Stage::with(something_to_plan());
+        stage.app.resize(size.0, size.1);
+        stage.settle();
+        stage.stand_at(TODAY, 9 * 60);
+        stage.press(&["a"]);
+        stage.must_show("event Dentist");
+        stage.app.type_text("Dentist");
+        stage.settle();
+        stage.must_show("task: 09:00 Dentist");
+        stage.must_show("Type event before it");
+        stage.press(&["ctrl+u"]);
+        stage.app.type_text("event Dentist");
+        stage.settle();
+        stage.must_show("event: 09:00 Dentist");
+        assert!(!stage.shows("Type event before it"));
+        stage.press(&["enter"]);
+        assert_eq!(stage.field("Dentist", "type"), "event");
+        assert_eq!(stage.field("Dentist", "time"), "09:00");
+        stage.add("9:30-10 Bank");
+        assert_eq!(stage.field("Bank", "type"), "event");
+        assert_eq!(
+            (stage.field("Bank", "time"), stage.field("Bank", "minutes")),
+            ("09:30".into(), 30.into())
+        );
+    }
+}
+
+#[test]
+fn the_footer_beside_to_plan_tells_where_the_task_goes() {
+    let mut records = something_to_plan();
+    records.push(meeting(TODAY, "15:00", 60));
+    let stage = Stage::with(records);
+    stage.stand_at(TODAY, 9 * 60);
+    stage.press(&["shift+p"]);
+    stage.must_show("put at the chosen time");
+    stage.press(&["shift+p"]);
+    stage.choose("Meeting");
+    stage.press(&["shift+p"]);
+    stage.must_show("put on the chosen day");
+    assert!(!stage.shows("put at the chosen time"));
+}

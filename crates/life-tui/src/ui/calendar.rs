@@ -359,6 +359,7 @@ impl Ui {
             self.nudge_the_place(nudge);
             return;
         }
+        let has_an_hour = self.0.screen.with(|screen| screen.chosen_when().minute.is_some());
         let is_about_the_grid = self.0.screen.with(|screen| screen.calendar.beside() == Column::Tasks);
         let entry = match (&chosen, self.column()) {
             (Some(RowId::Detail(_)), _) if is_about_the_grid => {
@@ -366,12 +367,20 @@ impl Ui {
                 shown.and_then(|reference| self.entry_now(&reference))
             }
             (Some(RowId::Detail(_)), _) => {
-                self.say("It has no time yet. Press Enter in the list to put it at the chosen time");
+                self.say(if has_an_hour {
+                    "It has no time yet. Press Enter in the list to put it at the chosen time"
+                } else {
+                    "It has no time yet. Press Enter in the list to put it on the chosen day"
+                });
                 return;
             }
             (Some(RowId::Entry(reference)), Column::Tasks) => self.entry_now(reference),
             (Some(RowId::Entry(_) | RowId::List(_)), _) => {
-                self.say("It has no time yet. Press Enter to put it at the chosen time");
+                self.say(if has_an_hour {
+                    "It has no time yet. Press Enter to put it at the chosen time"
+                } else {
+                    "It has no time yet. Press Enter to put it on the chosen day"
+                });
                 return;
             }
             _ => None,

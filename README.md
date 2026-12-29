@@ -72,9 +72,9 @@ One line sets everything about a task: `Write the report ~work/website #writing 
 | `#writing` | Tag. The word of a goal, such as `#launch`, links the task to that goal |
 | `!high` `!medium` `!low`, or `!1` `!2` `!3` | Priority. A lone `!` at the start makes it the main task of the day |
 | `for 45m`, `for 1h30m` | How long it takes |
-| `at 15:00`, `at 15:00-16:30` | When you plan to do it. A time at the very start makes an event |
+| `at 15:00`, `at 15:00-16:30` | When you plan to do it. A time at the very start makes an event: `9:30 Dentist`, `9:30-10 Bank` |
 | `@fri`, `@01-15`, `@2027-03`, `@someday` | Day, month or no date |
-| `friday`, `on friday`, `next friday`, `15 jan`, `завтра`, `в пятницу` | The day in words, at the end of the line. The line under the field shows it. In the middle, as in `Plan friday with Anna`, it stays in the title |
+| `friday`, `on friday`, `next friday`, `15 jan`, `in 3 days`, `завтра`, `в пятницу` | The day in words, at the end of the line. The line under the field shows it. In the middle, as in `Plan friday with Anna`, it stays in the title |
 | `@mon..fri`, `@01-05..01-09` | The first and the last day of something longer |
 
 `A` adds subtasks to the selected task, one after another, until `Esc`. Finishing a task finishes its subtasks, and the message says how many were open. `e` shows every field, with details of several lines. `list Work: To do, Waiting` makes a list with sections. Tasks without a date wait under "Later" in the Journal; `t` brings one to today.
@@ -101,7 +101,7 @@ The left column has Today, Tomorrow, Next 7 days, Inbox, All and Done, then your
 
 In the right column `Enter` changes the selected line in place and `dd` takes it away. In the details `Enter` starts a new line, and `Esc` or a click elsewhere saves. When the text changed on another device meanwhile, both versions are kept.
 
-`→` on a task means that it leads to a goal, with its name when there is room. In the details a click on the goal, or `gl`, opens it, and "change" chooses another one.
+`→` beside a task means that it leads to a goal, with its name when there is room. In the details a click on the goal, or `gl`, opens it, and "change" chooses another one.
 
 With a list selected in the left column:
 
@@ -186,11 +186,11 @@ Drag a bar to move it, or one of its ends to change the first or the last day. D
 
 ## Projects and their files
 
-A project is a list of tasks with folders and files attached to it, so the board, the calendar and the timer work for it as they are. `0` opens a desk. At the top lie the folders of your projects in the colors of their lists, below them the things of the chosen one as sheets, the one changed last first: a folder, a table, a document, a photo. A yellow note holds the goals the tasks lead to and what is left to do. A click on a goal opens it.
+A project is a list of tasks with folders and files attached to it, so the board, the calendar and the timer work for it as they are. `0` opens a desk. At the top lie the folders of your projects in the colors of their lists, below them the things of the chosen one as sheets, the one changed last first: a folder, a table, a document, a photo. A yellow note holds what is left to do and, below, the goals these tasks lead to. A click on a goal opens it.
 
 Under the note stands what is selected, with its full name. A photo, table or text is seen there without opening it, when there is room: `xlsx`, `xls`, `ods` and `csv` as a table, photos in full color where the terminal can show them (foot, kitty, Ghostty, WezTerm), and notes as text.
 
-The piles at the right, Tables, Photos and Documents, hold the files of every project together, by month, the newest first.
+The piles at the right, such as Tables, Photos and Documents, hold the files of every project together, by month, the newest first. When there are more than three kinds, the two largest keep their piles and the rest lie together in Other files.
 
 `Plan.xlsx`, `Plan v2.xlsx` and `Plan copy 2026-12-10.xlsx` in one folder are versions of one file. Only the one changed last is shown, with another sheet behind it. A click on that sheet or `z` lays the older ones beside it. In a very small window the desk is a plain list.
 
@@ -209,8 +209,8 @@ Files stay where they are. Life keeps only the path, and never moves, changes or
 | `o` | Opens the note of the project in Obsidian, or your vault when the project has no note |
 | `S` | Chooses the file manager |
 | `gl` | Opens the list of the project on the Tasks page |
-| `a` | Adds a project, or a task when you stand in one |
-| `i`, `p`, `dd` | Renames a project, gives it a color, archives or deletes it. On an attached folder or file `dd` takes it off, and the files stay |
+| `a`, or a click on "a adds a task" | Adds a task to the chosen project. `+ New project` on the desk adds a project |
+| `i`, `p`, `dd` | Renames a project, gives it a color, archives or deletes it. On an attached folder or file `dd` takes it off, and the files stay. A goal is dropped on Goals |
 
 `project Blog ~/Documents/blog` in the line makes a project with its folder at once, and does the same for a list you already have. A project may have several folders and single files.
 
@@ -278,7 +278,7 @@ In Day, 3 days and Week a block is as long as the thing takes and has the color 
 | Drag its lower edge | Makes it longer or shorter |
 | Drag over an empty time | Adds something with exactly that time and length |
 | Drag into the "all day" row, or out of it | Takes the time away, or gives one |
-| Click an empty time, then click it again | Chooses it, then adds something there |
+| Click an empty time, then click it again | Chooses it, then adds a task there. With `event` before it, as in `event Dentist`, it is an event |
 | Click a block, then click it again | Chooses it, then opens its details |
 | Double click a day in Month or Year | Opens it |
 | Right click | Shows what you can do |

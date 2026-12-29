@@ -119,12 +119,8 @@ fn run(command: Command, author: Author, wants_json: bool) -> Result<ExitCode, B
             if captures.is_empty() {
                 return Err(refused.join("\n").into());
             }
-            let added: Vec<(String, usize)> = captures
-                .iter()
-                .map(|capture| {
-                    (format!("{}: {}", capture.kind.name(), capture.summary), capture.changes.len())
-                })
-                .collect();
+            let added: Vec<(String, usize)> =
+                captures.iter().map(|capture| (capture.told(day), capture.changes.len())).collect();
             let changes = captures.into_iter().flat_map(|capture| capture.changes).collect();
             let mut references = commit_with_one_star(&mut store, author, changes, day)?.into_iter();
             for (summary, count) in added {
@@ -264,7 +260,7 @@ fn main() -> ExitCode {
     let parsed = match arguments::parse(std::env::args().skip(1).collect()) {
         Ok(parsed) => parsed,
         Err(problem) => {
-            eprintln!("life: {problem}\n\n{USAGE}");
+            eprintln!("{USAGE}\n\nlife: {problem}");
             return ExitCode::from(2);
         }
     };

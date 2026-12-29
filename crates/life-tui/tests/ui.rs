@@ -1811,3 +1811,16 @@ fn the_reminder_window_paints_at_every_size() {
     stage.settle();
     stage.place_of(&Hit::Answer(Answer::Done));
 }
+
+#[test]
+fn undo_after_space_chooses_the_task_that_came_back() {
+    for page in [Page::Cockpit, Page::Tasks, Page::Journal, Page::Projects] {
+        let stage = Stage::new(130, 44, page, true);
+        let task = stage.entry("Send the invoice to Acme");
+        stage.select(task.clone());
+        stage.press(&["space"]);
+        assert!(!stage.saved().tasks.open.iter().any(|open| RowId::Entry(open.reference.clone()) == task));
+        stage.press(&["u"]);
+        assert_eq!(stage.selected(), task, "{page:?}");
+    }
+}

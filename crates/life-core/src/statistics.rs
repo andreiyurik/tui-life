@@ -35,7 +35,7 @@ pub struct FinishedTask {
     #[serde(skip)]
     at: DateTime,
     #[serde(skip)]
-    list: String,
+    list: Option<(String, String)>,
     #[serde(skip)]
     tags: Vec<String>,
     #[serde(skip)]
@@ -78,7 +78,7 @@ impl FinishedTask {
                 Some(_) => Punctual::Late,
             },
             at,
-            list: list.map_or(INBOX, |list| &list.title).to_owned(),
+            list: list.map(|list| (list.title.clone(), list.reference.clone())),
             tags: tags.into_iter().flatten().filter_map(Value::as_str).map(str::to_owned).collect(),
             priority: record
                 .fields
@@ -111,16 +111,18 @@ impl Finishes {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Counted {
     pub title: String,
+    #[serde(rename = "ref", skip_serializing_if = "Option::is_none")]
+    pub reference: Option<String>,
     pub count: usize,
 }
 
-fn counted(names: impl Iterator<Item = String>) -> Vec<Counted> {
-    let mut counts: BTreeMap<String, usize> = BTreeMap::new();
+fn counted(names: impl Iterator<Item = (String, Option<String>)>) -> Vec<Counted> {
+    let mut counts: BTreeMap<(String, Option<String>), usize> = BTreeMap::new();
     for name in names {
         *counts.entry(name).or_default() += 1;
     }
     let mut counts: Vec<Counted> =
-        counts.into_iter().map(|(title, count)| Counted { title, count }).collect();
+        counts.into_iter().map(|((title, reference), count)| Counted { title, reference, count }).collect();
     counts.sort_by(|one, other| (other.count, &one.title).cmp(&(one.count, &other.title)));
     counts
 }
@@ -256,6 +258,7 @@ fn tasks_seen(finishes: &Finishes, focus: &focus::Statistics, now: DateTime) -> 
         .map(|priority| Counted {
             title: priority
                 .map_or(NO_PRIORITY.to_owned(), |priority| crate::money::capitalized(priority.name())),
+            reference: None,
             count: tasks.iter().filter(|task| task.priority == priority).count(),
         })
         .collect();
@@ -269,8 +272,14 @@ fn tasks_seen(finishes: &Finishes, focus: &focus::Statistics, now: DateTime) -> 
         on_time: count(Punctual::OnTime),
         late: count(Punctual::Late),
         without_a_date: count(Punctual::WithoutADate),
-        lists: counted(tasks.iter().map(|task| task.list.clone())),
-        tags: counted(tasks.iter().flat_map(|task| task.tags.iter().map(|tag| format!("#{tag}")))),
+        lists: counted(tasks.iter().map(|task| match &task.list {
+            Some((title, reference)) => (title.clone(), Some(reference.clone())),
+            None => (INBOX.to_owned(), None),
+        })),
+        tags: counted(tasks.iter().flat_map(|task| {
+            let told = |tag: &String| (format!("#{tag}"), Some(tag.clone()));
+            task.tags.iter().map(told)
+        })),
         priorities,
         bars: bars.collect(),
     }
