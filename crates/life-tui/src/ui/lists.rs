@@ -28,6 +28,21 @@ pub(super) enum Naming {
     RenamedFilter(String),
 }
 
+impl Naming {
+    pub(super) const fn title(&self) -> &'static str {
+        match self {
+            Self::List => "New list",
+            Self::Section(_) => "New section",
+            Self::Filter => "New filter",
+            Self::RenamedList(_)
+            | Self::RenamedSection { .. }
+            | Self::RenamedFolder(_)
+            | Self::RenamedFilter(_)
+            | Self::Field(_) => "New name",
+        }
+    }
+}
+
 impl Ui {
     fn chosen_list(&self) -> Option<List> {
         self.0.screen.with(|screen| {

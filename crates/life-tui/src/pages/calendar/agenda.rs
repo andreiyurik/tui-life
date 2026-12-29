@@ -94,6 +94,7 @@ pub fn paint(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
             }
             Row::Nothing(day) => {
                 if is_row_chosen(screen, row) || is_target(screen, *day) {
+                    screen.chosen_place.set(Some(line));
                     canvas.fill(Area::new(line.x - 2, y, line.width + 4, 1), palette.selection);
                 }
                 paint_day(canvas, line, screen, *day, day_width);
@@ -102,6 +103,7 @@ pub fn paint(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
             }
             Row::Thing { day, plan, is_first } => {
                 if is_row_chosen(screen, row) {
+                    screen.chosen_place.set(Some(line));
                     let is_active = screen.calendar.column == Column::Tasks;
                     let paper = palette.selection.mix(palette.raised, if is_active { 0.0 } else { 0.55 });
                     canvas.fill(Area::new(line.x - 2, y, line.width + 4, 1), paper);

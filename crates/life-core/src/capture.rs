@@ -91,9 +91,26 @@ impl CaptureKind {
 }
 
 #[derive(Clone, Debug, PartialEq)]
+pub struct Part {
+    pub text: String,
+    pub is_missing: bool,
+}
+
+impl Part {
+    fn new(text: impl Into<String>) -> Self {
+        Self { text: text.into(), is_missing: false }
+    }
+
+    fn missing(text: impl Into<String>) -> Self {
+        Self { text: text.into(), is_missing: true }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub struct Capture {
     pub kind: CaptureKind,
     pub summary: String,
+    pub parts: Vec<Part>,
     pub when: Option<Date>,
     pub last_day: Option<Date>,
     pub repeats: bool,
@@ -103,7 +120,12 @@ pub struct Capture {
 
 impl Capture {
     fn one(kind: CaptureKind, summary: String, when: Option<Date>, change: Change) -> Self {
-        Self { kind, summary, when, last_day: None, repeats: false, count: 1, changes: vec![change] }
+        let parts = vec![Part::new(summary.clone())];
+        Self { kind, summary, parts, when, last_day: None, repeats: false, count: 1, changes: vec![change] }
+    }
+
+    fn with_parts(self, parts: Vec<Part>) -> Self {
+        Self { parts, ..self }
     }
 
     pub fn told(&self, today: Date) -> String {
@@ -882,9 +904,10 @@ fn command(line: &Line<'_>, context: Context<'_>) -> Option<Capture> {
             [sex @ ("male" | "female")] => Some(setting("sex", sex)),
             _ => None,
         },
-        "born" => birth_date(&rest.join(" "), context.today).map(|born| Capture {
-            summary: born.strftime("your birth date is %-d %B %Y").to_string(),
-            ..setting(BORN, &born.to_string())
+        "born" => birth_date(&rest.join(" "), context.today).map(|born| {
+            let summary = born.strftime("your birth date is %-d %B %Y").to_string();
+            let parts = vec![Part::new(summary.clone())];
+            Capture { summary, parts, ..setting(BORN, &born.to_string()) }
         }),
         _ => None,
     }
@@ -1107,14 +1130,15 @@ fn library(input: &str, context: Context<'_>) -> Option<Capture> {
     } else if let Some((title, by)) = title.rsplit_once(" by ") {
         fields.extend(fields! { "title": title, "by": by });
     }
-    Some(Capture::one(kind, format!("{title} to the library"), None, Change::create("item", fields)))
+    let made = Capture::one(kind, format!("{title} to the library"), None, Change::create("item", fields));
+    Some(made.with_parts(vec![Part::new("to the library")]))
 }
 
 fn note(input: &str, today: Date) -> Option<Capture> {
     let text = ["- ", "– ", "note "].iter().find_map(|prefix| strip_prefix_ignoring_case(input, prefix))?;
     let change =
         Change::create("entry", fields! { "type": "note", "text": text, "state": "open", "day": today });
-    Some(Capture::one(CaptureKind::Note, text.to_owned(), Some(today), change))
+    Some(Capture::one(CaptureKind::Note, text.to_owned(), Some(today), change).with_parts(Vec::new()))
 }
 
 fn income(line: &Line<'_>, context: Context<'_>) -> Option<Capture> {
@@ -1199,19 +1223,24 @@ fn flow(
     let mut fields = fields! {
         "type": kind.name(), "text": text, "amount": amount.to_string(), "currency": currency, "day": day,
     };
-    let mut summary = format!("{text}, {} {currency}", amount_text(amount));
+    let amount = format!("{} {currency}", amount_text(amount));
+    let mut summary = format!("{text}, {amount}");
+    let mut parts = vec![Part::new(amount)];
     if let Some(category) = category {
         summary = format!("{summary}, {category}");
+        parts.push(Part::new(category.clone()));
         fields.extend(fields! { "category": category });
     } else if is_expense {
         summary = format!("{summary}, no category");
+        parts.push(Part::missing("no category"));
     }
     if let Some(account) = account {
         let way = if kind == CaptureKind::Income { "to" } else { "from" };
         summary = format!("{summary}, {way} {}", account.title);
+        parts.push(Part::new(format!("{way} {}", account.title)));
         fields.extend(fields! { "account": account.name });
     }
-    Capture::one(kind, summary, Some(day), Change::create("transaction", fields))
+    Capture::one(kind, summary, Some(day), Change::create("transaction", fields)).with_parts(parts)
 }
 
 fn transfer(rest: &[&str], line: &Line<'_>, context: Context<'_>) -> Option<Capture> {
@@ -1287,6 +1316,7 @@ fn balance(rest: &[&str], line: &Line<'_>, context: Context<'_>) -> Option<Captu
     let summary = format!("{title}, {} {currency}", amount_text(amount));
     Some(Capture {
         kind: CaptureKind::Balance,
+        parts: vec![Part::new(summary.clone())],
         summary,
         when: Some(day),
         last_day: None,

@@ -148,6 +148,7 @@ fn paint_all_day_choice(canvas: &mut Canvas<'_, '_>, cell: Area, screen: &Screen
         let is_active = page.column == Column::Tasks;
         let paper = palette.selection.mix(palette.raised, if is_active { 0.0 } else { 0.5 });
         let place = if is_taken { Area::new(line.right() - 3, line.y, 3, 1) } else { line };
+        screen.chosen_place.set(Some(line));
         canvas.fill(place, paper);
         canvas.text(place.x + 1, place.y, "+", Ink::new(palette.accent).bold());
     }
@@ -242,6 +243,15 @@ fn paint_hours(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen, frame: 
     mosaic.paint(canvas, area, offset);
     let visible = |row: i32| (row >= offset && row < offset + area.height).then(|| area.y + row - offset);
     paint_scale(canvas, area, screen, frame, rows, offset);
+    let held = ghosts.iter().map(|(index, drawn, _)| (*index, *drawn)).next();
+    if let Some((index, drawn)) = held.or(choice) {
+        let first = drawn.top.div_euclid(2).max(offset);
+        let end = (drawn.bottom + 1).div_euclid(2).min(offset + area.height);
+        if first < end {
+            let cell = frame.inside(index, area.y + first - offset, end - first);
+            screen.chosen_place.set(Some(cell));
+        }
+    }
     for (index, day) in frame.days.iter().enumerate() {
         for block in &blocks[index] {
             let is_covered = ghosts.iter().any(|(at, ghost, _)| {
@@ -545,6 +555,10 @@ fn paint_block(
         }
     }
     let (first, last) = (drawn.top.div_euclid(2), (drawn.bottom + 1).div_euclid(2));
+    let shown: Vec<i32> = (first..last).filter_map(visible).collect();
+    if let (true, Some(top)) = (is_chosen, shown.first()) {
+        screen.chosen_place.set(Some(Area::new(x, *top, width, shown.len() as i32)));
+    }
     for y in (first..last).filter_map(visible) {
         mark_plan(screen, Area::new(x, y, width, 1), plan, day);
     }

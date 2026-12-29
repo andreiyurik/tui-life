@@ -33,6 +33,8 @@ An empty Life starts with a few questions: your main goal, a habit, your body, y
 
 `f` shows only one task and times the work on it. `a` adds anything: `Call Anna tomorrow`, `weight 82.4`, `coffee 4 usd #food`, `book Dune`. While you type, Life suggests commands, days, accounts, categories, goals and past expenses: `Tab` takes the first one, `Down` and `Up` pick another, and `Tab` on an empty line lists every command. A command typed on the Russian layout by mistake, such as `цушпре 82`, is offered as `weight 82`. `Space` does the main action for the selected line, `i` edits it, `u` undoes the last change. Hotkeys follow the position of the key, so they work the same on a Russian layout.
 
+The line opens in a window over the page, and the rest of the page grows dim. While you type, the row below says what Life understood: `○ task   Wed 13 Jan   15:00`. In the Calendar the window leaves the chosen day or hour in sight. `Enter save`, `Esc close` and `Tab shows more` stand in the border and can be clicked, and so can every suggestion. The border turns green for a moment when it is saved, and yellow when it is not. A click beside the window keeps what you typed. A window smaller than 60x17 shows a plain line at the bottom instead.
+
 A click selects. A second click, or `Enter`, opens the details, and `Esc` comes back to where you were. Only the box in front of a thing, or `Space`, finishes it, and the line below says so: `Done: Call Anna, u to undo`. Bills are paid and books are moved on with `Space` too, never with a click on their name.
 
 `!` chooses the main task of the day. There is one a day, so the star moves, and one `u` brings it back. On a subtask it chooses the whole task. The keys in the last line, and words such as "Press a to add", are buttons. The wheel scrolls any list with an arrow, and a click on the arrow turns a page of it. What happened is told on the line above the keys, so the keys stay where they are. `?` lists every key, and a click on a line there runs it. In "Needs you" every line names what happens next, and when a line is chosen the button stands above the list.
@@ -83,7 +85,7 @@ One line sets everything about a task: `Write the report ~work/website #writing 
 
 The left column has Today, Tomorrow, Next 7 days, Inbox, All and Done, then your filters, your lists in their folders and your tags. The middle column has the tasks of the chosen one, the right column has everything about the selected task. `h` `l`, `Tab` and a click move between them. `Enter` goes in, `Esc` goes back. A window narrower than 118 columns shows two of the three, and one narrower than 86 shows one.
 
-`a` adds to what is chosen: to the list and the section of the selected task, to today, or with the tag. The line below says where it goes. Paste several lines to add several tasks at once.
+`a` adds to what is chosen: to the list and the section of the selected task, to today, or with the tag. The row under the typed text says where it goes. Paste several lines to add several tasks at once.
 
 | Key | What it does |
 | --- | --- |
@@ -307,7 +309,7 @@ A drag moves by the rows you see: 30 minutes in a usual window, 15 in a tall one
 | `P` | Shows and hides "To plan" |
 | `S` | Chooses what is shown: lists, finished things, payments, deadlines, countdowns, focus time |
 
-`a` adds at the chosen day and time, and the line below says so. What you type wins: `15:00 Call Anna @fri` goes to Friday. `Space`, `m`, `M`, `p`, `#`, `!`, `>`, `n`, `i`, `e` and `dd` work as on the Tasks page. `J J J` is one change, so one `u` takes it back. When something repeats, Life asks whether to move only this one or every one.
+`a` adds at the chosen day and time, and the row under the typed text says so. What you type wins: `15:00 Call Anna @fri` goes to Friday. `Space`, `m`, `M`, `p`, `#`, `!`, `>`, `n`, `i`, `e` and `dd` work as on the Tasks page. `J J J` is one change, so one `u` takes it back. When something repeats, Life asks whether to move only this one or every one.
 
 "To plan" lists the tasks without a day and those left from earlier. Drag one onto a time or a day, or choose it and press `Enter`: it goes to the chosen time, and the next one goes right after it. Drag a block back there to take its day away. In a small window the list takes the place of the hours until you choose a task.
 

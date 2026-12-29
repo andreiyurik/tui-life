@@ -47,5 +47,6 @@ pub mod tasks;
 pub mod theme;
 pub mod timegrid;
 pub mod timeline;
+pub mod typing_window;
 pub mod ui;
 pub mod weeks;

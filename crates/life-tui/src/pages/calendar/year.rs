@@ -103,6 +103,9 @@ fn paint_month(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen, month: 
     for day in month.series(1.day()).take(month.days_in_month() as usize) {
         let at = days_between(first, day) as i32;
         let cell = Area::new(area.x + at % 7 * CELL, area.y + 1 + at / 7, CELL, 1);
+        if day == screen.calendar.day {
+            screen.chosen_place.set(Some(cell));
+        }
         let paper = paper_of(palette, screen, day);
         let is_free = screen.things_on(day).next().is_none();
         canvas.fill(cell, paper);
@@ -127,6 +130,9 @@ fn paint_strip(canvas: &mut Canvas<'_, '_>, line: Area, screen: &Screen, month: 
     for day in month.series(1.day()).take(month.days_in_month() as usize) {
         let cell = Area::new(line.x + LABEL + (i32::from(day.day()) - 1) * width, line.y, width, 1);
         let is_today = day == screen.data.today.day;
+        if day == screen.calendar.day {
+            screen.chosen_place.set(Some(cell));
+        }
         let paper = if is_today { palette.accent } else { paper_of(palette, screen, day) };
         canvas.fill(cell, paper);
         if day == screen.calendar.day || is_today {

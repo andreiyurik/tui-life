@@ -332,12 +332,11 @@ fn a_day_in_words_is_told_under_the_field_and_kept() {
         stage.press(&["a", "ctrl+u"]);
         stage.app.type_text(typed);
         stage.settle();
-        let told = if day == date(2026, 12, 28) {
-            "tomorrow".to_owned()
-        } else {
-            day.strftime("%-d %B").to_string()
-        };
-        assert!(stage.shows(&told), "{typed}\n{}", stage.app.text());
+        assert!(
+            stage.shows(&day.strftime("○ task   %a %-d %b").to_string()),
+            "{typed}\n{}",
+            stage.app.text()
+        );
         stage.press(&["enter"]);
         let words = typed.split_whitespace().take(3).collect::<Vec<_>>().join(" ");
         let title = words.trim_end_matches(" on").trim_end_matches(" завтра");

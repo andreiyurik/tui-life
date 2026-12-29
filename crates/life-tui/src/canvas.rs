@@ -1,5 +1,6 @@
 use crate::keys::{Act, keys_in_words};
 use crate::theme::{Palette, Rgb};
+use opentui::post::ColorMatrix;
 use opentui::prelude::{Attributes, Painter, Style};
 
 const LEGIBLE: f32 = 4.5;
@@ -180,6 +181,34 @@ impl<'c, 'p> Canvas<'c, 'p> {
         self.write_down(area);
         if area.width > 0 && area.height > 0 {
             self.painter.fill(area.x, area.y, area.width as u32, area.height as u32, color.color());
+        }
+    }
+
+    pub fn dim(&mut self, area: Area, bright: &[Area]) {
+        const KEPT: f32 = 0.45;
+        let Rgb(red, green, blue) = self.palette.base;
+        let toward = |channel: u8| f32::from(channel) / 255.0 * (1.0 - KEPT);
+        let matrix = ColorMatrix {
+            rows: [
+                [KEPT, 0.0, 0.0, toward(red)],
+                [0.0, KEPT, 0.0, toward(green)],
+                [0.0, 0.0, KEPT, toward(blue)],
+                [0.0, 0.0, 0.0, 1.0],
+            ],
+            ..ColorMatrix::IDENTITY
+        };
+        for y in area.y..area.bottom() {
+            let mut x = area.x;
+            while x < area.right() {
+                if let Some(kept) = bright.iter().find(|kept| kept.contains(x, y)) {
+                    x = kept.right();
+                    continue;
+                }
+                let next = bright.iter().filter(|kept| y >= kept.y && y < kept.bottom() && kept.x > x);
+                let end = next.map(|kept| kept.x).fold(area.right(), i32::min);
+                self.painter.color_matrix(x, y, (end - x) as u32, 1, &matrix);
+                x = end;
+            }
         }
     }
 

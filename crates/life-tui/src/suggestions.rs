@@ -53,6 +53,20 @@ impl SuggestionList {
         rest().unwrap_or_default()
     }
 
+    fn first_shown(&self, rows: usize) -> usize {
+        (self.at + 1).saturating_sub(rows)
+    }
+
+    pub fn point_at(&mut self, row: usize, height: usize) -> bool {
+        let rows = height.saturating_sub(1);
+        let index = self.first_shown(rows) + row;
+        let is_there = row < rows && index < self.completion.suggestions.len();
+        if is_there {
+            self.at = index;
+        }
+        is_there
+    }
+
     pub fn height_within(&self, most: i32) -> i32 {
         let rows = (self.completion.suggestions.len() as i32).min(most - 1);
         if rows > 0 { rows + 1 } else { 0 }
@@ -68,10 +82,11 @@ impl Component for SuggestionList {
         let suggestions = &self.completion.suggestions;
         let widest = suggestions.iter().map(|suggestion| canvas.width_of(&suggestion.text)).max();
         let names = widest.unwrap_or(0).min(area.width - KEY_WIDTH);
-        let first = (self.at + 1).saturating_sub(rows);
+        let first = self.first_shown(rows);
         for (row, (index, suggestion)) in suggestions.iter().enumerate().skip(first).take(rows).enumerate() {
             let y = row as i32;
             let is_selected = index == self.at;
+            canvas.legible_on(Some(if is_selected { palette.selection } else { palette.raised }));
             if is_selected {
                 canvas.fill(Area::new(0, y, area.width, 1), palette.selection);
                 let key = if self.is_chosen { "Enter" } else { "Tab" };

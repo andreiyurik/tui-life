@@ -635,7 +635,7 @@ fn a_long_paste_is_not_cut() {
     let stage = Stage::demo();
     let lines: Vec<String> = (0..200).map(|number| format!("Task number {number} of many")).collect();
     stage.app.paste(&lines.join("\n"));
-    stage.must_show("200 tasks: Task number 0 of many");
+    stage.must_show("200 tasks   today   Task number 0 of many");
     stage.press(&["enter"]);
     let tasks = stage
         .store()

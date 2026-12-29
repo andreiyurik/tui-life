@@ -25,6 +25,7 @@ mod suggest;
 mod talk;
 mod tasks;
 mod timeline;
+mod window;
 mod writing;
 
 use crate::bookcase::Thought;
@@ -37,6 +38,7 @@ use crate::pixels::Squares;
 use crate::screen::{Message, RowId, Screen};
 use crate::suggestions::SuggestionList;
 use crate::theme::Palette;
+use crate::typing_window::{self, PADDING, TypingWindow};
 use answers::Answerer;
 use choose::Chooser;
 use filters::{Draft, FilterStep};
@@ -70,19 +72,16 @@ use std::rc::Rc;
 use std::time::{Duration, Instant, SystemTime};
 use talk::Chat;
 pub use talk::{Assistant, Connect};
+use window::Anchor;
 use writing::Writer;
 
 const REVEAL: Duration = Duration::from_millis(260);
 const SWEEP: Duration = Duration::from_millis(280);
 const MESSAGE_TIME: Duration = Duration::from_secs(4);
 const REFRESH: Duration = Duration::from_secs(1);
-const CAPTURE_WIDTH: i32 = 76;
-const CAPTURE_HEIGHT: i32 = 4;
-const MOST_PREVIEW_ROWS: i32 = 2;
-const CAPTURE_PADDING: i32 = 3;
 const CAPTURE_PROMPT: &str = "› ";
-const CAPTURE_HINT: &str = "Try: Call Anna tomorrow, weight 82.4, coffee 4 usd. Tab shows more";
-const ROWS_KEPT_FREE: i32 = 4;
+const EXAMPLES: &str = "Try: Call Anna tomorrow, weight 82.4, coffee 4 usd";
+const MORE: &str = "Tab shows more";
 const LINE_MARK: &str = "⏎";
 const LONGEST_PASTE: usize = 100_000;
 
@@ -107,10 +106,11 @@ pub struct Options {
 #[derive(Clone)]
 struct CapturePanel {
     panel: View,
+    window: Custom<TypingWindow>,
+    line: View,
     prompt: Text,
     input: Input,
     ghost: Text,
-    preview: Text,
     list: Custom<SuggestionList>,
 }
 
@@ -178,6 +178,12 @@ struct Inner {
     message_number: Cell<u64>,
     is_unreadable: Cell<bool>,
     is_unsaved: Cell<bool>,
+    is_saved: Cell<bool>,
+    preview: RefCell<String>,
+    refused: RefCell<String>,
+    across: Cell<i32>,
+    anchor: Cell<Option<Anchor>>,
+    movement: Cell<u64>,
     reminders: RefCell<VecDeque<Alert>>,
     is_away: Cell<bool>,
     touched_at: Cell<Option<Instant>>,
@@ -206,16 +212,24 @@ impl Ui {
         screen.squares = options.squares;
         screen.projects.home = options.outside.home.clone();
         let screen = Custom::new(app, screen).absolute().size(Length::percent(100.0), Length::percent(100.0));
+        let on_line = |view: View| view.absolute().position(Edge::Left, PADDING as u32);
         let capture = CapturePanel {
-            panel: View::new(app).absolute().padding_x(CAPTURE_PADDING as u32).padding_y(1).visible(false),
+            panel: View::new(app).absolute().visible(false),
+            window: Custom::new(app, TypingWindow::new(palette))
+                .absolute()
+                .size(Length::percent(100.0), Length::percent(100.0)),
+            line: on_line(View::new(app)).position(Edge::Right, PADDING as u32).row().height(1),
             prompt: Text::new(app, CAPTURE_PROMPT).bold(),
             input: Input::new(app).scroll_margin(0.0).grow(1.0).max_length(LONGEST_PASTE),
-            ghost: Text::new(app, "").absolute().position(Edge::Bottom, 2),
-            preview: Text::new(app, CAPTURE_HINT).wrap(WrapMode::Word).truncate(true),
-            list: Custom::new(app, SuggestionList::new(palette)).shrink(0.0).visible(false),
+            ghost: Text::new(app, "").absolute(),
+            list: Custom::new(app, SuggestionList::new(palette))
+                .absolute()
+                .position(Edge::Left, PADDING as u32)
+                .position(Edge::Right, PADDING as u32)
+                .visible(false),
         };
-        let line = View::new(app).row().height(1).child(&capture.prompt).child(&capture.input);
-        capture.panel.add(&capture.list).add(&line).add(&capture.preview).add(&capture.ghost);
+        capture.line.add(&capture.prompt).add(&capture.input);
+        capture.panel.add(&capture.window).add(&capture.line).add(&capture.ghost).add(&capture.list);
         let chat = Chat::new(app, palette, &options.assistant.folder);
         app.root().add(&screen);
         let files = Files::new(app);
@@ -255,6 +269,12 @@ impl Ui {
             message_number: Cell::new(0),
             is_unreadable: Cell::new(false),
             is_unsaved: Cell::new(false),
+            is_saved: Cell::new(false),
+            preview: RefCell::default(),
+            refused: RefCell::default(),
+            across: Cell::new(1),
+            anchor: Cell::new(None),
+            movement: Cell::new(0),
             reminders: RefCell::default(),
             is_away: Cell::new(false),
             touched_at: Cell::new(None),
@@ -288,7 +308,7 @@ impl Ui {
     }
 
     pub fn capture_preview(&self) -> String {
-        self.0.capture.preview.text()
+        self.0.preview.borrow().clone()
     }
 
     pub fn capture_text(&self) -> String {
@@ -410,13 +430,17 @@ impl Ui {
             }
         });
         let ui = self.clone();
-        app.on_resize(move |_, _, _| ui.place_windows());
+        app.on_resize(move |_, _, _| {
+            ui.place_windows();
+            ui.place_the_line_again_soon();
+        });
         let ui = self.clone();
         app.set_interval(REFRESH, move |_| {
             if ui.0.tick.get().is_none() {
                 ui.refresh();
             }
         });
+        self.listen_to_window();
         self.listen_to_chat();
         self.listen_to_sheet();
         self.listen_to_chooser();
@@ -470,7 +494,10 @@ impl Ui {
 
     fn commit(&self, changes: Vec<Change>) -> Option<Vec<String>> {
         match self.try_commit(changes) {
-            Ok(references) => Some(references),
+            Ok(references) => {
+                self.0.is_saved.set(true);
+                Some(references)
+            }
             Err(error) => {
                 self.0.is_unsaved.set(true);
                 self.complain(&error);
@@ -552,16 +579,17 @@ impl Ui {
     }
 
     fn apply_palette(&self, palette: Palette) {
-        let CapturePanel { panel, prompt, input, ghost, preview, list } = &self.0.capture;
-        panel.bg(palette.raised.mix(palette.text, 0.06).color());
-        prompt.fg(palette.accent.color());
+        let CapturePanel { prompt, input, ghost, window, list, .. } = &self.0.capture;
+        let own = palette.on_paper(typing_window::paper(palette));
+        prompt.fg(own.accent.color());
         input
-            .focused_colors(palette.bright.color(), Color::TRANSPARENT)
-            .cursor_color(palette.accent.color())
-            .placeholder_color(palette.muted.color());
-        ghost.fg(palette.muted.color());
-        preview.fg(palette.muted.color());
-        list.update(|list| list.palette = palette);
+            .colors(own.bright.color(), Color::TRANSPARENT)
+            .focused_colors(own.bright.color(), Color::TRANSPARENT)
+            .cursor_color(own.accent.color())
+            .placeholder_color(own.muted.color());
+        ghost.fg(own.muted.color());
+        list.update(|list| list.palette = own);
+        window.update(|window| window.palette = own);
         self.0.chat.apply_palette(palette);
         self.0.overlay.apply_palette(palette);
         self.0.chooser.apply_palette(palette);
@@ -580,21 +608,8 @@ impl Ui {
         let across = self.0.chat.place((i32::from(width), i32::from(height)));
         self.0.screen.width(across.max(1) as u32);
         self.0.files.set_room(across, i32::from(height));
-        let panel = CAPTURE_WIDTH.min(across - 2).max(1);
-        let told =
-            rows_of(&self.0.capture.preview.text(), panel - 2 * CAPTURE_PADDING).min(MOST_PREVIEW_ROWS);
-        self.0.capture.preview.height(told as u32);
-        let capture_height = CAPTURE_HEIGHT + told - 1;
-        let most = i32::from(height) - capture_height - ROWS_KEPT_FREE;
-        let rows = self.0.capture.list.with(|list| list.height_within(most));
-        self.0.capture.list.visible(rows > 0).height(rows as u32);
-        self.0
-            .capture
-            .panel
-            .width(panel as u32)
-            .height((capture_height + rows) as u32)
-            .position(Edge::Left, ((across - panel) / 2).max(0) as u32)
-            .position(Edge::Bottom, 1);
+        self.0.across.set(across);
+        self.place_capture();
         if let Some(form) = &*self.0.form.borrow() {
             form.place((across.max(1) as u16, height));
         }
@@ -605,24 +620,6 @@ impl Ui {
         self.place_measurer();
         self.place_answerer();
         self.follow_files();
-    }
-
-    fn open_capture(&self, typing: Typing, text: &str) {
-        *self.0.typing.borrow_mut() = typing;
-        self.0.capture.panel.visible(true);
-        self.0.screen.update(|screen| screen.is_line_open = true);
-        self.0.capture.input.set_value("");
-        self.0.capture.input.set_value(text);
-        self.0.capture.input.focus();
-        self.show_preview(text);
-        self.suggest(text);
-    }
-
-    fn close_capture(&self) {
-        *self.0.typing.borrow_mut() = Typing::Nothing;
-        self.0.app.blur();
-        self.0.capture.panel.visible(false);
-        self.0.screen.update(|screen| screen.is_line_open = false);
     }
 
     fn takes_several(&self) -> bool {
@@ -700,7 +697,8 @@ impl Ui {
             Typing::Value(asked) => self.told_value(text, asked),
             _ => self.preview_of(text),
         };
-        self.0.capture.preview.set_text(preview);
+        self.read_line(text, &preview);
+        *self.0.preview.borrow_mut() = preview;
     }
 
     fn told_value(&self, text: &str, asked: &Asked) -> String {
@@ -785,37 +783,33 @@ impl Ui {
     fn hint(&self) -> String {
         if let Typing::Step(goal) = &*self.0.typing.borrow() {
             let title = self.title_of(&RowId::Goal(goal.clone()));
-            return format!("The next step to {title}. Try: Call Anna, or Call Anna tomorrow");
+            return format!("The next step to {title}. {}", self.example());
         }
         let is_new = matches!(*self.0.typing.borrow(), Typing::New);
         if is_new && let Some(day) = self.0.screen.with(Screen::asks_for_the_one_on) {
             let named = if day == self.today() { "Today" } else { "Tomorrow" };
-            return format!("{named}'s one thing. Try: Write the report for 45m");
+            return format!("{named}'s one thing. {}", self.example());
         }
-        let place = self.0.screen.with(|screen| {
-            let page = &screen.tasks;
-            match screen.selected()? {
-                RowId::Calendar if screen.is_on_calendar() => {
-                    Some(screen.place_in_words(screen.chosen_when()))
-                }
-                RowId::Calendar if screen.is_on_timeline() => {
-                    Some(screen.place_in_words(page.timeline.when()))
-                }
-                _ if screen.is_on_projects() => screen.project().map(|project| project.title.clone()),
-                _ if screen.is_on_tasks() && page.has_lanes() => {
-                    let key = page.chosen_group().filter(|key| takes_new(key))?;
-                    Some(key.title(&screen.data.tasks, screen.data.today.day))
-                }
-                _ => None,
-            }
-        });
+        let place = self.0.screen.with(place_to_add_to);
         match place.filter(|_| is_new) {
-            Some(place) if self.chosen_hour().is_some() => {
-                format!("Goes to {place}. Try: Call Anna for a task, event Dentist for an event")
-            }
-            Some(place) => format!("Goes to {place}. Try: Call Anna, or Write for 45m"),
-            None => CAPTURE_HINT.to_owned(),
+            Some(place) => format!("Goes to {place}. {}", self.example()),
+            None => format!("{EXAMPLES}. {MORE}"),
         }
+    }
+
+    fn example(&self) -> String {
+        let is_new = *self.0.typing.borrow() == Typing::New;
+        let is_new_on = |wanted: fn(&Screen) -> bool| is_new && self.0.screen.with(wanted);
+        let example = match () {
+            () if !is_new => "Try: Call Anna, or Call Anna tomorrow",
+            () if is_new_on(|screen| screen.asks_for_the_one_on().is_some()) => {
+                "Try: Write the report for 45m"
+            }
+            () if self.chosen_hour().is_some() => "Try: Call Anna for a task, event Dentist for an event",
+            () if is_new_on(adds_to_a_place) => "Try: Call Anna, or Write for 45m",
+            () => EXAMPLES,
+        };
+        example.to_owned()
     }
 
     fn preview_of(&self, text: &str) -> String {
@@ -868,9 +862,13 @@ impl Ui {
     fn submit(&self, text: &str) {
         let typing = self.0.typing.borrow().clone();
         self.0.is_unsaved.set(false);
+        self.0.is_saved.set(false);
         self.save_line(text);
         if self.0.is_unsaved.take() {
             self.open_capture(typing, text);
+            self.show_refused(text);
+        } else if self.0.is_saved.take() {
+            self.show_saved();
         }
     }
 
@@ -1082,11 +1080,13 @@ impl Ui {
         self.0.app.root().add(form.panel());
         form.focus_first();
         *self.0.form.borrow_mut() = Some(form);
+        self.cover_the_page();
         self.place_windows();
     }
 
     fn close_form(&self) {
         let form = self.0.form.borrow_mut().take();
+        self.cover_the_page();
         self.0.app.blur();
         if let Some(form) = form {
             form.close();
@@ -1221,6 +1221,24 @@ impl Ui {
             })
         });
     }
+}
+
+fn place_to_add_to(screen: &Screen) -> Option<String> {
+    let page = &screen.tasks;
+    match screen.selected()? {
+        RowId::Calendar if screen.is_on_calendar() => Some(screen.place_in_words(screen.chosen_when())),
+        RowId::Calendar if screen.is_on_timeline() => Some(screen.place_in_words(page.timeline.when())),
+        _ if screen.is_on_projects() => screen.project().map(|project| project.title.clone()),
+        _ if screen.is_on_tasks() && page.has_lanes() => {
+            let key = page.chosen_group().filter(|key| takes_new(key))?;
+            Some(key.title(&screen.data.tasks, screen.data.today.day))
+        }
+        _ => None,
+    }
+}
+
+fn adds_to_a_place(screen: &Screen) -> bool {
+    place_to_add_to(screen).is_some()
 }
 
 fn as_the_one_thing(mut capture: Capture, day: Date) -> Capture {

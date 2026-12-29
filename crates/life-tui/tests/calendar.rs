@@ -930,12 +930,12 @@ fn the_line_says_event_or_task_at_a_chosen_hour() {
         stage.must_show("event Dentist");
         stage.app.type_text("Dentist");
         stage.settle();
-        stage.must_show("task: 09:00 Dentist");
+        stage.must_show("○ task   today   09:00");
         stage.must_show("Type event before it");
         stage.press(&["ctrl+u"]);
         stage.app.type_text("event Dentist");
         stage.settle();
-        stage.must_show("event: 09:00 Dentist");
+        stage.must_show("◆ event   today   09:00");
         assert!(!stage.shows("Type event before it"));
         stage.press(&["enter"]);
         assert_eq!(stage.field("Dentist", "type"), "event");

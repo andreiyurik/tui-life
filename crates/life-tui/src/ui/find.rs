@@ -206,12 +206,13 @@ impl Ui {
         *finder.beneath.borrow_mut() = self.0.typing.replace(Typing::Finding);
         finder.acting.take();
         finder.shows_all.set(false);
-        finder.input.set_value("");
+        finder.input.set_value("").perform(EditorAction::VisualLineHome);
         finder.input.placeholder(ASKS_FOR_ANYTHING);
         self.learn_what_is_there();
         self.search();
         self.0.screen.update(|screen| screen.projects.grow_stale());
         self.look_at_files();
+        self.cover_the_page();
         finder.panel.visible(true);
         finder.input.focus();
         self.place_finder();
@@ -257,6 +258,7 @@ impl Ui {
         *finder.index.borrow_mut() = Index::default();
         self.0.app.blur();
         self.0.typing.replace(beneath.clone());
+        self.cover_the_page();
         match beneath {
             Typing::Choosing => self.focus_chooser(),
             Typing::Nothing if finder.was_in_chat.get() => self.focus_chat(),

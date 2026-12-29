@@ -77,6 +77,9 @@ fn paint_week(
     for (index, day) in days.iter().enumerate() {
         let place = columns.cell(index, top, height);
         canvas.fill(place, paper_of(canvas, screen, *day));
+        if *day == screen.calendar.day {
+            screen.chosen_place.set(Some(place));
+        }
         let is_inside = is_same_month(*day, screen.calendar.month());
         let format = if day.day() == 1 && columns.narrowest() >= 9 { "%-d %b" } else { "%-d" };
         let number = format!(" {} ", day.strftime(format));

@@ -376,7 +376,7 @@ fn a_new_project_is_typed_with_its_folder() {
     stage.must_show(&["first post.md", "Added project: Blog, files in ~/Blog"]);
     stage.press(&["enter", "a"]);
     assert_eq!(stage.ui.capture_text(), "");
-    stage.must_show(&["Goes to Blog"]);
+    stage.must_show(&["in Blog"]);
     stage.enter("Write the second post tomorrow");
     stage.must_show(&["To do in Blog", "Write the second post"]);
     let task = stage.saved().tasks.open.first().cloned().unwrap();
@@ -703,7 +703,7 @@ fn a_adds_a_task_to_the_chosen_folder_and_the_words_on_the_note_are_a_button() {
         stage.select(RowId::Project("dacha".to_owned()));
         stage.click_text("adds a task");
         assert_eq!(stage.ui.capture_text(), "");
-        stage.must_show(&["Goes to Dacha"]);
+        stage.must_show(&["in Dacha"]);
         stage.enter("Buy nails");
         stage.must_show(&["To do in Dacha", "Buy nails"]);
         assert!(!stage.shows("adds a task"));
@@ -816,9 +816,17 @@ fn a_project_with_a_missing_folder_says_so_and_the_footer_tells_where_tab_goes()
 #[test]
 fn a_long_line_leaves_no_scroll_for_the_next_one() {
     let stage = Stage::on_projects(130, 40);
-    stage.add(&format!("project Long ~/{}", "very long folder name/".repeat(8)));
-    stage.click(&Hit::OnDesk(OnDesk::NewProject));
-    assert!(stage.line_with("› ").contains("› project"), "{}", stage.app.text());
+    for name in
+        ["Kitchen works of the old house by the river that nobody sees", &"a very long name ".repeat(9)]
+    {
+        stage.click(&Hit::OnDesk(OnDesk::NewProject));
+        stage.enter(name);
+        stage.click(&Hit::OnDesk(OnDesk::NewProject));
+        assert!(stage.line_with("› ").contains("› project"), "{}", stage.app.text());
+        stage.app.type_text("Garden");
+        assert!(stage.line_with("› ").contains("› project Garden"), "{}", stage.app.text());
+        stage.press(&["escape"]);
+    }
 }
 
 #[test]

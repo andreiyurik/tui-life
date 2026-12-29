@@ -45,6 +45,7 @@ mod review;
 mod saving;
 mod statistics;
 mod typed;
+mod window;
 
 use obvious::{DENTIST, PRICING};
 const TODAY: Date = date(2026, 12, 27);
@@ -855,7 +856,7 @@ fn a_new_list_is_made_while_typing_and_offered_the_next_time() {
     stage.press(&["a"]);
     stage.app.type_text("Learn five chords ~music/guitar #evening !low for 20m");
     stage.settle();
-    for part in ["in the new list Music", "#evening, low priority", "today"] {
+    for part in ["in the new list Music", "#evening   low priority", "today"] {
         assert!(stage.shows(part), "no {part:?} in\n{}", stage.app.text());
     }
     stage.press(&["enter"]);
@@ -1355,8 +1356,7 @@ fn a_new_plan_goes_to_the_shown_day_and_money_never_to_the_future() {
     stage.press(&["l", "l", "a"]);
     stage.app.type_text("Buy a present");
     stage.settle();
-    let preview = stage.app.text().lines().filter(|line| line.contains("Buy a present")).count();
-    assert!(preview >= 2);
+    assert!(stage.shows("○ task   Tue 29 Dec"));
     stage.press(&["enter"]);
     assert_eq!(stage.planned("Buy a present"), Some(date(2026, 12, 29)));
     let before = stage.saved().today.spent;

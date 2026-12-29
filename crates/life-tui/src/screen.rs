@@ -111,6 +111,13 @@ struct LeftoverGone {
     others: Vec<String>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Cover {
+    Nothing,
+    Line,
+    Window,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Message {
     pub text: String,
@@ -209,7 +216,9 @@ pub struct Screen {
     pub sweep: Option<(RowId, f32)>,
     pub help: bool,
     pub message: Option<Message>,
-    pub is_line_open: bool,
+    pub is_line_below: bool,
+    pub cover: Cover,
+    pub chosen_place: Cell<Option<Area>>,
     pub pending_keys: String,
     pub is_demo: bool,
     pub issue_count: usize,
@@ -271,7 +280,9 @@ impl Screen {
             sweep: None,
             help: false,
             message: None,
-            is_line_open: false,
+            is_line_below: false,
+            cover: Cover::Nothing,
+            chosen_place: Cell::new(None),
             pending_keys: String::new(),
             is_demo,
             issue_count: 0,
@@ -1589,13 +1600,13 @@ impl Screen {
             canvas.text(area.x, area.y, &canvas.fit(&text, room), Ink::new(palette.accent));
             return;
         }
-        let line = if self.is_line_open { area } else { Area { y: area.y - 1, ..area } };
+        let line = if self.is_line_below { area } else { Area { y: area.y - 1, ..area } };
         let is_told = reminding.is_some() || self.message.is_some();
         if is_told && !is_measuring {
             canvas.fill(line, palette.base);
             self.hits.borrow_mut().insert(0, (line, Hit::Nothing));
-            self.paint_told(canvas, line, if self.is_line_open { room } else { area.width });
-            if self.is_line_open {
+            self.paint_told(canvas, line, if self.is_line_below { room } else { area.width });
+            if self.is_line_below {
                 return;
             }
         }
@@ -1703,6 +1714,16 @@ impl Screen {
 }
 
 impl Screen {
+    fn dim_the_page(&self, canvas: &mut Canvas<'_, '_>, area: Area) {
+        if self.cover == Cover::Nothing && !self.help {
+            return;
+        }
+        let chosen = self.chosen_place.get().filter(|_| self.cover == Cover::Line);
+        let told = self.message.is_some().then(|| Area::new(0, area.height - 2, area.width, 1));
+        let bright: Vec<Area> = chosen.into_iter().chain(told).collect();
+        canvas.dim(area, &bright);
+    }
+
     pub fn inside(area: Area) -> (i32, Area, Area) {
         let side = if area.width >= 80 { 3 } else { 1 };
         let content = Area::new(side, 1, area.width - 2 * side, area.height - 3);
@@ -1713,6 +1734,7 @@ impl Screen {
 impl Component for Screen {
     fn paint(&self, painter: &mut Painter<'_>) {
         self.forget_hits();
+        self.chosen_place.set(None);
         let mut canvas = Canvas::new(painter, self.palette, self.reveal);
         let area = canvas.area();
         canvas.fill(area, self.palette.base);
@@ -1743,6 +1765,7 @@ impl Component for Screen {
         drop(self.hits.borrow_mut().splice(..0, keys));
         pages::small_month::paint_picker(&mut canvas, area, self);
         pages::calendar::paint_question(&mut canvas, area, self);
+        self.dim_the_page(&mut canvas, area);
         if self.help {
             self.paint_help(&mut canvas, area);
         }

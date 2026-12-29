@@ -1,4 +1,4 @@
-use super::{Capture, CaptureKind, Context, Known, KnownGoal, Line};
+use super::{Capture, CaptureKind, Context, Known, KnownGoal, Line, Part};
 use crate::day_words::{self, DayInWords};
 use crate::event::{Change, Fields};
 use crate::fields;
@@ -377,6 +377,8 @@ pub(super) fn task_or_event(line: &Line<'_>, context: Context<'_>) -> Option<Cap
         (None, Some(minutes)) => format!("{text}, {}", length_text(minutes)),
         (None, None) => text,
     }];
+    let clock = parts.time.iter().cloned().chain(parts.minutes.map(length_text));
+    let mut shown: Vec<Part> = clock.map(Part::new).collect();
     let kind = if parts.is_event { CaptureKind::Event } else { CaptureKind::Task };
     fields.extend(fields! { "type": kind.name() });
     if let Some(time) = &parts.time {
@@ -420,17 +422,21 @@ pub(super) fn task_or_event(line: &Line<'_>, context: Context<'_>) -> Option<Cap
     if let Some(parent) = context.parent {
         fields.extend(fields! { "parent": parent });
     }
+    shown.extend(told.iter().skip(1).map(Part::new));
     if let (None, Some(month)) = (when, month_chosen) {
+        shown.push(Part::new(format!("in {month}")));
         told.push(format!("in {month}"));
     } else if when.is_none() && context.parent.is_none() {
         told.push("without a date".to_owned());
+        shown.push(Part::missing("without a date"));
     }
     if parts.is_top {
         fields.extend(fields! { "top": true });
     }
     let mut changes: Vec<Change> = parts.place.and_then(|place| place.change).into_iter().collect();
     changes.push(Change::create("entry", fields));
-    Some(Capture { kind, summary: told.join(", "), when, last_day, repeats, count: 1, changes })
+    let summary = told.join(", ");
+    Some(Capture { kind, summary, parts: shown, when, last_day, repeats, count: 1, changes })
 }
 
 pub(super) fn several<'a>(lines: impl IntoIterator<Item = &'a str>, context: Context<'_>) -> Option<Capture> {
@@ -460,14 +466,16 @@ pub(super) fn several<'a>(lines: impl IntoIterator<Item = &'a str>, context: Con
     if count > texts.len() {
         summary = format!("{summary} and {} more", count - texts.len());
     }
+    let mut parts = vec![Part::new(summary.clone())];
     if let Some(place) = Place::of_target(context).and_then(|place| place.told()) {
         summary = format!("{summary}, {place}");
+        parts.insert(0, Part::new(place));
     }
     let first = found[0].1.when;
     let when = first.filter(|_| found.iter().all(|(_, capture)| capture.when == first));
     let last_day = found[0].1.last_day.filter(|_| when.is_some());
     let changes = found.into_iter().flat_map(|(_, capture)| capture.changes).collect();
-    Some(Capture { kind: CaptureKind::Task, summary, when, last_day, repeats: false, count, changes })
+    Some(Capture { kind: CaptureKind::Task, summary, parts, when, last_day, repeats: false, count, changes })
 }
 
 fn without_marks(line: &str) -> (&str, bool) {

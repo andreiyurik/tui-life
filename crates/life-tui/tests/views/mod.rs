@@ -261,7 +261,7 @@ fn cards_are_added_at_the_top_and_at_the_end_of_a_column() {
     stage.add("Call the printer !low");
     assert_eq!(stage.lane("Clients").last().unwrap(), "Call the printer");
     stage.press(&["g", "g", "k", "a"]);
-    stage.must_show("Goes to Clients");
+    stage.must_show("○ task   in Work / Clients");
     stage.enter("Thank Acme");
     assert_eq!(stage.lane("Clients")[0], "Thank Acme");
     assert_eq!(stage.selected_title(), "Thank Acme");
@@ -521,7 +521,7 @@ fn a_new_task_belongs_to_the_field_it_is_added_to() {
     stage.turn(TasksView::Matrix);
     let add = Hit::AddTo(GroupKey::Quarter(life_core::matrix::Quarter::named("important")));
     stage.click(&add);
-    stage.must_show("Goes to Important, not urgent");
+    stage.must_show("○ task   in Work   medium priority   without a date");
     stage.enter("Plan the spring");
     assert_eq!(stage.lane("Important, not urgent")[0], "Plan the spring");
     assert_eq!(
@@ -640,7 +640,7 @@ fn an_empty_place_adds_a_task_with_exactly_those_days() {
     let y = stage.places_of(&day(5)).last().unwrap().1;
     let x = |day: i8| stage.places_of(&self::day(day)).first().unwrap().0;
     stage.drag_from((x(5), y), (x(7), y));
-    stage.must_show("Goes to Tue 5 Jan to Thu 7 Jan");
+    stage.must_show("○ task   Tue 5 Jan to Thu 7 Jan");
     stage.enter("Visit the printer");
     assert_eq!(stage.days("Visit the printer"), ("2027-01-05".into(), "2027-01-07".into()));
     assert_eq!(stage.field("Visit the printer", "list"), "work");
@@ -650,7 +650,7 @@ fn an_empty_place_adds_a_task_with_exactly_those_days() {
     stage.press(&["g", "d"]);
     stage.enter("12 jan");
     stage.press(&["l", "+", "enter"]);
-    stage.must_show("Goes to Wed 13 Jan to Thu 14 Jan");
+    stage.must_show("○ task   Wed 13 Jan to Thu 14 Jan");
     stage.enter("Fair");
     assert_eq!(stage.days("Fair"), ("2027-01-13".into(), "2027-01-14".into()));
     stage.app.click(x(6), y);
