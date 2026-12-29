@@ -204,6 +204,8 @@ struct Inner {
     reminders: RefCell<VecDeque<Alert>>,
     is_away: Cell<bool>,
     touched_at: Cell<Option<Instant>>,
+    is_pressed: Cell<bool>,
+    reminded_at: Cell<Option<Instant>>,
     timer_version: Cell<Option<(SystemTime, u64)>>,
     tick: Cell<Option<TimerId>>,
     asked_about: Cell<Option<Timestamp>>,
@@ -301,6 +303,8 @@ impl Ui {
             reminders: RefCell::default(),
             is_away: Cell::new(false),
             touched_at: Cell::new(None),
+            is_pressed: Cell::new(false),
+            reminded_at: Cell::new(None),
             timer_version: Cell::new(None),
             tick: Cell::new(None),
             asked_about: Cell::new(None),
@@ -391,6 +395,7 @@ impl Ui {
         });
         let ui = self.clone();
         app.on_mouse(move |_, event| {
+            ui.feel(event);
             if let Some(turn) = turn_by(event) {
                 ui.turn(turn);
             }
@@ -446,6 +451,7 @@ impl Ui {
         self.0.capture.input.on_submit(move |_, text| ui.submit(text));
         let ui = self.clone();
         self.0.screen.on_mouse(move |_, event| {
+            ui.feel(event);
             if matches!(event.kind, MouseEventKind::Down(_)) {
                 ui.forget_half_a_command();
             }

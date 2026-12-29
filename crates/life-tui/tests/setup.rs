@@ -602,3 +602,18 @@ fn back_keeps_an_answer_a_key_and_an_address_that_are_not_saved() {
         assert!(stage.ui.sheet().is_none(), "{}", stage.app.text());
     }
 }
+
+#[test]
+fn a_side_button_does_not_close_the_welcome() {
+    let stage = Stage::first_start();
+    let before = stage.app.text();
+    stage.app.feed(b"\x1b[<128;30;12M\x1b[<128;30;12m");
+    stage.press(&["ctrl+o"]);
+    assert!(stage.app.text() == before, "{}", stage.app.text());
+    stage.press(&["enter"]);
+    stage.app.feed(b"\x1b[<128;30;12M\x1b[<128;30;12m");
+    stage.settle();
+    assert_eq!(stage.step(), 0);
+    stage.press(&["escape"]);
+    assert!(stage.ui.sheet().is_none());
+}

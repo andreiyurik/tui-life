@@ -8,6 +8,7 @@ use life_core::views::Views;
 use opentui::prelude::*;
 
 pub(super) const HOW_TO_LEAVE: &str = "Enter saves, Esc closes";
+pub(super) const HOW_TO_OPEN: &str = "Enter opens, Esc closes";
 const SIDE: u8 = 8;
 const EXTRA: u8 = 9;
 const FORWARD: u8 = 10;
@@ -130,6 +131,9 @@ impl Ui {
     pub(super) fn turn(&self, turn: Turn) {
         self.forget_half_a_command();
         if self.lets_go_of_a_drag() {
+            return;
+        }
+        if self.is_a_new_reminder_open() {
             return;
         }
         if self.has_a_window() {

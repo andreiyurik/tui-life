@@ -46,12 +46,16 @@ impl Timeline {
     }
 
     pub fn window(&self) -> Window {
-        self.window.get()
+        let painted = self.window.get();
+        Window { first: self.first_day(painted.scale), ..painted }
+    }
+
+    fn first_day(&self, scale: Scale) -> Date {
+        self.first.get().unwrap_or(later(self.today, -scale.days_before_today()))
     }
 
     pub fn fill(&self, area: Area, scale: Scale) -> Window {
-        let first = self.first.get().unwrap_or(later(self.today, -scale.days_before_today()));
-        let window = Window { first, width: area.width, scale };
+        let window = Window { first: self.first_day(scale), width: area.width, scale };
         self.window.set(window);
         self.area.set(area);
         window
@@ -90,7 +94,6 @@ impl Timeline {
         let seen = window.showing(when.day, when.last_day.unwrap_or(when.day));
         if seen != window {
             self.start_at(seen.first);
-            self.window.set(seen);
         }
     }
 
@@ -116,6 +119,7 @@ impl Timeline {
         let window = self.window();
         let shift = window.scale.days_before_today() - scale.days_before_today();
         self.first.set(self.first.get().map(|first| later(first, shift)));
+        self.window.set(Window { scale, ..window });
     }
 }
 

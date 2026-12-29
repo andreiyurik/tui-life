@@ -1,4 +1,5 @@
 use crate::bookcase::RackType;
+use crate::calendar::AGENDA_PERIOD;
 use crate::focus::{FocusView, Sorting, Split};
 use crate::habits::Shelf;
 use crate::lanes::ShelvesPlace;
@@ -26,11 +27,20 @@ pub enum Turn {
 struct Days {
     first: Date,
     count: i64,
+    a_turn: i64,
 }
 
 impl Days {
+    fn new(first: Date, count: i64) -> Self {
+        Self { first, count, a_turn: (count + 1) / 2 }
+    }
+
+    fn holds(self, day: Date) -> bool {
+        (0..self.count).contains(&days_between(self.first, day))
+    }
+
     fn is_far_from(self, other: Self) -> bool {
-        days_between(self.first, other.first).abs() * 2 >= self.count.min(other.count)
+        days_between(self.first, other.first).abs() >= self.a_turn.min(other.a_turn)
     }
 }
 
@@ -55,6 +65,7 @@ pub struct TasksPlace {
 pub struct CalendarPlace {
     chosen_view: Option<CalendarView>,
     view: CalendarView,
+    shown_view: CalendarView,
     came_from: Option<CalendarView>,
     day: Date,
     first: Date,
@@ -120,6 +131,13 @@ pub struct Place {
 }
 
 impl CalendarPlace {
+    fn has_the_period_of(&self, other: &Self) -> bool {
+        if self.shown_view == other.shown_view {
+            return !self.shown.is_far_from(other.shown);
+        }
+        self.shown.holds(other.day) || other.shown.holds(self.day)
+    }
+
     fn has_the_view_of(&self, other: &Self) -> bool {
         let is_usual = self.chosen_view.is_none() && other.chosen_view.is_none();
         is_usual || self.view == other.view
@@ -155,7 +173,7 @@ impl Place {
                 });
                 one.which == two.which && !is_far
             }
-            (Spot::Calendar(one), Spot::Calendar(two)) => !one.shown.is_far_from(two.shown),
+            (Spot::Calendar(one), Spot::Calendar(two)) => one.has_the_period_of(two),
             (Spot::Journal(one), Spot::Journal(two)) => one == two,
             (Spot::Goals { month: one, .. }, Spot::Goals { month: two, .. })
             | (Spot::Money { month: one, .. }, Spot::Money { month: two, .. }) => one == two,
@@ -353,8 +371,7 @@ impl Screen {
         let tasks = &self.tasks;
         let timeline = &tasks.timeline;
         let window = timeline.window();
-        let first = timeline.first.get();
-        let shown = Days { first: first.unwrap_or(window.first), count: window.days() };
+        let shown = Days::new(window.first, window.days());
         TasksPlace {
             which: tasks.which.clone(),
             view: tasks.view(),
@@ -366,7 +383,7 @@ impl Screen {
             shelves: tasks.shelves.place(),
             day: timeline.day,
             last_day: timeline.last_day,
-            first,
+            first: timeline.first.get(),
             waiting: timeline.waiting.get(),
             shown: (tasks.view() == TasksView::Timeline).then_some(shown),
         }
@@ -376,9 +393,14 @@ impl Screen {
         let page = &self.calendar;
         let days = page.visible_days();
         let chosen_view = self.tasks.views.calendar().view;
+        let mut shown = Days::new(days.first().copied().unwrap_or(page.day), days.len() as i64);
+        if page.view() == CalendarView::Agenda {
+            shown.a_turn = AGENDA_PERIOD;
+        }
         CalendarPlace {
             chosen_view,
             view: chosen_view.unwrap_or(page.view()),
+            shown_view: page.view(),
             came_from: page.came_from,
             day: page.day,
             first: page.first,
@@ -392,7 +414,7 @@ impl Screen {
             detail_at: page.detail_at.clone(),
             waiting_at: page.waiting_at.clone(),
             scrolls: page.scrolls.each_ref().map(std::cell::Cell::get),
-            shown: Days { first: days.first().copied().unwrap_or(page.day), count: days.len() as i64 },
+            shown,
         }
     }
 

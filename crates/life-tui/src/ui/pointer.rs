@@ -561,6 +561,7 @@ impl Ui {
             typed: String::new(),
             earlier: None,
             is_refused: false,
+            is_asked_to_stay: false,
         };
         self.0.screen.update(|screen| {
             screen.browsed_month = None;
@@ -588,7 +589,7 @@ impl Ui {
             .screen
             .with(|screen| screen.picker.as_ref().is_some_and(|picker| !picker.typed.trim().is_empty()));
         if has_typed {
-            self.say("Enter takes the day you typed, Esc clears it");
+            self.change_picker(|picker| picker.is_asked_to_stay = true);
         }
         has_typed
     }
@@ -600,6 +601,7 @@ impl Ui {
                 picker.day = day;
                 picker.typed.clear();
                 picker.is_refused = false;
+                picker.is_asked_to_stay = false;
             }
         });
     }
@@ -650,6 +652,7 @@ impl Ui {
                 picker.typed = typed;
                 picker.earlier = None;
                 picker.is_refused = false;
+                picker.is_asked_to_stay = false;
                 if let Some(day) = picker.day_typed(today) {
                     picker.day = day;
                     screen.browsed_month = None;

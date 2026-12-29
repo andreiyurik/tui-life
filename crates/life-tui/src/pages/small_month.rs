@@ -329,7 +329,9 @@ pub fn paint_picker(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
     if has_legend {
         paint_legend(canvas, Area::new(inner.x, below + 2, inner.width, 1), screen);
     }
-    if below + 2 < inner.bottom() + 1 {
+    if picker.is_asked_to_stay {
+        canvas.text(inner.x, below + 1, "Enter takes this day, Esc clears it", Ink::new(palette.text));
+    } else if below + 2 < inner.bottom() + 1 {
         let far = screen.distance_in_words(told);
         canvas.text(inner.x, below + 1, &far, Ink::new(palette.muted));
         let ways: &[(&str, Act)] = if picker.repeats {

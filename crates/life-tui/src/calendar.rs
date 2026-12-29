@@ -21,7 +21,7 @@ use std::collections::BTreeSet;
 
 const STEP_BETWEEN_EMPTY_TIMES: u32 = 30;
 const AGENDA_DAYS: i64 = 60;
-const AGENDA_PERIOD: i64 = 14;
+pub(crate) const AGENDA_PERIOD: i64 = 14;
 pub const LEAST_DAYS_WIDTH: i32 = 56;
 pub const WAITING_WIDTH: i32 = 32;
 pub const DETAILS_WIDTH: i32 = 44;

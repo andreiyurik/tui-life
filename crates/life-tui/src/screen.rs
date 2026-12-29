@@ -189,6 +189,7 @@ pub struct Picker {
     pub typed: String,
     pub earlier: Option<(char, Date)>,
     pub is_refused: bool,
+    pub is_asked_to_stay: bool,
 }
 
 impl Picker {

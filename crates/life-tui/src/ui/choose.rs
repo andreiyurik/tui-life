@@ -90,6 +90,7 @@ impl Ui {
         chooser.input.on_change(move |_, text| ui.narrow_choices(text));
         let ui = self.clone();
         chooser.list.on_mouse(move |cx, event| {
+            ui.feel(event);
             let list = &ui.0.chooser.list;
             match event.kind {
                 MouseEventKind::ScrollUp => list.update(|list| list.step(-1)),

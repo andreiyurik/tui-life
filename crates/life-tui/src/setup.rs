@@ -279,6 +279,9 @@ impl Setup {
     }
 
     pub fn keeps_what_is_typed(&mut self) -> bool {
+        if self.at == WELCOME {
+            return true;
+        }
         if self.at == ASSISTANT {
             return self.connections.keeps_what_is_typed();
         }

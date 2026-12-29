@@ -6,10 +6,11 @@ use crate::screen::RowId;
 use jiff::Zoned;
 use life_core::remind::{About, Snooze, alerts, moment_text, notices};
 use life_core::{Change, fields};
-use opentui::input::{KeyCode, KeyEvent};
+use opentui::input::{KeyCode, KeyEvent, MouseEvent, MouseEventKind};
 use std::time::Duration;
 
-const QUIET_AFTER_A_KEY: Duration = Duration::from_secs(2);
+const QUIET_AFTER_A_TOUCH: Duration = Duration::from_secs(2);
+const TIME_TO_NOTICE: Duration = Duration::from_secs(1);
 
 impl Ui {
     pub(super) fn now(&self) -> Zoned {
@@ -42,12 +43,16 @@ impl Ui {
 
     pub(super) fn show_reminder(&self) {
         let shown = self.0.screen.with(|screen| screen.reminding.clone());
-        let is_open = shown.as_ref().is_some_and(|reminding| reminding.is_open) || self.is_calm();
+        let was_open = shown.as_ref().is_some_and(|reminding| reminding.is_open);
+        let is_open = was_open || self.is_calm();
         let next = {
             let waiting = self.0.reminders.borrow();
             let others = waiting.len().saturating_sub(1);
             waiting.front().map(|alert| Reminding::of(alert, others, is_open, &self.now()))
         };
+        if is_open && !was_open && next.is_some() {
+            self.0.reminded_at.set(Some(self.0.app.now()));
+        }
         if next != shown {
             self.0.screen.update(|screen| screen.reminding = next);
         }
@@ -58,8 +63,30 @@ impl Ui {
             screen.help || screen.picker.is_some() || screen.drag.is_some() || !screen.pending_keys.is_empty()
         });
         let now = self.0.app.now();
-        let is_recent = |last| now.duration_since(last) < QUIET_AFTER_A_KEY;
-        !is_in_the_middle && !self.is_typing() && !self.0.touched_at.get().is_some_and(is_recent)
+        let is_recent = |last| now.duration_since(last) < QUIET_AFTER_A_TOUCH;
+        !is_in_the_middle
+            && !self.0.is_pressed.get()
+            && !self.is_typing()
+            && !self.0.touched_at.get().is_some_and(is_recent)
+    }
+
+    pub(super) fn feel(&self, event: &MouseEvent) {
+        match event.kind {
+            MouseEventKind::Moved => {
+                self.0.is_pressed.set(false);
+                return;
+            }
+            MouseEventKind::Down(_) | MouseEventKind::Drag(_) => self.0.is_pressed.set(true),
+            MouseEventKind::Up(_) => self.0.is_pressed.set(false),
+            _ => {}
+        }
+        self.0.touched_at.set(Some(self.0.app.now()));
+    }
+
+    pub(super) fn is_a_new_reminder_open(&self) -> bool {
+        let now = self.0.app.now();
+        let is_new = |opened| now.duration_since(opened) < TIME_TO_NOTICE;
+        self.is_reminding() && self.0.reminded_at.get().is_some_and(is_new)
     }
 
     pub(super) fn is_reminding(&self) -> bool {
@@ -104,6 +131,7 @@ impl Ui {
             Answer::Dismiss => {}
             Answer::DismissAll => self.0.reminders.borrow_mut().clear(),
         }
+        self.0.reminded_at.set(Some(self.0.app.now()));
         self.show_reminder();
     }
 }

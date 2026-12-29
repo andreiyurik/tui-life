@@ -136,6 +136,7 @@ impl Ui {
         });
         let ui = self.clone();
         finder.list.on_mouse(move |cx, event| {
+            ui.feel(event);
             let list = &ui.0.finder.list;
             let point = || {
                 let row = (f64::from(event.y) - list.rect().screen_y).max(0.0) as usize;
@@ -251,7 +252,7 @@ impl Ui {
     pub(super) fn keep_the_finder_open(&self) -> bool {
         let has_typed = !self.0.finder.input.value().trim().is_empty();
         if has_typed {
-            self.0.finder.hint.set_text("Enter opens, Esc closes");
+            self.0.finder.hint.set_text(super::back::HOW_TO_OPEN);
         }
         has_typed
     }

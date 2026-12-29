@@ -1,4 +1,4 @@
-use super::back::{HOW_TO_LEAVE, turn_by};
+use super::back::{HOW_TO_LEAVE, HOW_TO_OPEN, turn_by};
 use super::{CAPTURE_PROMPT, CapturePanel, Typing, Ui, is_the_one_thing, rows_of};
 use crate::bookcase::Thought;
 use crate::canvas::Area;
@@ -171,8 +171,10 @@ impl Ui {
     pub(super) fn keep_the_line_open(&self) -> bool {
         let is_changed = self.capture_text().trim() != self.0.typed_for_you.borrow().trim();
         if is_changed {
-            HOW_TO_LEAVE.clone_into(&mut self.0.preview.borrow_mut());
-            self.0.capture.window.update(|window| HOW_TO_LEAVE.clone_into(&mut window.reading.words));
+            let is_a_day = *self.0.typing.borrow() == Typing::GoToDay;
+            let words = if is_a_day { HOW_TO_OPEN } else { HOW_TO_LEAVE };
+            words.clone_into(&mut self.0.preview.borrow_mut());
+            self.0.capture.window.update(|window| words.clone_into(&mut window.reading.words));
             self.place_windows();
         }
         is_changed
@@ -423,6 +425,7 @@ impl Ui {
     pub(super) fn listen_to_window(&self) {
         let ui = self.clone();
         self.0.capture.panel.on_mouse(move |cx, event| {
+            ui.feel(event);
             if turn_by(event).is_some() {
                 return;
             }

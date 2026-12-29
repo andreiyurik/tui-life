@@ -723,3 +723,168 @@ fn a_place_with_a_dropped_goal_still_opens() {
         assert_eq!(stage.page(), Page::Money);
     }
 }
+
+#[test]
+fn forward_survives_after_turning_on_every_page_and_size() {
+    let turns: &[&[&str]] = &[&["]"], &["]", "]"], &["[", "["]];
+    let pages = [
+        (Page::Tasks, "2", 3..4),
+        (Page::Calendar, "3", 0..CalendarView::ALL.len()),
+        (Page::Journal, "4", 0..1),
+        (Page::Money, "7", 0..1),
+        (Page::Review, "9", 0..1),
+    ];
+    for size in [(130, 40), (200, 55), (80, 24)] {
+        for (page, key, views) in pages.clone() {
+            for view in views {
+                for turn in turns {
+                    let stage = Stage::new(size.0, size.1, Page::Goals, true);
+                    stage.press(&[key]);
+                    stage.press(&vec!["v"; view]);
+                    stage.press(&["5", key]);
+                    let start = stage.app.text();
+                    let turn: &[&str] = match page {
+                        Page::Review => &["k"],
+                        Page::Money => &["[", "["],
+                        _ => turn,
+                    };
+                    stage.press(turn);
+                    let turned = stage.app.text();
+                    if turned == start {
+                        continue;
+                    }
+                    let name = format!("{page:?} {view} {turn:?} {size:?}");
+                    for _ in 0..2 {
+                        stage.back();
+                        assert_eq!(stage.page(), page, "{name}");
+                        assert!(stage.app.text() == start, "{name}\n{start}\n{}", stage.app.text());
+                        stage.forward();
+                        assert!(stage.app.text() == turned, "{name}\n{turned}\n{}", stage.app.text());
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn forward_survives_another_size_of_the_window() {
+    for (key, views) in [("2", 4), ("3", CalendarView::ALL.len())] {
+        for view in 0..views {
+            let stage = Stage::demo(Page::Goals);
+            stage.press(&[key]);
+            stage.press(&vec!["v"; view]);
+            stage.press(&["7"]);
+            stage.back();
+            for size in [(80, 24), (200, 55), (60, 20), (130, 44)] {
+                stage.app.resize(size.0, size.1);
+                stage.settle();
+                stage.press(&["shift+z"]);
+            }
+            stage.forward();
+            assert_eq!(stage.page(), Page::Money, "{key} {view}");
+        }
+    }
+}
+
+#[test]
+fn back_and_a_turn_in_one_burst_turn_from_the_place_returned_to() {
+    let stage = Stage::demo(Page::Goals);
+    stage.press(&["2", "v", "v", "v", "5", "2"]);
+    let first = |stage: &Stage| stage.ui.screen().with(|screen| screen.tasks.timeline.window().first);
+    let start = first(&stage);
+    stage.press(&["]"]);
+    let once = first(&stage);
+    stage.press(&["]", "]"]);
+    stage.app.feed(b"\x1b[<128;30;12M\x1b[<128;30;12m]");
+    stage.settle();
+    assert_ne!(start, once);
+    assert_eq!(first(&stage), once);
+}
+
+fn waiting_for_a_reminder() -> Stage {
+    let stage = super::alone(&["One at 15:00 remind on time", "Two at 15:00 remind on time"]);
+    stage.press(&["2", "7", "9"]);
+    super::after_a_pause(&stage);
+    stage
+}
+
+#[test]
+fn a_reminder_never_opens_under_the_mouse() {
+    let touches: [&[u8]; 4] =
+        [b"\x1b[<65;60;20M", b"\x1b[<32;60;20M", b"\x1b[<128;60;20M", b"\x1b[<0;60;20m"];
+    for touch in touches {
+        let stage = waiting_for_a_reminder();
+        stage.clock.set(TODAY.at(15, 0, 0, 0));
+        for _ in 0..6 {
+            stage.app.feed(touch);
+            stage.app.idle(std::time::Duration::from_millis(1000));
+            assert!(!stage.shows("♪ Reminder"), "{touch:?}\n{}", stage.app.text());
+        }
+        stage.app.feed(b"\x1b[<0;60;20m");
+        super::after_a_pause(&stage);
+        assert!(stage.shows("♪ Reminder"), "{touch:?}\n{}", stage.app.text());
+    }
+    let stage = waiting_for_a_reminder();
+    stage.app.feed(b"\x1b[<0;60;20M");
+    stage.clock.set(TODAY.at(15, 0, 0, 0));
+    stage.app.idle(std::time::Duration::from_secs(6));
+    assert!(!stage.shows("♪ Reminder"), "a button is held");
+    stage.app.feed(b"\x1b[<35;60;20M");
+    super::after_a_pause(&stage);
+    assert!(stage.shows("♪ Reminder"));
+}
+
+#[test]
+fn a_side_button_leaves_a_reminder_that_has_just_opened() {
+    let stage = waiting_for_a_reminder();
+    stage.clock.set(TODAY.at(15, 0, 0, 0));
+    for _ in 0..200 {
+        stage.app.idle(std::time::Duration::from_millis(50));
+        if stage.shows("♪ Reminder") {
+            break;
+        }
+    }
+    let press = || {
+        stage.app.feed(b"\x1b[<128;30;12M\x1b[<128;30;12m");
+        stage.app.idle(std::time::Duration::from_millis(50));
+    };
+    press();
+    assert!(stage.shows("1 more"), "{}", stage.app.text());
+    stage.app.idle(std::time::Duration::from_millis(1100));
+    press();
+    assert!(stage.shows("♪ Reminder") && !stage.shows("1 more"), "{}", stage.app.text());
+    press();
+    assert!(stage.shows("♪ Reminder"), "the next one has just opened");
+    stage.app.idle(std::time::Duration::from_millis(1100));
+    press();
+    assert!(!stage.shows("♪ Reminder"));
+    assert_eq!(stage.page(), Page::Review);
+}
+
+#[test]
+fn a_kept_day_says_that_enter_opens_it() {
+    let stage = Stage::demo(Page::Calendar);
+    stage.press(&["g", "d"]);
+    stage.app.type_text("20 jan");
+    stage.back();
+    assert!(stage.shows("Enter opens, Esc closes") && !stage.shows("Enter saves"), "{}", stage.app.text());
+}
+
+#[test]
+fn the_words_of_the_small_month_go_with_it() {
+    let words = "Enter takes this day, Esc clears it";
+    for size in [(130, 40), (80, 24), (60, 20)] {
+        let stage = Stage::new(size.0, size.1, Page::Tasks, true);
+        stage.press(&["m"]);
+        stage.app.type_text("12 jan");
+        stage.back();
+        assert!(stage.shows(words) && stage.shows("12 jan"), "{size:?}\n{}", stage.app.text());
+        stage.press(&["escape"]);
+        assert!(!stage.shows(words), "{size:?}");
+        stage.app.type_text("12 jan");
+        stage.back();
+        stage.press(&["enter"]);
+        assert!(!stage.shows(words) && stage.shows("Moved"), "{size:?}\n{}", stage.app.text());
+    }
+}
