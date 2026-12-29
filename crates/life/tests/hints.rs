@@ -170,6 +170,7 @@ fn commands_in(answer: &str) -> Vec<String> {
 
 fn most_letters(call: &str) -> usize {
     match call {
+        _ if call.ends_with("--json") => usize::MAX,
         _ if ["all", "all\"", "large"].iter().any(|word| call.ends_with(word)) => MOST_LETTERS_OF_ALL,
         _ if call.contains("money health") || call.starts_with("list ") => MOST_LETTERS_OF_ALL,
         _ if call.starts_with("show project ") || call.starts_with("context") => MOST_LETTERS_OF_A_PROJECT,
@@ -218,6 +219,7 @@ impl Life {
         let Self { store, snapshot, .. } = self;
         let caller = Caller::Command;
         let told = match words.as_slice() {
+            [.., "--json"] => Ok(answer_of(self.folder.path(), call)),
             _ if self.starts_the_program => Ok(answer_of(self.folder.path(), call)),
             ["show", area, which @ ..] => {
                 let which = (!which.is_empty()).then(|| which.join(" "));
@@ -339,4 +341,100 @@ fn must_d_done_tasks_are_tasks_and_not_only_headings() {
         let count = |start: &str| answer.lines().filter(|line| line.starts_with(start)).count();
         assert!(count("- ") >= 15 && count("- ") > 2 * count("## "), "{form}: {answer}");
     }
+}
+
+fn with_a_large_task() -> Life {
+    let folder = demo_folder();
+    let details: Vec<String> = (0..220).map(|line| format!("Line {line} of the paper")).collect();
+    let mut changes = vec![Change::set(
+        "entry",
+        "large",
+        fields! { "type": "task", "text": "Read the paper", "state": "open", "list": "work", "day": today(),
+        "priority": "high", "details": details.join("\n") },
+    )];
+    for step in 0..150 {
+        let text = format!("Step {step} of the paper");
+        changes.push(Change::set(
+            "entry",
+            format!("step-{step}"),
+            fields! { "type": "task", "text": text, "state": "open", "list": "work", "parent": "large" },
+        ));
+    }
+    Store::open(folder.path(), "desktop").unwrap().commit(Author::Me, changes).unwrap();
+    Life::of(folder, false)
+}
+
+#[test]
+fn must_a_large_record_is_cut_inside_and_says_how_much_is_left_out() {
+    let life = with_a_large_task();
+    let told = life.told("show large");
+    assert!(told.chars().count() <= MOST_LETTERS_OF_ALL && told.lines().count() <= 200, "{told}");
+    let shown = told.lines().filter(|line| line.starts_with("  Line ")).count();
+    let steps = told.lines().filter(|line| line.starts_with("  - [ ] Step ")).count();
+    assert!(shown > 40 && steps > 40, "{told}");
+    let all: Vec<String> = (0..220).map(|line| format!("Line {line} of the paper")).collect();
+    let letters: usize = all.join("\n").len() - all[..shown].join("\n").len() - 1;
+    let of_details = format!("  … left out here: {} lines, {letters} letters", 220 - shown);
+    let of_steps = format!("  … left out here: {} subtasks", 150 - steps);
+    assert!(told.contains(&of_details) && told.contains(&of_steps), "{told}");
+    assert!(told.contains("All of it: life show large --json"), "{told}");
+    let json: Value = serde_json::from_str(&answer_of(life.folder.path(), "show large --json")).unwrap();
+    assert_eq!(json["records"][0]["details"], all.join("\n"));
+}
+
+#[test]
+fn a_very_long_line_is_cut_inside_too() {
+    let folder = demo_folder();
+    let words = "word ".repeat(9_000);
+    let task = fields! { "type": "task", "text": "Read", "state": "open", "details": words.trim() };
+    let mut store = Store::open(folder.path(), "desktop").unwrap();
+    store.commit(Author::Me, vec![Change::set("entry", "long", task)]).unwrap();
+    let told = Life::of(folder, false).told("show long");
+    assert!(told.contains("- details: word word") && told.contains("- state: open"), "{told}");
+    assert!((12_000..=MOST_LETTERS_OF_ALL).contains(&told.chars().count()), "{}", told.chars().count());
+    assert!(told.contains("… (left out here: ") && told.contains("life show long --json"));
+}
+
+#[test]
+fn a_large_task_never_empties_a_page() {
+    let life = with_a_large_task();
+    let forms = TASK_FORMS.iter().map(|form| format!("show tasks {form}"));
+    let areas = AREAS.iter().flat_map(|area| [format!("show {area}"), format!("show {area} all")]);
+    let others = ["show board ~work", "show board ~work all", "show project work", "show project work all"];
+    let others = others.into_iter().chain(["context", "context large"]).map(str::to_owned);
+    for call in forms.chain(areas).chain(others) {
+        let told = life.told(&call);
+        let letters = told.chars().count();
+        assert!(letters <= most_letters(&call), "{call}: {letters}");
+    }
+    let others_of_work = ["Send the invoice to Acme", "Finish the pricing page"];
+    for call in [
+        "show tasks ~work",
+        "show tasks ~work all",
+        "show tasks today",
+        "show tasks today all",
+        "show board ~work all",
+        "show project work",
+        "show project work all",
+    ] {
+        let told = life.told(call);
+        assert!(told.contains("Read the paper"), "{call}: {told}");
+        assert!(others_of_work.iter().all(|title| told.contains(title)), "{call}: {told}");
+    }
+    let told = life.told("show tasks ~work all");
+    assert!(told.contains("Line 0 of the paper") && told.contains(" letters)"), "{told}");
+    assert!(told.contains("Step 0 of the paper") && told.contains("Step 99 of the paper"), "{told}");
+}
+
+#[test]
+fn all_after_a_ref_tells_the_record_and_a_day_outside_the_series_is_refused() {
+    let life = Life::of(demo_folder(), true);
+    assert_eq!(life.told("show pricing-page all"), life.told("show pricing-page"));
+    assert!(life.told("show work all").contains("## list"));
+    let first =
+        life.store.record("entry", "water-plants").unwrap().fields["day"].as_str().unwrap().to_owned();
+    let first: Date = first.parse().unwrap();
+    let at = |days: i64| format!("water-plants/{}", first.saturating_add(days.days()));
+    assert!(life.told(&format!("show {}", at(4))).contains("this is its date"));
+    assert!(record::told(&life.store, &life.snapshot, None, &at(1)).is_none());
 }

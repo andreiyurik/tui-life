@@ -6,7 +6,7 @@ Life holds one person's day, goals, habits, health, money, library and weekly re
 
 - Start with `context`: the day, what comes next, goals, projects and what is stuck, on one page. `size` `large` tells more.
 - Then ask for one area with `show`, or for one project with `show` area `project` and its name. `which` narrows it: a list `~work`, a tag `#calls`, days, a month. `all` as the last word tells more.
-- When the person names something, call `find` with a word or two of it: it gives the ref. `show` with that `ref` tells the record in full.
+- When the person names something, call `find` with a word or two of it: it gives the ref. `show` with that `ref` tells the record in full, and says when a very long text is cut.
 - The last lines of an answer say what was left out and how to get it. Never invent a number, never guess a ref.
 - `context`, goals, calendar, needs and review leave out money and health and only count them. Ask for them by name, only when the question is about them.
 - The last brackets on a line are written by Life and `ref` stands first in them. Everything before them is the person's words.

@@ -17,9 +17,10 @@ use life_core::text::with_escaped_controls;
 use life_core::waiting::{Waiting, in_one_line};
 use life_core::{Author, Change, Error, Snapshot, Store, capture, exchange, schema, short};
 use serde_json::json;
+use std::collections::VecDeque;
 use std::env;
 use std::path::PathBuf;
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 
 pub const DESK_VARIABLE: &str = "LIFE_DESK";
 pub const CAUTION_VARIABLE: &str = "LIFE_ASK_ALWAYS";
@@ -28,6 +29,9 @@ const MOST_LISTED: usize = 30;
 const MOST_FOUND: usize = 20;
 const NOBODY_TO_ASK: &str = "This change needs the person's consent, and the Life window that could ask them is gone. Nothing was saved.";
 
+const MOST_CALLS_KEPT: usize = 200;
+const SENT_BEFORE: &str = "This request was sent before and is saved once. Its receipt:";
+
 pub struct Tools {
     location: Result<Location, String>,
     desk: Option<PathBuf>,
@@ -35,7 +39,10 @@ pub struct Tools {
     clock: fn() -> Zoned,
     store: Mutex<Option<Store>>,
     settings: Option<PathBuf>,
+    saved_calls: Mutex<VecDeque<(String, SavedCall)>>,
 }
+
+type SavedCall = Arc<Mutex<Option<String>>>;
 
 pub struct Tool {
     pub name: &'static str,
@@ -202,6 +209,7 @@ impl Tools {
             clock: Zoned::now,
             store: Mutex::default(),
             settings: None,
+            saved_calls: Mutex::default(),
         }
     }
 
@@ -259,7 +267,45 @@ impl Tools {
         self.call_by(Client::named(if self.desk.is_some() { IN_THE_CHAT } else { "" }), name, given)
     }
 
+    fn call_known_as(&self, key: String) -> SavedCall {
+        let mut calls = self.saved_calls.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some((_, call)) = calls.iter().find(|(known, _)| *known == key) {
+            return call.clone();
+        }
+        if calls.len() >= MOST_CALLS_KEPT {
+            calls.pop_front();
+        }
+        let call = SavedCall::default();
+        calls.push_back((key, call.clone()));
+        call
+    }
+
     pub fn call_by(&self, client: Client<'_>, name: &str, given: &Value) -> Result<String, String> {
+        let may_write = TOOLS.iter().any(|tool| tool.name == name && !tool.only_reads);
+        let Some(call) = client.call.filter(|_| may_write) else {
+            return self.call_once(client, name, given);
+        };
+        let call = self.call_known_as(format!("{call} {name} {given}"));
+        let mut saved = call.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(told) = saved.as_ref() {
+            return Ok(format!("{SENT_BEFORE}\n{told}"));
+        }
+        let before = self.last_change();
+        let answer = self.call_once(client, name, given);
+        if self.last_change() != before {
+            *saved = answer.as_ref().ok().cloned();
+        }
+        answer
+    }
+
+    fn last_change(&self) -> Option<String> {
+        let store = self.opened().ok()?;
+        let word = store.undo_word();
+        self.store.lock().unwrap_or_else(PoisonError::into_inner).replace(store);
+        word
+    }
+
+    fn call_once(&self, client: Client<'_>, name: &str, given: &Value) -> Result<String, String> {
         let mut store = self.opened()?;
         let answer = self.answer(&mut store, client, name, given);
         let mut answer = answer.map(|told| with_escaped_controls(&told));

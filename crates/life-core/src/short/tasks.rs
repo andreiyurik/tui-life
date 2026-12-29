@@ -1,3 +1,4 @@
+use super::piece::Piece;
 use super::{ALL, LETTERS_OF_A_TITLE, Page, Question, in_full, task_line};
 use crate::arrange::{Group, GroupKey};
 use crate::context::ProjectNow;
@@ -55,20 +56,20 @@ pub(super) fn tasks(question: &Question<'_>) -> Option<Page> {
         lists(question).iter().for_each(|lists| page.say(lists));
     }
     let tells_all = question.is_whole && filter != Filter::All;
-    let told = |tasks: &[&Entry]| -> Vec<String> {
-        let more = |task: &&Entry| if tells_all { in_full(task) } else { String::new() };
+    let told = |tasks: &[&Entry]| -> Vec<Piece> {
+        let whole = |line: String, task: &Entry| if tells_all { in_full(line, task) } else { line.into() };
         let lines = lines(tasks, question, true).into_iter().zip(tasks);
-        lines.map(|(line, task)| line + &more(task)).collect()
+        lines.map(|(line, task)| whole(line, task)).collect()
     };
     let mut room = TASKS;
     for group in groups.iter().filter(|group| !is_only_done && !is_done(group)) {
-        page.some(&group.title, ["task", "tasks"], told(&group.tasks), room);
+        page.pieces(&group.title, ["task", "tasks"], told(&group.tasks), room);
         room = room.saturating_sub(group.tasks.len());
     }
     let finished: Vec<&Entry> =
         groups.iter().filter(|group| is_done(group)).flat_map(|group| group.tasks.iter().copied()).collect();
     let most = if is_only_done { TASKS } else { DONE };
-    page.some(NEWEST_FIRST, ["done task", "done tasks"], told(&finished), most);
+    page.pieces(NEWEST_FIRST, ["done task", "done tasks"], told(&finished), most);
     let hides_something = |group: &Group<'_>| {
         group.tasks.iter().any(|task| task.details.is_some() || !task.subtasks.is_empty())
     };

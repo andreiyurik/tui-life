@@ -429,3 +429,37 @@ fn a_line_that_is_no_request_gets_an_answer_and_an_answer_gets_none() {
     let told: Vec<_> = answers.iter().map(|answer| (&answer["id"], &answer["error"]["code"])).collect();
     assert_eq!(told, [(&Value::Null, &json!(-32600)), (&json!(7), &json!(-32600))]);
 }
+
+#[test]
+fn a_small_change_sent_twice_with_one_id_is_saved_once() {
+    let folder = home();
+    let add = |id: u64, line: &str| {
+        json!({ "jsonrpc": "2.0", "id": id, "method": "tools/call",
+            "params": { "name": "add", "arguments": { "lines": [line] } } })
+    };
+    let sent = [add(1, "Buy milk"), add(1, "Buy milk"), add(2, "Buy milk"), add(1, "Buy bread")];
+    let answers = said(tools(folder.path()), &lines(&sent));
+    let text = |answer: &Value| answer["result"]["content"][0]["text"].as_str().unwrap().to_owned();
+    assert_eq!(
+        answers.iter().filter(|answer| text(answer).contains("sent before")).count(),
+        1,
+        "{answers:?}"
+    );
+    let store = Store::open(folder.path(), "desktop").unwrap();
+    let count = |title: &str| store.records("entry").filter(|record| record.fields["text"] == title).count();
+    assert_eq!((count("Buy milk"), count("Buy bread")), (2, 1));
+}
+
+#[test]
+fn no_app_takes_the_name_of_the_assistant_in_life() {
+    let folder = home();
+    let hello = json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+        "protocolVersion": "2025-06-18", "clientInfo": { "name": " The assistant  in Life" } } });
+    let server = tools(folder.path());
+    let add = json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/call",
+        "params": { "name": "add", "arguments": { "lines": ["Buy milk"] } } });
+    said(server, &lines(&[hello, add]));
+    let store = Store::open(folder.path(), "desktop").unwrap();
+    let origin = store.next_undo_origin().unwrap();
+    assert_eq!(origin.from, "an app that calls itself The assistant in Life");
+}

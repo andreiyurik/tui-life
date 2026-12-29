@@ -1,9 +1,11 @@
 mod days;
 pub(crate) mod life;
 pub(crate) mod money;
+mod piece;
 pub mod record;
 mod tasks;
 
+use self::piece::{Piece, Size, Tail};
 use crate::brief;
 use crate::caller::Caller;
 use crate::capture::trimmed;
@@ -16,7 +18,7 @@ use crate::project::PROJECT;
 use crate::series::days_between;
 use crate::snapshot::Snapshot;
 use crate::tasks::List;
-use crate::text::{length_text, one_line, shortened, value_text, with_facts};
+use crate::text::{length_text, shortened, value_text, with_facts};
 use crate::today::{Entry, EntryState};
 use jiff::ToSpan;
 use jiff::civil::Date;
@@ -34,7 +36,7 @@ const LINES_OF_A_WHOLE_ANSWER: usize = 200;
 #[derive(Clone, Debug, Default)]
 struct Part {
     title: String,
-    lines: Vec<String>,
+    lines: Vec<Piece>,
     left_out: usize,
     what: What,
 }
@@ -42,6 +44,7 @@ struct Part {
 type What = [&'static str; 2];
 
 const EMPTY_ONES: What = ["empty part", "empty parts"];
+const LARGE_PIECES_IN_A_LIST: usize = 5;
 const LETTERS_OF_A_GOAL: usize = 40;
 const LETTERS_OF_DETAILS: usize = 2_000;
 
@@ -52,6 +55,8 @@ pub struct Page {
     parts: Vec<Part>,
     never_told: Vec<String>,
     more: Option<String>,
+    more_when_cut: Option<String>,
+    pieces_in_a_page: usize,
     is_whole: bool,
     dropped: Vec<(What, usize)>,
 }
@@ -64,6 +69,8 @@ impl Page {
             parts: Vec::new(),
             never_told: Vec::new(),
             more: None,
+            more_when_cut: None,
+            pieces_in_a_page: LARGE_PIECES_IN_A_LIST,
             is_whole: false,
             dropped: Vec::new(),
         }
@@ -77,7 +84,11 @@ impl Page {
         self.some(title, ["line", "lines"], lines, usize::MAX);
     }
 
-    fn some(&mut self, title: &str, what: What, mut lines: Vec<String>, most: usize) {
+    fn some(&mut self, title: &str, what: What, lines: Vec<String>, most: usize) {
+        self.pieces(title, what, lines.into_iter().map(Piece::from).collect(), most);
+    }
+
+    fn pieces(&mut self, title: &str, what: What, mut lines: Vec<Piece>, most: usize) {
         let most = if self.is_whole { LINES_OF_A_WHOLE_ANSWER } else { most };
         let left_out = lines.len().saturating_sub(most);
         lines.truncate(most);
@@ -98,7 +109,7 @@ impl Page {
         }
         for part in &self.parts {
             text += &if part.title.is_empty() { "\n".to_owned() } else { format!("\n## {}\n\n", part.title) };
-            part.lines.iter().for_each(|line| text += &format!("- {line}\n"));
+            part.lines.iter().for_each(|line| text += &format!("- {}\n", line.told()));
             if part.lines.is_empty() && part.left_out == 0 {
                 text += "- nothing\n";
             }
@@ -121,7 +132,9 @@ impl Page {
             count => format!("{count} {many}"),
         });
         let told: Vec<String> = counts.chain(self.never_told.iter().cloned()).collect();
-        let more = self.more.as_deref().unwrap_or_default();
+        let is_cut = self.parts.iter().flat_map(|part| &part.lines).any(Piece::is_cut);
+        let more = self.more_when_cut.as_ref().filter(|_| is_cut).or(self.more.as_ref());
+        let more = more.map(String::as_str).unwrap_or_default();
         match (told.is_empty(), more.is_empty()) {
             (true, true) => String::new(),
             (true, false) => more.to_owned(),
@@ -135,12 +148,25 @@ impl Page {
             true => (LETTERS_OF_A_WHOLE_ANSWER, LINES_OF_A_WHOLE_ANSWER),
             false => (LETTERS_OF_A_SHORT_ANSWER, usize::MAX),
         };
+        let room = Size { letters, lines: most_lines };
+        let least =
+            Size { letters: letters / self.pieces_in_a_page, lines: most_lines / self.pieces_in_a_page };
         loop {
             let text = self.markdown();
-            let lines = text.lines().count();
-            let is_long = text.chars().count() > letters || lines > most_lines;
-            if !is_long {
+            let size = Size::of(&text);
+            if size.beyond(room).is_nothing() {
                 return text;
+            }
+            let over = size.beyond(room);
+            let mut pieces: Vec<&mut Piece> = self
+                .parts
+                .iter_mut()
+                .flat_map(|part| &mut part.lines)
+                .filter(|one| !one.tails.is_empty())
+                .collect();
+            pieces.sort_by_key(|piece| std::cmp::Reverse(Size::of(&piece.told()).share_of(room)));
+            if pieces.into_iter().any(|piece| piece.cut_by(over, least)) {
+                continue;
             }
             let longest = (0..self.parts.len()).max_by_key(|at| self.parts[*at].lines.len());
             let Some(at) = longest else { return text };
@@ -150,15 +176,15 @@ impl Page {
                 self.dropped.push((EMPTY_ONES, 1));
                 continue;
             }
-            let (mut letters_over, mut lines_over) =
-                (text.chars().count().saturating_sub(letters), lines.saturating_sub(most_lines));
+            let (mut letters_over, mut lines_over) = (over.letters, over.lines);
             let mut most_removed = (part.lines.len() / 4).max(1);
             while most_removed > 0
                 && (letters_over > 0 || lines_over > 0)
-                && let Some(line) = part.lines.pop()
+                && let Some(piece) = part.lines.pop()
             {
-                letters_over = letters_over.saturating_sub(line.chars().count());
-                lines_over = lines_over.saturating_sub(line.lines().count());
+                let size = Size::of(&piece.told());
+                letters_over = letters_over.saturating_sub(size.letters);
+                lines_over = lines_over.saturating_sub(size.lines);
                 part.left_out += 1;
                 most_removed -= 1;
             }
@@ -357,17 +383,20 @@ fn done_told(entry: &Entry, snapshot: &Snapshot) -> String {
     format!("done{day}{late}")
 }
 
-fn in_full(entry: &Entry) -> String {
-    let details = entry
-        .details
-        .as_ref()
-        .map(|details| format!("\n  details: {}", shortened(&one_line(details), LETTERS_OF_DETAILS)));
-    let subtasks = entry.subtasks.iter().map(|subtask| {
+fn rows_of_subtasks(entry: &Entry) -> Option<Tail> {
+    let rows = entry.subtasks.iter().map(|subtask| {
         let mark = if subtask.state == EntryState::Done { "x" } else { " " };
         let text = shortened(&subtask.text, LETTERS_OF_A_TITLE);
-        format!("\n  - [{mark}] {text} (ref {})", subtask.reference)
+        format!("- [{mark}] {text} (ref {})", subtask.reference)
     });
-    details.into_iter().chain(subtasks).collect()
+    (!entry.subtasks.is_empty()).then(|| Tail::rows(rows.collect(), "subtask"))
+}
+
+fn in_full(head: String, entry: &Entry) -> Piece {
+    let details = entry.details.as_ref().map(|text| Tail::text(text, LETTERS_OF_DETAILS));
+    let details = details.map(|tail| ("\n  details: ".to_owned(), tail));
+    let subtasks = rows_of_subtasks(entry).map(|tail| (String::new(), tail));
+    Piece { head, tails: details.into_iter().chain(subtasks).collect() }
 }
 
 fn task_line(entry: &Entry, snapshot: &Snapshot, shows_its_day: bool) -> String {

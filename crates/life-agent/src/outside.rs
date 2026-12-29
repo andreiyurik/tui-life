@@ -7,7 +7,9 @@ use life_core::caller::Caller;
 use life_core::need::counted;
 use life_core::store::Reverted;
 use life_core::text::{one_line, shortened};
-use life_core::waiting::{Answer, Asked, DAYS_TO_ANSWER, Question, Taken, Waiting, clock_of};
+use life_core::waiting::{
+    Answer, Asked, DAYS_TO_ANSWER, ON_THE_COMMAND_LINE, Question, Taken, Waiting, clock_of,
+};
 use life_core::{Author, Change, Error, Store};
 
 pub const ANSWER_IN_LIFE: &str = "Answer in Life: ga";
@@ -48,6 +50,13 @@ pub fn told_now(question: &Question, store: &Store, today: Date) -> Vec<ToldNow>
         }
     };
     all.iter().enumerate().map(line).collect()
+}
+
+pub fn own_name(claimed: &str) -> String {
+    let name = one_line(claimed);
+    let is_taken =
+        [IN_THE_CHAT, ON_THE_COMMAND_LINE].iter().any(|own| own.to_lowercase() == name.to_lowercase());
+    if is_taken { format!("an app that calls itself {name}") } else { name }
 }
 
 #[derive(Clone, Copy, Debug, Default)]

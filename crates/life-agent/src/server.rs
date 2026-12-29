@@ -1,4 +1,4 @@
-use crate::outside::Client;
+use crate::outside::{Client, own_name};
 use crate::tools::Tools;
 use jiff::Timestamp;
 use life_core::caller::Caller;
@@ -177,7 +177,8 @@ impl<Output: Write> Desk<Output> {
     fn call(&self, id: &Value, given: &Value, client: &str) -> Value {
         let name = given.get("name").and_then(Value::as_str).unwrap_or_default();
         let call = format!("{}/{id}", self.session);
-        let client = Client { name: client, call: Some(&call) };
+        let name_of_client = own_name(client);
+        let client = Client { name: &name_of_client, call: Some(&call) };
         let result = self.tools.call_by(client, name, given.get("arguments").unwrap_or(&Value::Null));
         let is_error = result.is_err();
         let text = result.unwrap_or_else(|problem| problem);

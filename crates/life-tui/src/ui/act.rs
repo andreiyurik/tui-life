@@ -780,6 +780,7 @@ impl Ui {
         };
         match result {
             Ok(Some(reverted)) => {
+                self.forget_the_refusal();
                 self.reload();
                 self.select_what_came_back(&reverted, forward);
                 self.bring_back_in_focus(&reverted, forward);

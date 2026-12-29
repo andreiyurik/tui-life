@@ -73,6 +73,9 @@ pub fn asks_for_a_record<'a>(area: &'a str, which: Option<&'a str>) -> Option<(O
     match which.map(str::trim).filter(|which| !which.is_empty()) {
         _ if AREAS.contains(&area) => None,
         None => Some((None, area)),
+        Some(which) if which.eq_ignore_ascii_case(short::ALL) && crate::schema::kind(area).is_none() => {
+            Some((None, area))
+        }
         Some(which) => crate::schema::kind(area).map(|kind| (Some(kind.name), which)),
     }
 }

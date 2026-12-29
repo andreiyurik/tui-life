@@ -1,4 +1,5 @@
 use crate::caller::Caller;
+use crate::need::counted;
 use crate::private::Private;
 use crate::project::{DECISION, FACT, PROJECT, Project, Stage, tasks_by_step};
 use crate::series::days_between;
@@ -25,6 +26,10 @@ const ALL: &str = "all";
 const LETTERS_OF_A_LINE: usize = 200;
 const LETTERS_OF_DETAILS: usize = 2_000;
 const LETTERS_OF_A_DETAILED_LINE: usize = LETTERS_OF_DETAILS + 2 * LETTERS_OF_A_LINE;
+const LETTERS_OF_FACTS: usize = 40;
+const LEAST_SUBTASKS: usize = 3;
+const LEAST_LETTERS_OF_DETAILS: usize = 200;
+const LARGE_STEPS_IN_A_PAGE: usize = 5;
 const TASKS: usize = 12;
 const EVENTS: usize = 10;
 const KEPT_NOTES: usize = 10;
@@ -78,6 +83,10 @@ pub struct Step {
     pub has_details: bool,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub subtasks: Vec<Step>,
+    #[serde(skip)]
+    letters_left_out: usize,
+    #[serde(skip)]
+    subtasks_left_out: usize,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -216,6 +225,8 @@ fn step(entry: &Entry, shows_details: bool) -> Step {
         tags: entry.tags.clone(),
         has_details: details.is_some() && !shows_details,
         details: details.filter(|_| shows_details),
+        letters_left_out: 0,
+        subtasks_left_out: 0,
         subtasks: entry
             .subtasks
             .iter()
@@ -241,8 +252,35 @@ fn cut_text(text: &str) -> String {
 impl Step {
     fn shorten(&mut self) {
         self.text = shortened(&self.text, LETTERS_OF_A_LINE);
-        self.details = self.details.as_deref().map(cut_text);
+        self.cut_details_to(LETTERS_OF_DETAILS);
         self.subtasks.iter_mut().for_each(Self::shorten);
+    }
+
+    fn cut_details_to(&mut self, letters: usize) {
+        let Some(details) = &mut self.details else { return };
+        if let Some((end, _)) = details.char_indices().nth(letters) {
+            self.letters_left_out += details[end..].chars().count();
+            details.truncate(end);
+        }
+    }
+
+    fn letters(&self) -> usize {
+        let details = self.details.as_ref().map_or(0, |details| details.chars().count());
+        let subtasks: usize = self.subtasks.iter().map(Self::letters).sum();
+        self.text.chars().count() + LETTERS_OF_FACTS + details + subtasks
+    }
+
+    fn cut_by(&mut self, letters: usize) -> bool {
+        let before = self.letters();
+        let wanted = before.saturating_sub(letters);
+        while self.subtasks.len() > LEAST_SUBTASKS && self.letters() > wanted {
+            self.subtasks.pop();
+            self.subtasks_left_out += 1;
+        }
+        let over = self.letters().saturating_sub(wanted);
+        let details = self.details.as_ref().map_or(0, |details| details.chars().count());
+        self.cut_details_to(details.saturating_sub(over).max(LEAST_LETTERS_OF_DETAILS));
+        self.letters() < before
     }
 }
 
@@ -422,6 +460,15 @@ impl Brief {
         self.waiting_for = self.waiting_for.as_deref().map(cut_text);
     }
 
+    fn cut_inside_the_largest(&mut self, over: usize, least: usize) -> bool {
+        let lists =
+            [&mut self.open_tasks, &mut self.events, &mut self.decisions, &mut self.facts, &mut self.notes];
+        let steps = lists.into_iter().flatten().map(|step| (step.letters(), step));
+        let mut large: Vec<(usize, &mut Step)> = steps.filter(|(letters, _)| *letters > least).collect();
+        large.sort_by_key(|(letters, _)| Reverse(*letters));
+        large.into_iter().any(|(letters, step)| step.cut_by(over.min(letters - least)))
+    }
+
     fn leave_one_out(&mut self) -> bool {
         let left = &mut self.left_out;
         let mut lists = [
@@ -454,6 +501,9 @@ impl Brief {
         loop {
             let text = self.markdown_for(caller);
             let over = text.chars().count().saturating_sub(letters);
+            if over > 0 && self.cut_inside_the_largest(over, letters / LARGE_STEPS_IN_A_PAGE) {
+                continue;
+            }
             let leaves_out = over.div_ceil(LETTERS_OF_A_DETAILED_LINE);
             if (0..leaves_out).filter(|_| self.leave_one_out()).count() == 0 {
                 return text;
@@ -723,7 +773,9 @@ impl Page<'_> {
         if let Some(details) = &task.details {
             self.quote(Role::Details, depth + 1, details);
         }
+        self.left_out_of(depth + 1, task.letters_left_out, "letter");
         task.subtasks.iter().for_each(|subtask| self.task(subtask, depth + 1));
+        self.left_out_of(depth + 1, task.subtasks_left_out, "subtask");
     }
 
     fn thing(&mut self, step: &Step, is_ahead: bool) {
@@ -732,6 +784,13 @@ impl Page<'_> {
         self.say(Role::Item, 0, day.unwrap_or_default() + &told);
         if let Some(details) = &step.details {
             self.quote(Role::Details, 1, details);
+        }
+        self.left_out_of(1, step.letters_left_out, "letter");
+    }
+
+    fn left_out_of(&mut self, depth: usize, count: usize, what: &str) {
+        if count > 0 {
+            self.say(Role::Details, depth, format!("… left out here: {}", counted(count as i64, what)));
         }
     }
 

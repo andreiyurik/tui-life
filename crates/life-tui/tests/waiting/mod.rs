@@ -461,3 +461,19 @@ fn an_open_question_does_not_repaint_an_idle_screen() {
     stage.app.idle(Duration::from_secs(6));
     assert_eq!(stage.app.idle(Duration::from_secs(20)).frames, 0);
 }
+
+#[test]
+fn after_a_redo_u_takes_back_the_redo_and_not_an_older_refusal() {
+    let stage = Stage::demo(Page::Tasks);
+    stage.add("Water the fern");
+    stage.press(&["u"]);
+    let question = stage.ask_and_wait(APP, &[coffee()]);
+    stage.app.type_text("ga");
+    stage.settle();
+    stage.press(&["r"]);
+    stage.press(&["enter"]);
+    stage.press(&["ctrl+r"]);
+    assert!(stage.has_task("Water the fern"), "{}", stage.app.text());
+    stage.press(&["u"]);
+    assert!(!stage.has_task("Water the fern") && stage.became(&question).is_some());
+}
