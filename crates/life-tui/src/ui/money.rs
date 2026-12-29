@@ -16,7 +16,10 @@ impl Ui {
             Act::PickUp => {
                 self.0.screen.update(|screen| screen.money.shows_worth = !screen.money.shows_worth)
             }
-            Act::Today => self.show_money_of(self.0.screen.with(Screen::this_month)),
+            Act::Today => {
+                self.jump();
+                self.show_money_of(self.0.screen.with(Screen::this_month));
+            }
             Act::Toggle | Act::Open | Act::Edit | Act::EditAll | Act::Drop if self.shows_worth() => {
                 self.perform(Act::PickUp);
             }

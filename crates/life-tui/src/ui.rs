@@ -32,7 +32,7 @@ mod writing;
 
 use crate::bookcase::Thought;
 use crate::form::{Context, Form};
-use crate::history::{History, Means, Turn};
+use crate::history::{History, Turn};
 use crate::keys::{SHORTCUTS, on_us_layout};
 use crate::lanes::takes_new;
 use crate::outside::Outside;
@@ -43,7 +43,7 @@ use crate::suggestions::SuggestionList;
 use crate::theme::Palette;
 use crate::typing_window::{self, PADDING, TypingWindow};
 use answers::Answerer;
-use back::turn_by;
+use back::{turn_by, turns_the_wheel};
 use board::Wait;
 use choose::Chooser;
 use filters::{Draft, FilterStep};
@@ -184,6 +184,7 @@ struct Inner {
     rated: RefCell<Option<Rated>>,
     opened_from: RefCell<Option<(Page, RowId)>>,
     history: RefCell<History>,
+    keymap: Keymap<u32>,
     message_number: Cell<u64>,
     is_unreadable: Cell<bool>,
     is_unsaved: Cell<bool>,
@@ -280,6 +281,7 @@ impl Ui {
             rated: RefCell::default(),
             opened_from: RefCell::default(),
             history: RefCell::default(),
+            keymap: Keymap::new(),
             message_number: Cell::new(0),
             is_unreadable: Cell::new(false),
             is_unsaved: Cell::new(false),
@@ -346,11 +348,15 @@ impl Ui {
 
     fn listen(&self) {
         let app = &self.0.app;
-        let keymap: Keymap<u32> = Keymap::new();
+        let keymap = self.0.keymap.clone();
         let bindings = SHORTCUTS.iter().flat_map(|shortcut| {
             shortcut.keys.iter().map(|key| {
-                let (ui, act) = (self.clone(), shortcut.act);
-                Binding::new(*key).run(move |_| ui.perform(act))
+                let (inner, act) = (Rc::downgrade(&self.0), shortcut.act);
+                Binding::new(*key).run(move |_| {
+                    if let Some(inner) = inner.upgrade() {
+                        Self(inner).perform(act);
+                    }
+                })
             })
         });
         Disposer::all(vec![
@@ -370,7 +376,10 @@ impl Ui {
         let ui = self.clone();
         app.on_key_capture(move |cx, key| {
             ui.forget_problem();
-            ui.note_place(Some(Means::Key));
+            ui.note_place();
+            if key.modifiers.contains(Modifiers::CTRL) || key.modifiers.contains(Modifiers::ALT) {
+                ui.forget_half_a_command();
+            }
             if ui.is_typing() && on_us_layout(key).matches("ctrl+o") && !ui.is_in_a_series() {
                 ui.turn(Turn::Back);
                 cx.stop_propagation();
@@ -434,8 +443,15 @@ impl Ui {
         self.0.capture.input.on_submit(move |_, text| ui.submit(text));
         let ui = self.clone();
         self.0.screen.on_mouse(move |_, event| {
+            if matches!(event.kind, MouseEventKind::Down(_)) {
+                ui.forget_half_a_command();
+            }
+            if turns_the_wheel(event) {
+                ui.note_place();
+                ui.turn_period();
+            }
             if event.kind == MouseEventKind::Down(MouseButton::Left) {
-                ui.note_place(Some(Means::Click(i32::from(event.x), i32::from(event.y))));
+                ui.note_place();
                 ui.forget_problem();
                 ui.leave_chat_for(&ui.0.screen);
                 let closes_a_window = ui.is_finding() || ui.is_choosing();
@@ -511,6 +527,7 @@ impl Ui {
     }
 
     fn go(&self, page: Page) {
+        self.forget_half_a_command();
         let is_new = self.0.screen.with(|screen| screen.page != page || screen.is_focused);
         self.0.opened_from.take();
         if is_new {
@@ -922,7 +939,9 @@ impl Ui {
         }
         self.save_line(text);
         if self.0.is_unsaved.take() {
+            let typed_for_you = self.0.typed_for_you.borrow().clone();
             self.open_capture(typing, text);
+            *self.0.typed_for_you.borrow_mut() = typed_for_you;
             self.show_refused(text);
         } else if self.0.is_saved.take() {
             self.show_saved();
@@ -1080,6 +1099,7 @@ impl Ui {
             Form::new(&self.0.app, screen.palette, kind, reference, values, &context)
         });
         let Some(form) = form.map(Rc::new) else { return };
+        self.forget_half_a_command();
         for (index, input) in form.inputs().enumerate() {
             let ui = self.clone();
             input.on_key(move |cx, key| {

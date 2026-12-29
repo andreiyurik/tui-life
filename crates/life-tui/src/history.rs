@@ -23,12 +23,6 @@ pub enum Turn {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Means {
-    Key,
-    Click(i32, i32),
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Days {
     first: Date,
     count: i64,
@@ -122,6 +116,7 @@ pub struct Place {
     pub opened_from: Option<(Page, RowId)>,
     chosen: Option<RowId>,
     scrolled: BTreeMap<ListPlace, Scrolled>,
+    shows_only_details: bool,
 }
 
 impl CalendarPlace {
@@ -182,9 +177,24 @@ impl Place {
         is_same_line && self.chosen == other.chosen
     }
 
+    fn looks_like(&self, other: &Self) -> bool {
+        let is_the_same_task = match (&self.spot, &other.spot) {
+            (Spot::Tasks(one), Spot::Tasks(two)) => {
+                (&one.which, &one.task_at, &one.detail_at) == (&two.which, &two.task_at, &two.detail_at)
+            }
+            _ => false,
+        };
+        is_the_same_task && self.shows_only_details && other.shows_only_details
+    }
+
     fn is_the_same(&self, other: &Self) -> bool {
         self.is_the_same_view(other) && self.is_the_same_period(other)
     }
+}
+
+struct Turning {
+    from: Place,
+    is_a_step: bool,
 }
 
 #[derive(Default)]
@@ -192,13 +202,17 @@ pub struct History {
     before: Vec<Place>,
     after: Vec<Place>,
     here: Option<Place>,
-    means: Option<Means>,
-    turning: Option<Means>,
+    turning: Option<Turning>,
+    is_a_turn: bool,
     is_jump: bool,
     is_return: bool,
 }
 
 impl History {
+    pub fn turns(&mut self) {
+        self.is_a_turn = true;
+    }
+
     pub fn jumps(&mut self) {
         self.is_jump = true;
     }
@@ -207,30 +221,41 @@ impl History {
         self.is_return = true;
     }
 
-    pub fn note(&mut self, now: Place, next: Option<Means>) {
-        let by = std::mem::replace(&mut self.means, next);
+    pub fn note(&mut self, now: Place) {
+        let is_a_turn = std::mem::take(&mut self.is_a_turn);
         let is_jump = std::mem::take(&mut self.is_jump);
         let is_return = std::mem::take(&mut self.is_return);
         let Some(here) = self.here.replace(now.clone()) else { return };
+        if is_a_turn && !is_jump && now.is_the_same_view(&here) {
+            self.go_on_turning(here, &now);
+            return;
+        }
+        self.turning = None;
         let has_moved = !now.is_the_same(&here) || (is_jump && !now.stands_on_the_same(&here));
         if !has_moved {
-            self.turning = None;
             return;
         }
         if is_return && self.before.last().is_some_and(|last| last.is_the_same(&now)) {
             self.before.pop();
             self.after.push(here);
-            self.turning = None;
             return;
         }
-        let is_a_turn = !is_jump && now.is_the_same_view(&here);
-        let goes_on = is_a_turn && by.is_some() && self.turning == by;
-        self.turning = by.filter(|_| is_a_turn);
+        self.leave(here);
+    }
+
+    fn go_on_turning(&mut self, here: Place, now: &Place) {
+        let mut turning = self.turning.take().unwrap_or(Turning { from: here.clone(), is_a_step: false });
+        if !turning.is_a_step {
+            let left = [here, turning.from.clone()].into_iter().find(|left| !now.is_the_same_period(left));
+            turning.is_a_step = left.is_some();
+            left.into_iter().for_each(|left| self.leave(left));
+        }
+        self.turning = Some(turning);
+    }
+
+    fn leave(&mut self, place: Place) {
         self.after.clear();
-        if goes_on {
-            return;
-        }
-        self.before.push(here);
+        self.before.push(place);
         if self.before.len() > MOST_STEPS {
             self.before.remove(0);
         }
@@ -249,24 +274,31 @@ impl History {
         if is_the_same {
             return false;
         }
+        let shows = !self.here.as_ref().is_some_and(|here| here.looks_like(&now));
         let left = self.here.replace(now);
         match turn {
             Turn::Back => self.after.extend(left),
             Turn::Forward => self.before.extend(left),
         }
         self.turning = None;
-        true
+        shows
     }
 }
 
 impl Screen {
-    pub fn place_now(&self, journal_day: Option<Date>, opened_from: Option<(Page, RowId)>) -> Place {
+    pub fn place_now(
+        &self,
+        journal_day: Option<Date>,
+        opened_from: Option<(Page, RowId)>,
+        shows_only_details: bool,
+    ) -> Place {
         Place {
             page: self.page,
             spot: self.spot(journal_day),
             opened_from,
             chosen: self.chosen.get(&self.page).cloned(),
             scrolled: self.scrolled.borrow().clone(),
+            shows_only_details,
         }
     }
 
@@ -401,7 +433,10 @@ impl Screen {
             Some(chosen) => {
                 self.chosen.insert(self.page, chosen);
             }
-            None => self.choose_something(),
+            None => {
+                self.chosen.remove(&self.page);
+                self.choose_something();
+            }
         }
     }
 

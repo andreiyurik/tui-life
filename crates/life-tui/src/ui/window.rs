@@ -1,8 +1,7 @@
-use super::back::turn_by;
+use super::back::{HOW_TO_LEAVE, turn_by};
 use super::{CAPTURE_PROMPT, CapturePanel, Typing, Ui, is_the_one_thing, rows_of};
 use crate::bookcase::Thought;
 use crate::canvas::Area;
-use crate::history::Means;
 use crate::screen::Cover;
 use crate::suggestions::SuggestionList;
 use crate::typing_window::{MOST_ROWS_READ, Outcome, PADDING, Press, Reading, Rows, Tone, Understood};
@@ -148,6 +147,7 @@ pub(super) fn chip(text: impl Into<String>, tone: Tone) -> Understood {
 
 impl Ui {
     pub(super) fn open_capture(&self, typing: Typing, text: &str) {
+        self.forget_half_a_command();
         let title = self.title_of_line(&typing, text);
         text.clone_into(&mut self.0.typed_for_you.borrow_mut());
         if typing == Typing::New && text.is_empty() {
@@ -166,6 +166,16 @@ impl Ui {
         self.suggest(text);
         self.cover_the_page();
         self.draw_the_border();
+    }
+
+    pub(super) fn keep_the_line_open(&self) -> bool {
+        let is_changed = self.capture_text().trim() != self.0.typed_for_you.borrow().trim();
+        if is_changed {
+            HOW_TO_LEAVE.clone_into(&mut self.0.preview.borrow_mut());
+            self.0.capture.window.update(|window| HOW_TO_LEAVE.clone_into(&mut window.reading.words));
+            self.place_windows();
+        }
+        is_changed
     }
 
     pub(super) fn close_capture(&self) {
@@ -420,7 +430,7 @@ impl Ui {
             if !ui.0.typing.borrow().is_a_line() {
                 ui.0.capture.panel.visible(false);
                 if event.kind == MouseEventKind::Down(MouseButton::Left) {
-                    ui.note_place(Some(Means::Click(i32::from(event.x), i32::from(event.y))));
+                    ui.note_place();
                 }
                 ui.point(event);
                 cx.prevent_default();

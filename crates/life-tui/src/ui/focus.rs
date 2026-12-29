@@ -363,6 +363,7 @@ impl Ui {
     }
 
     pub(super) fn show_timer(&self) {
+        self.forget_half_a_command();
         let is_new = !self.0.screen.with(Screen::is_on_timer);
         self.0.screen.update(|screen| {
             if is_new {
@@ -568,6 +569,7 @@ impl Ui {
     }
 
     pub(super) fn show_look(&self, look: FocusView) {
+        self.forget_half_a_command();
         self.0.screen.update(|screen| {
             if !screen.is_focused {
                 screen.is_focused = true;
@@ -614,6 +616,7 @@ impl Ui {
                 self.look_at(period.beside(1), day);
             }
             Act::Today => {
+                self.jump();
                 let period = self.0.screen.with(|screen| screen.focus.period);
                 self.look_at(period, self.today());
             }

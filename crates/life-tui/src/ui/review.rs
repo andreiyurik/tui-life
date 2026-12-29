@@ -29,7 +29,10 @@ impl Ui {
                 let first = screen.data.weeks.written().next();
                 first.unwrap_or(screen.data.review.week)
             })),
-            Act::Last | Act::Today => self.go_to_week(self.today()),
+            Act::Last | Act::Today => {
+                self.jump();
+                self.go_to_week(self.today());
+            }
             Act::NextPane if question == Some(QUESTIONS.len() - 1) => self.leave_questions(),
             Act::PreviousPane if question == Some(0) => self.leave_questions(),
             Act::NextPane => self.step_question(1),

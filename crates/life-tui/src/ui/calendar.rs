@@ -156,6 +156,7 @@ impl Ui {
             Act::PreviousPeriod => self.0.screen.update(|screen| screen.step_period(-1)),
             Act::NextPeriod => self.0.screen.update(|screen| screen.step_period(1)),
             Act::Today if self.selected() == Some(RowId::Calendar) => {
+                self.jump();
                 self.0.screen.update(Screen::go_to_now);
             }
             Act::MoveDown => self.nudge(Nudge::Start(1)),
@@ -700,9 +701,15 @@ impl Ui {
         let view = self.0.screen.with(|screen| screen.calendar.view());
         match press.hit {
             Hit::View(view) => self.show_view(view),
-            Hit::Period(by) => self.0.screen.update(|screen| screen.step_period(by)),
+            Hit::Period(by) => {
+                self.turn_period();
+                self.0.screen.update(|screen| screen.step_period(by));
+            }
             Hit::More(day) => self.zoom_into(day),
-            Hit::Today => self.0.screen.update(Screen::go_to_now),
+            Hit::Today => {
+                self.jump();
+                self.0.screen.update(Screen::go_to_now);
+            }
             Hit::Row(RowId::List(_)) => self.fold_on_calendar(),
             Hit::Row(RowId::Detail(Detail::More)) => self.change_detail(&Detail::More),
             Hit::Row(RowId::Detail(detail)) => self.change_detail(&detail),

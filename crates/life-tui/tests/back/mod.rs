@@ -351,3 +351,375 @@ fn a_click_in_help_tells_the_keys_of_the_history() {
     assert!(stage.line_with("Alt+← →").contains("go back and forward"));
     assert!(life_tui::keys::SHORTCUTS.iter().any(|shortcut| shortcut.act == Act::Forward));
 }
+
+const DECEMBER: (i16, i8) = (2026, 12);
+
+impl Stage {
+    fn wheel(&self, down: bool, (x, y): (u16, u16)) {
+        let code = if down { 65 } else { 64 };
+        self.app.feed(format!("\x1b[<{code};{};{}M", x + 1, y + 1).as_bytes());
+        self.app.idle(std::time::Duration::from_millis(400));
+        self.settle();
+    }
+
+    fn calendar_month(&self) -> (i16, i8) {
+        self.ui.screen().with(|screen| (screen.calendar.day.year(), screen.calendar.day.month()))
+    }
+
+    fn in_month_view() -> Self {
+        let stage = Self::demo(Page::Goals);
+        stage.press(&["3"]);
+        while stage.calendar_view() != CalendarView::Month {
+            stage.press(&["v"]);
+        }
+        stage.press(&["5", "3"]);
+        assert_eq!(stage.calendar_month(), DECEMBER);
+        stage
+    }
+
+    fn turn_four_months(&self, means: &str) {
+        for _ in 0..4 {
+            match means {
+                "keys" => self.press(&["]"]),
+                "arrows" => self.click(&Hit::Period(1)),
+                _ => self.wheel(true, (60, 20)),
+            }
+        }
+        assert_eq!(self.calendar_month(), (2027, 4), "{means}\n{}", self.app.text());
+    }
+
+    fn saved_events(&self) -> usize {
+        life_core::Store::open(self.folder.path(), "reader").unwrap().event_count()
+    }
+
+    fn first_thing(&self) -> Hit {
+        let (width, height) = self.app.size();
+        let mut places = (0..height).flat_map(|y| (0..width).map(move |x| (i32::from(x), i32::from(y))));
+        let is_thing = |hit: &Hit| matches!(hit, Hit::Thing(RowId::Entry(_), _));
+        let at = |(x, y)| self.ui.screen().with(|screen| screen.hit(x, y)).filter(is_thing);
+        places.find_map(at).unwrap()
+    }
+
+    fn pending(&self) -> String {
+        self.ui.screen().with(|screen| screen.pending_keys.clone())
+    }
+}
+
+#[test]
+fn today_is_a_jump_and_turning_by_keys_arrows_or_wheel_is_one_step() {
+    for means in ["keys", "arrows", "wheel"] {
+        let stage = Stage::in_month_view();
+        stage.turn_four_months(means);
+        stage.press(&["t"]);
+        assert_eq!(stage.calendar_month(), DECEMBER, "{means}");
+        stage.back();
+        assert_eq!(stage.calendar_month(), (2027, 4), "{means}");
+        stage.back();
+        assert_eq!((stage.page(), stage.calendar_month()), (Page::Calendar, DECEMBER), "{means}");
+        stage.back();
+        assert_eq!(stage.page(), Page::Goals, "{means}");
+        stage.forward();
+        stage.forward();
+        assert_eq!(stage.calendar_month(), (2027, 4), "{means}");
+
+        let stage = Stage::in_month_view();
+        stage.turn_four_months(means);
+        stage.click(&Hit::Today);
+        stage.back();
+        assert_eq!(stage.calendar_month(), (2027, 4), "{means}");
+    }
+}
+
+#[test]
+fn today_is_a_jump_on_every_page_that_turns() {
+    let ways: &[(Page, &[&str])] = &[
+        (Page::Journal, &["h", "h", "h"]),
+        (Page::Money, &["[", "["]),
+        (Page::Review, &["h", "h"]),
+        (Page::Tasks, &["v", "v", "v", "]", "]"]),
+    ];
+    for (page, keys) in ways {
+        let stage = Stage::demo(*page);
+        stage.press(keys);
+        if matches!(page, Page::Journal | Page::Tasks) {
+            stage.select(RowId::Calendar);
+            stage.press(&keys[keys.len() - 1..]);
+        }
+        let left = stage.app.text();
+        stage.press(&["t"]);
+        assert!(stage.app.text() != left, "{page:?}");
+        stage.back();
+        assert!(stage.app.text() == left, "{page:?}\n{left}\n{}", stage.app.text());
+    }
+}
+
+#[test]
+fn a_task_planned_for_today_is_no_step() {
+    let stage = Stage::demo(Page::Cockpit);
+    stage.press(&["2", "j", "t"]);
+    stage.back();
+    assert_eq!(stage.page(), Page::Cockpit);
+}
+
+#[test]
+fn many_small_turns_of_the_timeline_are_one_step() {
+    let stage = Stage::demo(Page::Cockpit);
+    stage.press(&["2", "v", "v", "v"]);
+    let first = |stage: &Stage| stage.ui.screen().with(|screen| screen.tasks.timeline.window().first);
+    let before = first(&stage);
+    for _ in 0..40 {
+        stage.app.feed(b"\x1b[<67;80;20M");
+        stage.app.idle(std::time::Duration::from_millis(400));
+        stage.settle();
+    }
+    assert!(first(&stage) > before + 20.days());
+    stage.back();
+    assert_eq!((stage.page(), first(&stage)), (Page::Tasks, before));
+}
+
+#[test]
+fn the_arrows_of_the_calendar_stand_still() {
+    for size in [(130, 40), (80, 24)] {
+        let stage = Stage::new(size.0, size.1, Page::Calendar, true);
+        for _ in 0..CalendarView::ALL.len() {
+            let place = |by: i32| stage.place_of(&Hit::Period(by));
+            let before = (place(-1), place(1));
+            for _ in 0..14 {
+                stage.click(&Hit::Period(1));
+                assert_eq!((place(-1), place(1)), before);
+            }
+            stage.press(&["t", "v"]);
+        }
+    }
+}
+
+#[test]
+fn back_never_throws_away_what_is_typed() {
+    let ways: &[(Page, &[&str], &str)] = &[
+        (Page::Review, &["space"], "It went well"),
+        (Page::Tasks, &["e"], "More"),
+        (Page::Tasks, &["i"], "More"),
+        (Page::Tasks, &["shift+a"], "Call Anna"),
+        (Page::Calendar, &["g", "d"], "20 jan"),
+        (Page::Health, &["space"], "81"),
+        (Page::Tasks, &["enter", "enter"], "More"),
+        (Page::Money, &["/"], "dentist"),
+        (Page::Tasks, &["shift+m"], "Home"),
+    ];
+    for (page, keys, words) in ways {
+        for way in ["side", "ctrl+o"] {
+            let back = |stage: &Stage| match way {
+                "side" => stage.back(),
+                key => stage.press(&[key]),
+            };
+            let stage = Stage::demo(*page);
+            stage.press(keys);
+            assert!(stage.ui.is_typing(), "{keys:?}");
+            back(&stage);
+            assert!(!stage.ui.is_typing(), "{way} {keys:?}\n{}", stage.app.text());
+            assert_eq!(stage.page(), *page);
+
+            let stage = Stage::demo(*page);
+            stage.press(keys);
+            stage.app.type_text(words);
+            stage.settle();
+            for _ in 0..2 {
+                back(&stage);
+                assert!(stage.ui.is_typing(), "{way} {keys:?}\n{}", stage.app.text());
+                assert!(stage.shows(words) && stage.shows("Esc closes"), "{keys:?}\n{}", stage.app.text());
+            }
+            stage.press(&["escape"]);
+            assert!(!stage.ui.is_typing(), "{way} {keys:?}\n{}", stage.app.text());
+            assert_eq!(stage.page(), *page);
+        }
+    }
+}
+
+#[test]
+fn a_refused_line_is_still_what_the_person_typed() {
+    let stage = Stage::demo(Page::Calendar);
+    stage.press(&["g", "d"]);
+    stage.enter("nonsense");
+    assert!(stage.ui.is_typing());
+    stage.back();
+    assert_eq!((stage.ui.is_typing(), stage.ui.capture_text().as_str()), (true, "nonsense"));
+}
+
+#[test]
+fn a_new_line_closes_and_comes_back_as_before() {
+    let stage = Stage::demo(Page::Tasks);
+    stage.press(&["a"]);
+    stage.app.type_text("Call Anna");
+    stage.back();
+    assert!(!stage.ui.is_typing());
+    stage.press(&["a", "up"]);
+    assert_eq!(stage.ui.capture_text(), "Call Anna");
+}
+
+#[test]
+fn half_a_command_ends_with_the_page_and_with_a_window() {
+    let ways: [&dyn Fn(&Stage); 3] = [&|stage| stage.back(), &|stage| stage.press(&["ctrl+o"]), &|stage| {
+        stage.click(&Hit::Page(Page::Goals))
+    }];
+    for leave in ways {
+        let stage = Stage::demo(Page::Goals);
+        stage.press(&["2", "j", "d"]);
+        assert_eq!(stage.pending(), "d");
+        leave(&stage);
+        assert_eq!((stage.page(), stage.pending().as_str()), (Page::Goals, ""));
+        stage.press(&["d"]);
+        assert_eq!(stage.pending(), "d");
+        assert!(!stage.shows("Dropped"), "{}", stage.app.text());
+    }
+    for (first, open) in [("d", "?"), ("g", "/"), ("d", "a")] {
+        let stage = Stage::demo(Page::Tasks);
+        stage.press(&[first, open]);
+        assert_eq!(stage.pending(), "", "{first} {open}");
+    }
+}
+
+#[test]
+fn a_project_taken_off_the_kanban_leaves_its_page_open() {
+    for key in ["shift+d", "<"] {
+        let stage = Stage::demo(Page::Projects);
+        while stage.ui.screen().with(|screen| screen.tasks.views.projects()) != ProjectsView::Board {
+            stage.press(&["v"]);
+        }
+        stage.press(&["space"]);
+        assert!(stage.ui.screen().with(|screen| screen.board.is_reading), "{key}\n{}", stage.app.text());
+        stage.press(&["escape", key, "7"]);
+        for _ in 0..3 {
+            stage.back();
+            assert_eq!(stage.page(), Page::Projects, "{key}\n{}", stage.app.text());
+            assert!(matches!(stage.selected(), RowId::Project(_)), "{:?}", stage.selected());
+        }
+    }
+}
+
+#[test]
+fn a_closed_program_is_let_go_of() {
+    let stage = Stage::demo(Page::Tasks);
+    let opened = stage.opened.clone();
+    drop(stage);
+    assert_eq!(std::rc::Rc::strong_count(&opened), 1);
+}
+
+#[test]
+fn a_step_back_always_shows() {
+    for size in [(80, 24), (130, 40)] {
+        let stage = Stage::new(size.0, size.1, Page::Cockpit, true);
+        stage.press(&["2", "enter", "v", "v"]);
+        for _ in 0..4 {
+            let before = stage.app.text();
+            stage.back();
+            assert!(stage.app.text() != before, "{size:?}\n{before}");
+            if stage.page() == Page::Cockpit {
+                break;
+            }
+        }
+        assert_eq!(stage.page(), Page::Cockpit, "{size:?}");
+    }
+}
+
+#[test]
+fn the_list_of_later_stands_where_it_stood() {
+    let stage = Stage::demo(Page::Journal);
+    for key in ["shift+g", "(", "]"] {
+        stage.press(&[key]);
+    }
+    let before = stage.app.text();
+    stage.back();
+    stage.forward();
+    assert!(stage.app.text() == before, "{before}\n{}", stage.app.text());
+}
+
+#[test]
+fn back_in_a_drag_lets_go_quietly() {
+    let ways: &[(Page, &[&str])] = &[
+        (Page::Tasks, &[]),
+        (Page::Tasks, &["v"]),
+        (Page::Tasks, &["v", "v", "v"]),
+        (Page::Journal, &[]),
+        (Page::Calendar, &[]),
+        (Page::Projects, &["v"]),
+    ];
+    for (page, keys) in ways {
+        for button in [SIDE, EXTRA] {
+            let stage = Stage::demo(Page::Health);
+            stage.click(&Hit::Page(*page));
+            stage.press(keys);
+            let thing = match page {
+                Page::Calendar => stage.first_thing(),
+                _ => Hit::Row(stage.selected()),
+            };
+            let (x, y) = stage.place_of(&thing);
+            let to = |code: u8, by: u16, end: char| {
+                stage.app.feed(format!("\x1b[<{code};{};{}{end}", x + 3, y + 1 + by).as_bytes());
+                stage.settle();
+            };
+            to(0, 0, 'M');
+            for by in 1..5 {
+                to(32, by, 'M');
+            }
+            let events = stage.saved_events();
+            stage.side_button(button);
+            assert_eq!(stage.page(), *page, "{keys:?}");
+            to(32, 5, 'M');
+            to(32, 6, 'M');
+            to(0, 6, 'm');
+            assert_eq!(stage.saved_events(), events, "{page:?} {keys:?}");
+            assert!(!stage.shows("Nothing moved"), "{page:?} {keys:?}\n{}", stage.app.text());
+            assert!(!stage.shows("Drop it"), "{page:?} {keys:?}\n{}", stage.app.text());
+            while stage.page() == *page {
+                stage.back();
+            }
+            assert_eq!(stage.page(), Page::Health);
+        }
+    }
+}
+
+#[test]
+fn a_day_typed_in_the_small_month_stays() {
+    let stage = Stage::demo(Page::Tasks);
+    stage.press(&["m"]);
+    stage.app.type_text("12 jan");
+    let is_picking = |stage: &Stage| stage.ui.screen().with(|screen| screen.picker.is_some());
+    for back in ["side", "ctrl+o", "alt+left"] {
+        match back {
+            "side" => stage.back(),
+            key => stage.press(&[key]),
+        }
+        assert!(is_picking(&stage) && stage.shows("12 jan"), "{back}\n{}", stage.app.text());
+    }
+    stage.press(&["escape"]);
+    stage.back();
+    assert!(!is_picking(&stage));
+}
+
+#[test]
+fn a_form_of_a_repeating_thing_keeps_its_text_and_its_own_key() {
+    let stage = Stage::demo(Page::Journal);
+    stage.add("19:00 Yoga every day");
+    stage.select(stage.entry("Yoga"));
+    stage.press(&["e"]);
+    assert!(stage.shows("Ctrl+o saves only this one"), "{}", stage.app.text());
+    stage.press(&["tab"]);
+    stage.app.type_text(" calm");
+    stage.back();
+    assert_eq!(stage.ui.form_hint().as_deref(), Some("Enter saves, Esc closes"));
+    stage.press(&["ctrl+o"]);
+    assert!(stage.shows("Saved only this one"), "{}", stage.app.text());
+}
+
+#[test]
+fn a_place_with_a_dropped_goal_still_opens() {
+    let stage = Stage::demo(Page::Goals);
+    stage.press(&["j", "enter"]);
+    stage.press(&["escape", "d", "d", "7"]);
+    for _ in 0..2 {
+        stage.back();
+        assert_eq!(stage.page(), Page::Goals, "{}", stage.app.text());
+        stage.forward();
+        assert_eq!(stage.page(), Page::Money);
+    }
+}

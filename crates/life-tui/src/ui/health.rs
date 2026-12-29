@@ -24,13 +24,14 @@ struct Round {
 pub(super) struct Measurer {
     line: Input,
     round: RefCell<Option<Round>>,
+    before: RefCell<String>,
 }
 
 impl Measurer {
     pub fn new(app: &App) -> Self {
         let line = Input::new(app).scroll_margin(0.0).absolute().visible(false);
         app.root().add(&line);
-        Self { line, round: RefCell::default() }
+        Self { line, round: RefCell::default(), before: RefCell::default() }
     }
 
     pub fn apply_palette(&self, palette: Palette) {
@@ -268,6 +269,7 @@ impl Ui {
     }
 
     fn open_field(&self, typed: Typed) {
+        self.forget_half_a_command();
         if !matches!(typed.asks, Asks::Correct(_)) {
             self.select_measure(typed.place);
         }
@@ -290,6 +292,7 @@ impl Ui {
         });
         let line = &self.0.measurer.line;
         line.set_value(&text);
+        *self.0.measurer.before.borrow_mut() = text;
         line.visible(true).focus();
         line.perform(EditorAction::SelectAll);
         self.place_measurer();
@@ -299,6 +302,10 @@ impl Ui {
         let round = self.0.measurer.round.borrow();
         let is_measured = round.as_ref().is_some_and(|round| round.measured.contains(&typed.place));
         typed.asks == Asks::Value && is_measured
+    }
+
+    pub(super) fn is_a_new_measure_typed(&self) -> bool {
+        self.0.measurer.line.value().trim() != self.0.measurer.before.borrow().as_str()
     }
 
     fn close_measurer(&self) {

@@ -51,9 +51,12 @@ enum Blank {
 #[derive(Clone, Debug, PartialEq)]
 enum Progress {
     Filling,
+    AskedToStay,
     Connecting(usize),
     Failed(String),
 }
+
+const HOW_TO_GO_BACK: &str = "Enter goes on, Esc goes back";
 
 #[derive(Clone, Debug)]
 struct Details {
@@ -233,6 +236,9 @@ impl Details {
         }
         match &self.progress {
             Progress::Filling => {}
+            Progress::AskedToStay => {
+                rows.extend([Row::Words(HOW_TO_GO_BACK.to_owned(), Tone::Plain), Row::Space]);
+            }
             Progress::Connecting(frame) => {
                 let sign = FRAMES[frame % FRAMES.len()];
                 rows.extend([Row::Words(format!("{sign} Connecting…"), Tone::Accent), Row::Space]);
@@ -583,6 +589,23 @@ impl Connections {
         Wish::Nothing
     }
 
+    pub fn keeps_what_is_typed(&mut self) -> bool {
+        match &mut self.view {
+            View::List => false,
+            View::Models(choosing) => !choosing.filter.trim().is_empty(),
+            View::Details(details) => {
+                let saved = self.preferences.address(details.agent).unwrap_or_default();
+                let is_offered = SERVICES.iter().any(|(_, address)| *address == details.address);
+                let is_new_address = details.address.trim() != saved && !is_offered;
+                let has_typed = is_new_address || !details.key.trim().is_empty();
+                if has_typed && !matches!(details.progress, Progress::Connecting(_)) {
+                    details.progress = Progress::AskedToStay;
+                }
+                has_typed
+            }
+        }
+    }
+
     pub fn typed(&mut self, text: &str) {
         match &mut self.view {
             View::List => {}
@@ -592,7 +615,7 @@ impl Connections {
                     Some(Blank::Key) => text.clone_into(&mut details.key),
                     _ => return,
                 }
-                if matches!(details.progress, Progress::Failed(_)) {
+                if matches!(details.progress, Progress::Failed(_) | Progress::AskedToStay) {
                     details.progress = Progress::Filling;
                 }
             }

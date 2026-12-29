@@ -202,6 +202,7 @@ impl Ui {
         }
         self.settle_nudges();
         let finder = &self.0.finder;
+        self.forget_half_a_command();
         finder.was_in_chat.set(self.0.chat.has_focus());
         *finder.beneath.borrow_mut() = self.0.typing.replace(Typing::Finding);
         finder.acting.take();
@@ -245,6 +246,14 @@ impl Ui {
             self.0.finder.list.update(|list| list.renew(rows));
             self.tell_in_finder();
         }
+    }
+
+    pub(super) fn keep_the_finder_open(&self) -> bool {
+        let has_typed = !self.0.finder.input.value().trim().is_empty();
+        if has_typed {
+            self.0.finder.hint.set_text("Enter opens, Esc closes");
+        }
+        has_typed
     }
 
     pub(super) fn close_finder(&self) {

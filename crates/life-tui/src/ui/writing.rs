@@ -139,6 +139,7 @@ impl Ui {
             Detail::Notes => entry.details.clone().unwrap_or_default(),
             _ => String::new(),
         };
+        self.forget_half_a_command();
         let writer = &self.0.writer;
         *writer.writing.borrow_mut() =
             Some(Writing { task, title: entry.text, detail: detail.clone(), before: before.clone() });
@@ -161,6 +162,14 @@ impl Ui {
             writer.line.visible(true).focus();
         }
         self.place_writer();
+    }
+
+    pub(super) fn is_a_line_of_details_changed(&self) -> bool {
+        let writer = &self.0.writer;
+        let is_changed = |writing: &Writing| {
+            writing.detail != Detail::Notes && writer.typed().trim() != writing.before.trim()
+        };
+        writer.writing.borrow().as_ref().is_some_and(is_changed)
     }
 
     pub(super) fn close_writer(&self) {

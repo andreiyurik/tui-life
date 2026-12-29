@@ -113,6 +113,13 @@ impl Content {
         }
     }
 
+    fn keeps_what_is_typed(&mut self) -> bool {
+        match self {
+            Self::Setup(setup) => setup.keeps_what_is_typed(),
+            Self::Settings(connections) => connections.keeps_what_is_typed(),
+        }
+    }
+
     fn typed(&mut self, text: &str) {
         match self {
             Self::Setup(setup) => setup.typed(text),
@@ -199,6 +206,7 @@ impl Ui {
     }
 
     fn open_sheet(&self, content: Content) {
+        self.forget_half_a_command();
         let overlay = &self.0.overlay;
         overlay.content.replace(Some(content));
         overlay.editing.take();
@@ -210,6 +218,16 @@ impl Ui {
             let standing = self.0.options.assistant.standing.clone();
             self.find_out(move || News::Standing(agent, standing(agent)));
         }
+    }
+
+    pub(super) fn keep_the_sheet_open(&self) -> bool {
+        let mut content = self.0.overlay.content.borrow_mut();
+        let is_kept = content.as_mut().is_some_and(Content::keeps_what_is_typed);
+        drop(content);
+        if is_kept {
+            self.show_sheet();
+        }
+        is_kept
     }
 
     fn close_sheet(&self) {

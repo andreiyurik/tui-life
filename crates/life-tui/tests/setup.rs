@@ -567,3 +567,38 @@ fn the_days_of_a_life_are_set_in_the_settings_and_counted_at_once() {
     stage.press(&["enter"]);
     stage.must_show(&["4 h free a day"]);
 }
+
+#[test]
+fn back_keeps_an_answer_a_key_and_an_address_that_are_not_saved() {
+    let side_button = |stage: &Stage| {
+        stage.app.feed(b"\x1b[<128;30;12M\x1b[<128;30;12m");
+        stage.settle();
+    };
+    let ctrl_o = |stage: &Stage| stage.press(&["ctrl+o"]);
+    let ways: [&dyn Fn(&Stage); 2] = [&side_button, &ctrl_o];
+    for back in ways {
+        let stage = Stage::first_start();
+        stage.go_to(ACCOUNTS);
+        stage.app.type_text("bank 900");
+        for _ in 0..2 {
+            back(&stage);
+            assert_eq!(stage.step(), ACCOUNTS);
+            stage.must_show(&["bank 900", "Enter adds it, Esc goes back"]);
+        }
+        stage.press(&["enter"]);
+        stage.must_show(&["Bank account Bank, 900"]);
+        back(&stage);
+        assert_eq!(stage.step(), CURRENCY);
+
+        let stage = Stage::new(120, 40, true);
+        stage.press(&["s", "j", "j", "enter"]);
+        stage.wait_for("paste your key");
+        stage.app.type_text("sk-ant-12345");
+        back(&stage);
+        stage.must_show(&["Enter goes on, Esc goes back"]);
+        stage.press(&["escape"]);
+        assert!(!stage.app.text().contains("Enter goes on"));
+        back(&stage);
+        assert!(stage.ui.sheet().is_none(), "{}", stage.app.text());
+    }
+}

@@ -49,6 +49,10 @@ fn turn_of(act: Act) -> Option<Turn> {
     }
 }
 
+const fn is_turning(act: Act) -> bool {
+    matches!(act, Act::PreviousPeriod | Act::NextPeriod | Act::Left | Act::Right | Act::Up | Act::Down)
+}
+
 impl Ui {
     pub fn perform(&self, act: Act) {
         if let Some(turn) = turn_of(act) {
@@ -63,6 +67,9 @@ impl Ui {
             if matches!(act, Act::Help | Act::Close | Act::Quit) {
                 return;
             }
+        }
+        if is_turning(act) {
+            self.turn_period();
         }
         self.forget_pointer();
         if act == Act::Find {
@@ -102,7 +109,10 @@ impl Ui {
             Act::Up if is_calendar => self.show_day(self.shown_day().saturating_sub(1.week())),
             Act::First if is_calendar => self.show_day(self.shown_day().first_of_month()),
             Act::Last if is_calendar => self.show_day(self.shown_day().last_of_month()),
-            Act::Today if is_calendar => self.show_day(self.today()),
+            Act::Today if is_calendar => {
+                self.jump();
+                self.show_day(self.today());
+            }
             Act::NextView if self.page() == Page::Review => {
                 let week = self.0.screen.with(Screen::shown_week);
                 self.open_statistics(Period::Week, week);
@@ -155,7 +165,10 @@ impl Ui {
             Act::Undo => self.step_history(false),
             Act::Redo => self.step_history(true),
             Act::Find => self.open_finder(),
-            Act::Help => self.0.screen.update(|screen| screen.help = true),
+            Act::Help => {
+                self.forget_half_a_command();
+                self.0.screen.update(|screen| screen.help = true);
+            }
             Act::Close => self.back(),
             Act::Quit => self.0.app.quit(),
             Act::CloseDay | Act::Back | Act::Forward => {}

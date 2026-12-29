@@ -278,7 +278,10 @@ impl Ui {
             Hit::OnHabit(..) | Hit::Habits | Hit::Library(_) | Hit::Ask(_) | Hit::OnGoal(..) => {}
             Hit::OnCockpit(_) | Hit::OnReview(_) | Hit::OnMoney(_) | Hit::OnDesk(_) => {}
             Hit::OnBoard(_) => {}
-            Hit::HabitMonth(by) => self.browse_habit(*by),
+            Hit::HabitMonth(by) => {
+                self.turn_period();
+                self.browse_habit(*by);
+            }
             Hit::Today if is_on_timeline => {}
             Hit::Timer => self.show_timer(),
             Hit::Sun | Hit::Statistics(..) | Hit::FocusTime => {}
@@ -291,7 +294,10 @@ impl Ui {
             Hit::Row(id) => self.select(Some(id.clone())),
             Hit::Month(by) => self.browse(*by),
             Hit::Today if self.is_picking() => self.pick(self.today()),
-            Hit::Today => self.open_day(self.today()),
+            Hit::Today => {
+                self.jump();
+                self.open_day(self.today());
+            }
             Hit::Day(day) if self.is_picking() => self.pick(*day),
             Hit::Day(day) => {
                 self.select(Some(RowId::Calendar));
@@ -417,7 +423,10 @@ impl Ui {
             Hit::FirstDay(task) | Hit::LastDay(task) => {
                 self.click_on_tasks(RowId::Entry(task), press.was_chosen);
             }
-            Hit::Period(by) if self.is_on_timeline() => self.turn_days(i64::from(by)),
+            Hit::Period(by) if self.is_on_timeline() => {
+                self.turn_period();
+                self.turn_days(i64::from(by));
+            }
             Hit::Today if self.is_on_timeline() => self.go_on_timeline(self.today()),
             Hit::Place(Place::Day(_)) if self.is_on_timeline() => {
                 if press.was_chosen {
@@ -541,6 +550,7 @@ impl Ui {
     }
 
     fn show_picker(&self, references: Vec<String>, title: String, day: Option<Date>, repeats: bool) {
+        self.forget_half_a_command();
         let today = self.today();
         let picker = Picker {
             references,
@@ -570,6 +580,17 @@ impl Ui {
                 screen.browsed_month = None;
             });
         }
+    }
+
+    pub(super) fn keep_the_picker_open(&self) -> bool {
+        let has_typed = self
+            .0
+            .screen
+            .with(|screen| screen.picker.as_ref().is_some_and(|picker| !picker.typed.trim().is_empty()));
+        if has_typed {
+            self.say("Enter takes the day you typed, Esc clears it");
+        }
+        has_typed
     }
 
     fn pick(&self, day: Date) {

@@ -168,15 +168,16 @@ fn paint_header(
         let hit = if has_every_name { Hit::View(*view) } else { Hit::Act(Act::NextView) };
         screen.mark(area, hit);
     }
-    let mut x = place(canvas, line.x, "‹ ", Ink::new(palette.text), Hit::Period(-1));
+    let arrows = Ink::new(palette.text);
+    let mut x = place(canvas, line.x, "‹ ", arrows, Hit::Period(-1));
+    x = place(canvas, x, "› ", arrows, Hit::Period(1));
     let is_today_shown = screen.calendar.visible_days().contains(&screen.data.today.day);
-    let room = end - x - 4;
+    let room = end - x - 2;
     let titles = titles(screen, shown);
     let title = titles.iter().find(|title| canvas.width_of(title) <= room).or(titles.last());
     let title = canvas.fit(title.map_or("", String::as_str), room);
     let color = if screen.calendar.column == Column::Tasks { palette.accent } else { palette.bright };
     x = place(canvas, x, &title, Ink::new(color).bold(), Hit::Act(Act::GoToDay));
-    x = place(canvas, x, " ›", Ink::new(palette.text), Hit::Period(1));
     if !is_today_shown && x + 8 <= end {
         x = place(canvas, x + 2, "today", muted, Hit::Today);
     }

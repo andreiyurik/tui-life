@@ -19,6 +19,7 @@ pub struct Setup {
     draft: String,
     edition: usize,
     problem: Option<Problem>,
+    is_asked_to_stay: bool,
     empty_folder: Option<String>,
 }
 
@@ -53,6 +54,7 @@ impl Setup {
             draft: String::new(),
             edition: 0,
             problem: None,
+            is_asked_to_stay: false,
             empty_folder,
         }
     }
@@ -87,6 +89,7 @@ impl Setup {
 
     fn write(&mut self, draft: &str) {
         draft.clone_into(&mut self.draft);
+        self.is_asked_to_stay = false;
         self.edition += 1;
     }
 
@@ -275,12 +278,21 @@ impl Setup {
         Move::Stay
     }
 
+    pub fn keeps_what_is_typed(&mut self) -> bool {
+        if self.at == ASSISTANT {
+            return self.connections.keeps_what_is_typed();
+        }
+        self.is_asked_to_stay = self.is_about_lines() && !self.draft.trim().is_empty();
+        self.is_asked_to_stay
+    }
+
     pub fn typed(&mut self, text: &str) {
         if self.at == ASSISTANT {
             self.connections.typed(text);
         } else if self.is_about_lines() {
             if self.draft != text {
                 text.clone_into(&mut self.draft);
+                self.is_asked_to_stay = false;
                 self.problem = None;
             }
         } else if let Some(blank) = self.blank() {
@@ -428,6 +440,7 @@ impl Setup {
         let preview = self.answers.preview(question.topic, &self.draft);
         let missing_rate = self.answers.missing_rate().filter(|_| question.topic == Topic::Accounts);
         let (text, tone) = match (&self.problem, preview, missing_rate) {
+            _ if self.is_asked_to_stay => ("Enter adds it, Esc goes back".to_owned(), Tone::Plain),
             (Some(problem), _, _) => (problem.text.clone(), Tone::Warn),
             (None, Some(preview), _) => (format!("{preview}. Enter adds it"), Tone::Good),
             (None, None, _) if !self.draft.trim().is_empty() => {

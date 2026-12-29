@@ -47,6 +47,7 @@ impl Ui {
         let ui = self.clone();
         text.on_change(move |_, text| {
             ui.0.screen.update(|screen| {
+                screen.writing_hint = None;
                 if let Some(answering) = &mut screen.review.answering {
                     text.clone_into(&mut answering.text);
                 }
@@ -66,6 +67,7 @@ impl Ui {
     }
 
     pub(super) fn write_answer(&self, question: usize) {
+        self.forget_half_a_command();
         let text = self.0.screen.update(|screen| {
             let review = screen.shown_review();
             let text = Screen::answers_of(&review)[question].unwrap_or_default().to_owned();
@@ -85,22 +87,32 @@ impl Ui {
         if self.answering().is_none() {
             return;
         }
-        self.0.screen.update(|screen| screen.review.answering = None);
+        self.0.screen.update(|screen| {
+            screen.review.answering = None;
+            screen.writing_hint = None;
+        });
         *self.0.typing.borrow_mut() = Typing::Nothing;
         self.0.app.blur();
         self.0.answerer.text.visible(false);
     }
 
-    fn save_answer(&self) -> Option<bool> {
+    fn answer_changed(&self) -> Option<String> {
         let Answering { week, question, text } = self.answering()?;
         let typed = text.split_whitespace().collect::<Vec<_>>().join(" ");
-        let before = self.0.screen.with(|screen| {
+        let is_the_same = self.0.screen.with(|screen| {
             let review = screen.data.review_of(week);
-            Screen::answers_of(&review)[question].unwrap_or_default().to_owned()
+            Screen::answers_of(&review)[question].unwrap_or_default() == typed
         });
-        if typed == before {
-            return Some(false);
-        }
+        (!is_the_same).then_some(typed)
+    }
+
+    pub(super) fn is_the_answer_changed(&self) -> bool {
+        self.answer_changed().is_some()
+    }
+
+    fn save_answer(&self) -> Option<bool> {
+        let Answering { week, question, .. } = self.answering()?;
+        let Some(typed) = self.answer_changed() else { return Some(false) };
         let value = if typed.is_empty() { Value::Null } else { Value::from(typed) };
         let mut answer = fields! { "week": week };
         answer.insert(NAMES[question].to_owned(), value);

@@ -298,6 +298,10 @@ impl Form {
         &self.panel
     }
 
+    pub fn is_changed(&self) -> bool {
+        self.lines.iter().any(|line| line.input.value().trim() != line.before.trim())
+    }
+
     pub fn inputs(&self) -> impl Iterator<Item = &Input> {
         self.lines.iter().map(|line| &line.input)
     }

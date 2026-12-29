@@ -57,7 +57,10 @@ impl Ui {
             Act::Down if is_day => self.step_habit_day(7),
             Act::First if is_day => self.choose_end_of_month(false),
             Act::Last if is_day => self.choose_end_of_month(true),
-            Act::Today if is_day => self.choose_habit_day(self.today()),
+            Act::Today if is_day => {
+                self.jump();
+                self.choose_habit_day(self.today());
+            }
             Act::GoToDay if is_on_goals => self.open_capture(Typing::GoToDay, ""),
             Act::Close if is_day => self.leave_habit_days(),
             Act::PreviousPeriod if is_on_goals => self.browse_habit(-1),

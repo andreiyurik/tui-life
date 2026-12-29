@@ -1588,7 +1588,7 @@ impl Screen {
             let color = if hint.is_problem { palette.warn } else { palette.muted };
             let x = canvas.text(area.x, area.y, &canvas.fit(&hint.text, room), Ink::new(color)) + 3;
             let leave = Area::new(x, area.y, canvas.width_of("Esc leave"), 1);
-            if is_measuring && leave.right() <= end {
+            if is_measuring && hint.is_problem && leave.right() <= end {
                 let x = canvas.text(x, area.y, "Esc", Ink::new(palette.bright));
                 canvas.text(x + 1, area.y, "leave", Ink::new(palette.muted));
                 self.mark(leave, Hit::Key(Act::Close));

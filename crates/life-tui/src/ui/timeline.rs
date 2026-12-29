@@ -71,6 +71,7 @@ impl Ui {
     }
 
     pub(super) fn go_on_timeline(&self, day: Date) {
+        self.jump();
         self.0.screen.update(|screen| {
             screen.tasks.timeline.go_to(day);
             screen.select(RowId::Calendar);

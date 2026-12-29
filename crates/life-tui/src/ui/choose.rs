@@ -131,6 +131,7 @@ impl Ui {
         maker: Option<Maker>,
     ) {
         self.0.filter_step.take();
+        self.forget_half_a_command();
         let chooser = &self.0.chooser;
         chooser.title.set_text(title);
         let hint = if maker.is_some() { "Enter picks, or type a new name" } else { HINT };
@@ -216,6 +217,14 @@ impl Ui {
 
     pub(super) fn is_choosing(&self) -> bool {
         *self.0.typing.borrow() == Typing::Choosing
+    }
+
+    pub(super) fn keep_the_chooser_open(&self) -> bool {
+        let has_typed = !self.0.chooser.typed().trim().is_empty();
+        if has_typed {
+            self.hint_in_chooser("Enter picks, Esc closes");
+        }
+        has_typed
     }
 
     pub(super) fn close_chooser(&self) {
