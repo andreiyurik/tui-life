@@ -21,7 +21,7 @@ An empty Life starts with a few questions: your main goal, a habit, your body, y
 | Key | Page | What it shows |
 | --- | --- | --- |
 | `1` | Cockpit | A dial of your day with what is left of it, the one thing today, a small dial per area, and what needs you |
-| `2` | Tasks | Your lists, their tasks as a list, a board, a matrix or a timeline, and everything about the selected task |
+| `2` | Tasks | Your lists, their tasks as a list, a Kanban board, a matrix or a timeline, and everything about the selected task |
 | `3` | Calendar | Your time in blocks: a day, 3 days, a week, a month, a year, or a list of what comes |
 | `4` | Journal | An open notebook: the day on the left page, a small month and what comes later on the right. `v` opens the day in the Calendar |
 | `5` | Goals | A path to every goal: where you are, where today is, the weeks that are left and the next steps. Below it your habits with a month to fill in, and the days that matter |
@@ -140,11 +140,11 @@ All four views, groups and sorting work on a filter like on a list, and it remem
 | `Ctrl`+click, `Shift`+click | Marks one more, or everything between. Many terminals keep `Shift`+click for themselves |
 | Right click | Shows what you can do |
 
-## Board, Matrix and Timeline
+## Kanban, Matrix and Timeline
 
-List, Board, Matrix and Timeline stand at the top right of the Tasks page. `v` goes to the next one, a click opens any of them. Every list remembers its own view, and the selected task stays selected. All four show the same tasks, so the usual keys work everywhere, `Enter` opens the details, and one `u` takes back any move.
+List, Kanban, Matrix and Timeline stand at the top right of the Tasks page. `v` goes to the next one, a click opens any of them. Every list remembers its own view, and the selected task stays selected. All four show the same tasks, so the usual keys work everywhere, `Enter` opens the details, and one `u` takes back any move.
 
-### Board
+### Kanban
 
 The columns are the groups of the list: its sections when it has them, otherwise its days. `S` groups by section, date, priority, list or tag.
 
@@ -190,7 +190,7 @@ Drag a bar to move it, or one of its ends to change the first or the last day. D
 
 ## Projects and their files
 
-A project is a list of tasks with folders and files attached to it, so the board, the calendar and the timer work for it as they are. `0` opens a desk. At the top lie the folders of your projects in the colors of their lists, below them the things of the chosen one as sheets, the one changed last first: a folder, a table, a document, a photo. A yellow note holds what is left to do and, below, the goals these tasks lead to. A click on a goal opens it.
+A project is a list of tasks with folders and files attached to it, so the Kanban board, the calendar and the timer work for it as they are. `0` opens a desk. At the top lie the folders of your projects in the colors of their lists, below them the things of the chosen one as sheets, the one changed last first: a folder, a table, a document, a photo. A yellow note holds what is left to do and, below, the goals these tasks lead to. A click on a goal opens it.
 
 Under the note stands what is selected, with its full name. A photo, table or text is seen there without opening it, when there is room: `xlsx`, `xls`, `ods` and `csv` as a table, photos in full color where the terminal can show them (foot, kitty, Ghostty, WezTerm), and notes as text.
 

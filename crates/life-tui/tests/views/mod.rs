@@ -820,7 +820,7 @@ fn five_thousand_tasks_stay_smooth_in_every_view() {
         }
         stage.app.render();
     };
-    for view in ["Board", "Matrix", "Timeline"] {
+    for view in ["Kanban", "Matrix", "Timeline"] {
         stage.press(&["v"]);
         println!("{view}: {} rows", stage.rows().len());
         let start = stage.selected();
@@ -857,4 +857,28 @@ fn five_thousand_tasks_stay_smooth_in_every_view() {
         assert_eq!(stage.count(), count + 20);
     }
     timed("the next view, painted", &|| press(&["v"]));
+}
+
+#[test]
+fn the_board_is_called_kanban_and_is_found_by_both_names() {
+    for size in [(130, 40), (80, 24)] {
+        let stage = Stage::demo_at(size, Page::Tasks);
+        stage.press(&["v"]);
+        assert_eq!(stage.view(), TasksView::Board);
+        assert!(
+            stage.app.text().contains("Kanban") && !stage.app.text().contains("Board"),
+            "{}",
+            stage.app.text()
+        );
+    }
+    let stage = Stage::demo_at((130, 40), Page::Tasks);
+    stage.press(&["/"]);
+    stage.app.type_text("board");
+    stage.settle();
+    assert!(stage.app.text().contains("› Kanban"), "{}", stage.app.text());
+    stage.press(&["escape", "/"]);
+    stage.app.type_text("kanban");
+    stage.settle();
+    stage.press(&["enter"]);
+    assert_eq!(stage.view(), TasksView::Board, "{}", stage.app.text());
 }

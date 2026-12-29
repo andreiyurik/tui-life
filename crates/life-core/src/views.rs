@@ -71,7 +71,7 @@ impl TasksView {
     pub fn name(self) -> &'static str {
         match self {
             Self::List => "List",
-            Self::Board => "Board",
+            Self::Board => "Kanban",
             Self::Matrix => "Matrix",
             Self::Timeline => "Timeline",
         }
@@ -451,7 +451,7 @@ mod tests {
         views.show(&work, TasksView::List);
         assert_eq!(views.saved.shown.len(), 2);
         let names: Vec<&str> = TasksView::ALL.map(|view| view.next().name()).to_vec();
-        assert_eq!(names, ["Board", "Matrix", "Timeline", "List"]);
+        assert_eq!(names, ["Kanban", "Matrix", "Timeline", "List"]);
     }
 
     #[test]

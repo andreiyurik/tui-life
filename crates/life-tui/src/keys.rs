@@ -319,7 +319,7 @@ pub const SHORTCUTS: &[Shortcut] = &[
     told(Where::Elsewhere, shortcut(Act::NextView, &["v"], "v", "this day in the Calendar")),
     told(Where::OnReview, shortcut(Act::NextView, &[], "v", "statistics of this week")),
     on_calendar(Act::NextView, "v", "next view: week, month"),
-    told(Where::OnTasks, shortcut(Act::NextView, &[], "v", "next view: board, matrix")),
+    told(Where::OnTasks, shortcut(Act::NextView, &[], "v", "next view: kanban, matrix")),
     told(Where::Elsewhere, shortcut(Act::PreviousPeriod, &["["], "[ ]", "previous and next month")),
     on_calendar(Act::PreviousPeriod, "[ ]", "previous and next period"),
     with_next(on_timeline(Act::PreviousPeriod, "[ ]", "turn")),

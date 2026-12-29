@@ -78,7 +78,7 @@ fn paint_help(canvas: &mut Canvas<'_, '_>, inner: Area) {
     for (label, text) in [
         ("Start", "Press a and type project Blog ~/Documents/blog. The folder may come later"),
         ("Files", "stay where they are: Life only keeps the path and never moves, changes or deletes them"),
-        ("Tasks", "Every list of tasks is a project too, with its board, calendar and timer"),
+        ("Tasks", "Every list of tasks is a project too, with its Kanban, calendar and timer"),
         ("Notes", "o opens your Obsidian"),
     ] {
         y = told_fact(canvas, inner, y, label, text) + 1;

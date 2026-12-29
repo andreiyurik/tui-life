@@ -293,7 +293,7 @@ pub fn commands(screen: &Screen, history: History) -> Vec<Command> {
     let views =
         TasksView::ALL.into_iter().filter(|view| screen.tasks.which != Filter::Done && !is_shown(*view));
     let views = views.map(|view| {
-        let command = Command::new(view.name(), Doing::TasksView(view)).also_found_by("view tasks");
+        let command = Command::new(view.name(), Doing::TasksView(view)).also_found_by("view tasks board");
         command.about(format!("view of {which}")).with_key("v")
     });
     let is_shown = |view: CalendarView| screen.is_on_calendar() && screen.calendar.view() == view;
