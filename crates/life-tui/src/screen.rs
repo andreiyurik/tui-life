@@ -4,6 +4,7 @@ use crate::bookcase::{LibraryPage, OnLibrary, Thought};
 use crate::calendar::{CalendarPage, Draft, Way};
 use crate::canvas::{Area, Canvas, Ink};
 use crate::cockpit::{Closing, CockpitPage, OnCockpit};
+use crate::consent::{self, Asking, Consent, Waits};
 use crate::desk::OnDesk;
 use crate::details::{self, Detail, Room};
 use crate::focus::{FocusPage, Stage};
@@ -50,6 +51,8 @@ const SHORTEST_SAID: i32 = 16;
 const ROOM_FOR_STOPS: i32 = 40;
 const FOR_ALL_KEYS: &str = "?";
 const TO_FIND: &str = "/";
+const KEY_OF_WAITING: &str = "ga";
+pub const LOOK: &str = "look";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RowId {
@@ -61,6 +64,7 @@ pub enum RowId {
     HabitDay(String, Date),
     Countdown(String),
     Shelf(Shelf),
+    Waiting,
     Need(NeedType, String),
     Goal(String),
     Measure(String),
@@ -152,6 +156,7 @@ pub enum Hit {
     Turn(ListPlace, i32),
     List(ListPlace),
     Answer(Answer),
+    Consent(Consent),
     Column(Column),
     Box(String),
     OnHabit(OnHabit, RowId),
@@ -231,6 +236,8 @@ pub struct Screen {
     pub picker: Option<Picker>,
     pub drag: Option<Drag>,
     pub reminding: Option<Reminding>,
+    pub waits: Option<Waits>,
+    pub asking: Option<Asking>,
     pub tasks: TasksPage,
     pub calendar: CalendarPage,
     pub draft: Option<Draft>,
@@ -297,6 +304,8 @@ impl Screen {
             picker: None,
             drag: None,
             reminding: None,
+            waits: None,
+            asking: None,
             tasks: TasksPage::new(views, data_day),
             writing: None,
             writing_hint: None,
@@ -450,6 +459,7 @@ impl Screen {
                 let needs = needs.iter().map(|need| RowId::Need(need.need_type, need.about.clone()));
                 let near = countdowns.shown_today();
                 let near = near.map(|countdown| RowId::Countdown(countdown.reference.clone()));
+                let needs = self.waits.iter().map(|_| RowId::Waiting).chain(needs);
                 self.panes_in_cockpit(vec![day(), needs.collect(), habits(), goals(), near.collect()])
             }
             Page::Journal if self.is_on_today() => {
@@ -631,6 +641,15 @@ impl Screen {
             None => {
                 self.chosen.remove(&self.place());
             }
+        }
+    }
+
+    pub fn tell_of_waiting(&mut self, waits: Option<Waits>) {
+        let before = self.rows();
+        let place = self.selected().and_then(|selected| before.iter().position(|row| row == selected));
+        self.waits = waits;
+        if self.is_on_cockpit() && !self.is_focused {
+            self.stand_near(place);
         }
     }
 
@@ -848,6 +867,7 @@ impl Screen {
             RowId::List(filter) => Some(filter.title(&self.data.tasks)),
             RowId::Folder(name) => Some(name.clone()),
             RowId::Group(key) => Some(key.title(&self.data.tasks, self.data.today.day)),
+            RowId::Waiting => self.waits.as_ref().map(|waits| waits.first.clone()),
             RowId::Need(need_type, about) => self
                 .data
                 .needs
@@ -908,6 +928,7 @@ impl Screen {
             }
             RowId::Entry(_) | RowId::Leftover(_) => "done",
             RowId::Candidate(_) => "choose",
+            RowId::Waiting => LOOK,
             RowId::Need(need_type, _) => action_of_need(*need_type),
             RowId::Goal(reference) if self.reached(reference).is_some() => "open again",
             RowId::Goal(reference) => match self.goal(reference) {
@@ -1451,7 +1472,7 @@ impl Screen {
                 hints.extend([("!", "pin"), ("dd", "archive or remove"), ("u", "undo")]);
             }
             Some(RowId::Shelf(_)) => hints.extend([("Tab", "next panel"), ("u", "undo")]),
-            Some(RowId::Need(..)) => hints.extend([("Tab", "next panel"), ("u", "undo")]),
+            Some(RowId::Need(..) | RowId::Waiting) => hints.extend([("Tab", "next panel"), ("u", "undo")]),
             Some(RowId::Item(reference)) => return self.hints_on_item(reference),
             Some(RowId::Review(_)) => return self.hints_on_review(),
             None => hints.push(("u", "undo")),
@@ -1640,6 +1661,12 @@ impl Screen {
             let sign = format!("{}: life check", counted(self.issue_count, "problem"));
             end = canvas.right(end, area.y, &sign, Ink::new(palette.warn)) - 2;
         }
+        if let Some(waits) = &self.waits {
+            let after = canvas.right(end, area.y, KEY_OF_WAITING, Ink::new(palette.bright)) - 1;
+            let start = canvas.right(after, area.y, &waits.sign(), Ink::new(palette.warn));
+            canvas.press(Area::new(start, area.y, end - start, 1), Act::Waiting);
+            end = start - 2;
+        }
         let mut hints = self.hints();
         if hints.first().is_some_and(|(key, _)| *key == FOR_ALL_KEYS) {
             hints.insert(1, (TO_FIND, "find"));
@@ -1811,6 +1838,7 @@ impl Component for Screen {
         if self.help {
             self.paint_help(&mut canvas, area);
         }
+        consent::paint(&mut canvas, area, self);
         reminder::paint(&mut canvas, area, self);
     }
 }

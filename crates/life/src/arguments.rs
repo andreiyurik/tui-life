@@ -1,23 +1,28 @@
 use life_core::Author;
 use life_core::event::Fields;
-use life_core::exchange::AREAS_WITH_A_CHOICE;
 use serde_json::Value;
 
 pub const USAGE: &str = "\
 life                              open the app (add --demo to try it with sample data)
 life add \"text\" [\"text\" ...]      add tasks, events, notes, weight, books, expenses
 life today [--json]               show today and what needs you
-life show <area>                  goals, countdowns, health, money, library, review, journal or needs, as JSON
+life context [large] [money] [health]   your day, goals and projects on one page for an assistant; money and
+                                  health only when named; also as --json
+life show <area> [all]            one area in short: goals, countdowns, health, money, library, review, journal,
+                                  needs or one of those below; all tells everything, --json gives every field
+life show money [which]           a month like 2026-11, a category like food, or \"food 2026-11\"
+life show library [which]         now, want, done, book, film or article
+life show journal <day>           one day like 2026-12-27; review takes the Monday of a week
 life show tasks [which]           every task, or today, tomorrow, next, inbox, all, done, \"~list\", \"#tag\";
                                   \"~list\" leaves out done tasks, \"~list all\" and \"~list done\" show them
-life show projects                every project with its stage, next step and numbers, as JSON
+life show projects                every project with its stage, next step and numbers
 life show project <name> [all]    one project on one page, with all everything in it; also as --json
 life show board <list> [by date]  the columns of a board: a list as for tasks, by section, date, priority,
                                   list or tag
 life show matrix [which]          open tasks in the four fields of what is important and what is urgent
 life show timeline [days]         open tasks from their first to their last day; without days, the next 14
 life show calendar [days]         what is planned on some days and the free time between, like mon..fri or
-                                  2026-12-28..2027-01-03; without days, the next 60
+                                  2026-12-28..2027-01-03; without days, the next 7
 life show focus [period]          where focused time went, by list, tag and task: today, week, month, year,
                                   \"last week\" or \"week 2026-12-20\"; without a period, this week
 life show habits [period]         every habit and its days in a period, with amounts; periods as for focus
@@ -39,14 +44,18 @@ life set <kind> <ref|new> k=v ... change or create a record
 life drop <kind> <ref>            remove a record
 life apply                        read many changes from standard input, one JSON object per line
 life undo | life redo
+life waiting [ref] [--json]       changes of an assistant that wait for you, and what became of one;
+                                  you answer them in the app: ga
 life check [--repair]             look for damaged data; --repair moves damaged lines into a file beside it
 life schema                       every kind and its fields, as JSON
 life ledger                       your money as an hledger journal
-life guide                        instructions for an assistant such as Claude
+life guide [topic]                instructions for an assistant such as Claude, or more about one thing
+life mcp                          serve Life to an app such as Claude Desktop, over standard input and output
+life mcp --setup                  print the lines to put into each app; changes nothing
 
 life <command> --help             this text; no command changes anything then
 
---llm marks a change as made by an assistant";
+--llm marks a change as made by an assistant: money, goals, deletions and other big changes then wait for you";
 
 #[derive(Debug, PartialEq)]
 pub enum Staying {
@@ -68,6 +77,7 @@ pub enum Command {
     Interface(Vec<String>),
     Add(Vec<String>),
     Today,
+    Context(Vec<String>),
     Status,
     Show { area: String, which: Option<String> },
     Find(String),
@@ -77,7 +87,9 @@ pub enum Command {
     Devices(Devices),
     Apply,
     Ledger,
-    Guide,
+    Guide(Option<String>),
+    Waiting(Option<String>),
+    Mcp { setup: bool },
     List(String),
     Set { kind: String, reference: Option<String>, fields: Fields },
     Drop { kind: String, reference: String },
@@ -102,6 +114,7 @@ fn flags_of(command: &str) -> &'static [&'static str] {
         "due" => &["--notify"],
         "remind" | "sync" => &["--once", "--service"],
         "check" => &["--repair"],
+        "mcp" => &["--setup"],
         _ => &[],
     }
 }
@@ -135,6 +148,7 @@ pub fn parse(mut words: Vec<String>) -> Result<Arguments, String> {
     let author = if take_flag("--llm") { Author::Llm } else { Author::Me };
     let wants_json = take_flag("--json");
     let notify = take_flag("--notify");
+    let setup = take_flag("--setup");
     let (is_once, is_service) = (take_flag("--once"), take_flag("--service"));
     let staying = match (is_once, is_service) {
         (_, true) => Staying::Service,
@@ -147,9 +161,10 @@ pub fn parse(mut words: Vec<String>) -> Result<Arguments, String> {
     let command = match (name.as_str(), rest.len()) {
         ("add", 1..) => Command::Add(rest),
         ("today", 0) => Command::Today,
+        ("context", _) => Command::Context(rest),
         ("status", 0) => Command::Status,
         ("show", 1) => Command::Show { area: rest.remove(0), which: None },
-        ("show", 2..) if AREAS_WITH_A_CHOICE.contains(&rest[0].as_str()) => {
+        ("show", 2..) => {
             let which = rest.split_off(1).join(" ");
             Command::Show { area: rest.remove(0), which: Some(which) }
         }
@@ -163,7 +178,9 @@ pub fn parse(mut words: Vec<String>) -> Result<Arguments, String> {
         ("devices", 2) if rest[0] == "forget" => Command::Devices(Devices::Forget(rest.remove(1))),
         ("apply", 0) => Command::Apply,
         ("ledger", 0) => Command::Ledger,
-        ("guide", 0) => Command::Guide,
+        ("guide", 0..=1) => Command::Guide(rest.pop()),
+        ("waiting", 0..=1) => Command::Waiting(rest.pop()),
+        ("mcp", 0) => Command::Mcp { setup },
         ("list", 1) => Command::List(rest.remove(0)),
         ("set", 3..) => {
             let fields = rest.split_off(2).iter().map(|pair| field(pair)).collect::<Result<_, _>>()?;
@@ -259,7 +276,7 @@ mod tests {
             show("statistics", Some("last month"))
         );
         assert_eq!(parsed(&["show", "habits", "year"]).unwrap().command, show("habits", Some("year")));
-        assert!(parsed(&["show", "money", "food"]).is_err());
+        assert_eq!(parsed(&["show", "money", "food"]).unwrap().command, show("money", Some("food")));
         assert_eq!(parsed(&["find", "call", "anna"]).unwrap().command, Command::Find("call anna".to_owned()));
     }
 
@@ -277,7 +294,8 @@ mod tests {
     fn help_and_unknown_flags_never_reach_a_command() {
         let commands = [
             "add", "today", "status", "show", "find", "due", "remind", "sync", "devices", "apply", "ledger",
-            "guide", "list", "set", "drop", "undo", "redo", "check", "schema", "help", "--demo",
+            "guide", "list", "set", "drop", "undo", "redo", "check", "schema", "context", "waiting", "mcp",
+            "help", "--demo",
         ];
         for command in commands {
             for help in HELP {
@@ -291,7 +309,7 @@ mod tests {
                 assert!(refused.is_err_and(|told| told.contains(flag)), "{command} {flag}");
             }
         }
-        for flag in ["--once", "--repair", "--notify", "--service"] {
+        for flag in ["--once", "--repair", "--notify", "--service", "--setup"] {
             assert!(parsed(&["add", "Call", flag]).is_err(), "{flag}");
             assert!(parsed(&["undo", flag]).is_err(), "{flag}");
         }

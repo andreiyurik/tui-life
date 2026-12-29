@@ -101,6 +101,29 @@ pub fn with_escaped_controls(json: &str) -> String {
     })
 }
 
+pub fn one_line(text: &str) -> String {
+    without_controls(text).split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+pub fn shortened(text: &str, most: usize) -> String {
+    let text = one_line(text);
+    if text.chars().count() <= most {
+        return text;
+    }
+    let kept: String = text.chars().take(most.saturating_sub(1)).collect();
+    format!("{}…", kept.trim_end())
+}
+
+pub fn with_facts(words: &str, facts: Vec<String>) -> String {
+    let words = one_line(words);
+    if facts.is_empty() {
+        return words;
+    }
+    let facts: Vec<String> =
+        facts.iter().map(|fact| one_line(fact).replace('(', "[").replace(')', "]")).collect();
+    format!("{words} ({})", facts.join(", "))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

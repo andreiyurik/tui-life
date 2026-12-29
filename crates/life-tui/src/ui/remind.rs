@@ -60,7 +60,11 @@ impl Ui {
 
     pub(super) fn is_calm(&self) -> bool {
         let is_in_the_middle = self.0.screen.with(|screen| {
-            screen.help || screen.picker.is_some() || screen.drag.is_some() || !screen.pending_keys.is_empty()
+            screen.help
+                || screen.asking.is_some()
+                || screen.picker.is_some()
+                || screen.drag.is_some()
+                || !screen.pending_keys.is_empty()
         });
         let now = self.0.app.now();
         let is_recent = |last| now.duration_since(last) < QUIET_AFTER_A_TOUCH;

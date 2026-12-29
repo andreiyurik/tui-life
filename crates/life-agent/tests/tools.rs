@@ -2,8 +2,9 @@ use jiff::ToSpan;
 use life_agent::desk::{Answer, Desk, Note};
 use life_agent::server::serve;
 use life_agent::tools::{TOOLS, Tools};
+use life_core::caller::Caller;
 use life_core::location::Location;
-use life_core::{Author, Change, Snapshot, Store, brief, demo, fields};
+use life_core::{Author, Change, Snapshot, Store, demo, fields, short};
 use serde_json::{Value, json};
 use std::io::{self, Write};
 use std::sync::{Arc, Mutex, mpsc};
@@ -19,7 +20,7 @@ fn home() -> Home {
     let mut store = Store::open(folder.path(), "desktop").unwrap();
     demo::fill(&mut store, jiff::Zoned::now().date()).unwrap();
     let location = Location { root: folder.path().to_owned(), device: "desktop".to_owned() };
-    Home { folder, tools: Tools { location, desk: None, asks_always: false } }
+    Home { folder, tools: Tools::at(location) }
 }
 
 impl Home {
@@ -41,7 +42,7 @@ impl Home {
             notes.send(note).unwrap();
         })
         .unwrap();
-        home.tools.desk = Some(desk.socket());
+        home.tools = home.tools.with_desk(desk.socket());
         (home, desk, inbox)
     }
 }
@@ -98,7 +99,8 @@ fn small_additions_are_saved_as_the_agents_and_can_be_taken_back() {
     assert!(told.starts_with("Saved:\n- New task: Call Anna"), "{told}");
     assert_eq!(home.count("entry"), before + 2);
     assert_eq!(home.store().next_undo().unwrap().0, Author::Llm);
-    home.tools.call("undo", &json!({})).unwrap();
+    let word = told.lines().last().unwrap().strip_prefix("Undo: ").unwrap();
+    home.tools.call("undo", &json!({ "change": word })).unwrap();
     assert_eq!(home.count("entry"), before);
 }
 
@@ -119,12 +121,20 @@ fn a_refused_line_is_told_beside_what_was_saved_and_the_last_star_wins() {
 }
 
 #[test]
-fn without_a_window_nothing_that_needs_consent_is_saved() {
+fn without_a_window_a_big_change_waits_in_a_file_and_nothing_is_saved() {
     let home = home();
     let before = home.count("transaction");
-    let problem = home.tools.call("add", &json!({ "lines": ["coffee 4 usd"] })).unwrap_err();
-    assert!(problem.contains("needs the person's consent"), "{problem}");
+    let told = home.tools.call_by("an app", "add", &json!({ "lines": ["coffee 4 usd"] })).unwrap();
+    assert!(told.starts_with("Waits for the person, nothing is saved yet (waiting "), "{told}");
+    assert!(told.contains("New expense: coffee, 4 USD") && told.contains("(will be ref "), "{told}");
     assert_eq!(home.count("transaction"), before);
+    let waiting = home.tools.call("waiting", &json!({})).unwrap();
+    assert!(waiting.ends_with(": still waits, asked just now"), "{waiting}");
+    let context = home.tools.call("context", &json!({})).unwrap();
+    assert!(context.contains("- \"an app\" wants to save 1 change\n"), "{context}");
+    let gone = home.tools.with_desk("/nowhere/desk".into());
+    let problem = gone.call("add", &json!({ "lines": ["tea 4 usd"] })).unwrap_err();
+    assert!(problem.contains("needs the person's consent"), "{problem}");
 }
 
 #[test]
@@ -203,12 +213,12 @@ fn a_repeating_task_is_finished_once_and_its_rule_is_explained_when_it_is_wrong(
 fn one_list_is_shown_in_its_groups_and_an_unknown_one_is_explained() {
     let home = home();
     let show = |which: &str| home.tools.call("show", &json!({ "area": "tasks", "which": which }));
-    let work: Value = serde_json::from_str(&show("~work").unwrap()).unwrap();
-    assert_eq!((&work["title"], &work["groups"][1]["group"]), (&json!("Work"), &json!("Clients")));
-    assert!(work["groups"][0]["tasks"][0]["order"].is_string());
+    let work = show("~work").unwrap();
+    assert!(work.starts_with("# Tasks, Work\n") && work.contains("\n## Clients\n"), "{work}");
+    assert!(work.contains("show area=tasks which=\"~work all\"") && !work.contains("life show"), "{work}");
     assert!(show("~nothing").unwrap_err().contains("a list like ~work"));
-    let all: Value = serde_json::from_str(&show("").unwrap()).unwrap();
-    assert!(all["lists"].is_array() && all["open"].is_array());
+    let all = show("").unwrap();
+    assert!(all.starts_with("# Open tasks\n") && all.contains("Lists: Work "), "{all}");
 }
 
 #[test]
@@ -216,17 +226,17 @@ fn some_days_are_shown_with_their_free_time() {
     let home = home();
     let show = |which: &str| home.tools.call("show", &json!({ "area": "calendar", "which": which }));
     let tomorrow = jiff::Zoned::now().date().tomorrow().unwrap();
-    let days: Value =
-        serde_json::from_str(&show(&format!("{tomorrow}..{}", tomorrow.tomorrow().unwrap())).unwrap())
-            .unwrap();
-    assert_eq!(days["days"].as_array().unwrap().len(), 2);
-    let next_day = &days["days"][0];
-    let names: Vec<&Value> =
-        next_day["things"].as_array().unwrap().iter().map(|thing| &thing["text"]).collect();
-    assert_eq!(names, ["Planning with Olga", "Order the test prints", "Call with the bank"]);
-    let free: Vec<[&Value; 2]> =
-        next_day["free"].as_array().unwrap().iter().map(|free| [&free["from"], &free["until"]]).collect();
-    assert_eq!(free, [["07:00", "11:00"], ["11:30", "14:00"], ["15:30", "21:00"]]);
+    let days = show(&format!("{tomorrow}..{}", tomorrow.tomorrow().unwrap())).unwrap();
+    for part in [
+        "Planning with Olga",
+        "Order the test prints",
+        "Call with the bank",
+        "07:00 to 11:00",
+        "15:30 to 21:00",
+    ] {
+        assert!(days.contains(part), "{part} is missing in\n{days}");
+    }
+    assert_eq!(days.matches("\n## ").count(), 2, "{days}");
     assert!(show("whenever").unwrap_err().contains("mon..fri"));
 }
 
@@ -234,13 +244,11 @@ fn some_days_are_shown_with_their_free_time() {
 fn focus_time_can_be_read_and_added_and_nothing_else_is_offered_for_the_timer() {
     let home = home();
     let show = |which: &str| home.tools.call("show", &json!({ "area": "focus", "which": which }));
-    let year: Value = serde_json::from_str(&show("year").unwrap()).unwrap();
-    assert!(year["minutes"].as_u64().unwrap() > 0 && year["lists"].is_array());
+    assert!(show("year").unwrap().contains("Work"));
     assert!(show("whenever").unwrap_err().contains("last week"));
     let said = home.tools.call("add", &json!({ "lines": ["focus 45m Book the dentist"] })).unwrap();
     assert!(said.contains("Book the dentist") && said.contains("45 min"), "{said}");
-    let today: Value = serde_json::from_str(&show("today").unwrap()).unwrap();
-    assert!(today["tasks"].as_array().unwrap().iter().any(|share| share["title"] == "Book the dentist"));
+    assert!(show("today").unwrap().contains("Book the dentist"));
     assert!(TOOLS.iter().all(|tool| !tool.name.contains("timer")));
 }
 
@@ -248,14 +256,13 @@ fn focus_time_can_be_read_and_added_and_nothing_else_is_offered_for_the_timer() 
 fn everything_is_found_by_words_with_its_ref() {
     let home = home();
     let found = home.tools.call("find", &json!({ "words": "pricing page" })).unwrap();
-    let found: Value = serde_json::from_str(&found).unwrap();
-    let first = &found["things"][0];
-    assert_eq!((&first["kind"], &first["title"]), (&json!("entry"), &json!("Finish the pricing page")));
-    let task = home.store().record("entry", first["ref"].as_str().unwrap()).cloned();
-    assert_eq!(task.unwrap().fields["text"], "Finish the pricing page");
+    let first = found.lines().next().unwrap();
+    assert!(
+        first.starts_with("Finish the pricing page: task") && first.ends_with("(entry pricing-page)"),
+        "{found}"
+    );
     let few = home.tools.call("find", &json!({ "words": "a", "limit": 2 })).unwrap();
-    let few: Value = serde_json::from_str(&few).unwrap();
-    assert!(few["things"].as_array().unwrap().len() == 2 && few["count"].as_u64() > Some(2));
+    assert!(few.lines().last().unwrap().ends_with(" more, add a word to see less"), "{few}");
     assert!(home.tools.call("find", &json!({})).unwrap_err().contains("needs words"));
 }
 
@@ -275,7 +282,7 @@ fn a_filter_is_made_at_once_shown_by_name_and_changed_only_with_consent() {
         "change",
         &json!({ "changes": [{ "do": "set", "kind": "filter", "ref": "late-work", "fields": fields }] }),
     );
-    assert!(changed.is_err(), "nobody was there to agree");
+    assert!(changed.unwrap().starts_with("Waits for the person"));
     let kept = home.store().record("filter", "late-work").cloned().unwrap();
     assert_eq!(kept.fields["dates"], json!(["late", "today"]));
 }
@@ -287,7 +294,14 @@ fn the_assistant_reads_the_same_brief_as_the_command() {
     let today = jiff::Zoned::now().date();
     let seen = Snapshot::of(&home.store(), today, today);
     for which in ["work", "Work all"] {
-        assert_eq!(show(which).unwrap(), brief::read(&seen, Some(which)).unwrap().markdown());
+        let of_the_command = short::told(&seen, "project", Some(which), Caller::Command).unwrap();
+        assert!(of_the_command.contains("Save 12 000 USD"));
+        let of_the_command = of_the_command.replace("Save 12 000 USD", "a goal about money");
+        let of_the_command =
+            of_the_command.replace("life show project work all", "show area=project which=\"work all\"");
+        let of_the_command =
+            of_the_command.replace("life show tasks ~work done", "show area=tasks which=\"~work done\"");
+        assert_eq!(show(which).unwrap(), of_the_command);
     }
     assert!(show("wrok").unwrap_err().contains("use one of Work, Home"));
 }
@@ -320,5 +334,5 @@ fn a_brief_of_a_large_project_stays_under_five_thousand_characters() {
     let told = home.tools.call("show", &json!({ "area": "project", "which": "work" })).unwrap();
     assert!((2000..5000).contains(&told.chars().count()), "{} characters\n{told}", told.chars().count());
     let tasks = home.tools.call("show", &json!({ "area": "tasks", "which": "~work" })).unwrap();
-    assert!(!tasks.contains("\"state\":\"done\"") || tasks.len() < 60_000, "{}", tasks.len());
+    assert!(tasks.contains("1111 done") && tasks.chars().count() < 4_000, "{tasks}");
 }

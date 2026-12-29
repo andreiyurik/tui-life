@@ -1,41 +1,68 @@
 mod arguments;
 mod devices;
+mod mcp;
 mod output;
 mod remind;
 mod report;
 mod service;
 
 use arguments::{Command, Staying, USAGE};
-use jiff::Zoned;
 use jiff::civil::Date;
+use jiff::{Timestamp, Zoned};
+use life_agent::outside::{self, ANSWER_IN_LIFE, all_that_waits, became, told_that_it_waits};
+use life_agent::preferences::Preferences;
 use life_core::action::{as_meant, one_star_a_day};
+use life_core::caller::Caller;
 use life_core::capture;
-use life_core::exchange::{self, HELP_GUIDE, LINES_GUIDE};
+use life_core::context::{Asked, Context};
+use life_core::exchange;
+use life_core::guide;
 use life_core::ledger::hledger_journal;
 use life_core::lifetime;
-use life_core::location::Location;
+use life_core::location::{Location, state_folder};
 use life_core::money::Book;
 use life_core::need::counted;
-use life_core::project::PROJECT;
 use life_core::remind::notify_desktop;
 use life_core::store::SetAside;
-use life_core::{Author, Change, Snapshot, Store, schema};
+use life_core::waiting::{ON_THE_COMMAND_LINE, Question, Waiting};
+use life_core::{Author, Change, Snapshot, Store, schema, short};
 use output::{complain, say, say_as_it_is_laid_out, say_json, say_json_line};
 use std::error::Error;
 use std::io::{self, Read};
 use std::os::unix::process::CommandExt;
 use std::process::{self, ExitCode};
 
-fn commit_with_one_star(
-    store: &mut Store,
-    author: Author,
-    changes: Vec<Change>,
-    day: Date,
-) -> life_core::Result<Vec<String>> {
+enum Saved {
+    Now(Vec<String>),
+    Waits(String),
+}
+
+fn topic_of(changes: &[Change]) -> Option<&'static str> {
+    changes.iter().find_map(|change| guide::topic_of_kind(change.kind()))
+}
+
+fn with_topic(problem: &str, author: Author, topic: Option<&str>) -> String {
+    match topic.filter(|_| author == Author::Llm) {
+        Some(topic) => format!("{problem}\nHow to do it right: {}", Caller::Command.guide(topic)),
+        None => problem.to_owned(),
+    }
+}
+
+fn save(store: &mut Store, author: Author, changes: Vec<Change>, day: Date) -> Result<Saved, Box<dyn Error>> {
+    if author == Author::Llm {
+        let topic = topic_of(&changes);
+        store.validate(&changes).map_err(|error| with_topic(&error.to_string(), author, topic))?;
+        let asks_always = Preferences::load(&state_folder()).asks_always;
+        let now = Timestamp::now();
+        let waits = outside::waits_instead(store, &changes, ON_THE_COMMAND_LINE, asks_always, now)?;
+        if let Some(question) = waits {
+            return Ok(Saved::Waits(told_that_it_waits(&question, Caller::Command)));
+        }
+    }
     let asked = changes.len();
     let changes = one_star_a_day(store, changes, day);
     let taken_stars = changes.len() - asked;
-    Ok(store.commit(author, changes)?.split_off(taken_stars))
+    Ok(Saved::Now(store.commit(author, changes)?.split_off(taken_stars)))
 }
 
 fn open_interface(arguments: &[String]) -> Result<(), Box<dyn Error>> {
@@ -44,7 +71,6 @@ fn open_interface(arguments: &[String]) -> Result<(), Box<dyn Error>> {
     Err(format!("could not start {}: {error}", program.display()).into())
 }
 
-const GUIDE: &str = include_str!("guide.md");
 const MOST_FOUND: usize = 30;
 const HOW_TO_REPAIR: &str = "
 Life cannot read a damaged line, so the change in it is missing. All other changes are safe.
@@ -76,8 +102,19 @@ fn run(command: Command, author: Author, wants_json: bool) -> Result<ExitCode, B
             say_json(&schema::as_json());
             return Ok(ExitCode::SUCCESS);
         }
-        Command::Guide => {
-            say(format!("{GUIDE}\n{LINES_GUIDE}\n{HELP_GUIDE}"));
+        Command::Guide(topic) => {
+            say(match topic {
+                Some(topic) => guide::topic(Caller::Command, &topic)?.to_owned(),
+                None => guide::core(Caller::Command),
+            });
+            return Ok(ExitCode::SUCCESS);
+        }
+        Command::Mcp { setup } => {
+            if setup {
+                say(mcp::setup()?);
+            } else {
+                mcp::stay()?;
+            }
             return Ok(ExitCode::SUCCESS);
         }
         Command::Help => {
@@ -118,15 +155,20 @@ fn run(command: Command, author: Author, wants_json: bool) -> Result<ExitCode, B
             let capture::ReadLines { captures, refused, hints } =
                 capture::parse_lines(lines.iter().map(String::as_str), day, known);
             if captures.is_empty() {
-                return Err(refused.join("\n").into());
+                return Err(with_topic(&refused.join("\n"), author, Some("lines")).into());
             }
             let added: Vec<(String, usize)> =
                 captures.iter().map(|capture| (capture.told(day), capture.changes.len())).collect();
             let changes = captures.into_iter().flat_map(|capture| capture.changes).collect();
-            let mut references = commit_with_one_star(&mut store, author, changes, day)?.into_iter();
-            for (summary, count) in added {
-                let reference = references.by_ref().take(count).last().unwrap_or_default();
-                say(format!("added {summary} ({reference})"));
+            match save(&mut store, author, changes, day)? {
+                Saved::Waits(told) => say(told),
+                Saved::Now(references) => {
+                    let mut references = references.into_iter();
+                    for (summary, count) in added {
+                        let reference = references.by_ref().take(count).last().unwrap_or_default();
+                        say(format!("added {summary} ({reference})"));
+                    }
+                }
             }
             hints.iter().for_each(say);
             if !refused.is_empty() {
@@ -142,6 +184,21 @@ fn run(command: Command, author: Author, wants_json: bool) -> Result<ExitCode, B
                 say_as_it_is_laid_out(report::markdown(&snapshot));
             }
         }
+        Command::Context(words) => {
+            let asked = Asked::read(words.iter().map(String::as_str))?;
+            let snapshot = Snapshot::of(&store, day, day);
+            let context = {
+                let now = Zoned::now();
+                let waiting = Waiting::beside(&store).open(now.timestamp());
+                let waiting: Vec<String> = waiting.iter().map(Question::in_short).collect();
+                Context::of(&snapshot, now.datetime(), &waiting, asked, Caller::Command)
+            };
+            if wants_json {
+                say_json(&serde_json::to_value(&context)?);
+            } else {
+                say_as_it_is_laid_out(context.markdown());
+            }
+        }
         Command::Status => {
             let snapshot = Snapshot::of(&store, day, day);
             if wants_json {
@@ -152,10 +209,10 @@ fn run(command: Command, author: Author, wants_json: bool) -> Result<ExitCode, B
         }
         Command::Show { area, which } => {
             let snapshot = Snapshot::of(&store, day, day);
-            if area == PROJECT && !wants_json {
-                say_as_it_is_laid_out(exchange::told(&snapshot, &area, which.as_deref())?);
-            } else {
+            if wants_json {
                 say_json(&exchange::show(&snapshot, &area, which.as_deref())?);
+            } else {
+                say_as_it_is_laid_out(short::told(&snapshot, &area, which.as_deref(), Caller::Command)?);
             }
         }
         Command::Find(words) => {
@@ -170,8 +227,10 @@ fn run(command: Command, author: Author, wants_json: bool) -> Result<ExitCode, B
         }
         Command::Due { notify: wants_notification } => {
             let needs = Snapshot::of(&store, day, day).needs;
-            let lines: Vec<String> =
-                needs.into_iter().filter(|need| need.deserves_notification()).map(|need| need.text).collect();
+            let waiting = Waiting::beside(&store).open(Timestamp::now());
+            let waiting = waiting.iter().map(|question| format!("{}. {ANSWER_IN_LIFE}", question.in_short()));
+            let needs = needs.into_iter().filter(|need| need.deserves_notification()).map(|need| need.text);
+            let lines: Vec<String> = waiting.chain(needs).collect();
             for line in &lines {
                 say(line);
             }
@@ -185,8 +244,10 @@ fn run(command: Command, author: Author, wants_json: bool) -> Result<ExitCode, B
             let mut text = String::new();
             io::stdin().read_to_string(&mut text)?;
             let changes = as_meant(&store, changes_from(&text)?, day);
-            let count = commit_with_one_star(&mut store, author, changes, day)?.len();
-            say(format!("saved {count} changes"));
+            match save(&mut store, author, changes, day)? {
+                Saved::Waits(told) => say(told),
+                Saved::Now(references) => say(format!("saved {} changes", references.len())),
+            }
         }
         Command::Ledger => say_as_it_is_laid_out(hledger_journal(&Book::of(&store))),
         Command::List(kind) => {
@@ -201,17 +262,41 @@ fn run(command: Command, author: Author, wants_json: bool) -> Result<ExitCode, B
             schema::coerce(&kind, &mut fields);
             let change = Change::Set { kind, reference, fields };
             let changes = as_meant(&store, vec![change], day);
-            for reference in commit_with_one_star(&mut store, author, changes, day)? {
-                say(format!("saved {reference}"));
+            match save(&mut store, author, changes, day)? {
+                Saved::Waits(told) => say(told),
+                Saved::Now(references) => {
+                    references.iter().for_each(|reference| say(format!("saved {reference}")));
+                }
             }
         }
         Command::Drop { kind, reference } => {
-            store.commit(author, vec![Change::drop(&kind, &reference)])?;
-            say(format!("dropped {reference}"));
+            match save(&mut store, author, vec![Change::drop(&kind, &reference)], day)? {
+                Saved::Waits(told) => say(told),
+                Saved::Now(_) => say(format!("dropped {reference}")),
+            }
         }
+        Command::Waiting(reference) => {
+            let now = Timestamp::now();
+            let all = all_that_waits(&store, reference.as_deref(), now)?;
+            if wants_json {
+                say_json(&serde_json::to_value(&all)?);
+            } else if all.is_empty() {
+                say("nothing waits");
+            } else {
+                all.iter().for_each(|question| say(became(question, now)));
+                if all.iter().any(|question| question.is_open(now)) {
+                    say(ANSWER_IN_LIFE);
+                }
+            }
+        }
+        Command::Redo if author == Author::Llm => return Err("Only the person can redo.".into()),
         Command::Undo | Command::Redo => {
             let is_undo = matches!(command, Command::Undo);
-            let reverted = if is_undo { store.undo(author)? } else { store.redo(author)? };
+            let reverted = match (is_undo, author) {
+                (true, Author::Llm) => outside::undo_own(&mut store, None, false, |_| false)?,
+                (true, Author::Me) => store.undo(author)?,
+                (false, _) => store.redo(author)?,
+            };
             let verb = if is_undo { "undo" } else { "redo" };
             match reverted {
                 Some(reverted) => say(format!("{verb}: {} ({})", reverted.text, reverted.kind)),
@@ -255,7 +340,8 @@ fn run(command: Command, author: Author, wants_json: bool) -> Result<ExitCode, B
         }
         Command::Interface(_)
         | Command::Schema
-        | Command::Guide
+        | Command::Guide(_)
+        | Command::Mcp { .. }
         | Command::Help
         | Command::Devices(_)
         | Command::Sync(_) => {}

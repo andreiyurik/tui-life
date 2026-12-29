@@ -153,7 +153,11 @@ impl Ui {
         if typing == Typing::New && text.is_empty() {
             self.0.is_telling_left_line.set(!self.0.is_left_line_told.replace(true));
         }
-        let enter = if typing == Typing::GoToDay { "open" } else { "save" };
+        let enter = match typing {
+            Typing::GoToDay => "open",
+            Typing::Refusing(_) => "refuse",
+            _ => "save",
+        };
         *self.0.typing.borrow_mut() = typing;
         let CapturePanel { panel, input, window, .. } = &self.0.capture;
         window.update(|window| (window.title, window.enter) = (title, enter));
@@ -355,6 +359,7 @@ impl Ui {
             Typing::Thought(_, Thought::Takeaway) => "Takeaway".to_owned(),
             Typing::Value(asked) => with_capital(&asked.words),
             Typing::Naming(naming) => naming.title().to_owned(),
+            Typing::Refusing(_) => "What is wrong with it?".to_owned(),
             Typing::Waiting(_) => "What or whom do you wait for?".to_owned(),
             Typing::ProjectIn(stage) => format!("New project in {}", stage.title()),
             _ => String::new(),

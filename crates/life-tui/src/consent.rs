@@ -1,0 +1,212 @@
+use crate::canvas::{Area, Canvas, Ink};
+use crate::chips::{Chip, chip, placed, width_of};
+use crate::screen::{Hit, Screen};
+use life_agent::outside::ToldNow;
+use life_core::need::counted;
+use std::cell::Cell;
+
+const WIDTH: i32 = 76;
+const SIDE: i32 = 3;
+const BAR: &str = "│ ";
+const BAR_WIDTH: i32 = 2;
+const CHANGED_SINCE: &str = "▲ you changed this after it was asked";
+const TOO_SMALL: &str = "Make the window bigger to read it";
+pub const MOST_LINES_WITHOUT_A_SUM: usize = 12;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Consent {
+    Save,
+    Refuse,
+    SayWhy,
+    Later,
+}
+
+impl Consent {
+    pub fn to(key: char) -> Option<Self> {
+        match key {
+            'r' => Some(Self::SayWhy),
+            'l' => Some(Self::Later),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Waits {
+    pub changes: usize,
+    pub first: String,
+}
+
+impl Waits {
+    pub fn sign(&self) -> String {
+        let wait = if self.changes == 1 { "waits" } else { "wait" };
+        format!("{} {wait}", counted(self.changes as i64, "change"))
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Asking {
+    pub reference: String,
+    pub asker: String,
+    pub when: String,
+    pub changes: usize,
+    pub lines: Vec<ToldNow>,
+    pub sum: Option<String>,
+    pub place: usize,
+    pub count: usize,
+    pub from: Cell<usize>,
+    pub is_readable: Cell<bool>,
+}
+
+impl Asking {
+    pub fn says_the_same_as(&self, other: &Self) -> bool {
+        self.reference == other.reference && self.lines == other.lines
+    }
+
+    fn answers(&self) -> Vec<Chip> {
+        let answer = |key: &str, name: &str, answer: Consent| chip(key, name, Hit::Consent(answer));
+        vec![
+            answer("Enter", "save", Consent::Save).quiet_unless(self.is_readable.get()),
+            answer("Esc", "refuse", Consent::Refuse),
+            answer("r", "say why", Consent::SayWhy),
+            answer("l", "later", Consent::Later),
+        ]
+    }
+}
+
+enum Row {
+    Told(String),
+    ChangedSince,
+}
+
+fn broken(canvas: &Canvas<'_, '_>, text: &str, width: i32) -> Vec<String> {
+    let mut lines = vec![String::new()];
+    let mut used = 0;
+    for word in text.split_whitespace() {
+        let wide = canvas.width_of(word);
+        if used > 0 && used + 1 + wide > width {
+            lines.push(String::new());
+            used = 0;
+        }
+        if used > 0
+            && let Some(line) = lines.last_mut()
+        {
+            line.push(' ');
+            used += 1;
+        }
+        if used + wide <= width {
+            if let Some(line) = lines.last_mut() {
+                line.push_str(word);
+            }
+            used += wide;
+            continue;
+        }
+        for letter in word.chars() {
+            let wide = canvas.width_of(letter.encode_utf8(&mut [0; 4]));
+            if used + wide > width {
+                lines.push(String::new());
+                used = 0;
+            }
+            if let Some(line) = lines.last_mut() {
+                line.push(letter);
+            }
+            used += wide;
+        }
+    }
+    lines
+}
+
+fn rows_of(canvas: &Canvas<'_, '_>, asking: &Asking, width: i32) -> Vec<Row> {
+    let mut rows = Vec::new();
+    for line in &asking.lines {
+        let told = broken(canvas, &line.text, width - BAR_WIDTH - 2);
+        let told = told.into_iter().enumerate();
+        rows.extend(told.map(|(at, text)| Row::Told(if at == 0 { text } else { format!("  {text}") })));
+        if line.is_changed_since {
+            rows.push(Row::ChangedSince);
+        }
+    }
+    rows
+}
+
+pub fn paint(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
+    let Some(asking) = &screen.asking else { return };
+    screen.forget_hits();
+    let palette = canvas.palette;
+    let paper = palette.raised.mix(palette.text, 0.08);
+    let width = WIDTH.min(area.width);
+    let room = width - 2 * SIDE;
+    let rows = rows_of(canvas, asking, room);
+    let sum = asking.sum.as_ref().map_or_else(Vec::new, |sum| broken(canvas, sum, room));
+    let sum_height = if sum.is_empty() { 0 } else { sum.len() as i32 + 1 };
+    let chips_height = placed(canvas, asking.answers(), room).len() as i32;
+    let around = 6 + sum_height + chips_height;
+    let is_whole = around + rows.len() as i32 <= area.height;
+    let shown = if is_whole { rows.len() as i32 } else { area.height - around - 1 };
+    asking.is_readable.set(shown > 0);
+    let shown = shown.max(1);
+    let height = (around + shown + i32::from(!is_whole)).min(area.height);
+    let window = Area::new((area.width - width) / 2, (area.height - height) / 2, width, height);
+    canvas.fill(window, paper);
+    let before = canvas.legible_on(Some(paper));
+    let (x, end) = (window.x + SIDE, window.right() - SIDE);
+    let mut y = window.y + 1;
+    let title = match asking.changes {
+        1 => "Save this change?".to_owned(),
+        many => format!("Save these {many} changes?"),
+    };
+    canvas.text(x, y, &canvas.fit(&title, room), Ink::new(palette.accent).bold());
+    let place = format!("{} of {}", asking.place, asking.count);
+    if asking.count > 1 && canvas.width_of(&title) + canvas.width_of(&place) + 2 <= room {
+        canvas.right(end, y, &place, Ink::new(palette.muted));
+    }
+    y += 1;
+    let asked = format!("asked by {}, {}", asking.asker, asking.when);
+    canvas.text(x, y, &canvas.fit(&asked, room), Ink::new(palette.muted));
+    y += 2;
+    if asking.is_readable.get() {
+        for line in &sum {
+            canvas.text(x, y, line, Ink::new(palette.bright).bold());
+            y += 1;
+        }
+        y += i32::from(!sum.is_empty());
+        let last = rows.len().saturating_sub(shown as usize);
+        let from = asking.from.get().min(last);
+        asking.from.set(from);
+        for row in rows.iter().skip(from).take(shown as usize) {
+            match row {
+                Row::Told(text) => {
+                    let start = canvas.text(x, y, BAR, Ink::new(palette.cool));
+                    canvas.text(start, y, text, Ink::new(palette.bright));
+                }
+                Row::ChangedSince => {
+                    canvas.text(x, y, &canvas.fit(CHANGED_SINCE, room), Ink::new(palette.warn));
+                }
+            }
+            y += 1;
+        }
+        if !is_whole {
+            let below = last - from;
+            let told = match below {
+                0 => "the end, k goes up".to_owned(),
+                _ => format!("↓ {} below, j goes down", counted(below as i64, "more line")),
+            };
+            canvas.text(x, y, &canvas.fit(&told, room), Ink::new(palette.warn));
+            y += 1;
+        }
+    } else {
+        canvas.text(x, y, &canvas.fit(TOO_SMALL, room), Ink::new(palette.warn));
+        y += 1;
+    }
+    canvas.legible_on(before);
+    y += 1;
+    for row in placed(canvas, asking.answers(), room) {
+        if y < window.bottom() && width_of(canvas, &row) <= room {
+            for (across, chip) in row {
+                chip.paint(canvas, x + across, y, screen);
+            }
+        }
+        y += 1;
+    }
+    screen.mark(window, Hit::Nothing);
+}

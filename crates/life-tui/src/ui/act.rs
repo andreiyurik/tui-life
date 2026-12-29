@@ -79,6 +79,10 @@ impl Ui {
         if self.steer_picker(act) {
             return;
         }
+        if act == Act::Waiting {
+            self.open_questions();
+            return;
+        }
         if self.is_on_tasks() && self.act_on_tasks(act) {
             return;
         }
@@ -171,7 +175,7 @@ impl Ui {
             }
             Act::Close => self.back(),
             Act::Quit => self.0.app.quit(),
-            Act::CloseDay | Act::Back | Act::Forward => {}
+            Act::CloseDay | Act::Waiting | Act::Back | Act::Forward => {}
             Act::Fill => self.say("That key fills the day of a habit. Choose a habit first"),
             Act::Fold if self.page() == Page::Goals => self.say("Nothing is put away here yet"),
             Act::MoveDown | Act::MoveUp | Act::Fold | Act::NextGroup | Act::PreviousGroup | Act::Arrange => {
@@ -323,6 +327,7 @@ impl Ui {
             RowId::Habit(_) | RowId::HabitDay(..) | RowId::Countdown(_) | RowId::Shelf(_) => {
                 self.act_on_habits(Act::Toggle);
             }
+            RowId::Waiting => self.open_questions(),
             RowId::Need(need_type, about) => self.take_care(need_type, about),
             RowId::Goal(reference) => self.advance_goal(&reference),
             RowId::Measure(name) => self.measure(&name),
@@ -667,7 +672,7 @@ impl Ui {
                 self.say("Open it with Enter, then choose one of them");
                 return;
             }
-            RowId::Need(..) => {
+            RowId::Need(..) | RowId::Waiting => {
                 self.say("This goes away once you take care of it. Press Space");
                 return;
             }
@@ -838,6 +843,7 @@ impl Ui {
             RowId::Review(_) => self.write_answer(self.asked_question()),
             RowId::Measure(name) => self.correct(&name, None),
             RowId::MeasureDay(name, day) => self.correct(&name, Some(day)),
+            RowId::Waiting => self.open_questions(),
             RowId::Need(need_type, about) => self.take_care(need_type, about),
             RowId::Calendar => self.open_capture(Typing::New, ""),
             RowId::Project(list) => self.open_form("list", Some(list)),

@@ -13,6 +13,7 @@ fn life(folder: &Path, arguments: &[&str]) -> Output {
         .args(arguments)
         .env("LIFE_DIR", folder)
         .env("LIFE_DEVICE", "desktop")
+        .env("XDG_STATE_HOME", folder.join("state"))
         .output()
         .unwrap()
 }
@@ -24,8 +25,7 @@ fn text(output: &Output) -> String {
 #[test]
 fn one_sentence_per_line_becomes_records_and_one_undo_reverts_them() {
     let folder = TempDir::new().unwrap();
-    let added =
-        life(folder.path(), &["add", "Call mom", "weight 82.4", "coffee 4 usd", "book Dune", "--llm"]);
+    let added = life(folder.path(), &["add", "Call mom", "weight 82.4", "coffee 4 usd", "book Dune"]);
     assert!(added.status.success(), "{added:?}");
     assert!(text(&added).contains("added measurement: Weight 82.4 kg"), "{}", text(&added));
     let today = text(&life(folder.path(), &["today"]));
@@ -175,6 +175,7 @@ fn life_with_little_room(folder: &Path, blocks: u32) -> Command {
         .args(["-c", &line, env!("CARGO_BIN_EXE_life")])
         .env("LIFE_DIR", folder)
         .env("LIFE_DEVICE", "desktop")
+        .env("XDG_STATE_HOME", folder.join("state"))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -252,10 +253,10 @@ fn many_changes_are_applied_together_or_not_at_all() {
     let folder = TempDir::new().unwrap();
     let good = r#"{"do":"set","kind":"budget","fields":{"category":"food","amount":400,"currency":"USD"}}"#;
     let bad = r#"{"do":"set","kind":"budget","fields":{"category":"car"}}"#;
-    let refused = life_reading(folder.path(), &["apply", "--llm"], &format!("{good}\n{bad}\n"));
+    let refused = life_reading(folder.path(), &["apply"], &format!("{good}\n{bad}\n"));
     assert!(!refused.status.success());
     assert!(text(&life(folder.path(), &["list", "budget"])).is_empty());
-    let saved = life_reading(folder.path(), &["apply", "--llm"], &format!("{good}\n\n"));
+    let saved = life_reading(folder.path(), &["apply"], &format!("{good}\n\n"));
     assert_eq!(text(&saved), "saved 1 changes\n");
     assert!(text(&life(folder.path(), &["list", "budget"])).contains(r#""amount":"400""#));
 }
@@ -265,7 +266,7 @@ fn every_area_can_be_read_as_json() {
     let folder = TempDir::new().unwrap();
     life(folder.path(), &["add", "balance bank 1200 usd", "weight 82", "book Dune by Frank Herbert"]);
     for area in ["goals", "health", "money", "library", "review", "journal", "calendar", "focus", "needs"] {
-        let output = life(folder.path(), &["show", area]);
+        let output = life(folder.path(), &["show", area, "--json"]);
         assert!(serde_json::from_slice::<serde_json::Value>(&output.stdout).is_ok(), "{area}");
     }
     let wrong = life(folder.path(), &["show", "mood"]);
@@ -298,7 +299,7 @@ fn due_things_are_printed_and_sent_as_one_notification() {
 #[test]
 fn the_guide_only_shows_lines_the_app_understands() {
     let folder = TempDir::new().unwrap();
-    let guide = text(&life(folder.path(), &["guide"]));
+    let guide = text(&life(folder.path(), &["guide"])) + &text(&life(folder.path(), &["guide", "lines"]));
     life(folder.path(), &["add", "balance bank 1000 usd", "balance savings 1 usd", "balance cash 50 usd"]);
     life(folder.path(), &["add", "goal Spanish 0..500 words @2099-06-01"]);
     for (example, kind) in [
@@ -454,7 +455,7 @@ fn one_list_of_tasks_is_shown_by_its_name() {
     life(folder.path(), &["add", "list Work: To do, Waiting"]);
     life(folder.path(), &["add", "Write ~work/waiting", "Call Anna @someday"]);
     let shown = |which: &str| -> serde_json::Value {
-        serde_json::from_slice(&life(folder.path(), &["show", "tasks", which]).stdout).unwrap()
+        serde_json::from_slice(&life(folder.path(), &["show", "tasks", which, "--json"]).stdout).unwrap()
     };
     assert_eq!(shown("~work")["groups"][1]["tasks"][0]["text"], "Write");
     assert_eq!(shown("inbox")["groups"][0]["group"], "Without a date");
@@ -469,7 +470,7 @@ fn the_matrix_a_board_and_a_timeline_are_shown_and_a_rule_is_changed() {
     let tasks = ["Write !high ~work/waiting", "Pay the tax !high", "Workshop @2027-01-05..2027-01-07"];
     life(folder.path(), &[&["add"], &tasks[..]].concat());
     let shown = |line: &[&str]| -> serde_json::Value {
-        serde_json::from_slice(&life(folder.path(), &[&["show"], line].concat()).stdout).unwrap()
+        serde_json::from_slice(&life(folder.path(), &[&["show", "--json"], line].concat()).stdout).unwrap()
     };
     let board = shown(&["board", "~work", "by", "section"]);
     assert_eq!(board["columns"][0]["column"], "To do", "{board:#}");
@@ -495,9 +496,10 @@ fn the_matrix_a_board_and_a_timeline_are_shown_and_a_rule_is_changed() {
 fn some_days_are_shown_with_their_things_and_the_free_time_between() {
     let folder = TempDir::new().unwrap();
     life(folder.path(), &["add", "Trip @2027-01-05..2027-01-07", "Write at 9:00 for 2h @2027-01-04"]);
-    let shown: serde_json::Value =
-        serde_json::from_slice(&life(folder.path(), &["show", "calendar", "2027-01-04..2027-01-05"]).stdout)
-            .unwrap();
+    let shown: serde_json::Value = serde_json::from_slice(
+        &life(folder.path(), &["show", "calendar", "2027-01-04..2027-01-05", "--json"]).stdout,
+    )
+    .unwrap();
     let days = shown["days"].as_array().unwrap();
     assert_eq!(days.len(), 2, "{shown:#}");
     let write = &days[0]["things"][0];
@@ -517,7 +519,7 @@ fn focus_time_is_added_and_shown_by_period() {
     let added = life(folder.path(), &["add", "focus 45m write the report"]);
     assert!(String::from_utf8_lossy(&added.stdout).contains("for your task Write the report"), "{added:?}");
     for period in [&["today"][..], &["week"], &["year"]] {
-        let line = [&["show", "focus"], period].concat();
+        let line = [&["show", "focus", "--json"], period].concat();
         let shown: serde_json::Value = serde_json::from_slice(&life(folder.path(), &line).stdout).unwrap();
         assert_eq!((&shown["time"], &shown["lists"][0]["title"]), (&"45 min".into(), &"Work".into()));
     }
@@ -529,7 +531,7 @@ fn focus_time_is_added_and_shown_by_period() {
 fn habits_countdowns_and_statistics_are_added_and_shown() {
     let folder = TempDir::new().unwrap();
     let show = |line: &[&str]| -> serde_json::Value {
-        let shown = life(folder.path(), &[&["show"], line].concat());
+        let shown = life(folder.path(), &[&["show", "--json"], line].concat());
         serde_json::from_slice(&shown.stdout).unwrap_or_else(|_| panic!("{line:?}: {shown:?}"))
     };
     let empty = show(&["statistics", "year"]);
@@ -723,7 +725,7 @@ fn show_project_prints_markdown_and_json() {
         serde_json::from_slice(&run(&["show", "project", "WEBSITE", "--json"]).stdout).unwrap();
     assert_eq!((&shown["form"], &shown["state"]), (&json!("life.project/1"), &json!("active")));
     assert_eq!(shown["decisions"][0]["text"], "One page first");
-    let all: Value = serde_json::from_slice(&run(&["show", "projects"]).stdout).unwrap();
+    let all: Value = serde_json::from_slice(&run(&["show", "projects", "--json"]).stdout).unwrap();
     assert_eq!((&all[0]["list"], &all[0]["open_tasks"]), (&json!("website"), &json!(1)));
     assert_eq!(all[0]["next_step"], shown["next_step"]);
     let wait =

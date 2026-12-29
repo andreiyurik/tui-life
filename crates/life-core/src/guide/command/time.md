@@ -1,0 +1,8 @@
+## Time
+
+- `life show calendar 2026-12-28..2027-01-03` prints some days with their things, how long they take and the free time between them, counted from 07:00 to 21:00. Also `mon..fri`, `tomorrow`, `next` for 7 days and `2027-01`. Read it before you answer "when do I have two free hours?" or plan a day.
+- `time` and `minutes` give a task its place in a day: `life set --llm entry <ref> day=2026-12-28 time=14:00 minutes=90`. Put it into free time, and leave some of that free.
+- `life show focus today|week|month|year` prints where focused time went: the total, the rounds of the timer, the period before, and the time by list, task and tag. Also `"last week"` and `week 2026-12-20`.
+- `life show statistics today|week|month|year` prints how many tasks were finished, also in the time before, on time, late and without a date, the same by list, tag and priority, the days each habit was done and asked for, and the focused time. Periods as for `focus`. A task counts on the day it was really marked done.
+- Finished focus time is a `focus` record with `day`, `minutes`, and if known `time`, `entry` or `habit`, `note`: `life add --llm "focus 45m Write the report"` or `life set --llm focus new day=2026-12-27 time=09:00 minutes=45 entry=<ref>`. A task's `minutes` is what was planned. The focus timer itself runs only in the app, you cannot start or stop it.
+- `life status` counts the days of the person's life: how many are left and how many of them are free after sleep, work and chores. It needs the birth date: `life add --llm "born 1990-05-31"`. `--json` also gives what waits and how much was saved on each day of this week.

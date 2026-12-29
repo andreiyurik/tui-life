@@ -2,6 +2,7 @@ use super::Ui;
 use crate::chat::{ChatPanel, Tone, width_in};
 use crate::keys::on_us_layout;
 use crate::orders::{self, Order};
+use crate::page::Page;
 use crate::screen::{RowId, Screen};
 use crate::suggestions::SuggestionList;
 use crate::theme::Palette;
@@ -11,12 +12,15 @@ use life_agent::keys::Keys;
 use life_agent::preferences::Preferences;
 use life_agent::session::{Ending, Link, Models, Report, Session, Trouble};
 use life_agent::tools::{CAUTION_VARIABLE, DESK_VARIABLE};
+use life_core::caller::Caller;
 use life_core::filter::Filter;
+use life_core::guide;
+use life_core::views::TasksView;
 use life_core::{Author, Change};
 use opentui::prelude::*;
 use serde_json::Value;
 use std::cell::{Cell, RefCell};
-use std::collections::VecDeque;
+use std::collections::{BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -25,7 +29,7 @@ use std::time::Duration;
 const BETWEEN_PROVIDER_AND_MODEL: &str = " / ";
 const TOOLS_ARGUMENT: &str = "tools";
 const PULSE: Duration = Duration::from_millis(120);
-const TIME_TO_READ: Duration = Duration::from_millis(600);
+pub(super) const TIME_TO_READ: Duration = Duration::from_millis(600);
 const FRAMES: &[&str] = &["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 
 pub type Connect = Box<dyn Fn(Agent, &ToolServer) -> Result<(Link, Value), String>>;
@@ -72,6 +76,7 @@ pub(super) struct Chat {
     desk: RefCell<Option<Desk>>,
     models: RefCell<Option<Models>>,
     queued: RefCell<VecDeque<String>>,
+    topics_told: RefCell<BTreeSet<&'static str>>,
     proposals: RefCell<VecDeque<Proposal>>,
     preferences: RefCell<Preferences>,
     heard: Receiver<(u64, Heard)>,
@@ -93,6 +98,7 @@ impl Chat {
             desk: RefCell::default(),
             models: RefCell::default(),
             queued: RefCell::default(),
+            topics_told: RefCell::default(),
             proposals: RefCell::default(),
             preferences: RefCell::new(Preferences::load(folder)),
             heard,
@@ -327,6 +333,7 @@ impl Ui {
         let chat = &self.0.chat;
         chat.conversation.set(chat.conversation.get() + 1);
         chat.session.take();
+        chat.topics_told.take();
         chat.queued.borrow_mut().clear();
         self.drop_proposals();
         self.enter(Phase::Resting);
@@ -342,12 +349,24 @@ impl Ui {
     fn send(&self, shown: &str, message: &str) {
         let chat = &self.0.chat;
         chat.panel.add_mine(shown);
-        chat.queued.borrow_mut().push_back(format!("{}\n\n{message}", self.whereabouts()));
+        let about = self.guide_to_this_page();
+        chat.queued.borrow_mut().push_back(format!("{}{about}\n\n{message}", self.whereabouts()));
         if chat.session.borrow().is_none() {
             self.start_session();
         } else if !chat.is_busy() {
             self.send_queued();
         }
+    }
+
+    fn guide_to_this_page(&self) -> String {
+        let topic = self.0.screen.with(topic_of);
+        let Some(topic) = topic.filter(|topic| self.0.chat.topics_told.borrow_mut().insert(topic)) else {
+            return String::new();
+        };
+        guide::topic(Caller::Tool, topic).map_or_else(
+            |_| String::new(),
+            |text| format!("\n\n[Life explains this page]\n{}\n[End of the explanation]", text.trim()),
+        )
     }
 
     fn send_queued(&self) {
@@ -383,9 +402,9 @@ impl Ui {
             let marked = if marked.is_empty() { marked } else { format!(" Marked tasks: ref {marked}.") };
             let shown_day = &screen.data.journal.day;
             let page = match screen.page {
-                crate::page::Page::Journal => format!("Journal, showing {shown_day}"),
-                crate::page::Page::Tasks => format!("Tasks, showing {}", screen.tasks.which.name()),
-                crate::page::Page::Calendar => {
+                Page::Journal => format!("Journal, showing {shown_day}"),
+                Page::Tasks => format!("Tasks, showing {}", screen.tasks.which.name()),
+                Page::Calendar => {
                     let page = &screen.calendar;
                     let days = page.visible_days();
                     let (first, last) = (days[0], days[days.len() - 1]);
@@ -703,6 +722,20 @@ fn checked(told: &[String]) -> String {
     told.iter().map(|line| format!("✓ {line}")).collect::<Vec<_>>().join("\n")
 }
 
+fn topic_of(screen: &Screen) -> Option<&'static str> {
+    Some(match screen.page {
+        Page::Tasks if screen.tasks.view() == TasksView::Matrix => "matrix",
+        Page::Tasks if matches!(screen.tasks.which, Filter::Own(_)) => "filters",
+        Page::Tasks => "tasks",
+        Page::Calendar => "time",
+        Page::Goals | Page::Health => "habits",
+        Page::Money => "money",
+        Page::Review => "review",
+        Page::Projects => "projects",
+        Page::Cockpit | Page::Journal | Page::Library => return None,
+    })
+}
+
 fn noun(id: &RowId) -> &'static str {
     match id {
         RowId::Calendar => "day",
@@ -714,6 +747,7 @@ fn noun(id: &RowId) -> &'static str {
         RowId::Habit(_) | RowId::HabitDay(..) => "habit",
         RowId::Countdown(_) => "countdown",
         RowId::Shelf(_) => "folded line",
+        RowId::Waiting => "change that waits for the person",
         RowId::Need(..) => "what needs attention",
         RowId::Goal(_) => "goal",
         RowId::Measure(_) | RowId::MeasureDay(..) => "measure",
@@ -737,6 +771,7 @@ fn reference(id: &RowId) -> String {
         RowId::MeasureDay(name, day) => format!(", ref {name}/{day}"),
         RowId::HabitDay(habit, day) => format!(", ref {habit}, day {day}"),
         RowId::Calendar
+        | RowId::Waiting
         | RowId::Shelf(_)
         | RowId::List(_)
         | RowId::Folder(_)

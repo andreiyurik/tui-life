@@ -1,7 +1,7 @@
 use crate::provider::look::{Dialect, Found, Obstacle, Offer, read, refused};
 use crate::provider::{CUT_SHORT, Call, DONE, Outcome, Piece, Step};
-use crate::server::guide;
-use crate::tools::TOOLS;
+use crate::tools::in_life;
+use life_core::guide;
 use reqwest::{Client, Response};
 use serde_json::{Value, json};
 
@@ -26,7 +26,7 @@ impl Chat {
     pub fn new(http: Client, server: Found, wanted: Option<&str>) -> Self {
         let wanted = server.offers.iter().find(|offer| Some(offer.id.as_str()) == wanted);
         let model = wanted.unwrap_or(&server.offers[0]).clone();
-        let tools = TOOLS.iter().map(|tool| {
+        let tools = in_life().map(|tool| {
             let function =
                 json!({ "name": tool.name, "description": tool.about, "parameters": (tool.takes)() });
             json!({ "type": "function", "function": function })
@@ -64,7 +64,7 @@ impl Chat {
         self.said.clear();
         self.get_ready().await?;
         self.forget_the_oldest();
-        let mut messages = vec![json!({ "role": "system", "content": guide() })];
+        let mut messages = vec![json!({ "role": "system", "content": guide::app() })];
         messages.extend(self.messages.iter().cloned());
         let mut body = json!({
             "model": self.model.id, "messages": messages, "tools": self.tools, "stream": true,

@@ -7,14 +7,20 @@ use crate::find::{DayTyped, Index, State, Thing, day_told};
 use crate::focus::{Period, Share};
 use crate::habit::{HabitState, HabitToday};
 use crate::hours::{EVENING, LEAST_FREE, MORNING, UNKNOWN_LENGTH, clock, free_on};
-use crate::matrix::Quarter;
+use crate::journal::Journal;
+use crate::matrix::{Quarter, Rule};
+use crate::private::Private;
 use crate::project::PROJECT;
+use crate::review::monday_of;
 use crate::series::days_between;
+use crate::short;
+use crate::short::life::items;
+use crate::short::money::{slice, transactions_of};
 use crate::snapshot::Snapshot;
 use crate::statistics::Statistics;
 use crate::store::{Record, Store};
 use crate::tasks::Tasks;
-use crate::text::length_text;
+use crate::text::{length_text, one_line};
 use crate::today::Entry;
 use crate::views::TasksView;
 use jiff::civil::{Date, DateTime, Time};
@@ -42,20 +48,64 @@ pub const AREAS: &[&str] = &[
     "statistics",
     "needs",
 ];
-pub const AREAS_WITH_A_CHOICE: &[&str] =
-    &["tasks", PROJECT, "board", "matrix", "timeline", "calendar", "focus", "habits", "statistics"];
+const AREAS_WITHOUT_A_CHOICE: &[&str] = &["projects", "goals", "countdowns", "health", "needs"];
 pub const PERIODS: &str =
     "days like 2026-12-28..2027-01-03, mon..fri, tomorrow, next or 2027-01, at most 3 months";
 pub const FOCUS_PERIODS: &str = "today, week, month, year, last week, or week 2026-12-20";
 pub const COLUMNS: &str = "section, date, priority, list or tag";
 const DAYS_ON_THE_TIMELINE: i64 = 14;
-pub const LINES_GUIDE: &str = include_str!("guide/lines.md");
-pub const HELP_GUIDE: &str = include_str!("guide/help.md");
 
-pub fn told(snapshot: &Snapshot, name: &str, which: Option<&str>) -> Result<String, String> {
-    match name {
-        PROJECT => Ok(brief::read(snapshot, which)?.markdown()),
-        _ => Ok(show(snapshot, name, which)?.to_string()),
+pub struct AskedFor<'a> {
+    pub which: Option<&'a str>,
+    pub is_whole: bool,
+    pub names: Vec<Private>,
+}
+
+pub fn unknown_area(name: &str) -> String {
+    format!("unknown area \"{name}\": use one of {}", AREAS.join(", "))
+}
+
+fn is_about_tasks(area: &str) -> bool {
+    ["tasks", "board", "matrix"].contains(&area)
+}
+
+pub fn asked<'a>(snapshot: &Snapshot, area: &str, which: Option<&'a str>) -> AskedFor<'a> {
+    let mut left = which.map(str::trim).filter(|which| !which.is_empty());
+    let mut asked = AskedFor { which: None, is_whole: false, names: Vec::new() };
+    if is_about_tasks(area)
+        && let Some(whole) = left.filter(|which| which.to_lowercase().ends_with(short::ALL))
+    {
+        let is_part = matches!(filter_and_part(whole, &snapshot.tasks), Some((_, Some(Part::All))));
+        let is_every_task = whole.eq_ignore_ascii_case(short::ALL);
+        if show_exactly(snapshot, area, Some(whole)).is_some() {
+            return AskedFor { which: Some(whole), is_whole: is_part || is_every_task, ..asked };
+        }
+    }
+    while let Some(which) = left {
+        let (rest, last) = which
+            .rsplit_once(char::is_whitespace)
+            .map_or((None, which), |(rest, last)| (Some(rest.trim()).filter(|rest| !rest.is_empty()), last));
+        if last.eq_ignore_ascii_case(short::ALL) {
+            asked.is_whole = true;
+        } else if let Some(name) =
+            Private::named(last).filter(|_| ["goals", "needs", "calendar", "review"].contains(&area))
+        {
+            asked.names.push(name);
+        } else {
+            break;
+        }
+        left = rest;
+    }
+    AskedFor { which: left, ..asked }
+}
+
+pub fn check(snapshot: &Snapshot, area: &str, which: Option<&str>) -> Result<(), String> {
+    match which {
+        Some(which) if AREAS_WITHOUT_A_CHOICE.contains(&area) => {
+            Err(format!("{area} has no part \"{which}\": leave it out, or use all"))
+        }
+        Some(which) if show_exactly(snapshot, area, Some(which)).is_none() => Err(unclear(area, which)),
+        _ => Ok(()),
     }
 }
 
@@ -63,31 +113,77 @@ pub fn show(snapshot: &Snapshot, name: &str, which: Option<&str>) -> Result<Valu
     if name == PROJECT {
         return brief::read(snapshot, which).map(|brief| as_json(&brief));
     }
-    let Some(which) = which.map(str::trim).filter(|_| AREAS_WITH_A_CHOICE.contains(&name)) else {
-        return area(snapshot, name)
-            .ok_or_else(|| format!("unknown area \"{name}\": use one of {}", AREAS.join(", ")));
-    };
-    let (shown, problem) = match name {
-        "calendar" => (calendar(snapshot, which), format!("unclear days \"{which}\": use {PERIODS}")),
-        "timeline" => (timeline(snapshot, which), format!("unclear days \"{which}\": use {PERIODS}")),
-        "focus" => (focus(snapshot, which), format!("unclear period \"{which}\": use {FOCUS_PERIODS}")),
-        "habits" => (habits(snapshot, which), format!("unclear period \"{which}\": use {FOCUS_PERIODS}")),
-        "statistics" => {
-            (statistics(snapshot, which), format!("unclear period \"{which}\": use {FOCUS_PERIODS}"))
+    if !AREAS.contains(&name) {
+        return Err(unknown_area(name));
+    }
+    let asked = asked(snapshot, name, which).which;
+    check(snapshot, name, asked)?;
+    show_exactly(snapshot, name, asked).ok_or_else(|| unclear(name, asked.unwrap_or_default()))
+}
+
+fn show_exactly(snapshot: &Snapshot, name: &str, which: Option<&str>) -> Option<Value> {
+    let Some(which) = which else { return area(snapshot, name) };
+    match name {
+        "tasks" => tasks(snapshot, which),
+        "board" => board(snapshot, which),
+        "matrix" => matrix(snapshot, which),
+        "timeline" => timeline(snapshot, which),
+        "calendar" => calendar(snapshot, which),
+        "focus" => focus(snapshot, which),
+        "habits" => habits(snapshot, which),
+        "statistics" => statistics(snapshot, which),
+        "money" => {
+            let slice = slice(snapshot, which)?;
+            let river = snapshot.money.rivers.get(&slice.month);
+            Some(json!({
+                "month": slice.month.strftime("%Y-%m").to_string(), "category": slice.category,
+                "currency": snapshot.money.currency,
+                "income": river.map(|river| river.income).unwrap_or_default(),
+                "spent": river.map(|river| river.spent).unwrap_or_default(),
+                "categories": river.map(|river| as_json(&river.categories)),
+                "transactions": transactions_of(snapshot, &slice),
+            }))
         }
-        "board" => (
-            board(snapshot, which),
-            format!(
-                "unknown board \"{which}\": use one of {}, and after it, if needed, \"by\" with {COLUMNS}",
-                Filter::NAMES
-            ),
+        "library" => Some(json!({ "which": which, "items": items(&snapshot.library, Some(which))? })),
+        "review" => {
+            let today = snapshot.today.day;
+            Some(as_json(&snapshot.review_of(monday_of(day_to_go(which, today, today)?))))
+        }
+        "journal" => {
+            let today = snapshot.today.day;
+            Some(journal_on(
+                snapshot,
+                &Journal::with(&snapshot.entries, day_to_go(which, today, today)?, today),
+            ))
+        }
+        _ => None,
+    }
+}
+
+pub fn unclear(area: &str, which: &str) -> String {
+    match area {
+        "calendar" | "timeline" => format!("unclear days \"{which}\": use {PERIODS}"),
+        "focus" | "habits" | "statistics" => {
+            format!("unclear period \"{which}\": use {FOCUS_PERIODS}")
+        }
+        "board" => format!(
+            "unknown board \"{which}\": use one of {}, and after it, if needed, \"by\" with {COLUMNS}",
+            Filter::NAMES
         ),
-        name => (
-            if name == "matrix" { matrix(snapshot, which) } else { tasks(snapshot, which) },
-            format!("unknown list \"{which}\": use one of {}", Filter::NAMES),
+        "money" => format!(
+            "unknown month or category \"{which}\": use a month like 2026-11, a category like food, or both"
         ),
-    };
-    shown.ok_or(problem)
+        "library" => format!("unknown part \"{which}\": use now, want, done, book, film or article"),
+        "review" => format!("unclear week \"{which}\": use its Monday, like 2026-12-14"),
+        "journal" => format!("unclear day \"{which}\": use a day like 2026-12-27"),
+        _ => format!("unknown list \"{which}\": use one of {}", Filter::NAMES),
+    }
+}
+
+fn journal_on(snapshot: &Snapshot, journal: &Journal) -> Value {
+    let mut shown = as_json(journal);
+    shown["days_that_matter"] = days_that_matter(snapshot, journal.day);
+    shown
 }
 
 fn area(snapshot: &Snapshot, name: &str) -> Option<Value> {
@@ -105,11 +201,7 @@ fn area(snapshot: &Snapshot, name: &str) -> Option<Value> {
         "money" => as_json(&snapshot.money),
         "library" => as_json(&snapshot.library),
         "review" => as_json(&snapshot.review),
-        "journal" => {
-            let mut journal = as_json(&snapshot.journal);
-            journal["days_that_matter"] = days_that_matter(snapshot, snapshot.journal.day);
-            journal
-        }
+        "journal" => journal_on(snapshot, &snapshot.journal),
         "calendar" => as_json(&snapshot.calendar.around(snapshot.today.day)),
         "focus" => focus(snapshot, "week")?,
         "needs" => as_json(&snapshot.needs),
@@ -118,12 +210,16 @@ fn area(snapshot: &Snapshot, name: &str) -> Option<Value> {
 }
 
 #[derive(Clone, Copy, PartialEq)]
-enum Part {
+pub(crate) enum Part {
     All,
     Done,
 }
 
-fn filter_and_part(which: &str, tasks: &Tasks) -> Option<(Filter, Option<Part>)> {
+pub(crate) fn groups_of<'a>(tasks: &'a Tasks, filter: &Filter, day: Date) -> Vec<Group<'a>> {
+    groups(tasks, filter, Arrangement::usual(filter, tasks), day)
+}
+
+pub(crate) fn filter_and_part(which: &str, tasks: &Tasks) -> Option<(Filter, Option<Part>)> {
     if let Some(filter) = Filter::read(which, tasks) {
         return Some((filter, None));
     }
@@ -140,7 +236,7 @@ fn filter_and_part(which: &str, tasks: &Tasks) -> Option<(Filter, Option<Part>)>
 pub fn tasks(snapshot: &Snapshot, which: &str) -> Option<Value> {
     let (tasks, day) = (&snapshot.tasks, snapshot.today.day);
     let (filter, asked) = filter_and_part(which, tasks)?;
-    let mut groups = groups(tasks, &filter, Arrangement::usual(&filter, tasks), day);
+    let mut groups = groups_of(tasks, &filter, day);
     let is_done = |group: &Group<'_>| group.key == GroupKey::Finished;
     let done = groups.iter().filter(|group| is_done(group)).map(|group| group.tasks.len()).sum::<usize>();
     let leaves_out_done = asked.is_none() && matches!(filter, Filter::List(_)) && done > 0;
@@ -167,7 +263,13 @@ pub fn tasks(snapshot: &Snapshot, which: &str) -> Option<Value> {
     Some(shown)
 }
 
-pub fn board(snapshot: &Snapshot, which: &str) -> Option<Value> {
+pub(crate) struct Board<'a> {
+    pub filter: Filter,
+    pub by: String,
+    pub columns: Vec<Group<'a>>,
+}
+
+pub(crate) fn board_of<'a>(snapshot: &'a Snapshot, which: &str) -> Option<Board<'a>> {
     let (tasks, day) = (&snapshot.tasks, snapshot.today.day);
     let (which, by) = match which.rsplit_once(" by ") {
         Some((which, by)) if Grouping::named(by.trim()).is_some() => (which, Some(by.trim())),
@@ -179,42 +281,52 @@ pub fn board(snapshot: &Snapshot, which: &str) -> Option<Value> {
         Some(by) => Grouping::named(by).filter(|group| Grouping::offered(&filter, tasks).contains(group))?,
         None => usual.group,
     };
-    let columns: Vec<Value> = columns(tasks, &filter, Arrangement { group, ..usual }, day)
-        .into_iter()
-        .map(|column| json!({ "column": column.title, "tasks": column.tasks }))
-        .collect();
-    let by = group.title().to_lowercase();
-    Some(json!({ "which": filter.name(), "title": filter.title(tasks), "by": by, "columns": columns }))
+    let columns = columns(tasks, &filter, Arrangement { group, ..usual }, day);
+    Some(Board { by: group.title().to_lowercase(), filter, columns })
 }
 
-pub fn matrix(snapshot: &Snapshot, which: &str) -> Option<Value> {
+pub fn board(snapshot: &Snapshot, which: &str) -> Option<Value> {
+    let Board { filter, by, columns } = board_of(snapshot, which)?;
+    let column = |column: &Group<'_>| json!({ "column": column.title, "tasks": column.tasks });
+    let columns: Vec<Value> = columns.iter().map(column).collect();
+    let title = filter.title(&snapshot.tasks);
+    Some(json!({ "which": filter.name(), "title": title, "by": by, "columns": columns }))
+}
+
+pub(crate) struct Matrix<'a> {
+    pub filter: Filter,
+    pub fields: Vec<(&'a Rule, Vec<&'a Entry>)>,
+    pub in_no_field: Vec<&'a Entry>,
+}
+
+pub(crate) fn matrix_of<'a>(snapshot: &'a Snapshot, which: &str) -> Option<Matrix<'a>> {
     let (tasks, day) = (&snapshot.tasks, snapshot.today.day);
     let filter = Filter::read(which, tasks)?;
     let arrangement = TasksView::Matrix.arranged(Arrangement::usual(&filter, tasks));
     let mut groups = groups(tasks, &filter, arrangement, day);
-    let mut held_by = |quarter: Option<Quarter>| -> Vec<&Entry> {
-        let group: Option<&mut Group<'_>> =
-            groups.iter_mut().find(|group| group.key == GroupKey::Quarter(quarter));
+    let mut held_by = |quarter: Option<Quarter>| -> Vec<&'a Entry> {
+        let group = groups.iter_mut().find(|group| group.key == GroupKey::Quarter(quarter));
         group.map(|group| std::mem::take(&mut group.tasks)).unwrap_or_default()
     };
-    let fields: Vec<Value> = tasks
-        .matrix
-        .rules
-        .iter()
-        .map(|rule| {
-            json!({
-                "place": rule.quarter, "title": rule.title, "is_the_usual_rule": rule.is_usual(),
-                "rule": {
-                    "priorities": rule.priorities, "date": rule.date, "lists": rule.lists, "tags": rule.tags,
-                },
-                "tasks": held_by(Some(rule.quarter)),
-            })
+    let fields = tasks.matrix.rules.iter().map(|rule| (rule, held_by(Some(rule.quarter)))).collect();
+    let in_no_field = held_by(None);
+    Some(Matrix { filter, fields, in_no_field })
+}
+
+pub fn matrix(snapshot: &Snapshot, which: &str) -> Option<Value> {
+    let Matrix { filter, fields, in_no_field } = matrix_of(snapshot, which)?;
+    let field = |(rule, tasks): &(&Rule, Vec<&Entry>)| {
+        json!({
+            "place": rule.quarter, "title": rule.title, "is_the_usual_rule": rule.is_usual(),
+            "rule": {
+                "priorities": rule.priorities, "date": rule.date, "lists": rule.lists, "tags": rule.tags,
+            },
+            "tasks": tasks,
         })
-        .collect();
-    let left_out = held_by(None);
-    Some(json!({
-        "which": filter.name(), "title": filter.title(tasks), "fields": fields, "in_no_field": left_out,
-    }))
+    };
+    let fields: Vec<Value> = fields.iter().map(field).collect();
+    let title = filter.title(&snapshot.tasks);
+    Some(json!({ "which": filter.name(), "title": title, "fields": fields, "in_no_field": in_no_field }))
 }
 
 pub fn timeline(snapshot: &Snapshot, which: &str) -> Option<Value> {
@@ -277,7 +389,7 @@ fn days_that_matter(snapshot: &Snapshot, day: Date) -> Value {
     snapshot.countdowns.on(day).map(|(_, label)| json!(label)).collect()
 }
 
-fn period_and_day(which: &str, today: Date) -> Option<(Period, Date)> {
+pub(crate) fn period_and_day(which: &str, today: Date) -> Option<(Period, Date)> {
     let words: Vec<&str> = which.split_whitespace().collect();
     Some(match words.as_slice() {
         [period] => match Period::read(period) {
@@ -333,7 +445,7 @@ pub fn statistics(snapshot: &Snapshot, which: &str) -> Option<Value> {
     }))
 }
 
-fn now_on(snapshot: &Snapshot) -> DateTime {
+pub(crate) fn now_on(snapshot: &Snapshot) -> DateTime {
     let now = Zoned::now().datetime();
     if now.date() == snapshot.today.day { now } else { snapshot.today.day.to_datetime(Time::MAX) }
 }
@@ -422,9 +534,9 @@ impl Found {
         let place = Some(self.place.clone()).filter(|place| !place.is_empty());
         let state = self.state.map(str::to_owned);
         let about = [Some(self.sort.to_owned()), state, place, day].into_iter().flatten();
-        let about = about.collect::<Vec<_>>().join(", ");
-        let line = self.line.as_ref().map(|line| format!("\n    {line}")).unwrap_or_default();
-        format!("{}: {about} ({} {}){line}", self.title, self.kind, self.reference)
+        let about = one_line(&about.collect::<Vec<_>>().join(", "));
+        let line = self.line.as_ref().map(|line| format!("\n    {}", one_line(line))).unwrap_or_default();
+        format!("{}: {about} ({} {}){line}", one_line(&self.title), self.kind, self.reference)
     }
 }
 

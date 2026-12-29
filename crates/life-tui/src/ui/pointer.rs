@@ -82,6 +82,10 @@ impl Ui {
             self.point_at_help(event.kind, x, y, hit);
             return;
         }
+        if self.is_asking() && !self.is_reminding() {
+            self.point_at_question(event, hit);
+            return;
+        }
         let hit = match event.kind {
             MouseEventKind::Down(MouseButton::Left) => self.day_clicked_again(x, y, hit),
             MouseEventKind::Up(MouseButton::Left) => self.day_still_pressed(x, y, hit),
@@ -289,7 +293,13 @@ impl Ui {
             Hit::Row(_) if self.holds_a_task() => {}
             _ if is_over_calendar => {}
             Hit::Key(_) | Hit::Turn(..) | Hit::List(_) => {}
-            Hit::Act(_) | Hit::Answer(_) | Hit::Box(_) | Hit::Fold(_) | Hit::Chip(_) | Hit::Drop(_) => {}
+            Hit::Act(_)
+            | Hit::Answer(_)
+            | Hit::Consent(_)
+            | Hit::Box(_)
+            | Hit::Fold(_)
+            | Hit::Chip(_)
+            | Hit::Drop(_) => {}
             Hit::Row(id) if self.would_slide(id) => {}
             Hit::Row(id) => self.select(Some(id.clone())),
             Hit::Month(by) => self.browse(*by),
@@ -450,6 +460,7 @@ impl Ui {
             }
             Hit::Act(act) if self.is_on_calendar() => self.perform(act),
             Hit::Answer(answer) => self.answer(answer),
+            Hit::Consent(answer) => self.consent(answer),
             Hit::ShowOnGoals(id) => self.show_on_goals(id),
             Hit::Hours(by) => self.0.screen.update(|screen| screen.calendar.wheel(Column::Tasks, by)),
             _ if self.is_over_calendar() => self.click_on_calendar(press),

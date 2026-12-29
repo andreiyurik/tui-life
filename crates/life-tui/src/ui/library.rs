@@ -193,6 +193,7 @@ impl Ui {
         self.keep_the_left_one();
         let left = self.0.typing.borrow().clone();
         self.close_capture();
+        self.begin_to_read_again();
         if let Typing::Thought(reference, thought) = left {
             self.offer_to_rate(&reference, thought);
         } else if let Typing::Waiting(wait) = left {

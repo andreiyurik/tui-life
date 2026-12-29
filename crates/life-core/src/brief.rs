@@ -1,8 +1,11 @@
-use crate::project::{DECISION, FACT, Project, Stage, tasks_by_step};
+use crate::caller::Caller;
+use crate::goal::GoalNow;
+use crate::private::Private;
+use crate::project::{DECISION, FACT, PROJECT, Project, Stage, tasks_by_step};
 use crate::series::days_between;
 use crate::snapshot::Snapshot;
 use crate::tasks::{List, Tasks};
-use crate::text::{length_text, with_capital, with_plain_ends, without_controls};
+use crate::text::{length_text, one_line, with_capital, with_facts, with_plain_ends, without_controls};
 use crate::today::{Entry, EntryState, EntryType, Priority};
 use jiff::ToSpan;
 use jiff::civil::Date;
@@ -12,6 +15,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 pub const FORM: &str = "life.project/1";
 pub const DAYS_BACK: i64 = 14;
+const TASKS_AREA: &str = "tasks";
 const ACTIVE: &str = "active";
 const DAYS_WITHOUT_A_YEAR: i64 = 300;
 const HOW_TO_DECIDE: &str =
@@ -143,6 +147,8 @@ pub struct Brief {
     pub more: Option<String>,
     #[serde(skip)]
     is_quiet: bool,
+    #[serde(skip)]
+    is_whole: bool,
 }
 
 fn cut<T>(mut all: Vec<T>, most: usize) -> (Vec<T>, usize) {
@@ -370,7 +376,26 @@ impl Brief {
             left_out,
             more,
             is_quiet: project.is_quiet(),
+            is_whole,
         }
+    }
+
+    pub fn name_private_goals_by_their_kind(&mut self, known: &[GoalNow]) {
+        for goal in &mut self.goals {
+            let same = known.iter().find(|known| known.reference == goal.reference);
+            if let Some(private) = same.and_then(Private::of_goal) {
+                goal.title = format!("a goal about {}", private.name());
+            }
+        }
+    }
+
+    pub fn markdown_for(&self, caller: Caller) -> String {
+        let which = match self.is_whole {
+            true => (TASKS_AREA, format!("~{} done", self.reference)),
+            false => (PROJECT, format!("{} {ALL}", self.reference)),
+        };
+        let more = self.more.as_ref().map(|_| caller.show(which.0, &which.1));
+        Self { more, ..self.clone() }.markdown()
     }
 
     pub fn markdown(&self) -> String {
@@ -647,16 +672,6 @@ impl Page<'_> {
     }
 }
 
-fn with_facts(words: &str, facts: Vec<String>) -> String {
-    let words = one_line(words);
-    if facts.is_empty() {
-        return words;
-    }
-    let facts: Vec<String> =
-        facts.iter().map(|fact| one_line(fact).replace('(', "[").replace(')', "]")).collect();
-    format!("{words} ({})", facts.join(", "))
-}
-
 fn done(tasks: &Tasks, list: &str) -> Vec<Step> {
     let is_own = |task: &&Entry| task.list.as_deref() == Some(list) && task.parent.is_none();
     let is_once = |task: &&Entry| task.repeat.is_none() && task.series.is_none();
@@ -688,8 +703,4 @@ impl LeftOut {
         let told = told.map(|(count, one, many)| format!("{count} {}", if count == 1 { one } else { many }));
         told.collect::<Vec<_>>().join(", ")
     }
-}
-
-fn one_line(text: &str) -> String {
-    without_controls(text).split_whitespace().collect::<Vec<_>>().join(" ")
 }

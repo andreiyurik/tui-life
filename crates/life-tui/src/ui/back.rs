@@ -1,5 +1,6 @@
 use super::{Typing, Ui};
 use crate::calendar::Draft;
+use crate::consent::Consent;
 use crate::focus::FocusView;
 use crate::history::{Place, Spot, Turn};
 use crate::screen::{Message, Screen};
@@ -134,6 +135,12 @@ impl Ui {
             return;
         }
         if self.is_a_new_reminder_open() {
+            return;
+        }
+        if self.is_asking() && !self.is_typing() && !self.is_reminding() {
+            if turn == Turn::Back {
+                self.consent(Consent::Later);
+            }
             return;
         }
         if self.has_a_window() {

@@ -69,7 +69,7 @@ fn tools_from(server: &ToolServer) -> Tools {
         found.map(|(_, value)| value.clone()).unwrap()
     };
     let location = Location { root: PathBuf::from(find("LIFE_DIR")), device: find("LIFE_DEVICE") };
-    Tools { location, desk: Some(PathBuf::from(find(DESK_VARIABLE))), asks_always: false }
+    Tools::at(location).with_desk(PathBuf::from(find(DESK_VARIABLE)))
 }
 
 fn fake_agent(server: &ToolServer, script: Script, heard: Arc<Mutex<Vec<Value>>>) -> Link {
@@ -77,17 +77,10 @@ fn fake_agent(server: &ToolServer, script: Script, heard: Arc<Mutex<Vec<Value>>>
     let stopped = Arc::new(Mutex::new(false));
     let mut writer = far.try_clone().unwrap();
     let voice = {
-        let (far, stopped, location) = (far.try_clone().unwrap(), stopped.clone(), tools_from(server));
+        let (far, stopped, server) = (far.try_clone().unwrap(), stopped.clone(), server.clone());
         move || Voice {
             writer: far.try_clone().unwrap(),
-            tools: Tools {
-                location: Location {
-                    root: location.location.root.clone(),
-                    device: location.location.device.clone(),
-                },
-                desk: location.desk.clone(),
-                asks_always: false,
-            },
+            tools: tools_from(&server),
             stopped: stopped.clone(),
         }
     };
@@ -527,4 +520,25 @@ fn an_agent_that_leaves_is_started_again_by_the_next_message() {
     stage.ask("Hello?");
     stage.wait("the new answer", || stage.app.text().contains("I am back"));
     assert_eq!(stage.started.borrow().len(), 2);
+}
+
+#[test]
+fn the_explanation_of_a_page_goes_along_once_in_a_conversation() {
+    const EXPLAINED: &str = "[Life explains this page]";
+    let stage = Stage::new(150, 44, echo);
+    let is_explained_on = |page: Page| {
+        stage.ui.perform(Act::Go(page));
+        stage.press(&["c"]);
+        stage.ask("Hi");
+        stage.wait_for_the_end();
+        let prompt = stage.last_prompt();
+        stage.press(&["escape"]);
+        prompt.contains(EXPLAINED)
+    };
+    let told = [Page::Cockpit, Page::Money, Page::Money, Page::Projects, Page::Money].map(is_explained_on);
+    assert_eq!(told, [false, true, false, true, false]);
+    stage.press(&["c"]);
+    stage.ask("/new");
+    stage.press(&["escape"]);
+    assert!(is_explained_on(Page::Money));
 }

@@ -51,6 +51,10 @@ pub fn converted(value: f64, from: &str, to: &str) -> Option<f64> {
     })
 }
 
+pub fn is_about_the_body(measure: &str) -> bool {
+    BELIEVABLE.iter().any(|(known, ..)| *known == measure)
+}
+
 pub fn believable_range(name: &str, unit: &str) -> Option<(f64, f64)> {
     let (_, usual, least, most) = BELIEVABLE.iter().find(|(known, ..)| *known == name)?;
     if *usual == unit {

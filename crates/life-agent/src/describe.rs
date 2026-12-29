@@ -4,7 +4,8 @@ use life_core::event::{Fields, Value};
 use life_core::fields;
 use life_core::habit::one_of;
 use life_core::matrix::{INBOX_NAME, Matrix, Near, Quarter};
-use life_core::money::capitalized;
+use life_core::money::{capitalized, exact_text, parse_amount};
+use life_core::need::counted;
 use life_core::occurrence::series_and_day;
 use life_core::own_filter::Conditions;
 use life_core::remind::{Reminder, moment_from_text, reminders_told};
@@ -13,6 +14,8 @@ use life_core::schema::{self, Field, FieldType};
 use life_core::tasks::Tasks;
 use life_core::text::length_text;
 use life_core::{Change, Store};
+use rust_decimal::Decimal;
+use std::collections::BTreeMap;
 
 const TITLES: &[&str] = &["text", "title", "name", "category", "path"];
 const SPEAK_FOR_THEMSELVES: &[&str] =
@@ -58,6 +61,60 @@ pub fn describe(change: &Change, store: &Store) -> String {
             format!("{} {}: {edits}", capitalized(&noun(kind, known)), title(kind, known, store))
         }
     }
+}
+
+fn many(count: usize, noun: &str) -> String {
+    let noun = match noun {
+        "focus time" => "focus record",
+        "field of the matrix" => "matrix rule",
+        noun => noun,
+    };
+    match noun.strip_suffix('y').filter(|stem| !stem.ends_with(['a', 'e', 'o', 'u'])) {
+        Some(stem) if count != 1 => format!("{count} {stem}ies"),
+        _ => counted(count as i64, noun),
+    }
+}
+
+fn amount_of(fields: &Fields) -> Option<(String, Decimal)> {
+    let amount = match fields.get("amount")? {
+        Value::String(text) => parse_amount(text)?,
+        Value::Number(number) => parse_amount(&number.to_string())?,
+        _ => return None,
+    };
+    Some((fields.get("currency")?.as_str()?.to_owned(), amount))
+}
+
+#[derive(Default)]
+struct Alike {
+    count: usize,
+    amounts: BTreeMap<String, Decimal>,
+}
+
+pub fn sum_of(changes: &[Change], store: &Store) -> String {
+    let mut groups: BTreeMap<(&str, String), Alike> = BTreeMap::new();
+    for change in changes {
+        let known = change.reference().and_then(|own| store.record(change.kind(), &own));
+        let known = known.map(|record| &record.fields);
+        let (does, fields) = match (change, known) {
+            (Change::Drop { .. }, known) => ("remove", known),
+            (Change::Set { fields, .. }, None) => ("new", Some(fields)),
+            (Change::Set { .. }, known) => ("change", known),
+        };
+        let noun = fields.map_or_else(|| change.kind().to_owned(), |fields| noun(change.kind(), fields));
+        let alike = groups.entry((does, noun)).or_default();
+        alike.count += 1;
+        let is_new_money = does == "new" && change.kind() == "transaction";
+        if let Some((currency, amount)) = fields.filter(|_| is_new_money).and_then(amount_of) {
+            *alike.amounts.entry(currency).or_default() += amount;
+        }
+    }
+    let told = groups.iter().map(|((does, noun), alike)| {
+        let amounts = alike.amounts.iter();
+        let amounts = amounts.map(|(currency, amount)| format!(" {} {currency}", exact_text(*amount)));
+        let amounts = amounts.collect::<Vec<_>>().join(" and");
+        format!("{does}: {}{}{amounts}", many(alike.count, noun), if amounts.is_empty() { "" } else { "," })
+    });
+    capitalized(&told.collect::<Vec<_>>().join(" · "))
 }
 
 fn filter(change: &Change, known: Option<&Fields>, store: &Store) -> String {

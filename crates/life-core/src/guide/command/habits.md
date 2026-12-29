@@ -1,0 +1,6 @@
+## Habits and days that matter
+
+- `life show habits today|week|month|year` prints every habit with the days it was done. `life show countdowns` prints the days that matter, the nearest first.
+- A habit may have an `amount` for one day with its `unit`, and `portion`, what one press adds: `life set --llm habit <ref> amount=8 unit=glasses`. `part_of_day` is morning, afternoon or evening. `state=paused` is a break, `state=archived` puts it away with its history.
+- Progress of a habit with an amount is one `portion` record for each time: `life add --llm "did Water 3"` or `life set --llm portion new habit=<ref> day=2026-12-27 amount=3`. All portions of a day are added up, also those from another device, so never read the sum and write it back. A `check` with the ref `<habit>/<day>` and `done=true` means the whole day. When the unit is minutes or hours, focus time with this habit counts by itself: don't write it twice.
+- A day that matters is a `countdown` with `day`, `type` (`day`, `birthday`, `anniversary` or `since`), `show` (`always`, `on the day` or `7 days before`) and `pinned`. A birthday without a year has a `day` like `02-29`. It is not a goal, which has a number to reach, and not an event, which takes time in the calendar.

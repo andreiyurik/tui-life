@@ -327,13 +327,26 @@ impl Store {
     }
 
     pub fn undo(&mut self, author: Author) -> Result<Option<Reverted>> {
+        self.undo_if(author, |_| Ok(()))
+    }
+
+    pub fn undo_if(
+        &mut self,
+        author: Author,
+        may: impl FnOnce(&Self) -> Result<()>,
+    ) -> Result<Option<Reverted>> {
         self.revert(author, |store| {
-            store.last_change().map(|event| (event.undo_key().clone(), event.undo_key().clone()))
+            may(store)?;
+            Ok(store.last_change().map(|event| (event.undo_key().clone(), event.undo_key().clone())))
         })
     }
 
+    pub fn undo_word(&self) -> Option<String> {
+        self.last_change().map(|event| event.undo_key().short_code())
+    }
+
     pub fn redo(&mut self, author: Author) -> Result<Option<Reverted>> {
-        self.revert(author, Self::last_undo)
+        self.revert(author, |store| Ok(store.last_undo()))
     }
 
     pub fn can_undo(&self) -> bool {
@@ -357,11 +370,11 @@ impl Store {
     fn revert(
         &mut self,
         author: Author,
-        choose: impl FnOnce(&Self) -> Option<(Stamp, Stamp)>,
+        choose: impl FnOnce(&Self) -> Result<Option<(Stamp, Stamp)>>,
     ) -> Result<Option<Reverted>> {
         let _lock = self.lock()?;
         self.refresh()?;
-        let Some((target, subject)) = choose(self) else {
+        let Some((target, subject)) = choose(self)? else {
             return Ok(None);
         };
         let reverted = self.describe(&subject);

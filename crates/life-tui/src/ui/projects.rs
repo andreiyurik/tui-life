@@ -243,6 +243,7 @@ impl Ui {
             || is_there(&self.0.form)
             || self.0.overlay.is_open()
             || self.is_reminding()
+            || self.is_asking()
             || self.0.screen.with(|screen| screen.help || screen.picker.is_some())
     }
 

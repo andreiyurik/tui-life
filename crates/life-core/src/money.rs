@@ -676,11 +676,20 @@ pub fn parse_amount(text: &str) -> Option<Decimal> {
 
 pub fn amount_text(amount: Decimal) -> String {
     let size = amount.abs();
-    let digits = match size {
-        _ if size >= Decimal::ONE_THOUSAND => 0,
-        _ if size >= Decimal::ONE || size.is_zero() => 2,
-        _ => 6,
-    };
+    let digits = if size >= Decimal::ONE_THOUSAND { 0 } else { cents_of(size) };
+    grouped(amount, digits)
+}
+
+pub fn exact_text(amount: Decimal) -> String {
+    grouped(amount, cents_of(amount.abs()))
+}
+
+fn cents_of(size: Decimal) -> u32 {
+    if size >= Decimal::ONE || size.is_zero() { 2 } else { 6 }
+}
+
+fn grouped(amount: Decimal, digits: u32) -> String {
+    let size = amount.abs();
     let rounded = size.round_dp(digits).normalize().to_string();
     let (whole, part) = rounded.split_once('.').map_or((rounded.as_str(), ""), |(whole, part)| (whole, part));
     let mut grouped = String::new();

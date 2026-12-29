@@ -1,8 +1,8 @@
 use crate::keys::Keys;
 use crate::preferences::Preferences;
 use crate::provider::{self, Access};
-use crate::server::guide;
 use crate::session::{Link, Process};
+use life_core::guide;
 use life_core::location::own_folder;
 use serde_json::{Value, json};
 use std::env;
@@ -26,6 +26,7 @@ pub enum Agent {
     Local,
 }
 
+#[derive(Clone)]
 pub struct ToolServer {
     pub program: PathBuf,
     pub arguments: Vec<String>,
@@ -170,7 +171,7 @@ impl Agent {
         });
         if self == Self::Claude {
             opening["_meta"] = json!({
-                "systemPrompt": guide(),
+                "systemPrompt": guide::app(),
                 "claudeCode": {
                     "options": {
                         "tools": [],
@@ -193,7 +194,7 @@ fn opencode_settings() -> Value {
             "life": {
                 "mode": "primary",
                 "description": "The assistant inside Life",
-                "system": guide(),
+                "system": guide::app(),
                 "permissions": [
                     { "action": "*", "resource": "*", "effect": "deny" },
                     { "action": "life_*", "resource": "*", "effect": "allow" },

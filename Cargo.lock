@@ -2041,6 +2041,7 @@ name = "life"
 version = "0.1.0"
 dependencies = [
  "jiff",
+ "life-agent",
  "life-core",
  "life-sync",
  "serde_json",
@@ -2056,6 +2057,7 @@ dependencies = [
  "jiff",
  "life-core",
  "reqwest",
+ "rust_decimal",
  "serde",
  "serde_json",
  "tempfile",

@@ -11,6 +11,7 @@ pub mod choices;
 pub mod cockpit;
 pub mod commands;
 pub mod connections;
+pub mod consent;
 pub mod days;
 pub mod desk;
 pub mod details;

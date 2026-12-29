@@ -46,6 +46,7 @@ mod review;
 mod saving;
 mod statistics;
 mod typed;
+mod waiting;
 mod window;
 
 use obvious::{DENTIST, PRICING};

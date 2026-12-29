@@ -9,7 +9,7 @@ use crate::goals::{color_of, time_left_told};
 use crate::habits::Shelf;
 use crate::keys::Act;
 use crate::list::{self, Item};
-use crate::screen::{Hit, RowId, Screen, action_of_need, counted};
+use crate::screen::{Hit, LOOK, RowId, Screen, action_of_need, counted};
 use life_core::countdown::Countdown;
 use life_core::goal::GoalNow;
 
@@ -253,7 +253,7 @@ fn paint_everything_in_one_list<'s>(
     let steps = starts(screen).len() as i32;
     let used = list::height(&items) + 1;
     let shown = (inner.height - used - 1).min(steps);
-    if screen.data.needs.is_empty() && shown > 0 {
+    if !has_needs(screen) && shown > 0 {
         let below = Area::new(inner.x, inner.y + used, inner.width, shown + 1);
         inner.height = used;
         paint_first_steps(canvas, below, screen);
@@ -267,52 +267,75 @@ fn paint_everything_in_one_list<'s>(
 }
 
 fn paint_needs_in_a_line(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) -> Area {
-    let Some(first) = screen.data.needs.first() else { return area };
+    let waits = screen.waits.as_ref().map(|waits| (waits.first.as_str(), RowId::Waiting));
+    let needs = screen.data.needs.iter();
+    let needs = needs.map(|need| (need.text.as_str(), RowId::Need(need.need_type, need.about.clone())));
+    let mut all = waits.into_iter().chain(needs);
+    let Some((first, id)) = all.next() else { return area };
+    let count = all.count() + 1;
     let palette = canvas.palette;
     let line = Area::new(area.x, area.bottom() - 1, area.width, 1);
-    let count = screen.data.needs.len();
     let told = if count == 1 { "1 thing needs you".to_owned() } else { format!("{count} things need you") };
     canvas.text(line.x, line.y, "▲", Ink::new(palette.warn));
     let x = canvas.text(line.x + 3, line.y, &canvas.fit(&told, line.width - 3), Ink::new(palette.text)) + 2;
     if line.right() - x > 12 {
-        canvas.text(x, line.y, &canvas.fit(&first.text, line.right() - x), Ink::new(palette.muted));
+        canvas.text(x, line.y, &canvas.fit(first, line.right() - x), Ink::new(palette.muted));
     }
-    screen.mark(line, Hit::Row(RowId::Need(first.need_type, first.about.clone())));
+    screen.mark(line, Hit::Row(id));
     Area::new(area.x, area.y, area.width, area.height - 1)
 }
 
+fn has_needs(screen: &Screen) -> bool {
+    screen.waits.is_some() || !screen.data.needs.is_empty()
+}
+
+struct NeedRow {
+    id: RowId,
+    text: String,
+    in_short: Option<String>,
+    does: &'static str,
+    is_urgent: bool,
+}
+
+fn need_item(screen: &Screen, row: NeedRow) -> Item<'static> {
+    let NeedRow { id, text, in_short, does, is_urgent } = row;
+    let is_chosen = screen.is_selected(&id);
+    Item::row(id, move |canvas, line| {
+        let palette = canvas.palette;
+        let color = if is_urgent { palette.warn } else { palette.muted };
+        canvas.text(line.x, line.y, "▲", Ink::new(color));
+        let start = line.x + 3;
+        let room = line.right() - start;
+        let text = in_short.as_ref().filter(|_| canvas.width_of(&text) > room).unwrap_or(&text);
+        let has_room = start + canvas.width_of(text) + 2 + canvas.width_of(does) <= line.right();
+        let end = match () {
+            () if is_chosen && has_room => canvas.button(line.right() + 1, line.y, does, Act::Toggle) - 1,
+            () if has_room => canvas.right(line.right(), line.y, does, Ink::new(palette.accent)) - 1,
+            () => line.right(),
+        };
+        let text = canvas.fit(text, end - start);
+        canvas.text(start, line.y, &text, Ink::new(palette.text));
+    })
+}
+
 fn need_items(screen: &Screen) -> Vec<Item<'static>> {
-    let needs = screen.data.needs.iter().cloned();
-    needs
-        .map(|need| {
-            let id = RowId::Need(need.need_type, need.about.clone());
-            let is_chosen = screen.is_selected(&id);
-            Item::row(id, move |canvas, line| {
-                let palette = canvas.palette;
-                let is_urgent = need.deserves_notification();
-                let color = if is_urgent { palette.warn } else { palette.muted };
-                canvas.text(line.x, line.y, "▲", Ink::new(color));
-                let does = action_of_need(need.need_type);
-                let start = line.x + 3;
-                let has_room =
-                    start + canvas.width_of(&need.text) + 2 + canvas.width_of(does) <= line.right();
-                let end = match () {
-                    () if is_chosen && has_room => {
-                        canvas.button(line.right() + 1, line.y, does, Act::Toggle) - 1
-                    }
-                    () if has_room => canvas.right(line.right(), line.y, does, Ink::new(palette.accent)) - 1,
-                    () => line.right(),
-                };
-                let text = canvas.fit(&need.text, end - start);
-                canvas.text(start, line.y, &text, Ink::new(palette.text));
-            })
-        })
-        .collect()
+    let waits = screen.waits.iter();
+    let waits = waits.map(|waits| {
+        let (text, in_short) = (waits.first.clone(), Some(waits.sign()));
+        need_item(screen, NeedRow { id: RowId::Waiting, text, in_short, does: LOOK, is_urgent: true })
+    });
+    let needs = screen.data.needs.iter().map(|need| {
+        let id = RowId::Need(need.need_type, need.about.clone());
+        let does = action_of_need(need.need_type);
+        let (text, is_urgent) = (need.text.clone(), need.deserves_notification());
+        need_item(screen, NeedRow { id, text, in_short: None, does, is_urgent })
+    });
+    waits.chain(needs).collect()
 }
 
 fn paint_needs(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
-    let is_active = screen.is_pane_active(|id| matches!(id, RowId::Need(..)));
-    if screen.data.needs.is_empty() {
+    let is_active = screen.is_pane_active(|id| matches!(id, RowId::Need(..) | RowId::Waiting));
+    if !has_needs(screen) {
         paint_first_steps(canvas, area, screen);
         return;
     }
@@ -322,8 +345,11 @@ fn paint_needs(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
 }
 
 fn paint_action_above(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
-    let Some(RowId::Need(need_type, _)) = screen.selected() else { return };
-    let does = action_of_need(*need_type);
+    let does = match screen.selected() {
+        Some(RowId::Need(need_type, _)) => action_of_need(*need_type),
+        Some(RowId::Waiting) => LOOK,
+        _ => return,
+    };
     let width = canvas.width_of("Space ") + canvas.width_of(does);
     if area.height >= 2 && width + 12 <= area.width {
         let x = area.right() - width;

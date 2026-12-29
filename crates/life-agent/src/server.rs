@@ -1,77 +1,225 @@
-use crate::tools::{TOOLS, Tools};
-use life_core::exchange::{HELP_GUIDE, LINES_GUIDE};
+use crate::tools::Tools;
+use life_core::caller::Caller;
+use life_core::guide;
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
 use std::io::{self, BufRead, Write};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 
-const GUIDE: &str = include_str!("guide.md");
+const WITHOUT_A_HANDSHAKE: &str = "2026-07-28";
 const REVISIONS: &[&str] = &["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 const METHOD_NOT_FOUND: i64 = -32601;
+const INVALID_PARAMS: i64 = -32602;
+const NOT_JSON: i64 = -32700;
+const UNSUPPORTED_VERSION: i64 = -32022;
+const VERSION: &str = "io.modelcontextprotocol/protocolVersion";
+const CLIENT: &str = "io.modelcontextprotocol/clientInfo";
+const CAPABILITIES: &str = "io.modelcontextprotocol/clientCapabilities";
+const SERVER: &str = "io.modelcontextprotocol/serverInfo";
+const LISTS_STAY_FOR_MILLIS: u64 = 3_600_000;
 
-pub fn guide() -> String {
-    format!("{GUIDE}\n{LINES_GUIDE}\n{HELP_GUIDE}")
+struct Problem {
+    code: i64,
+    message: String,
+    data: Option<Value>,
+}
+
+impl Problem {
+    fn new(code: i64, message: impl Into<String>) -> Self {
+        Self { code, message: message.into(), data: None }
+    }
+
+    fn answer(self, id: &Value) -> Value {
+        let mut error = json!({ "code": self.code, "message": self.message });
+        if let Some(data) = self.data {
+            error["data"] = data;
+        }
+        json!({ "jsonrpc": "2.0", "id": id, "error": error })
+    }
+}
+
+struct Desk<Output> {
+    tools: Tools,
+    output: Mutex<Output>,
+    cancelled: Mutex<BTreeMap<String, bool>>,
+    client: Mutex<String>,
+}
+
+fn held<Held>(lock: &Mutex<Held>) -> MutexGuard<'_, Held> {
+    lock.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl<Output: Write> Desk<Output> {
+    fn write(&self, answer: &Value) {
+        let mut output = held(&self.output);
+        let _ = writeln!(output, "{answer}").and_then(|()| output.flush());
+    }
+
+    fn begin(&self, id: &Value) {
+        held(&self.cancelled).insert(id.to_string(), false);
+    }
+
+    fn cancel(&self, id: &Value) {
+        if let Some(is_cancelled) = held(&self.cancelled).get_mut(&id.to_string()) {
+            *is_cancelled = true;
+        }
+    }
+
+    fn is_cancelled(&self, id: &Value) -> bool {
+        held(&self.cancelled).get(&id.to_string()).copied().unwrap_or_default()
+    }
+
+    fn work(&self, id: &Value, message: &Value) {
+        let answer = (!self.is_cancelled(id)).then(|| match self.respond(message) {
+            Ok(result) => json!({ "jsonrpc": "2.0", "id": id, "result": result }),
+            Err(problem) => problem.answer(id),
+        });
+        let is_cancelled = held(&self.cancelled).remove(&id.to_string()).unwrap_or_default();
+        if let Some(answer) = answer.filter(|_| !is_cancelled) {
+            self.write(&answer);
+        }
+    }
+
+    fn respond(&self, message: &Value) -> Result<Value, Problem> {
+        let given = message.get("params").cloned().unwrap_or_default();
+        let method = message.get("method").and_then(Value::as_str).unwrap_or_default();
+        let about = given.get("_meta").cloned().unwrap_or_default();
+        match about.get(VERSION).and_then(Value::as_str) {
+            Some(version) => self.respond_at_once(method, &given, &about, version),
+            None if method == "server/discover" => {
+                Err(Problem::new(INVALID_PARAMS, format!("_meta needs {VERSION}")))
+            }
+            None => self.respond_after_a_handshake(method, &given),
+        }
+    }
+
+    fn respond_at_once(
+        &self,
+        method: &str,
+        given: &Value,
+        about: &Value,
+        version: &str,
+    ) -> Result<Value, Problem> {
+        if version != WITHOUT_A_HANDSHAKE && !REVISIONS.contains(&version) {
+            let data = json!({ "supported": versions(), "requested": version });
+            let problem = Problem::new(UNSUPPORTED_VERSION, "Unsupported protocol version");
+            return Err(Problem { data: Some(data), ..problem });
+        }
+        if !about.get(CAPABILITIES).is_some_and(Value::is_object) {
+            return Err(Problem::new(INVALID_PARAMS, format!("_meta needs {CAPABILITIES}")));
+        }
+        let mut result = match method {
+            "server/discover" => json!({
+                "supportedVersions": versions(),
+                "capabilities": { "tools": {} },
+                "instructions": guide::core(Caller::Tool),
+            }),
+            "tools/list" => self.list(),
+            "tools/call" => self.call(given, about[CLIENT]["name"].as_str().unwrap_or_default()),
+            method => return Err(unknown(method)),
+        };
+        if method != "tools/call" {
+            result["ttlMs"] = json!(LISTS_STAY_FOR_MILLIS);
+            result["cacheScope"] = json!("public");
+        }
+        result["resultType"] = json!("complete");
+        result["_meta"] = json!({ SERVER: itself() });
+        Ok(result)
+    }
+
+    fn respond_after_a_handshake(&self, method: &str, given: &Value) -> Result<Value, Problem> {
+        match method {
+            "initialize" => {
+                let asked = given.get("protocolVersion").and_then(Value::as_str).unwrap_or_default();
+                let revision = REVISIONS.iter().find(|known| **known == asked).unwrap_or(&REVISIONS[0]);
+                let name = given["clientInfo"]["name"].as_str().unwrap_or_default();
+                name.clone_into(&mut held(&self.client));
+                Ok(json!({
+                    "protocolVersion": revision,
+                    "capabilities": { "tools": {} },
+                    "serverInfo": itself(),
+                    "instructions": guide::core(Caller::Tool),
+                }))
+            }
+            "ping" => Ok(json!({})),
+            "tools/list" => Ok(self.list()),
+            "tools/call" => {
+                let client = held(&self.client).clone();
+                Ok(self.call(given, &client))
+            }
+            method => Err(unknown(method)),
+        }
+    }
+
+    fn list(&self) -> Value {
+        let tools = self.tools.offered().map(|tool| {
+            json!({
+                "name": tool.name,
+                "description": tool.about,
+                "inputSchema": (tool.takes)(),
+                "annotations": {
+                    "readOnlyHint": tool.only_reads,
+                    "destructiveHint": tool.may_destroy,
+                    "openWorldHint": false,
+                },
+            })
+        });
+        json!({ "tools": tools.collect::<Vec<_>>() })
+    }
+
+    fn call(&self, given: &Value, client: &str) -> Value {
+        let name = given.get("name").and_then(Value::as_str).unwrap_or_default();
+        let result = self.tools.call_by(client, name, given.get("arguments").unwrap_or(&Value::Null));
+        let is_error = result.is_err();
+        let text = result.unwrap_or_else(|problem| problem);
+        json!({ "content": [{ "type": "text", "text": text }], "isError": is_error })
+    }
+}
+
+fn unknown(method: &str) -> Problem {
+    Problem::new(METHOD_NOT_FOUND, format!("Method not found: {method}"))
+}
+
+fn versions() -> Vec<&'static str> {
+    [&[WITHOUT_A_HANDSHAKE], REVISIONS].concat()
+}
+
+fn itself() -> Value {
+    json!({ "name": "life", "version": env!("CARGO_PKG_VERSION") })
 }
 
 pub fn serve(input: impl BufRead, output: impl Write + Send + 'static, tools: Tools) -> io::Result<()> {
-    let output = Arc::new(Mutex::new(output));
-    let tools = Arc::new(tools);
+    let desk = Arc::new(Desk {
+        tools,
+        output: Mutex::new(output),
+        cancelled: Mutex::default(),
+        client: Mutex::default(),
+    });
     let mut running = Vec::new();
-    for line in input.lines() {
+    for line in input.split(b'\n') {
         let line = line?;
-        let Ok(message) = serde_json::from_str::<Value>(&line) else { continue };
-        let Some(id) = message.get("id").filter(|id| !id.is_null()).cloned() else { continue };
-        let (tools, output) = (tools.clone(), output.clone());
+        if line.iter().all(u8::is_ascii_whitespace) {
+            continue;
+        }
+        let Ok(message) = serde_json::from_slice::<Value>(&line) else {
+            desk.write(&Problem::new(NOT_JSON, "This line is not JSON").answer(&Value::Null));
+            continue;
+        };
+        if message["method"] == "notifications/cancelled" {
+            desk.cancel(&message["params"]["requestId"]);
+        }
+        let is_a_request = message.get("method").is_some();
+        let Some(id) = message.get("id").filter(|id| is_a_request && !id.is_null()).cloned() else {
+            continue;
+        };
+        desk.begin(&id);
+        let desk = desk.clone();
         running.retain(|call: &thread::JoinHandle<_>| !call.is_finished());
-        running.push(thread::spawn(move || {
-            let answer = match respond(&message, &tools) {
-                Ok(result) => json!({ "jsonrpc": "2.0", "id": id, "result": result }),
-                Err((code, problem)) => {
-                    json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": problem } })
-                }
-            };
-            if let Ok(mut output) = output.lock() {
-                let _ = writeln!(output, "{answer}").and_then(|()| output.flush());
-            }
-        }));
+        running.push(thread::spawn(move || desk.work(&id, &message)));
     }
     for call in running {
         let _ = call.join();
     }
     Ok(())
-}
-
-fn respond(message: &Value, tools: &Tools) -> Result<Value, (i64, String)> {
-    let given = message.get("params").cloned().unwrap_or_default();
-    match message.get("method").and_then(Value::as_str).unwrap_or_default() {
-        "initialize" => {
-            let asked = given.get("protocolVersion").and_then(Value::as_str).unwrap_or_default();
-            let revision = REVISIONS.iter().find(|known| **known == asked).unwrap_or(&REVISIONS[0]);
-            Ok(json!({
-                "protocolVersion": revision,
-                "capabilities": { "tools": {} },
-                "serverInfo": { "name": "life", "version": env!("CARGO_PKG_VERSION") },
-            }))
-        }
-        "ping" => Ok(json!({})),
-        "tools/list" => {
-            let tools = TOOLS.iter().map(|tool| {
-                json!({
-                    "name": tool.name,
-                    "description": tool.about,
-                    "inputSchema": (tool.takes)(),
-                    "annotations": { "readOnlyHint": tool.only_reads, "openWorldHint": false },
-                })
-            });
-            Ok(json!({ "tools": tools.collect::<Vec<_>>() }))
-        }
-        "tools/call" => {
-            let name = given.get("name").and_then(Value::as_str).unwrap_or_default();
-            let result = tools.call(name, given.get("arguments").unwrap_or(&Value::Null));
-            let is_error = result.is_err();
-            let text = result.unwrap_or_else(|problem| problem);
-            Ok(json!({ "content": [{ "type": "text", "text": text }], "isError": is_error }))
-        }
-        method => Err((METHOD_NOT_FOUND, format!("Method not found: {method}"))),
-    }
 }

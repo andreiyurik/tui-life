@@ -3,6 +3,7 @@ pub mod consent;
 pub mod describe;
 pub mod desk;
 pub mod keys;
+pub mod outside;
 pub mod preferences;
 pub mod provider;
 pub mod server;

@@ -1,0 +1,3 @@
+## Saved filters
+
+- A saved filter is a `filter` record: `life set --llm filter work-this-week title="Work this week" lists=work dates="late, next 7 days" priorities=high,medium`. A task must fit every part that is set: `lists` (refs, and `inbox`), `folders` (names, each counts as all its lists), `tags` with `tags_match` `any`, `all` or `none` (`none` alone means without any tag), `priorities` (high, medium, low, none, top), `dates` (some of `late`, `today`, `next 7 days`, `after 7 days`, `no date`), `words` in the title, `repeats` and `has_length`. `null` takes a part away. When you rename a folder, change it in `folders` too. A list that is gone matches nothing, so correct its filters.

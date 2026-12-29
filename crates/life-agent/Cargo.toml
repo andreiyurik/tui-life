@@ -10,6 +10,7 @@ life-core.workspace = true
 anthropic.workspace = true
 jiff.workspace = true
 reqwest.workspace = true
+rust_decimal.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true

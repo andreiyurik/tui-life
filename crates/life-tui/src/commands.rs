@@ -171,7 +171,7 @@ pub fn works_here(screen: &Screen, act: Act, history: History) -> bool {
             let mut categories = screen.data.money.categories.iter();
             categories.any(|one| one.category == *category && one.budget.is_some())
         }
-        Some(RowId::Need(..)) => false,
+        Some(RowId::Need(..) | RowId::Waiting) => false,
         _ => true,
     };
     let item = match chosen {
@@ -206,11 +206,19 @@ pub fn works_here(screen: &Screen, act: Act, history: History) -> bool {
         Act::Mark => entry.is_some() && screen.column() == Column::Tasks,
         Act::OpenFolder => screen.is_on_projects() && screen.project().is_some_and(Project::has_files),
         Act::Drop => is_a_thing && is_written,
-        Act::Edit => is_a_thing && !matches!(chosen, Some(RowId::Need(..) | RowId::Attachment(_))),
+        Act::Edit => {
+            is_a_thing && !matches!(chosen, Some(RowId::Need(..) | RowId::Waiting | RowId::Attachment(_)))
+        }
         Act::EditAll => {
             let has_fields = !matches!(
                 chosen,
-                Some(RowId::Need(..) | RowId::Folder(_) | RowId::Group(_) | RowId::Attachment(_))
+                Some(
+                    RowId::Need(..)
+                        | RowId::Waiting
+                        | RowId::Folder(_)
+                        | RowId::Group(_)
+                        | RowId::Attachment(_)
+                )
             );
             is_a_thing && has_fields
         }
@@ -221,6 +229,7 @@ pub fn works_here(screen: &Screen, act: Act, history: History) -> bool {
         Act::Rate => item.is_some(),
         Act::Target => matches!(chosen, Some(RowId::Measure(_) | RowId::MeasureDay(..))),
         Act::OpenLink => item.is_some_and(|item| item.link.is_some()),
+        Act::Waiting => screen.waits.is_some(),
         Act::Undo => history.can_undo,
         Act::Redo => history.can_redo,
         _ => true,

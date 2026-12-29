@@ -1,8 +1,7 @@
 use crate::keys::{Keys, Secret};
 use crate::provider::look::{Obstacle, Offer};
 use crate::provider::{CUT_SHORT, Call, DECLINED, DONE, Outcome, Piece, Step};
-use crate::server::guide;
-use crate::tools::TOOLS;
+use crate::tools::in_life;
 use anthropic::error::{ApiErrorKind, CallError, RequestError, StreamError};
 use anthropic::types::beta::messages::{
     BetaCacheControlEphemeral, BetaContentBlock, BetaContentBlockParam, BetaEffortLevel, BetaFallbacksParam,
@@ -11,6 +10,7 @@ use anthropic::types::beta::messages::{
 };
 use anthropic::types::beta::models::{BetaModelInfo, ModelListParams};
 use anthropic::{Client, ClientBuilder};
+use life_core::guide;
 use serde_json::{Map, Value};
 
 pub const PLACE: &str = "api.anthropic.com";
@@ -58,7 +58,7 @@ impl Claude {
             return Err(Obstacle::Problem("This key cannot use any Claude model.".to_owned()));
         }
         let offers = models.iter().map(|model| model.offer.clone()).collect();
-        let tools = TOOLS.iter().map(|tool| {
+        let tools = in_life().map(|tool| {
             let schema = BetaToolInputSchema::try_from((tool.takes)());
             schema.map(|schema| BetaTool::new(tool.name, schema).description(tool.about))
         });
@@ -172,7 +172,7 @@ impl Claude {
             self.messages.clone(),
             model.most_written.min(MOST_WRITTEN),
         )
-        .system(guide())
+        .system(guide::app())
         .cache_control(BetaCacheControlEphemeral::new());
         for tool in &self.tools {
             request = request.add_tool(tool.clone());
@@ -389,7 +389,7 @@ mod tests {
         assert_eq!(sent["output_config"]["effort"], "medium");
         assert_eq!(sent["thinking"]["type"], "adaptive");
         assert_eq!(sent["cache_control"]["type"], "ephemeral");
-        assert_eq!(sent["tools"].as_array().unwrap().len(), TOOLS.len());
+        assert_eq!(sent["tools"].as_array().unwrap().len(), in_life().count());
         assert_eq!(stage.server.last_request().header("anthropic-beta"), Some(FALLBACK));
         stage.claude.choose("claude-old");
         stage.claude.hear("And now?");

@@ -6,6 +6,7 @@ mod calendar;
 mod carry;
 mod choose;
 mod cockpit;
+mod consent;
 mod days;
 mod filters;
 mod find;
@@ -46,6 +47,7 @@ use answers::Answerer;
 use back::{turn_by, turns_the_wheel};
 use board::Wait;
 use choose::Chooser;
+use consent::{HOW_TO_SAY_WHY, Questions};
 use filters::{Draft, FilterStep};
 use find::Finder;
 use health::Measurer;
@@ -155,6 +157,7 @@ enum Typing {
     Amount(String, Date),
     Naming(Naming),
     Waiting(Wait),
+    Refusing(String),
     ProjectIn(Stage),
     Choosing,
     Writing,
@@ -202,6 +205,7 @@ struct Inner {
     anchor: Cell<Option<Anchor>>,
     movement: Cell<u64>,
     reminders: RefCell<VecDeque<Alert>>,
+    questions: Questions,
     is_away: Cell<bool>,
     touched_at: Cell<Option<Instant>>,
     is_pressed: Cell<bool>,
@@ -301,6 +305,7 @@ impl Ui {
             anchor: Cell::new(None),
             movement: Cell::new(0),
             reminders: RefCell::default(),
+            questions: Questions::default(),
             is_away: Cell::new(false),
             touched_at: Cell::new(None),
             is_pressed: Cell::new(false),
@@ -324,6 +329,7 @@ impl Ui {
             ui.reveal();
         }
         ui.watch_timer();
+        ui.look_for_questions(true);
         ui.notice_reminders();
         ui.show_reminder();
         ui.follow_files();
@@ -410,6 +416,10 @@ impl Ui {
                 ui.answer_with(key);
                 cx.stop_propagation();
                 cx.prevent_default();
+            } else if ui.is_asking() {
+                ui.answer_question_with(key);
+                cx.stop_propagation();
+                cx.prevent_default();
             } else if ui.type_in_picker(key)
                 || ui.rate_with(&on_us_layout(key))
                 || keymap.handle_key(&on_us_layout(key)).handled
@@ -439,7 +449,7 @@ impl Ui {
         });
         let ui = self.clone();
         app.on_paste(move |cx, text| {
-            if !ui.is_typing() && !ui.is_reminding() && !text.trim().is_empty() {
+            if !ui.is_typing() && !ui.is_reminding() && !ui.is_asking() && !text.trim().is_empty() {
                 let line = in_one_line(text).unwrap_or_else(|| text.trim().to_owned());
                 ui.open_capture(Typing::New, &line);
                 cx.prevent_default();
@@ -605,6 +615,7 @@ impl Ui {
         self.place_measurer();
         self.place_answerer();
         self.forget_answered_reminders();
+        self.renew_question();
         self.renew_finder();
         self.follow_files();
     }
@@ -632,6 +643,7 @@ impl Ui {
             Err(_) if self.shows_problem() => {}
             Err(error) => self.complain(&format!("Cannot read your data: {error}")),
         }
+        self.look_for_questions(new_minute);
         self.watch_timer();
         self.show_reminder();
         self.follow_files();
@@ -765,6 +777,7 @@ impl Ui {
             Typing::Naming(naming) => self.told_name(naming),
             Typing::Value(asked) => self.told_value(text, asked),
             Typing::Waiting(_) => self.told_wait(text),
+            Typing::Refusing(_) => HOW_TO_SAY_WHY.to_owned(),
             _ => self.preview_of(text),
         };
         self.read_line(text, &preview);
@@ -979,6 +992,7 @@ impl Ui {
         let understood = self.understand(text);
         let typing = self.0.typing.replace(Typing::Nothing);
         self.close_capture();
+        self.begin_to_read_again();
         let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
         let may_be_empty = matches!(typing, Typing::Naming(Naming::Filter) | Typing::Thought(..));
         if text.is_empty() && !may_be_empty {
@@ -1014,6 +1028,7 @@ impl Ui {
             Typing::Naming(naming) => self.give_name(naming, &text),
             Typing::New | Typing::Step(_) => self.add(understood, &text),
             Typing::Waiting(wait) => self.save_wait(wait, &text),
+            Typing::Refusing(question) => self.refuse_question(&question, &text),
             Typing::ProjectIn(stage) => self.add_project_in(stage, understood, &text),
             Typing::Value(asked) if asked.value_in(&text).is_empty() => {}
             Typing::Value(asked) if understood.is_none() => {

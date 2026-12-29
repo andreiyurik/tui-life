@@ -1,0 +1,191 @@
+use life_core::waiting::{Answer, Waiting};
+use life_core::{Store, exchange};
+use serde_json::Value;
+use std::io::Write;
+use std::path::Path;
+use std::process::{Command, Output, Stdio};
+use tempfile::TempDir;
+
+fn command(folder: &Path, arguments: &[&str]) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_life"));
+    command
+        .args(arguments)
+        .env("LIFE_DIR", folder)
+        .env("LIFE_DEVICE", "desktop")
+        .env("XDG_STATE_HOME", folder.join("state"));
+    command
+}
+
+fn life(folder: &Path, arguments: &[&str]) -> Output {
+    command(folder, arguments).output().unwrap()
+}
+
+fn text(output: &Output) -> String {
+    String::from_utf8_lossy(&output.stdout).into_owned()
+}
+
+fn said(folder: &Path, arguments: &[&str]) -> String {
+    let output = life(folder, arguments);
+    assert!(output.status.success(), "{arguments:?}: {output:?}");
+    text(&output)
+}
+
+fn refused(folder: &Path, arguments: &[&str]) -> String {
+    let output = life(folder, arguments);
+    assert!(!output.status.success() && output.stdout.is_empty(), "{arguments:?}: {output:?}");
+    String::from_utf8_lossy(&output.stderr).into_owned()
+}
+
+fn reference_of_the_question(told: &str) -> &str {
+    told.split("(waiting ").nth(1).unwrap().split(')').next().unwrap()
+}
+
+#[test]
+fn a_big_change_with_llm_waits_and_without_llm_is_saved_at_once() {
+    let folder = TempDir::new().unwrap();
+    let folder = folder.path();
+    let told = said(folder, &["add", "--llm", "coffee 4 usd", "Call Anna"]);
+    assert!(told.starts_with("Waits for the person, nothing is saved yet (waiting "), "{told}");
+    assert!(told.contains(&format!("life waiting {}", reference_of_the_question(&told))), "{told}");
+    assert!(said(folder, &["list", "transaction"]).is_empty() && said(folder, &["list", "entry"]).is_empty());
+    assert_eq!(said(folder, &["add", "--llm", "Call Olga"]).lines().count(), 1);
+    assert!(said(folder, &["add", "tea 3 usd"]).starts_with("added expense: "));
+    let expense: Value = serde_json::from_str(&said(folder, &["list", "transaction"])).unwrap();
+    let expense = expense["ref"].as_str().unwrap();
+    for arguments in [
+        &["set", "--llm", "transaction", expense, "amount=\"5\""][..],
+        &["drop", "--llm", "transaction", expense],
+    ] {
+        assert!(said(folder, arguments).starts_with("Waits for the person"), "{arguments:?}");
+    }
+    let mut apply = command(folder, &["apply", "--llm"]);
+    let apply = apply.stdin(Stdio::piped()).stdout(Stdio::piped()).spawn();
+    let mut apply = apply.unwrap();
+    let line = format!("{{\"do\":\"drop\",\"kind\":\"transaction\",\"ref\":\"{expense}\"}}\n");
+    apply.stdin.take().unwrap().write_all(line.as_bytes()).unwrap();
+    assert!(text(&apply.wait_with_output().unwrap()).starts_with("Waits for the person"));
+    assert!(said(folder, &["list", "transaction"]).contains("\"amount\":\"3\""));
+    assert_eq!(said(folder, &["waiting"]).matches(": still waits").count(), 3);
+    let due = said(folder, &["due"]);
+    assert!(
+        due.starts_with("an assistant on the command line wants to save 2 changes. Answer in Life: ga\n"),
+        "{due}"
+    );
+}
+
+#[test]
+fn asking_before_every_change_counts_for_commands_too() {
+    let folder = TempDir::new().unwrap();
+    let state = folder.path().join("state/life");
+    std::fs::create_dir_all(&state).unwrap();
+    std::fs::write(state.join("assistant.json"), "{\"asks_always\":true}").unwrap();
+    assert!(said(folder.path(), &["add", "--llm", "Call Anna"]).starts_with("Waits for the person"));
+    assert!(said(folder.path(), &["add", "Call Anna"]).starts_with("added task"));
+}
+
+#[test]
+fn undo_with_llm_never_takes_back_what_the_person_did() {
+    let folder = TempDir::new().unwrap();
+    let folder = folder.path();
+    said(folder, &["add", "--llm", "Of the assistant"]);
+    said(folder, &["add", "Of the person"]);
+    assert!(refused(folder, &["undo", "--llm"]).contains("made by the person"));
+    assert_eq!(said(folder, &["undo"]), "undo: Of the person (entry)\n");
+    assert_eq!(said(folder, &["undo", "--llm"]), "undo: Of the assistant (entry)\n");
+    assert!(refused(folder, &["undo", "--llm"]).contains("nothing to undo"));
+}
+
+#[test]
+fn redo_with_llm_is_refused() {
+    let folder = TempDir::new().unwrap();
+    said(folder.path(), &["add", "--llm", "Of the assistant"]);
+    said(folder.path(), &["undo"]);
+    assert!(refused(folder.path(), &["redo", "--llm"]).contains("Only the person can redo."));
+    assert!(said(folder.path(), &["redo"]).starts_with("redo: "));
+    assert!(said(folder.path(), &["list", "entry"]).contains("Of the assistant"));
+}
+
+#[test]
+fn waiting_tells_what_became_of_it_and_cannot_answer() {
+    let folder = TempDir::new().unwrap();
+    let folder = folder.path();
+    let told = said(folder, &["add", "--llm", "coffee 4 usd"]);
+    let reference = reference_of_the_question(&told);
+    assert_eq!(
+        said(folder, &["waiting", reference]),
+        format!("{reference}: still waits, asked just now\nAnswer in Life: ga\n")
+    );
+    assert!(!life(folder, &["waiting", reference, "yes"]).status.success());
+    let store = Store::open(folder, "desktop").unwrap();
+    let now = jiff::Timestamp::now();
+    let answer = Answer::Refused { at: now, said: "it was 13.50".to_owned() };
+    Waiting::beside(&store).answer(reference, now, |_| answer).unwrap();
+    assert!(said(folder, &["waiting", reference]).ends_with("They say: it was 13.50\n"));
+    assert_eq!(said(folder, &["waiting"]), "nothing waits\n");
+    let json: Value = serde_json::from_str(&said(folder, &["waiting", reference, "--json"])).unwrap();
+    assert_eq!(json[0]["answer"]["is"], "refused");
+    assert!(refused(folder, &["waiting", "nobody"]).contains("no change \"nobody\""));
+}
+
+#[test]
+fn mcp_setup_prints_this_program_and_the_data_folder() {
+    let folder = TempDir::with_prefix("life with a space").unwrap();
+    let told = said(folder.path(), &["mcp", "--setup"]);
+    let (program, data) = (env!("CARGO_BIN_EXE_life"), folder.path().display());
+    for part in [
+        format!("--env 'LIFE_DIR={data}' --env LIFE_DEVICE=desktop -- {program} mcp"),
+        format!("\"command\": \"{program}\""),
+        format!("\"LIFE_DIR\": \"{data}\""),
+        "Nothing is changed by this command".to_owned(),
+    ] {
+        assert!(told.contains(&part), "{part} is missing in\n{told}");
+    }
+    assert_eq!(std::fs::read_dir(folder.path()).unwrap().count(), 0);
+}
+
+#[test]
+fn mcp_answers_over_standard_output_and_ends_with_its_input() {
+    let folder = TempDir::new().unwrap();
+    for (device, part) in [("desktop", "Life is empty so far"), ("Not A Name", "is not a device name")] {
+        let mut server = command(folder.path(), &["mcp"]);
+        let server = server.env("LIFE_DEVICE", device).stdin(Stdio::piped()).stdout(Stdio::piped());
+        let mut server = server.stderr(Stdio::piped()).spawn().unwrap();
+        let call = "{\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"context\"}}\n";
+        server.stdin.take().unwrap().write_all(call.as_bytes()).unwrap();
+        let output = server.wait_with_output().unwrap();
+        assert!(output.status.success() && output.stderr.is_empty(), "{output:?}");
+        assert!(text(&output).lines().count() == 1 && text(&output).contains(part), "{output:?}");
+    }
+}
+
+#[test]
+fn show_is_short_and_with_json_it_is_the_whole_view() {
+    let folder = TempDir::new().unwrap();
+    let folder = folder.path();
+    said(folder, &["add", "balance bank 1200 usd", "book Dune", "Call Anna #calls"]);
+    let day = jiff::Zoned::now().date();
+    for area in exchange::AREAS.iter().filter(|area| **area != "project") {
+        assert!(said(folder, &["show", area]).starts_with("# "), "{area}");
+        let shown: Value = serde_json::from_str(&said(folder, &["show", area, "--json"])).unwrap();
+        let store = Store::open(folder, "desktop").unwrap();
+        let seen = life_core::Snapshot::of(&store, day, day);
+        assert_eq!(shown, exchange::show(&seen, area, None).unwrap(), "{area}");
+    }
+    let context = said(folder, &["context"]);
+    assert!(context.contains("Call Anna") && !context.contains("1200"), "{context}");
+    let context: Value = serde_json::from_str(&said(folder, &["context", "--json"])).unwrap();
+    assert_eq!(context["form"], "life.context/1");
+    assert!(refused(folder, &["context", "gossip"]).contains("use large, money or health"));
+}
+
+#[test]
+fn the_guide_has_topics_and_a_refused_change_names_one() {
+    let folder = TempDir::new().unwrap();
+    let folder = folder.path();
+    assert!(said(folder, &["guide"]).contains("`life guide <topic>`: lines, tasks"));
+    assert!(said(folder, &["guide", "money"]).starts_with("## Money"));
+    assert!(refused(folder, &["guide", "cooking"]).contains("use one of lines"));
+    let wrong = ["set", "habit", "new", "title=Run", "per_week=9"];
+    assert!(refused(folder, &[&wrong[..], &["--llm"]].concat()).contains("life guide habits"));
+    assert!(!refused(folder, &wrong).contains("life guide"));
+}

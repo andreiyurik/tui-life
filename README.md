@@ -553,6 +553,32 @@ What the assistant reads to answer you, including health and money, goes where t
 
 With the Claude API, Life uses Claude Opus 5.6 unless you choose another model. When Claude declines a question for safety reasons, the API may answer it with another Claude model.
 
+### Assistants outside Life
+
+Claude Desktop, Claude Code and other apps can work with your days too:
+
+```sh
+life mcp --setup
+```
+
+prints what to copy into each app and changes nothing itself. The app gets the same tools as the assistant in Life, and nothing else of your computer from Life. An assistant that runs commands can use `life` itself: tell it to begin with `life context` and `life guide`, and to put `--llm` into every command that changes something.
+
+- Small things are saved at once, as in the chat.
+- Money, goals, deletions and the other big changes wait for you. The Cockpit says so first under "Needs you", every page shows `1 change waits ga` in the last line, and `life due` tells it too. Life never opens the question by itself.
+- `ga` opens it: what would change, in plain words and made from your data of this moment. Text of the change stands behind a bar `│`; what stands outside the bar is said by Life. The name of the app is what the app calls itself.
+
+| Key | What it does |
+| --- | --- |
+| `Enter` | Saves all of it, and one `u` takes it back. It works once the question has been open for a moment |
+| `Esc` | Refuses, and the assistant is told |
+| `r` | Refuses with your words, such as `it was 13.50` |
+| `l` | Later: it keeps waiting. A click beside the window and the back button do the same |
+| `j` `k` | Scroll a long one |
+
+A question waits 7 days on the computer where it was asked. `life waiting` lists what waits and tells what became of it, but only Life itself can say yes. An assistant can undo only its own small changes, never yours and never one you approved.
+
+What the app reads goes to the company behind its model. The general account, `life context`, leaves money and health out and says so; they are told when they are asked for by name. This goes by the kind of a record: a task called "Pay back Marta 200" is a task. Other programs that run as you can write to `~/life` without Life, so all this stops mistakes, not an attacker.
+
 ## Days of your life
 
 Type `born 1990-05-31` once and Life counts how many days are left and how many of them are free, without sleep, work and chores. `s` and "Days of your life" sets how many years to plan for (80) and an average day: 8 hours of sleep, 6 of work with weekends counted in, 4 of meals, chores and the way. These numbers are a plan, not a forecast.
@@ -593,6 +619,7 @@ The key of this device and the list of the others are in `~/.local/state/life/sy
 
 ```sh
 life today
+life context
 life show money
 life show tasks ~work
 life show tasks "Work this week"
@@ -613,9 +640,13 @@ life due --notify
 life remind
 life ledger > life.journal
 life guide
+life waiting
+life mcp --setup
 ```
 
-`life show tasks` prints the tasks of one list: `today`, `tomorrow`, `next`, `inbox`, `all`, `done`, `~work`, `#calls` or the name of a filter. For a list it counts the finished tasks and prints them only when asked, as in `"~work done"` or `"~work all"`. `life find` looks for words in everything and prints each match with its kind and ref. `life show board ~work by priority` prints the columns of a board, `life show matrix` the four fields with their rules, and `life show timeline` the tasks from their first to their last day, for the days you name. `life show calendar` prints some days with their things, how long they take and the free time between 7:00 and 21:00: `2026-12-28..2027-01-03`, `mon..fri`, `tomorrow`, `next` or `2027-01`. `life show focus` prints the focused time of `today`, `week`, `month`, `year` or `"last week"` by list, tag and task. `life show statistics` prints what the statistics show for the same periods, `life show habits` the amounts of every day, and `life show projects` each project with its stage, its next step, its open tasks and attached paths. `life show project work` prints everything about one project as Markdown for a person or an LLM, and `--json` gives the same facts to a program. `all` after it leaves nothing out but old finished tasks. `life due --notify` sends a desktop notification only when something is due: a bill, a deadline, the weekly review, a tape measurement or old account balances. `life remind` waits for reminders and sends each one on time; `life remind --once` sends what is due now and ends. `life status` counts the days of your life and the free ones among them. `life ledger` exports the money as an hledger journal. `--help` or `-h` after any command only prints the help, and a word such as `--halp` that a command does not know is refused: nothing is saved then. `life guide` prints the instructions for an LLM assistant, and `life apply` lets it write many changes at once, all or nothing.
+`life show` prints an area in short: what matters now, with a ref for each thing, and a last line that says what was left out. `all` after the area leaves nothing out. `--json` gives a program every field, so a script that reads `life show` needs `--json`. `life context` puts your day, goals, projects and what is stuck on one page for an assistant; `large` says more, and `money` and `health` add those.
+
+`life show tasks` prints the tasks of one list: `today`, `tomorrow`, `next`, `inbox`, `all`, `done`, `~work`, `#calls` or the name of a filter. For a list it counts the finished tasks and prints them only when asked, as in `"~work done"` or `"~work all"`. `life find` looks for words in everything and prints each match with its kind and ref. `life show board ~work by priority` prints the columns of a board, `life show matrix` the four fields with their rules, and `life show timeline` the tasks from their first to their last day, for the days you name. `life show calendar` prints some days with their things, how long they take and the free time between 7:00 and 21:00: `2026-12-28..2027-01-03`, `mon..fri`, `tomorrow`, `next` or `2027-01`. `life show focus` prints the focused time of `today`, `week`, `month`, `year` or `"last week"` by list, tag and task. `life show statistics` prints what the statistics show for the same periods, `life show habits` the amounts of every day, and `life show projects` each project with its stage, its next step, its open tasks and attached paths. `life show project work` prints everything about one project as Markdown for a person or an LLM, and `--json` gives the same facts to a program. `all` after it leaves nothing out but old finished tasks. `life due --notify` sends a desktop notification only when something is due: a bill, a deadline, the weekly review, a tape measurement or old account balances. `life remind` waits for reminders and sends each one on time; `life remind --once` sends what is due now and ends. `life status` counts the days of your life and the free ones among them. `life ledger` exports the money as an hledger journal. `--help` or `-h` after any command only prints the help, and a word such as `--halp` that a command does not know is refused: nothing is saved then. `life guide` prints a short guide for an LLM assistant and the names of its topics, `life guide money` one topic, and `life apply` lets it write many changes at once, all or nothing. With `--llm`, a big change such as money, a goal or a deletion waits for you instead of being saved.
 
 ## Parts
 
@@ -700,6 +731,13 @@ To try a real agent on sample data without the interface:
 ```sh
 cargo run -p life-agent --example talk -- claude "How much did I spend on food?"
 cargo run -p life-agent --example talk -- local "How much did I spend on food?"
+```
+
+To see how well a model works with Life, 24 questions with known answers run on sample data. Every model but a local one has to be allowed with `--paid`:
+
+```sh
+cargo run -p life-agent --example ask -- local all
+cargo run -p life-agent --example ask -- claude-api all --paid
 ```
 
 ## Android
