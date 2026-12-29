@@ -1,17 +1,21 @@
 use crate::project::{DECISION, FACT, Project, Stage, tasks_by_step};
+use crate::series::days_between;
 use crate::snapshot::Snapshot;
 use crate::tasks::{List, Tasks};
-use crate::text::length_text;
+use crate::text::{length_text, with_capital, with_plain_ends, without_controls};
 use crate::today::{Entry, EntryState, EntryType, Priority};
 use jiff::ToSpan;
 use jiff::civil::Date;
 use serde::Serialize;
 use std::cmp::Reverse;
-use std::collections::BTreeMap;
-use std::fmt::Write;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub const FORM: &str = "life.project/1";
 pub const DAYS_BACK: i64 = 14;
+const ACTIVE: &str = "active";
+const DAYS_WITHOUT_A_YEAR: i64 = 300;
+const HOW_TO_DECIDE: &str =
+    "None yet. Press a and type decision One page first, or fact Olga makes the photos";
 const ALL: &str = "all";
 const TASKS: usize = 12;
 const EVENTS: usize = 10;
@@ -22,11 +26,12 @@ const FILES: usize = 10;
 const DONE_IN_ALL: usize = 100;
 const MOST_NAMES: usize = 30;
 
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Aim {
     #[serde(rename = "ref")]
     pub reference: String,
     pub title: String,
+    pub state: String,
     pub due: Date,
 }
 
@@ -250,6 +255,23 @@ fn lately(snapshot: &Snapshot, list: &str) -> Vec<Lately> {
     lines
 }
 
+fn open_by_step<'a>(tasks: &'a Tasks, list: &str, today: Date) -> Vec<&'a Entry> {
+    let steps = tasks_by_step(tasks, list, today);
+    let holder = |step: &&'a Entry| {
+        let parent = step.parent.as_ref()?;
+        steps.iter().copied().find(|known| known.reference == *parent)
+    };
+    let mut open: Vec<&Entry> = Vec::new();
+    let mut seen = BTreeSet::new();
+    for step in &steps {
+        let shown = holder(step).unwrap_or(step);
+        if seen.insert(shown.reference.as_str()) {
+            open.push(shown);
+        }
+    }
+    open
+}
+
 impl Brief {
     pub fn of(snapshot: &Snapshot, project: &Project, is_whole: bool) -> Self {
         let (tasks, today) = (&snapshot.tasks, snapshot.today.day);
@@ -260,8 +282,9 @@ impl Brief {
             let is_it = |entry: &Entry| Some(&entry.reference) == project.next_step.as_ref();
             is_it(entry) || entry.subtasks.iter().any(is_it)
         };
-        let open = tasks_by_step(tasks, list, today).into_iter().filter(|task| task.parent.is_none());
-        let open: Vec<Step> = open.map(|task| step(task, is_whole || is_next(task))).collect();
+        let open = open_by_step(tasks, list, today);
+        let tasks_open = open.len();
+        let open: Vec<Step> = open.into_iter().map(|task| step(task, is_whole || is_next(task))).collect();
         let (open_tasks, open_left) = cut(open, most(TASKS));
 
         let is_ahead = |entry: &&Entry| {
@@ -318,10 +341,6 @@ impl Brief {
             true => format!("life show tasks ~{list} done"),
             false => format!("life show project {list} {ALL}"),
         });
-        let goal = |goal: &String| {
-            let goal = snapshot.today.goals.iter().find(|known| known.reference == *goal)?;
-            Some(Aim { reference: goal.reference.clone(), title: goal.title.clone(), due: goal.due })
-        };
         Self {
             form: FORM,
             written: today,
@@ -335,9 +354,9 @@ impl Brief {
             ask_on: project.ask_on,
             next_step: project.next_step.clone(),
             quiet_days: project.quiet_days,
-            goals: project.goals.iter().filter_map(goal).collect(),
+            goals: project.aims.clone(),
             tasks_done: project.tasks_done,
-            tasks_open: project.open_tasks,
+            tasks_open,
             focus_minutes_this_week: project.focus_minutes_this_week,
             focus_minutes_in_all: project.focus_minutes_in_all,
             open_tasks,
@@ -355,136 +374,287 @@ impl Brief {
     }
 
     pub fn markdown(&self) -> String {
-        let mut text = format!("# {}\n\n{}\n", one_line(&self.title), self.opening());
-        if let Some(purpose) = &self.purpose {
-            let _ = writeln!(text, "\n{}", quoted(purpose, ""));
-        }
-        let _ = write!(text, "\n{}", self.summary());
-        let open = format!("Open tasks, {}", self.tasks_open);
-        section(&mut text, &open, self.open_tasks.iter().map(|task| self.task(task, "")));
-        section(&mut text, "Events", self.events.iter().map(|event| self.thing(event)));
-        section(&mut text, "Decisions", self.decisions.iter().map(|note| self.note(note)));
-        section(&mut text, "Facts", self.facts.iter().map(|note| self.note(note)));
-        section(&mut text, "Notes", self.notes.iter().map(|note| self.note(note)));
-        let days = format!("Last {DAYS_BACK} days");
-        section(&mut text, &days, self.lately.iter().map(Lately::line));
-        section(
-            &mut text,
-            "Done tasks, the newest first",
-            self.done_tasks.iter().map(|task| self.note(task)),
-        );
-        section(
-            &mut text,
-            "Files, paths only",
-            self.files.iter().map(|file| format!("- {}", one_line(&file.path))),
-        );
-        if let Some(more) = &self.more {
-            let _ = writeln!(text, "\nLeft out: {}. To read it: {more}", self.left_out.told());
-        }
-        text
+        self.lines(Reader::Llm).iter().fold(String::new(), |text, line| text + &line.markdown() + "\n")
     }
 
-    fn opening(&self) -> String {
-        let since = self.since.map(|since| format!(" since {since}")).unwrap_or_default();
-        let state = match self.state {
+    pub fn lines(&self, reader: Reader) -> Vec<Line> {
+        Page { brief: self, reader, lines: Vec::new() }.written()
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reader {
+    Person,
+    Llm,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Role {
+    Title,
+    State,
+    Heading,
+    Item,
+    Purpose,
+    Details,
+    Hint,
+    Blank,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Line {
+    pub role: Role,
+    pub depth: usize,
+    pub text: String,
+}
+
+impl Line {
+    fn markdown(&self) -> String {
+        let mark = match self.role {
+            Role::Title => "# ",
+            Role::Heading => "## ",
+            Role::Item => "- ",
+            Role::Purpose | Role::Details => "> ",
+            Role::State | Role::Hint | Role::Blank => "",
+        };
+        format!("{}{mark}{}", "  ".repeat(self.depth), self.text).trim_end().to_owned()
+    }
+}
+
+struct Page<'a> {
+    brief: &'a Brief,
+    reader: Reader,
+    lines: Vec<Line>,
+}
+
+impl Page<'_> {
+    fn is_for_a_person(&self) -> bool {
+        self.reader == Reader::Person
+    }
+
+    fn say(&mut self, role: Role, depth: usize, text: impl Into<String>) {
+        self.lines.push(Line { role, depth, text: text.into() });
+    }
+
+    fn quote(&mut self, role: Role, depth: usize, text: &str) {
+        for line in with_plain_ends(text).trim().lines() {
+            self.say(role, depth, without_controls(line).trim_end());
+        }
+    }
+
+    fn head(&mut self, title: &str) {
+        self.say(Role::Blank, 0, "");
+        self.say(Role::Heading, 0, title);
+        self.say(Role::Blank, 0, "");
+    }
+
+    fn written(mut self) -> Vec<Line> {
+        let brief = self.brief;
+        if !self.is_for_a_person() {
+            self.say(Role::Title, 0, one_line(&brief.title));
+            self.say(Role::Blank, 0, "");
+        }
+        let state = self.state();
+        if self.is_for_a_person() {
+            self.purpose();
+            self.say(Role::State, 0, state);
+        } else {
+            self.say(Role::State, 0, state);
+            self.say(Role::Blank, 0, "");
+            self.purpose();
+        }
+        if self.is_for_a_person() {
+            self.say(Role::Blank, 0, "");
+        }
+        self.summary();
+        if !brief.open_tasks.is_empty() {
+            self.head(&format!("Open tasks, {}", brief.tasks_open));
+            brief.open_tasks.iter().for_each(|task| self.task(task, 0));
+        }
+        if !brief.events.is_empty() {
+            self.head("Events");
+            brief.events.iter().for_each(|event| self.thing(event, true));
+        }
+        let kept = [("Decisions", &brief.decisions), ("Facts", &brief.facts), ("Notes", &brief.notes)];
+        for (title, notes) in kept.into_iter().filter(|(_, notes)| !notes.is_empty()) {
+            self.head(title);
+            notes.iter().for_each(|note| self.thing(note, false));
+        }
+        if self.is_for_a_person() && brief.decisions.is_empty() && brief.facts.is_empty() {
+            self.head("Decisions and facts");
+            self.say(Role::Hint, 0, HOW_TO_DECIDE);
+        }
+        if !brief.lately.is_empty() {
+            self.head(&format!("Last {DAYS_BACK} days"));
+            brief.lately.iter().for_each(|line| self.lately(line));
+        }
+        if !brief.done_tasks.is_empty() {
+            self.head("Done tasks, the newest first");
+            brief.done_tasks.iter().for_each(|task| self.thing(task, false));
+        }
+        if !brief.files.is_empty() {
+            self.head("Files, paths only");
+            brief.files.iter().for_each(|file| self.say(Role::Item, 0, one_line(&file.path)));
+        }
+        if let Some(more) = &brief.more {
+            let told = brief.left_out.told();
+            self.say(Role::Blank, 0, "");
+            if self.is_for_a_person() {
+                self.say(Role::Hint, 0, format!("Not shown here: {told}"));
+            } else {
+                self.say(Role::Hint, 0, format!("Left out: {told}. To read it: {more}"));
+            }
+        }
+        self.lines
+    }
+
+    fn purpose(&mut self) {
+        if let Some(purpose) = &self.brief.purpose {
+            self.quote(Role::Purpose, 0, purpose);
+            self.say(Role::Blank, 0, "");
+        }
+    }
+
+    fn state(&self) -> String {
+        let brief = self.brief;
+        let since = brief.since.map(|since| format!(" since {}", self.date(since))).unwrap_or_default();
+        let state = match brief.state {
             None => "a list that is not on the board of projects".to_owned(),
-            Some(stage) if self.state_is_assumed => format!("{}, nobody chose a stage yet", stage.name()),
+            Some(stage) if brief.state_is_assumed => {
+                format!("{}, nobody chose a stage yet", stage.name())
+            }
             Some(Stage::Waiting) => {
-                let waiting_for = self.waiting_for.as_deref().map(one_line).unwrap_or_default();
-                let ask_on = self.ask_on.map(|day| match self.told(day) {
-                    near if near.starts_with(char::is_alphabetic) => format!(", ask again {near}"),
+                let ask_on = brief.ask_on.map(|day| match self.told(day) {
+                    near if near.starts_with("to") => format!(", ask again {near}"),
                     date => format!(", ask again on {date}"),
                 });
-                format!("waiting{since} for {waiting_for}{}", ask_on.unwrap_or_default())
+                format!("waiting{since}{}", ask_on.unwrap_or_default())
             }
             Some(stage) => format!("{}{since}", stage.name()),
         };
-        format!("Project {}, {state}. Written {}.", self.reference, self.written)
+        match self.reader {
+            Reader::Person => with_capital(&state),
+            Reader::Llm => format!("Project {}, {state}. Written {}.", brief.reference, brief.written),
+        }
     }
 
-    fn summary(&self) -> String {
-        let steps = self.open_tasks.iter().flat_map(|task| std::iter::once(task).chain(&task.subtasks));
-        let next = steps.into_iter().find(|step| Some(&step.reference) == self.next_step.as_ref());
-        let next = next.map(|step| {
-            let day = self.days(step).map(|day| format!(", {day}")).unwrap_or_default();
-            format!("- Next step: {} (ref {}{day})", one_line(&step.text), step.reference)
-        });
-        let lacks = (self.state == Some(Stage::Active) && self.next_step.is_none())
-            .then(|| "- No next step".to_owned());
-        let quiet = self.is_quiet.then(|| format!("- Quiet for {} days", self.quiet_days));
-        let goals = self.goals.iter().map(|goal| {
-            format!("- Goal: {}, due {} (ref {})", one_line(&goal.title), goal.due, goal.reference)
-        });
-        let tasks = format!("- Tasks: {} done, {} open", self.tasks_done, self.tasks_open);
-        let focus = (self.focus_minutes_in_all > 0).then(|| {
-            let (week, all) = (self.focus_minutes_this_week, self.focus_minutes_in_all);
-            format!("- Focus: {} this week, {} in all", length_text(week), length_text(all))
-        });
-        let lines = next.into_iter().chain(lacks).chain(quiet).chain(goals).chain([tasks]).chain(focus);
-        lines.fold(String::new(), |text, line| text + &line + "\n")
+    fn summary(&mut self) {
+        let brief = self.brief;
+        if let Some(reason) = brief.waiting_for.as_deref().filter(|_| brief.state == Some(Stage::Waiting)) {
+            self.say(Role::Item, 0, format!("Waits for: {}", one_line(reason)));
+        }
+        let steps = brief.open_tasks.iter().flat_map(|task| std::iter::once(task).chain(&task.subtasks));
+        if let Some(step) = steps.into_iter().find(|step| Some(&step.reference) == brief.next_step.as_ref()) {
+            let facts = self.reference(&step.reference).into_iter().chain(self.days(step)).collect();
+            self.say(Role::Item, 0, format!("Next step: {}", with_facts(&step.text, facts)));
+        }
+        if brief.state == Some(Stage::Active) && brief.next_step.is_none() {
+            self.say(Role::Item, 0, "No next step");
+        }
+        if brief.is_quiet {
+            self.say(Role::Item, 0, format!("Quiet for {} days", brief.quiet_days));
+        }
+        for goal in &brief.goals {
+            let state = (goal.state != ACTIVE).then(|| goal.state.clone());
+            let due = format!("due {}", self.date(goal.due));
+            let facts = self.reference(&goal.reference).into_iter().chain(state).chain([due]).collect();
+            self.say(Role::Item, 0, format!("Goal: {}", with_facts(&goal.title, facts)));
+        }
+        self.say(Role::Item, 0, format!("Tasks: {} done, {} open", brief.tasks_done, brief.tasks_open));
+        if brief.focus_minutes_in_all > 0 {
+            let (week, all) = (brief.focus_minutes_this_week, brief.focus_minutes_in_all);
+            let told = format!("Focus: {} this week, {} in all", length_text(week), length_text(all));
+            self.say(Role::Item, 0, told);
+        }
+    }
+
+    fn reference(&self, reference: &str) -> Option<String> {
+        (!self.is_for_a_person()).then(|| format!("ref {reference}"))
+    }
+
+    fn date(&self, day: Date) -> String {
+        if !self.is_for_a_person() {
+            return day.to_string();
+        }
+        let is_far = days_between(self.brief.written, day).abs() > DAYS_WITHOUT_A_YEAR;
+        day.strftime(if is_far { "%-d %b %Y" } else { "%-d %b" }).to_string()
     }
 
     fn told(&self, day: Date) -> String {
-        let days = crate::series::days_between(self.written, day);
-        match days {
-            0 => format!("today {day}"),
-            1 => format!("tomorrow {day}"),
-            _ => day.to_string(),
-        }
+        let near = match days_between(self.brief.written, day) {
+            0 => "today",
+            1 => "tomorrow",
+            _ => return self.date(day),
+        };
+        if self.is_for_a_person() { near.to_owned() } else { format!("{near} {day}") }
     }
 
     fn days(&self, step: &Step) -> Option<String> {
         let last = step.last_day.or(step.day);
-        let late = if last.is_some_and(|last| last < self.written) { "late, " } else { "" };
+        let late = if last.is_some_and(|last| last < self.brief.written) { "late, " } else { "" };
         let time = step.time.as_ref().map(|time| format!(" {time}")).unwrap_or_default();
         match (step.day, step.last_day) {
-            (Some(first), Some(last)) => Some(format!("{late}{first} to {last}{time}")),
+            (Some(first), Some(last)) => {
+                Some(format!("{late}{} to {}{time}", self.date(first), self.date(last)))
+            }
             (Some(day), None) => Some(format!("{late}{}{time}", self.told(day))),
             (None, _) => step.month.as_ref().map(|month| format!("in {month}")),
         }
     }
 
-    fn facts_of(&self, step: &Step, is_open: bool) -> String {
-        let mut facts = vec![format!("ref {}", step.reference)];
+    fn facts_of(&self, step: &Step, is_open: bool) -> Vec<String> {
+        let mut facts: Vec<String> = self.reference(&step.reference).into_iter().collect();
         facts.extend(self.days(step).filter(|_| is_open));
         facts.extend(step.top.then(|| "main task".to_owned()));
         facts.extend(step.priority.map(|priority| format!("{} priority", priority.name())));
         facts.extend(step.minutes.map(length_text));
         facts.extend(step.repeat.clone());
-        facts.extend(step.section.as_deref().map(one_line));
-        let goal = self.goals.iter().find(|goal| Some(&goal.reference) == step.goal.as_ref());
-        facts.extend(goal.map(|goal| format!("for {}", one_line(&goal.title))));
+        facts.extend(step.section.clone());
+        let goal = self.brief.goals.iter().find(|goal| Some(&goal.reference) == step.goal.as_ref());
+        facts.extend(goal.map(|goal| format!("for {}", goal.title)));
         facts.extend(step.tags.iter().map(|tag| format!("#{tag}")));
         facts.extend(step.has_details.then(|| "has details".to_owned()));
-        facts.join(", ")
+        facts
     }
 
-    fn task(&self, task: &Step, indent: &str) -> String {
+    fn task(&mut self, task: &Step, depth: usize) {
         let is_done = task.state == Some(EntryState::Done);
         let mark = if is_done { "x" } else { " " };
-        let mut lines =
-            vec![format!("{indent}- [{mark}] {} ({})", one_line(&task.text), self.facts_of(task, !is_done))];
-        let inside = format!("{indent}  ");
-        lines.extend(task.details.as_deref().map(|details| quoted(details, &inside)));
-        lines.extend(task.subtasks.iter().map(|subtask| self.task(subtask, &inside)));
-        lines.join("\n")
+        let told = with_facts(&task.text, self.facts_of(task, !is_done));
+        self.say(Role::Item, depth, format!("[{mark}] {told}"));
+        if let Some(details) = &task.details {
+            self.quote(Role::Details, depth + 1, details);
+        }
+        task.subtasks.iter().for_each(|subtask| self.task(subtask, depth + 1));
     }
 
-    fn thing(&self, event: &Step) -> String {
-        self.with_details(format!("- {} ({})", one_line(&event.text), self.facts_of(event, true)), event)
-    }
-
-    fn note(&self, note: &Step) -> String {
-        let day = note.day.map(|day| format!("{day}: ")).unwrap_or_default();
-        self.with_details(format!("- {day}{} ({})", one_line(&note.text), self.facts_of(note, false)), note)
-    }
-
-    fn with_details(&self, line: String, step: &Step) -> String {
-        match &step.details {
-            Some(details) => format!("{line}\n{}", quoted(details, "  ")),
-            None => line,
+    fn thing(&mut self, step: &Step, is_ahead: bool) {
+        let day = step.day.filter(|_| !is_ahead).map(|day| format!("{}: ", self.date(day)));
+        let told = with_facts(&step.text, self.facts_of(step, is_ahead));
+        self.say(Role::Item, 0, day.unwrap_or_default() + &told);
+        if let Some(details) = &step.details {
+            self.quote(Role::Details, 1, details);
         }
     }
+
+    fn lately(&mut self, line: &Lately) {
+        let what = match line.what {
+            What::Focus => "focus",
+            What::Done => "done",
+        };
+        let facts = self.reference(&line.reference).into_iter().chain(line.minutes.map(length_text));
+        let told = with_facts(&line.text, facts.collect());
+        self.say(Role::Item, 0, format!("{}: {what} {told}", self.date(line.day)));
+    }
+}
+
+fn with_facts(words: &str, facts: Vec<String>) -> String {
+    let words = one_line(words);
+    if facts.is_empty() {
+        return words;
+    }
+    let facts: Vec<String> =
+        facts.iter().map(|fact| one_line(fact).replace('(', "[").replace(')', "]")).collect();
+    format!("{words} ({})", facts.join(", "))
 }
 
 fn done(tasks: &Tasks, list: &str) -> Vec<Step> {
@@ -499,17 +669,6 @@ fn done(tasks: &Tasks, list: &str) -> Vec<Step> {
         ..Step::default()
     };
     done.into_iter().take(DONE_IN_ALL).map(short).collect()
-}
-
-impl Lately {
-    fn line(&self) -> String {
-        let what = match self.what {
-            What::Focus => "focus",
-            What::Done => "done",
-        };
-        let minutes = self.minutes.map(|minutes| format!(", {}", length_text(minutes))).unwrap_or_default();
-        format!("- {}: {what} {}{minutes} (ref {})", self.day, one_line(&self.text), self.reference)
-    }
 }
 
 impl LeftOut {
@@ -532,24 +691,5 @@ impl LeftOut {
 }
 
 fn one_line(text: &str) -> String {
-    text.split_whitespace().collect::<Vec<_>>().join(" ")
-}
-
-fn quoted(text: &str, indent: &str) -> String {
-    let line = |line: &str| {
-        let line: String =
-            line.chars().map(|letter| if letter.is_control() { ' ' } else { letter }).collect();
-        format!("{indent}> {}", line.trim_end()).trim_end().to_owned()
-    };
-    text.trim().lines().map(line).collect::<Vec<_>>().join("\n")
-}
-
-fn section(text: &mut String, title: &str, lines: impl Iterator<Item = String>) {
-    let mut lines = lines.peekable();
-    if lines.peek().is_some() {
-        let _ = writeln!(text, "\n## {title}\n");
-        for line in lines {
-            let _ = writeln!(text, "{line}");
-        }
-    }
+    without_controls(text).split_whitespace().collect::<Vec<_>>().join(" ")
 }

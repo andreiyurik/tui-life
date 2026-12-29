@@ -1935,3 +1935,30 @@ fn a_click_chooses_a_field_of_the_form_and_a_category_is_offered_while_typing() 
         assert_eq!(named(&spent.reference).as_deref(), Some("eating-out"), "{}", stage.app.text());
     }
 }
+
+#[test]
+fn no_line_of_the_help_runs_over_another_on_any_page_at_any_size() {
+    for (width, height) in [(24, 8), (59, 20), (80, 24), (100, 40), (130, 40), (160, 50), (200, 60)] {
+        for page in Page::ALL {
+            for keys in [&[][..], &["v"], &["v", "v"], &["v", "v", "v"], &["f"]] {
+                let stage = Stage::new(width, height, page, true);
+                stage.press(keys);
+                stage.press(&["?"]);
+                let frame = stage.app.text();
+                let lines =
+                    stage.ui.screen().with(|screen| life_tui::keys::help_lines(|told| screen.is_told(told)));
+                let mut cut = 0;
+                for line in &lines {
+                    let told = format!("{:<8}{}", line.shown, line.does);
+                    let is_whole = frame.lines().any(|row| {
+                        row.split_once(&told)
+                            .is_some_and(|(_, after)| after.is_empty() || after.starts_with(' '))
+                    });
+                    cut += usize::from(!is_whole);
+                }
+                let is_told = frame.contains("more in a taller window");
+                assert!(cut == 0 || is_told || width < 40, "{width}x{height} {page:?} {keys:?}\n{frame}");
+            }
+        }
+    }
+}

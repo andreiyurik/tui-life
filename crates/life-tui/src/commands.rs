@@ -126,6 +126,7 @@ fn is_about_the_chosen(act: Act) -> bool {
             | Act::Tag
             | Act::Mark
             | Act::Skip
+            | Act::Finish
             | Act::Rate
             | Act::Target
             | Act::OpenLink
@@ -192,7 +193,7 @@ pub fn works_here(screen: &Screen, act: Act, history: History) -> bool {
         Act::PickUp if screen.is_on_money() => true,
         Act::AddList if screen.is_on_review() => screen.answer_to_plan().is_some(),
         Act::CloseDay => screen.is_on_cockpit() && !screen.is_closing(),
-        Act::Go(_) | Act::AddList | Act::AddFilter | Act::StopTimer => false,
+        Act::Finish | Act::Go(_) | Act::AddList | Act::AddFilter | Act::StopTimer => false,
         act if act.is_a_step() => false,
         Act::Toggle | Act::Open => chosen.is_some(),
         Act::ShowInList | Act::AddSubtask | Act::PutInList => is_a_task,

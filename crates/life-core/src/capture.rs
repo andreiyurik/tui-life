@@ -10,7 +10,7 @@ use crate::lifetime::{BORN, birth_date};
 use crate::money::{
     AccountType, Book, NET_WORTH, Transaction, TransactionType, amount_text, capitalized, parse_amount, plain,
 };
-use crate::project::{PROJECT, Stage};
+use crate::project::{DECISION, FACT, PROJECT, Stage};
 use crate::repeat::weekday_named;
 use crate::schema::{self, MOST_DAYS_LONG, slug};
 use crate::series::{Series, days_between};
@@ -183,6 +183,8 @@ pub const RECIPES: &[Recipe] = &[
     recipe("since", "since Quit smoking 2026-02-20", "countdown", None),
     recipe("list", "list Work: To do, Waiting", "list", Some("list")),
     recipe("project", "project Blog ~/Documents/blog", "project", None),
+    recipe("decision", "decision One page first ~work", "note", None),
+    recipe("fact", "fact Olga makes the photos ~work", "note", None),
     recipe("", "coffee 4 usd #food", "expense", None),
     recipe("", "+2500 usd salary", "income", None),
     recipe("balance", "balance mono 12000 uah", "account", Some("account")),
@@ -796,12 +798,14 @@ pub fn parse_for(input: &str, planned: Date, today: Date, known: &Known) -> Opti
 pub struct ReadLines {
     pub captures: Vec<Capture>,
     pub refused: Vec<String>,
+    pub hints: Vec<String>,
 }
 
 pub fn parse_lines<'a>(lines: impl IntoIterator<Item = &'a str>, today: Date, mut known: Known) -> ReadLines {
     let mut read = ReadLines::default();
     for line in lines {
         if let Some(capture) = parse(line, today, &known) {
+            read.hints.extend(kept_note_without_a_list(line, &known));
             known.learn(&capture.changes);
             read.captures.push(capture);
         } else {
@@ -1142,8 +1146,52 @@ fn library(input: &str, context: Context<'_>) -> Option<Capture> {
     Some(made.with_parts(vec![Part::new("to the library")]))
 }
 
+const KEPT_NOTES: [&str; 2] = [DECISION, FACT];
+
+fn kept_word(input: &str) -> Option<(&'static str, &str)> {
+    let (word, rest) = input.trim_start().split_once(char::is_whitespace)?;
+    let kept = KEPT_NOTES.into_iter().find(|kept| word.eq_ignore_ascii_case(kept))?;
+    Some((kept, rest.trim_start()))
+}
+
+fn typed_note(input: &str) -> Option<&str> {
+    ["- ", "– ", "note "].iter().find_map(|prefix| strip_prefix_ignoring_case(input, prefix))
+}
+
+pub fn kept_note_without_a_list(input: &str, known: &Known) -> Option<String> {
+    let input = input.trim();
+    let words = || input.split_whitespace();
+    let is_tagged = || {
+        typed_note(input).is_some()
+            && words().any(|word| {
+                KEPT_NOTES
+                    .iter()
+                    .any(|kept| word.strip_prefix('#').is_some_and(|tag| tag.eq_ignore_ascii_case(kept)))
+            })
+    };
+    if kept_word(input).is_none() && !is_tagged() {
+        return None;
+    }
+    let name = words().find_map(|word| word.strip_prefix('~').filter(|name| !name.is_empty()));
+    let is_there = |name: &str| known.lists.iter().any(|list| list.is_named(name));
+    let lists: Vec<&str> =
+        known.lists.iter().filter(|list| list.is_active()).map(|list| list.reference.as_str()).collect();
+    let choices = match lists.as_slice() {
+        [] => "there is none yet, project Website makes one".to_owned(),
+        lists => format!("use one of ~{}", lists.join(", ~")),
+    };
+    if words().filter_map(|word| word.strip_prefix('~')).any(is_there) {
+        return None;
+    }
+    match name {
+        Some(name) => Some(format!("There is no list \"{name}\", so no project got this: {choices}")),
+        None => Some(format!("No project is named, so none got this: {choices}")),
+    }
+}
+
 fn note(input: &str, context: Context<'_>) -> Option<Capture> {
-    let typed = ["- ", "– ", "note "].iter().find_map(|prefix| strip_prefix_ignoring_case(input, prefix))?;
+    let kept = kept_word(input);
+    let typed = kept.map(|(_, rest)| rest).or_else(|| typed_note(input))?;
     let known = &context.known.lists;
     let words: Vec<&str> = typed.split(' ').collect();
     let list_in = |word: &str| {
@@ -1160,12 +1208,15 @@ fn note(input: &str, context: Context<'_>) -> Option<Capture> {
     let is_tag = |word: &str| word.starts_with('#') && !slug(word).is_empty();
     let is_read = |at: usize| named.is_some_and(|(place, _)| place == at) || is_tag(words[at]);
     let is_empty = (0..words.len()).all(is_read);
+    if kept.is_some() && (list.is_none() || is_empty) {
+        return None;
+    }
     let day = context.planned;
     let mut fields = fields! { "type": "note", "state": "open", "day": day };
     let mut parts = Vec::new();
     let mut text = typed.to_owned();
     if let Some(list) = list.filter(|_| !is_empty) {
-        let mut tags: Vec<String> = Vec::new();
+        let mut tags: Vec<String> = kept.iter().map(|(tag, _)| (*tag).to_owned()).collect();
         for tag in words.iter().filter(|word| is_tag(word)).map(|word| slug(word)) {
             if !tags.contains(&tag) {
                 tags.push(tag);
@@ -2503,7 +2554,9 @@ mod tests {
     fn every_recipe_is_understood_as_what_it_promises() {
         for recipe in RECIPES {
             let example = recipe.example.replace("@01-05", "@2027-01-05").replace("@06-01", "@2027-06-01");
-            let kind = parse(&example, SUNDAY, &known()).unwrap().kind.name();
+            let mut known = known();
+            known.learn(&[crate::tasks::new_list("Work", &[])]);
+            let kind = parse(&example, SUNDAY, &known).unwrap().kind.name();
             assert!(
                 kind == recipe.makes || (kind, recipe.makes) == ("balance", "account"),
                 "{example}: {kind}"

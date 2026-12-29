@@ -240,7 +240,7 @@ pub fn frame(canvas: &mut Canvas<'_, '_>, screen: &Screen, area: Area, total: i3
 pub fn entry_items<'a>(screen: &'a Screen, entries: &'a [Entry], empty: &str) -> Vec<Item<'a>> {
     let mut items = Vec::new();
     let mut last_type = None;
-    for entry in entries {
+    for entry in entries.iter().filter(|entry| screen.is_listed_here(entry)) {
         if last_type.is_some_and(|last| last != entry.entry_type) && !screen.is_on_cockpit() {
             items.push(Item::Gap);
         }

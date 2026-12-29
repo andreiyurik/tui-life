@@ -5,6 +5,7 @@ use crate::hours::minute_in;
 use crate::library::{ItemState, Library};
 use crate::money::{Book, TransactionType};
 use crate::occurrence::{Course, series_and_day, settle};
+use crate::project::{DECISION, FACT};
 use crate::rank;
 use crate::remind::{Reminder, moment_text};
 use crate::repeat::Repeat;
@@ -147,6 +148,11 @@ impl Entry {
                 (None, Some(month)) => *month <= today.strftime("%Y-%m").to_string(),
                 (None, None) => true,
             }
+    }
+
+    pub fn is_kept_for_a_project(&self) -> bool {
+        let is_kept = |tag: &String| [DECISION, FACT].contains(&tag.as_str());
+        self.entry_type == EntryType::Note && self.list.is_some() && self.tags.iter().any(is_kept)
     }
 
     pub fn stands_alone(&self) -> bool {

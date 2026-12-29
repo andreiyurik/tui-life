@@ -2,6 +2,8 @@ use crate::capture::trimmed;
 use crate::money::amount_text;
 use jiff::civil::Date;
 use rust_decimal::Decimal;
+use std::fmt::Write as _;
+use std::ops::RangeInclusive;
 
 pub fn value_text(value: f64, unit: &str) -> String {
     let text = if value.abs() >= 1000.0 {
@@ -61,6 +63,42 @@ pub fn merged(before: &str, mine: &str, theirs: &str) -> String {
     };
     let added = theirs.lines().filter(is_new);
     std::iter::once(mine.trim_end()).chain(added).collect::<Vec<_>>().join("\n")
+}
+
+const MARKS_OF_DIRECTION: [RangeInclusive<char>; 4] =
+    ['\u{200e}'..='\u{200f}', '\u{202a}'..='\u{202e}', '\u{2066}'..='\u{2069}', '\u{61c}'..='\u{61c}'];
+const OTHER_LINE_ENDS: [char; 3] = ['\u{2028}', '\u{2029}', '\u{85}'];
+
+fn is_unprintable(letter: char) -> bool {
+    letter.is_control()
+        || OTHER_LINE_ENDS.contains(&letter)
+        || MARKS_OF_DIRECTION.iter().any(|marks| marks.contains(&letter))
+}
+
+pub fn with_plain_ends(text: &str) -> String {
+    text.replace("\r\n", "\n").replace(['\r', '\u{2028}', '\u{2029}', '\u{85}'], "\n")
+}
+
+pub fn without_controls(text: &str) -> String {
+    let is_kept = |letter: char| matches!(letter, '\n' | '\t') || !is_unprintable(letter);
+    let is_a_gap = |letter: char| letter == '\r' || OTHER_LINE_ENDS.contains(&letter);
+    text.chars()
+        .filter_map(|letter| match letter {
+            letter if is_a_gap(letter) => Some(' '),
+            letter => is_kept(letter).then_some(letter),
+        })
+        .collect()
+}
+
+pub fn with_escaped_controls(json: &str) -> String {
+    json.chars().fold(String::with_capacity(json.len()), |mut text, letter| {
+        if letter != '\n' && is_unprintable(letter) {
+            let _ = write!(text, "\\u{:04x}", u32::from(letter));
+        } else {
+            text.push(letter);
+        }
+        text
+    })
 }
 
 #[cfg(test)]

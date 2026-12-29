@@ -1,19 +1,20 @@
 use super::color_of_project;
 use super::pieces::{Materials, paint_on};
-use crate::board::{Board, Column, OnBoard, date_told};
+use crate::board::{Board, Column, OnBoard, Place, date_told};
 use crate::canvas::{Area, Canvas, Ink};
 use crate::panel::{panel, wrapped};
 use crate::screen::{Hit, RowId, Screen, counted};
 use crate::theme::{Palette, Rgb};
-use life_core::brief::Brief;
+use life_core::brief::{Brief, Line as BriefLine, Reader, Role};
 use life_core::project::{Project, Stage};
 use life_core::text::length_text;
 use life_core::views::ProjectsView;
-use std::ops::Range;
 
 const CELLS_OF_A_BAR: usize = 8;
 const ROOM_TO_JOIN: i32 = 40;
+const INDENT: i32 = 2;
 const LOW: i32 = 7;
+const ROWS_OF_A_LONG_STEP: usize = 2;
 const QUIET: f32 = 0.05;
 const LIT: f32 = 0.24;
 const BETWEEN: &str = "  ·  ";
@@ -62,6 +63,20 @@ fn bar_told(project: &Project) -> Option<String> {
     let full = if done < all { full.min(CELLS_OF_A_BAR - 1) } else { full };
     let full = if done > 0 { full.max(1) } else { full };
     Some(format!("{}{}  {done} of {all}", "▰".repeat(full), "▱".repeat(CELLS_OF_A_BAR - full)))
+}
+
+fn in_rows(canvas: &Canvas<'_, '_>, fact: Option<Fact>, room: i32, most: usize) -> Vec<Fact> {
+    let Some(fact) = fact else { return Vec::new() };
+    if most < 2 || canvas.width_of(&fact.text) <= room {
+        return vec![fact];
+    }
+    let parts = wrapped(canvas, &fact.text, room - INDENT);
+    let last = most.min(parts.len()) - 1;
+    let row = |at: usize| match at {
+        0 if last > 0 => parts[0].clone(),
+        at => format!("  {}", canvas.fit(&parts[at..].join(" "), room - INDENT)),
+    };
+    (0..=last).map(|at| Fact { text: row(at), hit: fact.hit.clone(), ..fact }).collect()
 }
 
 impl Facts {
@@ -135,7 +150,7 @@ impl Facts {
         }
     }
 
-    fn lines(self, canvas: &Canvas<'_, '_>, shape: Shape, room: i32) -> Vec<Line> {
+    fn lines(self, canvas: &Canvas<'_, '_>, shape: Shape, room: i32, rows_of_a_step: usize) -> Vec<Line> {
         let alone = |fact: Fact| Line { left: vec![fact], right: None };
         let Self { title, step, purpose, when, quiet, bar, time, goal } = self;
         match shape {
@@ -153,8 +168,9 @@ impl Facts {
                 lines
             }
             Shape::Narrow => {
-                let all = [Some(title), step.or(purpose), when, quiet, bar, time, goal];
-                all.into_iter().flatten().map(alone).collect()
+                let step = in_rows(canvas, step.or(purpose), room, rows_of_a_step);
+                let rest = [when, quiet, bar, time, goal].into_iter().flatten();
+                std::iter::once(title).chain(step).chain(rest).map(alone).collect()
             }
             Shape::Joined => {
                 let pair = |canvas: &Canvas<'_, '_>, facts: [Option<Fact>; 3]| -> Vec<Line> {
@@ -179,7 +195,10 @@ impl Facts {
                 let mut lines = vec![alone(title)];
                 let is_finished = bar.is_none() && when.is_none();
                 let (beside, below) = if is_finished { (time, None) } else { (None, time) };
-                lines.extend(pair(canvas, [step, when, quiet.or(beside)]));
+                let mut step = in_rows(canvas, step, room, rows_of_a_step);
+                let last = if step.len() > 1 { None } else { step.pop() };
+                lines.extend(step.into_iter().map(alone));
+                lines.extend(pair(canvas, [last, when, quiet.or(beside)]));
                 lines.extend(pair(canvas, [bar, below, None]));
                 lines.extend(goal.or(purpose).map(alone));
                 lines
@@ -229,8 +248,8 @@ pub(super) fn paint_names(canvas: &mut Canvas<'_, '_>, line: Area, screen: &Scre
     end
 }
 
-fn lit(screen: &Screen, stage: Stage) -> bool {
-    screen.board.carried.as_ref().is_some_and(|carried| carried.over == Some(stage))
+fn lit(screen: &Screen, place: Place) -> bool {
+    screen.board.carried.as_ref().is_some_and(|carried| carried.over == Some(place))
 }
 
 fn paint_title(canvas: &mut Canvas<'_, '_>, column: &Column, screen: &Screen) {
@@ -262,19 +281,24 @@ fn paint_stage_names(canvas: &mut Canvas<'_, '_>, line: Area, screen: &Screen, s
         let name = told(stage);
         let area = Area::new(x, line.y, canvas.width_of(&name), 1);
         let paper = match () {
-            () if lit(screen, stage) => Some(palette.base.mix(palette.accent, 0.4)),
+            () if lit(screen, Place::In(stage)) => Some(palette.base.mix(palette.accent, 0.4)),
             () if stage == shown => Some(palette.selection),
             () => None,
         };
         let color = if stage == shown { color_of(stage, palette) } else { palette.muted };
         let ink = if stage == shown { Ink::new(color).bold() } else { Ink::new(color) };
-        if let Some(paper) = paper {
+        let title = format!(" {} ", stage.title());
+        let count = name[title.len()..].trim_end();
+        let asks = stage != shown && screen.has_something_to_look_at(stage);
+        let before = paper.map(|paper| {
             canvas.fill(area, paper);
-            let before = canvas.legible_on(Some(paper));
-            canvas.text(x, line.y, &name, ink);
+            canvas.legible_on(Some(paper))
+        });
+        canvas.text(x, line.y, &title, ink);
+        let ink = if asks { Ink::new(palette.warn).bold() } else { ink };
+        canvas.text(x + canvas.width_of(&title), line.y, count, ink);
+        if let Some(before) = before {
             canvas.legible_on(before);
-        } else {
-            canvas.text(x, line.y, &name, ink);
         }
         screen.mark(area, Hit::OnBoard(OnBoard::Name(stage)));
         x = area.right();
@@ -359,16 +383,19 @@ fn paint_cards(
     }
     let shape = shape_of(board, area);
     let (projects, older) = screen.cards_in(column.stage);
-    let cards: Vec<Vec<Line>> = projects
-        .iter()
-        .map(|project| Facts::of(materials.palette, screen, project).lines(canvas, shape, area.width - 3))
-        .collect();
     let gap = i32::from(shape != Shape::Low);
+    let lines_of = |canvas: &Canvas<'_, '_>, rows_of_a_step: usize| -> Vec<Vec<Line>> {
+        let facts = projects.iter().map(|project| Facts::of(materials.palette, screen, project));
+        facts.map(|facts| facts.lines(canvas, shape, area.width - 3, rows_of_a_step)).collect()
+    };
+    let full = lines_of(canvas, ROWS_OF_A_LONG_STEP);
+    let height = full.iter().map(|lines| lines.len() as i32 + gap).sum::<i32>();
+    let has_foot = screen.has_older() && column.stage == Stage::Done;
+    let room = area.height + gap - i32::from(has_foot);
+    let cards = if height <= room { full } else { lines_of(canvas, 1) };
     let height_of = |at: usize| cards.get(at).map_or(1, |lines| lines.len() as i32 + gap);
     let chosen = screen.project().and_then(|own| projects.iter().position(|card| card.list == own.list));
     let shelves = &screen.board.shelves;
-    let has_foot = screen.has_older() && column.stage == Stage::Done;
-    let room = area.height + gap - i32::from(has_foot);
     let first = shelves.settled(&column.stage, cards.len(), chosen, room, height_of);
     let bottom = area.y + room - gap;
     let mut y = area.y;
@@ -386,12 +413,17 @@ fn paint_cards(
         y = own.bottom() + gap;
     }
     let muted = Ink::new(palette.muted);
+    let ink_for = |hidden: &[&Project]| {
+        let asks = hidden.iter().any(|project| screen.needs_a_look(project));
+        if asks { Ink::new(palette.warn).bold() } else { muted }
+    };
     if first > 0 {
-        canvas.right(area.right(), area.y - 1, &format!(" ↑ {first}"), muted);
+        canvas.right(area.right(), area.y - 1, &format!(" ↑ {first}"), ink_for(&projects[..first]));
     }
-    let below = projects.len() - first - painted;
-    if below > 0 {
-        canvas.right(area.right(), area.bottom() - 1, &format!(" ↓ {below}"), muted);
+    let hidden = &projects[first + painted..];
+    if !hidden.is_empty() {
+        let below = format!(" ↓ {}", hidden.len());
+        canvas.right(area.right(), area.bottom() - 1, &below, ink_for(hidden));
     }
     if has_foot && y < area.bottom() {
         let told = if older > 0 { format!("{older} earlier") } else { "show fewer".to_owned() };
@@ -404,6 +436,9 @@ fn paint_cards(
 fn paint_others(canvas: &mut Canvas<'_, '_>, line: Area, screen: &Screen) {
     let palette = canvas.palette;
     let muted = Ink::new(palette.muted);
+    if lit(screen, Place::OtherLists) {
+        canvas.fill(line, canvas.palette.base.mix(palette.accent, LIT));
+    }
     let others = screen.data.projects.in_stage(None);
     let names: Vec<String> = others
         .iter()
@@ -446,6 +481,7 @@ fn paint_others(canvas: &mut Canvas<'_, '_>, line: Area, screen: &Screen) {
         screen.mark_row(own, RowId::Project(list.list.clone()));
         x = own.right();
     }
+    screen.mark(line, Hit::OnBoard(OnBoard::Others));
 }
 
 fn paint_first_words(canvas: &mut Canvas<'_, '_>, area: Area, has_others: bool) {
@@ -490,7 +526,7 @@ fn paint_board(canvas: &mut Canvas<'_, '_>, body: Area, materials: Materials, sc
     for column in &board.columns {
         let whole = column.whole();
         if board.is_wide {
-            let tint = if lit(screen, column.stage) { LIT } else { QUIET };
+            let tint = if lit(screen, Place::In(column.stage)) { LIT } else { QUIET };
             let paper = materials.desk.mix(color_of(column.stage, materials.palette), tint);
             canvas.fill(whole, paper);
             paint_on(canvas, paper, |canvas| {
@@ -515,22 +551,6 @@ fn paint_board(canvas: &mut Canvas<'_, '_>, body: Area, materials: Materials, sc
     }
 }
 
-fn without_references(line: &str) -> String {
-    let mut text = line.to_owned();
-    while let Some(from) = text.find("(ref ") {
-        let rest = &text[from + 5..];
-        let Some(length) = rest.find([',', ')']) else { return text };
-        let is_alone = rest[length..].starts_with(')');
-        let place: Range<usize> = if is_alone {
-            text[..from].trim_end().len()..from + 5 + length + 1
-        } else {
-            from + 1..from + 5 + length + 2
-        };
-        text.replace_range(place, "");
-    }
-    text
-}
-
 pub(super) fn paint_brief(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen, project: &Project) {
     paint_on(canvas, canvas.palette.raised, |canvas| paint_sheet(canvas, area, screen, project));
 }
@@ -541,23 +561,26 @@ fn paint_sheet(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen, project
     let width = area.width.min(WIDEST_BRIEF);
     let sheet = Area::new(area.x + (area.width - width) / 2, area.y, width, area.height);
     let inner = panel(canvas, sheet, &project.title, stage, true);
-    let markdown = Brief::of(&screen.data, project, false).markdown();
+    let brief = Brief::of(&screen.data, project, false).lines(Reader::Person);
     let mut lines: Vec<(String, Ink, i32)> = Vec::new();
-    for line in markdown.lines().skip(2).filter(|line| !line.starts_with("Left out")) {
-        let line = without_references(line);
-        let indent = canvas.width_of(&line[..line.len() - line.trim_start().len()]);
-        let bare = line.trim_start();
-        let (bare, ink) = match bare.split_once(' ') {
-            Some(("##", title)) => (title, Ink::new(palette.accent).bold()),
-            Some((">", quoted)) => (quoted, Ink::new(palette.muted)),
-            _ => (bare, Ink::new(palette.text)),
+    for BriefLine { role, depth, text } in brief {
+        let ink = match role {
+            Role::Title | Role::Heading => Ink::new(palette.accent).bold(),
+            Role::Purpose => Ink::new(palette.bright),
+            Role::Item | Role::Blank => Ink::new(palette.text),
+            Role::State | Role::Details | Role::Hint => Ink::new(palette.muted),
         };
-        if bare.is_empty() {
+        let marker = if role == Role::Item { "- " } else { "" };
+        let (indent, hang) = (depth as i32 * 2, canvas.width_of(marker));
+        let parts = wrapped(canvas, &text, (inner.width - indent - hang).max(1));
+        if parts.is_empty() {
             lines.push((String::new(), ink, 0));
         }
-        for (at, part) in wrapped(canvas, bare, inner.width - indent - 2).into_iter().enumerate() {
-            let is_an_item = bare.starts_with("- ");
-            lines.push((part, ink, indent + if at > 0 && is_an_item { 2 } else { 0 }));
+        for (at, part) in parts.into_iter().enumerate() {
+            match at {
+                0 => lines.push((format!("{marker}{part}"), ink, indent)),
+                _ => lines.push((part, ink, indent + hang)),
+            }
         }
     }
     let most = (lines.len() as i32 - inner.height).max(0);
@@ -571,21 +594,4 @@ fn paint_sheet(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen, project
         canvas.right(inner.right(), inner.bottom() - 1, &below, Ink::new(palette.muted));
     }
     screen.mark(sheet, Hit::OnBoard(OnBoard::Brief));
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_person_reads_the_brief_without_references() {
-        for (line, shown) in [
-            ("- [ ] Call Anna (ref a1b2, today 2026-12-29)", "- [ ] Call Anna (today 2026-12-29)"),
-            ("- [x] Write the headline (ref rkzyd4n3)", "- [x] Write the headline"),
-            ("- Next step: none", "- Next step: none"),
-            ("(ref a, x) and (ref b)", "(x) and"),
-        ] {
-            assert_eq!(without_references(line), shown);
-        }
-    }
 }

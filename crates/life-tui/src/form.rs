@@ -7,9 +7,10 @@ use life_core::focus::Session;
 use life_core::goal::GoalNow;
 use life_core::money::capitalized;
 use life_core::occurrence::series_and_day;
+use life_core::project::PROJECT;
 use life_core::remind::{Reminder, reminders_told};
 use life_core::repeat::Repeat;
-use life_core::schema::{self, Field, FieldType, slug, value_from_text};
+use life_core::schema::{self, Field, FieldType, STAGES, slug, value_from_text};
 use life_core::tasks::{INBOX, new_list};
 use life_core::text::short_length;
 use life_core::{Change, Fields, fields};
@@ -310,13 +311,17 @@ impl Form {
     }
 
     fn show_offers(&self) {
-        let line = self.lines.get(self.at.get()).filter(|line| line.field.name == "category");
-        let offered: Vec<String> = line.map_or_else(Vec::new, |line| {
+        let line = self.lines.get(self.at.get());
+        let line = line.and_then(|line| match (self.kind, line.field.name) {
+            (_, "category") => Some((line, self.categories.clone())),
+            (PROJECT, "state") => Some((line, STAGES.iter().map(|stage| (*stage).to_owned()).collect())),
+            _ => None,
+        });
+        let offered: Vec<String> = line.map_or_else(Vec::new, |(line, names)| {
             let typed = line.input.value().trim().to_lowercase();
             let typed = if typed == line.before { "" } else { typed.as_str() };
-            let starts = self.categories.iter().filter(|name| name.starts_with(typed));
-            let holds =
-                self.categories.iter().filter(|name| !name.starts_with(typed) && name.contains(typed));
+            let starts = names.iter().filter(|name| name.starts_with(typed));
+            let holds = names.iter().filter(|name| !name.starts_with(typed) && name.contains(typed));
             starts.chain(holds).take(MOST_OFFERS).cloned().collect()
         });
         for (index, offer) in self.offers.iter().enumerate() {

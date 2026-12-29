@@ -3,6 +3,7 @@ use crate::suggestions::SuggestionList;
 use crate::typing_window::PADDING;
 use life_core::complete::{Completion, complete, complete_day, every_command};
 use life_core::layout::on_us_layout;
+use life_core::project::{DECISION, FACT};
 use opentui::prelude::*;
 
 impl Ui {
@@ -32,7 +33,13 @@ impl Ui {
 
     pub(super) fn offer_every_command(&self) {
         if self.has_more_to_show() {
-            self.offer(every_command());
+            let mut commands = every_command();
+            if self.0.screen.with(|screen| screen.is_on_projects() && screen.project().is_some()) {
+                commands
+                    .suggestions
+                    .sort_by_key(|command| ![DECISION, FACT].contains(&command.text.as_str()));
+            }
+            self.offer(commands);
         }
     }
 

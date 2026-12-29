@@ -1,5 +1,6 @@
 mod arguments;
 mod devices;
+mod output;
 mod remind;
 mod report;
 mod service;
@@ -19,7 +20,7 @@ use life_core::project::PROJECT;
 use life_core::remind::notify_desktop;
 use life_core::store::SetAside;
 use life_core::{Author, Change, Snapshot, Store, schema};
-use serde_json::Value;
+use output::{complain, say, say_as_it_is_laid_out, say_json, say_json_line};
 use std::error::Error;
 use std::io::{self, Read};
 use std::os::unix::process::CommandExt;
@@ -41,11 +42,6 @@ fn open_interface(arguments: &[String]) -> Result<(), Box<dyn Error>> {
     let program = std::env::current_exe()?.with_file_name("life-tui");
     let error = process::Command::new(&program).args(arguments).exec();
     Err(format!("could not start {}: {error}", program.display()).into())
-}
-
-fn print_json(value: &Value) -> Result<(), Box<dyn Error>> {
-    println!("{}", serde_json::to_string_pretty(value)?);
-    Ok(())
 }
 
 const GUIDE: &str = include_str!("guide.md");
@@ -77,23 +73,27 @@ fn run(command: Command, author: Author, wants_json: bool) -> Result<ExitCode, B
             return Ok(ExitCode::SUCCESS);
         }
         Command::Schema => {
-            print_json(&schema::as_json())?;
+            say_json(&schema::as_json());
             return Ok(ExitCode::SUCCESS);
         }
         Command::Guide => {
-            println!("{GUIDE}\n{LINES_GUIDE}\n{HELP_GUIDE}");
+            say(format!("{GUIDE}\n{LINES_GUIDE}\n{HELP_GUIDE}"));
             return Ok(ExitCode::SUCCESS);
         }
         Command::Help => {
-            println!("{USAGE}");
+            say(USAGE);
             return Ok(ExitCode::SUCCESS);
         }
         Command::Remind(Staying::Service) => {
-            print!("{}", service::unit("Reminders from Life", "remind", "graphical-session.target")?);
+            say_as_it_is_laid_out(service::unit(
+                "Reminders from Life",
+                "remind",
+                "graphical-session.target",
+            )?);
             return Ok(ExitCode::SUCCESS);
         }
         Command::Sync(Staying::Service) => {
-            print!("{}", service::unit("Life on several devices", "sync", "default.target")?);
+            say_as_it_is_laid_out(service::unit("Life on several devices", "sync", "default.target")?);
             return Ok(ExitCode::SUCCESS);
         }
         _ => {}
@@ -115,7 +115,7 @@ fn run(command: Command, author: Author, wants_json: bool) -> Result<ExitCode, B
     match command {
         Command::Add(lines) => {
             let known = Snapshot::of(&store, day, day).known;
-            let capture::ReadLines { captures, refused } =
+            let capture::ReadLines { captures, refused, hints } =
                 capture::parse_lines(lines.iter().map(String::as_str), day, known);
             if captures.is_empty() {
                 return Err(refused.join("\n").into());
@@ -126,35 +126,36 @@ fn run(command: Command, author: Author, wants_json: bool) -> Result<ExitCode, B
             let mut references = commit_with_one_star(&mut store, author, changes, day)?.into_iter();
             for (summary, count) in added {
                 let reference = references.by_ref().take(count).last().unwrap_or_default();
-                println!("added {summary} ({reference})");
+                say(format!("added {summary} ({reference})"));
             }
+            hints.iter().for_each(say);
             if !refused.is_empty() {
-                eprintln!("life: {}", refused.join("\n"));
+                complain(refused.join("\n"));
                 return Ok(ExitCode::FAILURE);
             }
         }
         Command::Today => {
             let snapshot = Snapshot::of(&store, day, day);
             if wants_json {
-                print_json(&exchange::today(&snapshot))?;
+                say_json(&exchange::today(&snapshot));
             } else {
-                print!("{}", report::markdown(&snapshot));
+                say_as_it_is_laid_out(report::markdown(&snapshot));
             }
         }
         Command::Status => {
             let snapshot = Snapshot::of(&store, day, day);
             if wants_json {
-                print_json(&lifetime::status(&store, &snapshot, day))?;
+                say_json(&lifetime::status(&store, &snapshot, day));
             } else {
-                println!("{}", report::lifetime(&store, day));
+                say(report::lifetime(&store, day));
             }
         }
         Command::Show { area, which } => {
             let snapshot = Snapshot::of(&store, day, day);
             if area == PROJECT && !wants_json {
-                print!("{}", exchange::told(&snapshot, &area, which.as_deref())?);
+                say_as_it_is_laid_out(exchange::told(&snapshot, &area, which.as_deref())?);
             } else {
-                print_json(&exchange::show(&snapshot, &area, which.as_deref())?)?;
+                say_json(&exchange::show(&snapshot, &area, which.as_deref())?);
             }
         }
         Command::Find(words) => {
@@ -162,9 +163,9 @@ fn run(command: Command, author: Author, wants_json: bool) -> Result<ExitCode, B
             let most = if wants_json { usize::MAX } else { MOST_FOUND };
             let findings = exchange::find(&store, &snapshot, &words, most);
             if wants_json {
-                print_json(&serde_json::to_value(&findings)?)?;
+                say_json(&serde_json::to_value(&findings)?);
             } else {
-                println!("{}", findings.told(day));
+                say(findings.told(day));
             }
         }
         Command::Due { notify: wants_notification } => {
@@ -172,7 +173,7 @@ fn run(command: Command, author: Author, wants_json: bool) -> Result<ExitCode, B
             let lines: Vec<String> =
                 needs.into_iter().filter(|need| need.deserves_notification()).map(|need| need.text).collect();
             for line in &lines {
-                println!("{line}");
+                say(line);
             }
             if wants_notification && !lines.is_empty() {
                 notify_desktop("Life", &lines.join("\n"))?;
@@ -185,15 +186,15 @@ fn run(command: Command, author: Author, wants_json: bool) -> Result<ExitCode, B
             io::stdin().read_to_string(&mut text)?;
             let changes = as_meant(&store, changes_from(&text)?, day);
             let count = commit_with_one_star(&mut store, author, changes, day)?.len();
-            println!("saved {count} changes");
+            say(format!("saved {count} changes"));
         }
-        Command::Ledger => print!("{}", hledger_journal(&Book::of(&store))),
+        Command::Ledger => say_as_it_is_laid_out(hledger_journal(&Book::of(&store))),
         Command::List(kind) => {
             if schema::kind(&kind).is_none() {
                 return Err(format!("unknown kind \"{kind}\": use one of {}", schema::kind_names()).into());
             }
             for record in store.records(&kind) {
-                println!("{}", exchange::record(record));
+                say_json_line(&exchange::record(record));
             }
         }
         Command::Set { kind, reference, mut fields } => {
@@ -201,20 +202,20 @@ fn run(command: Command, author: Author, wants_json: bool) -> Result<ExitCode, B
             let change = Change::Set { kind, reference, fields };
             let changes = as_meant(&store, vec![change], day);
             for reference in commit_with_one_star(&mut store, author, changes, day)? {
-                println!("saved {reference}");
+                say(format!("saved {reference}"));
             }
         }
         Command::Drop { kind, reference } => {
             store.commit(author, vec![Change::drop(&kind, &reference)])?;
-            println!("dropped {reference}");
+            say(format!("dropped {reference}"));
         }
         Command::Undo | Command::Redo => {
             let is_undo = matches!(command, Command::Undo);
             let reverted = if is_undo { store.undo(author)? } else { store.redo(author)? };
             let verb = if is_undo { "undo" } else { "redo" };
             match reverted {
-                Some(reverted) => println!("{verb}: {} ({})", reverted.text, reverted.kind),
-                None => println!("nothing to {verb}"),
+                Some(reverted) => say(format!("{verb}: {} ({})", reverted.text, reverted.kind)),
+                None => say(format!("nothing to {verb}")),
             }
         }
         Command::Check { repair } => {
@@ -227,26 +228,26 @@ fn run(command: Command, author: Author, wants_json: bool) -> Result<ExitCode, B
             if repair {
                 let moved = store.set_damaged_lines_aside()?;
                 for SetAside { lines, place } in &moved {
-                    println!("moved {} to {place}", counted(*lines as i64, "damaged line"));
+                    say(format!("moved {} to {place}", counted(*lines as i64, "damaged line")));
                 }
                 if moved.is_empty() {
-                    println!("no damaged lines to move");
+                    say("no damaged lines to move");
                 }
             }
             for issue in store.issues() {
-                println!("{}: {}", issue.place, issue.problem);
+                say(format!("{}: {}", issue.place, issue.problem));
             }
-            println!(
+            say(format!(
                 "{} events, {}, in {}",
                 store.event_count(),
                 counted(store.issues().len() as i64, "problem"),
                 store.root().display()
-            );
+            ));
             if store.damaged_lines() > 0 {
-                println!("{HOW_TO_REPAIR}");
+                say(HOW_TO_REPAIR);
             }
             if store.lines_of_a_newer_life() > 0 {
-                println!("{HOW_TO_READ_ALL}");
+                say(HOW_TO_READ_ALL);
             }
             if !store.issues().is_empty() {
                 return Ok(ExitCode::FAILURE);
@@ -266,14 +267,15 @@ fn main() -> ExitCode {
     let parsed = match arguments::parse(std::env::args().skip(1).collect()) {
         Ok(parsed) => parsed,
         Err(problem) => {
-            eprintln!("{USAGE}\n\nlife: {problem}");
+            eprintln!("{USAGE}\n");
+            complain(problem);
             return ExitCode::from(2);
         }
     };
     match run(parsed.command, parsed.author, parsed.wants_json) {
         Ok(code) => code,
         Err(error) => {
-            eprintln!("life: {error}");
+            complain(error);
             ExitCode::FAILURE
         }
     }

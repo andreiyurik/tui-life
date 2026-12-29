@@ -232,21 +232,24 @@ A card says what to do next, when, how much is done, the focused time of this we
 
 | Key | What it does |
 | --- | --- |
-| `>` `<` | Moves the project to the next stage or the one before. `u` takes it back |
+| `>` `<` | Moves the project to the next stage or the one before. `<` on an idea takes it off the board, back to Other lists, and nothing is lost. `u` takes it back |
+| `D` | Finished: straight to Done. It says how many tasks stay open |
 | `w`, or a drag | Carries it to any column: `h` `l` choose, `Enter` puts it there, `Esc` leaves it |
 | `h` `j` `k` `l` | The card beside, below or above |
 | `Tab` | From the cards to the other lists and back |
 | `Enter` | Its tasks. A second click does the same |
-| `Space` | Everything about it on one page, the same text an LLM reads. `J` and `K` scroll, `j` and `k` go to another project |
+| `Space` | Everything about it on one page, the facts an LLM reads too. `J` and `K` scroll, `j` and `k` go to another project |
 | `a`, or `+` beside a column | Adds a step to the project, or a project to the column |
 | `f` | Starts to focus on its next step |
 | `m`, or a click on the date | Another day to ask again |
 | `e` | Its stage, what it is for, what it waits for |
 | `z` | Shows and hides older finished projects |
 
+A decision or a fact worth keeping is one line: press `a` on the chosen project and type `decision One page first` or `fact Olga makes the photos`. From any other page name the project, as in `decision One page first ~website`. `Space` shows them on the page of the project, and the Journal keeps the day.
+
 Waiting asks one question: `photos from Olga 8 jan`. Without a day Life asks again in a week.
 
-A list with files stands under Active when it has tasks and under Idea when it has none, until you move it. A plain list such as Groceries stays in the line Other lists below, and `>` puts it on the board. In a small window one column is shown, and the names of the others with their counts stand above it.
+A list with files stands under Active when it has tasks and under Idea when it has none, until you move it. A plain list such as Groceries stays in the line Other lists below, and `>` puts it on the board. In a small window one column is shown, and the names of the others with their counts stand above it. An amber count means that something there is late or quiet.
 
 ## Repeating
 

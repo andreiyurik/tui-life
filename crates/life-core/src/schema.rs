@@ -75,7 +75,7 @@ pub const ACCOUNT_TYPES: &[&str] = &["bank", "cash", "card", "savings", "investm
 
 pub const LIST_COLORS: &[&str] = &["red", "orange", "yellow", "green", "teal", "blue", "purple", "pink"];
 pub const PRIORITIES: &[&str] = &["high", "medium", "low"];
-pub const STAGES: &[&str] = &["idea", "active", "waiting", "done"];
+pub const STAGES: &[&str] = &["off", "idea", "active", "waiting", "done"];
 pub const SETTINGS: &[&str] = &[
     "currency",
     "sex",
@@ -141,7 +141,7 @@ pub const KINDS: &[Kind] = &[
     },
     Kind {
         name: "project",
-        about: "What a list is as a project: its stage in state, what it is for and when it is finished in purpose. Its ref is the ref of the list. waiting needs waiting_for, what or whom it waits for, and ask_on, the day to ask again; any other state clears both. Everything else about a project is worked out from the tasks, notes, focus time and attachments of its list. A decision is a note in the list with the tag decision, a fact worth keeping is one with the tag fact",
+        about: "What a list is as a project: its stage in state, what it is for and when it is finished in purpose. Its ref is the ref of the list. waiting needs waiting_for, what or whom it waits for, and ask_on, the day to ask again; any other state clears both. off takes the list off the board and keeps the rest of the record. Everything else about a project is worked out from the tasks, notes, focus time and attachments of its list. A decision is a note in the list with the tag decision, a fact worth keeping is one with the tag fact",
         fields: &[
             must("list", FieldType::RefTo("list")),
             must("state", FieldType::OneOf(STAGES)),

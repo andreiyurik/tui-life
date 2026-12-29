@@ -1,4 +1,5 @@
 use crate::arguments::{Devices, Staying};
+use crate::output::{complain, say, say_as_it_is_laid_out, say_json};
 use jiff::{Timestamp, Unit};
 use life_core::location::{Location, state_folder};
 use life_sync::{Code, Device, Error, Home, Met, News, Post, Reach, Result, State, invite, wait_for};
@@ -24,12 +25,12 @@ pub fn run(asked: Devices, location: Location, wants_json: bool) -> Result<()> {
                 .iter()
                 .map(|device| json!({ "name": device.name, "since": device.since, "seen": device.seen }))
                 .collect();
-            println!("{:#}", json!({ "this": home.name, "others": devices }));
+            say_json(&json!({ "this": home.name, "others": devices }));
         }
-        Devices::List => print!("{}", listed(&home.name, &home.state.devices()?, Timestamp::now())),
+        Devices::List => say_as_it_is_laid_out(listed(&home.name, &home.state.devices()?, Timestamp::now())),
         Devices::Add => match wait_for(invite(home, Reach::World, show))?? {
-            Some(device) => println!("{} is connected and has your data", device.name),
-            None => println!("no device came, and the code no longer works"),
+            Some(device) => say(format!("{} is connected and has your data", device.name)),
+            None => say("no device came, and the code no longer works"),
         },
         Devices::Join(code) => {
             let code: Code = code.parse()?;
@@ -39,13 +40,13 @@ pub fn run(asked: Devices, location: Location, wants_json: bool) -> Result<()> {
                 post.close().await;
                 met
             })??;
-            println!("{}", told(&met));
+            say(told(&met));
         }
         Devices::Forget(name) => {
             if home.state.forget(&name)? {
-                println!("{name} is forgotten and gets nothing new");
+                say(format!("{name} is forgotten and gets nothing new"));
             } else {
-                println!("there is no device \"{name}\"");
+                say(format!("there is no device \"{name}\""));
             }
         }
     }
@@ -64,12 +65,12 @@ pub fn sync(staying: &Staying, location: Location) -> Result<()> {
         let mut last_trouble = None;
         while let Some(news) = news.recv().await {
             match news {
-                News::Paired(name) => println!("{name} is connected"),
-                News::Synced(met) if met.got + met.sent + met.clashes > 0 => println!("{}", told(&met)),
+                News::Paired(name) => say(format!("{name} is connected")),
+                News::Synced(met) if met.got + met.sent + met.clashes > 0 => say(told(&met)),
                 News::Synced(_) => {}
                 News::Trouble(problem) if last_trouble.as_ref() == Some(&problem) => {}
                 News::Trouble(problem) => {
-                    eprintln!("life: {problem}");
+                    complain(&problem);
                     last_trouble = Some(problem);
                 }
             }
@@ -81,20 +82,20 @@ pub fn sync(staying: &Staying, location: Location) -> Result<()> {
 async fn once(home: Home) -> Result<()> {
     let devices = home.state.devices()?;
     if devices.is_empty() {
-        println!("no other devices yet: life devices add");
+        say("no other devices yet: life devices add");
         return Ok(());
     }
     let post = match Post::open(home, Reach::World).await {
         Err(Error::AlreadyRunning) => {
-            println!("another Life program already keeps your devices in sync");
+            say("another Life program already keeps your devices in sync");
             return Ok(());
         }
         opened => opened?,
     };
     for device in &devices {
         match post.sync_with(device).await {
-            Ok(met) => println!("{}", told(&met)),
-            Err(error) => eprintln!("life: {error}"),
+            Ok(met) => say(told(&met)),
+            Err(error) => complain(error),
         }
     }
     post.close().await;
@@ -137,12 +138,12 @@ fn listed(name: &str, devices: &[Device], now: Timestamp) -> String {
 }
 
 fn show(code: &Code) {
-    println!("Scan this with Life on your phone:\n");
+    say("Scan this with Life on your phone:\n");
     if io::stdout().is_terminal() {
         println!("{}", drawn(&code.dots()));
     }
-    println!("Or type on another computer:\n\n  life devices join {code}\n");
-    println!("The code works once, for 10 minutes. Ctrl+C stops waiting.");
+    say(format!("Or type on another computer:\n\n  life devices join {code}\n"));
+    say("The code works once, for 10 minutes. Ctrl+C stops waiting.");
 }
 
 fn drawn(dots: &[Vec<bool>]) -> String {

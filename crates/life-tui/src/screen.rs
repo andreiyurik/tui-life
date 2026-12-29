@@ -9,7 +9,7 @@ use crate::details::{self, Detail, Room};
 use crate::focus::{FocusPage, Stage};
 use crate::goals::{GoalsPage, OnGoal};
 use crate::habits::{HabitsPart, OnHabit, Shelf};
-use crate::keys::{Act, HelpLine, Where, act_of_words, help_lines, keys_shown};
+use crate::keys::{Act, HelpLine, WIDTH_OF_HELP, WIDTH_OF_KEYS, Where, act_of_words, help_lines, keys_shown};
 use crate::list::{ListPlace, Scrolled, nested};
 use crate::page::Page;
 use crate::pages;
@@ -405,7 +405,8 @@ impl Screen {
         let Snapshot { today, journal, library, review, needs, countdowns, .. } = &self.data;
         let entries = |entries: &[Entry]| -> Vec<RowId> {
             let shows_subtasks = !self.is_on_cockpit();
-            let with_subtasks = entries.iter().flat_map(|entry| {
+            let listed = entries.iter().filter(|entry| self.is_listed_here(entry));
+            let with_subtasks = listed.flat_map(|entry| {
                 std::iter::once(entry).chain(nested(entry).filter(move |_| shows_subtasks))
             });
             with_subtasks.map(|entry| RowId::Entry(entry.reference.clone())).collect()
@@ -1689,12 +1690,17 @@ impl Screen {
         }
     }
 
+    pub fn is_listed_here(&self, entry: &Entry) -> bool {
+        !(self.is_on_cockpit() && entry.is_kept_for_a_project())
+    }
+
     pub fn is_told(&self, told: Where) -> bool {
         told.holds(self.page, self.is_focused, self.tasks.view(), self.tasks.views.projects())
     }
 
     fn paint_help(&self, canvas: &mut Canvas<'_, '_>, area: Area) {
-        const KEYS_WIDTH: i32 = 36;
+        const GAP: i32 = WIDTH_OF_KEYS as i32;
+        const KEYS_WIDTH: i32 = GAP + WIDTH_OF_HELP as i32 + 1;
         const RECIPES_WIDTH: i32 = 60;
         const BESIDE_FROM: i32 = 90;
         let palette = canvas.palette;
@@ -1703,7 +1709,11 @@ impl Screen {
             RECIPES.iter().map(|recipe| (recipe.makes, recipe.example)).collect();
         let columns = ((area.width - 6) / KEYS_WIDTH).clamp(1, 2);
         let fits_beside = area.width >= BESIDE_FROM && area.height >= keys.len() as i32 + 6;
-        let rows = if fits_beside { keys.len() as i32 } else { (keys.len() as i32 + columns - 1) / columns };
+        let rows = if fits_beside {
+            keys.len().max(recipes.len()) as i32
+        } else {
+            (keys.len() as i32 + columns - 1) / columns
+        };
         let width = if fits_beside { KEYS_WIDTH + RECIPES_WIDTH } else { columns * KEYS_WIDTH } + 6;
         let (width, height) = (width.min(area.width), (rows + 6).min(area.height));
         let window = Area::new((area.width - width) / 2, (area.height - height) / 2, width, height);
@@ -1711,18 +1721,25 @@ impl Screen {
         canvas.fill(window, palette.base);
         card(canvas, window);
         let top = window.y + 1;
+        let is_cut = top + 2 + rows > window.bottom() - 1;
+        let end = window.bottom() - 1 - i32::from(is_cut);
         canvas.text(window.x + 3, top, "Keys", Ink::new(palette.accent).bold());
-        let line = |canvas: &mut Canvas<'_, '_>, x: i32, y: i32, name: &str, text: &str, gap: i32| {
-            if y < window.bottom() - 1 {
-                canvas.text(x, y, name, Ink::new(palette.bright));
-                canvas.text(x + gap, y, text, Ink::new(palette.muted));
+        let line = |canvas: &mut Canvas<'_, '_>, (x, y): (i32, i32), [name, text]: [&str; 2], gap: i32| {
+            let room = window.right() - 1 - x;
+            if y < end {
+                canvas.text(x, y, &canvas.fit(name, room), Ink::new(palette.bright));
+                canvas.text(x + gap, y, &canvas.fit(text, room - gap), Ink::new(palette.muted));
             }
         };
+        if is_cut {
+            let more = canvas.fit("↓ more in a taller window", window.width - 4);
+            canvas.text(window.x + 3, end, &more, Ink::new(palette.muted));
+        }
         for (index, HelpLine { shown, does, act }) in keys.iter().enumerate() {
             let (column, row) = (index as i32 / rows, index as i32 % rows);
             let (x, y) = (window.x + 3 + column * KEYS_WIDTH, top + 2 + row);
-            line(canvas, x, y, shown, does, 8);
-            if let Some(act) = act.filter(|_| y < window.bottom() - 1) {
+            line(canvas, (x, y), [shown, does], GAP);
+            if let Some(act) = act.filter(|_| y < end) {
                 self.mark(Area::new(x, y, KEYS_WIDTH - 1, 1), Hit::Key(act));
             }
         }
@@ -1731,7 +1748,7 @@ impl Screen {
             let x = window.x + 3 + KEYS_WIDTH;
             canvas.text(x, top, "Press a and type", Ink::new(palette.accent).bold());
             for (index, (makes, example)) in recipes.iter().enumerate() {
-                line(canvas, x, top + 2 + index as i32, makes, example, 15);
+                line(canvas, (x, top + 2 + index as i32), [makes, example], 15);
             }
         }
     }

@@ -336,8 +336,11 @@ fn paint_question(canvas: &mut Canvas<'_, '_>, page: &mut Page<'_>) {
     let candidates = screen.candidates();
     let is_closing = screen.is_closing();
     if candidates.is_empty() {
-        let text =
-            if is_closing { "Nothing is waiting for tomorrow." } else { "Nothing is waiting for you." };
+        let text = match () {
+            () if is_closing => "Nothing is waiting for tomorrow.",
+            () if screen.has_a_project_to_ask_about() => "No task is left for today.",
+            () => "Nothing is waiting for you.",
+        };
         canvas.text(page.area.x, page.y, &canvas.fit(text, page.area.width), Ink::new(canvas.palette.text));
         page.y += 2;
         let mut chips = vec![chip("a", "type it", Hit::Key(Act::Add)).first()];

@@ -1,21 +1,23 @@
 use super::window::chip;
 use super::{Typing, Ui};
-use crate::board::{Carried, OnBoard, Way};
+use crate::board::{Carried, OnBoard, Place, Way};
 use crate::keys::Act;
 use crate::page::Page;
-use crate::screen::{Hit, RowId, Screen};
+use crate::screen::{Hit, RowId, Screen, counted};
 use crate::typing_window::{Tone, Understood};
 use jiff::ToSpan;
 use jiff::civil::Date;
 use life_core::capture::{Capture, CaptureKind};
 use life_core::project::{
-    DAYS_TO_WAIT, PROJECT, Project, Stage, first_stage, move_to_stage, put_to_wait, reason_and_day,
+    DAYS_TO_WAIT, OFF, PROJECT, Project, Stage, move_to_stage, put_to_wait, reason_and_day,
+    take_off_the_board,
 };
 use life_core::views::ProjectsView;
 use life_core::{Change, fields};
 
 const ROWS_SCROLLED: i32 = 10;
 const ROWS_A_WHEEL_STEP: i32 = 3;
+const NOT_ON_THE_BOARD: &str = "It is not on the board. > puts it there";
 const HOW_TO_WAIT: &str = "Like: their answer fri. Enter saves it, Esc changes nothing";
 
 #[derive(Clone, Debug, PartialEq)]
@@ -87,6 +89,10 @@ impl Ui {
             }
             Act::NoDay => {
                 self.move_card(-1);
+                return true;
+            }
+            Act::Finish => {
+                self.finish_project();
                 return true;
             }
             Act::PickUp => {
@@ -186,14 +192,34 @@ impl Ui {
 
     fn move_card(&self, by: isize) {
         let Some(project) = self.project() else { return };
+        match Place::of(project.state).beside(by) {
+            Some(place) => self.put_project_at(&project, place),
+            None if by > 0 => self.say("This is the last column"),
+            None => self.say(NOT_ON_THE_BOARD),
+        }
+    }
+
+    fn finish_project(&self) {
+        let Some(project) = self.project() else { return };
         match project.state {
-            Some(stage) => match stage.beside(by) {
-                Some(next) => self.put_project_in(&project, next),
-                None if by > 0 => self.say("This is the last column"),
-                None => self.say("This is the first column"),
-            },
-            None if by > 0 => self.put_project_in(&project, Stage::Idea),
-            None => self.say("It is not on the board. > puts it there"),
+            None => self.say(NOT_ON_THE_BOARD),
+            Some(Stage::Done) => self.say(&format!("{} is finished already", project.title)),
+            Some(_) => self.put_project_in(&project, Stage::Done),
+        }
+    }
+
+    fn put_project_at(&self, project: &Project, place: Place) {
+        match place {
+            Place::In(stage) => self.put_project_in(project, stage),
+            Place::OtherLists => self.take_project_off(project),
+        }
+    }
+
+    fn take_project_off(&self, project: &Project) {
+        let change = take_off_the_board(&self.0.store.borrow(), &project.list);
+        if self.commit(vec![change]).is_some() {
+            self.select(Some(RowId::Project(project.list.clone())));
+            self.say(&format!("Back to Other lists: {}. Press u to undo", project.title));
         }
     }
 
@@ -209,7 +235,15 @@ impl Ui {
         let change = move_to_stage(&self.0.store.borrow(), &project.list, stage);
         if self.commit(vec![change]).is_some() {
             self.select(Some(RowId::Project(project.list.clone())));
-            self.say(&format!("Moved to {}: {}. Press u to undo", stage.title(), project.title));
+            let still_open = match project.open_tasks {
+                open if open > 0 && stage == Stage::Done => {
+                    let stay = if open == 1 { "stays" } else { "stay" };
+                    format!(", {} {stay} open", counted(open, "task"))
+                }
+                _ => String::new(),
+            };
+            let (stage, title) = (stage.title(), &project.title);
+            self.say(&format!("Moved to {stage}: {title}{still_open}. Press u to undo"));
         }
     }
 
@@ -305,7 +339,7 @@ impl Ui {
                 self.choose_day_to_ask();
             }
             OnBoard::Older => self.turn_older(),
-            OnBoard::Column(_) | OnBoard::Brief => {}
+            OnBoard::Column(_) | OnBoard::Others | OnBoard::Brief => {}
         }
     }
 
@@ -320,7 +354,12 @@ impl Ui {
 
     pub(super) fn ask_again_on(&self, list: &str, day: Date) {
         let title = self.title_of(&RowId::Project(list.to_owned()));
-        if self.commit(vec![Change::set(PROJECT, list, fields! { "ask_on": day })]).is_some() {
+        let reason = self.0.screen.with(|screen| screen.data.projects.get(list)?.waiting_for.clone());
+        let change = match reason {
+            Some(reason) => put_to_wait(list, &reason, day),
+            None => Change::set(PROJECT, list, fields! { "ask_on": day }),
+        };
+        if self.commit(vec![change]).is_some() {
             let day = day.strftime("%a %-d %b");
             self.say(&format!("{title}: ask again on {day}. Press u to undo"));
         }
@@ -329,11 +368,13 @@ impl Ui {
     fn edit_project(&self) {
         let Some(project) = self.project() else { return };
         let known = self.0.store.borrow().record(PROJECT, &project.list).map(|record| record.fields.clone());
-        let assumed = || match first_stage(&project.list, project.state.unwrap_or(Stage::Idea)) {
-            Change::Set { fields, .. } => fields,
-            Change::Drop { .. } => fields! {},
-        };
-        self.open_form_with(PROJECT, Some(project.list.clone()), Some(known.unwrap_or_else(assumed)));
+        let mut shown = known.unwrap_or_default();
+        shown.insert("list".to_owned(), project.list.as_str().into());
+        shown.insert("state".to_owned(), project.state.map_or(OFF, Stage::name).into());
+        if project.state != Some(Stage::Waiting) {
+            shown.retain(|name, _| !["waiting_for", "ask_on"].contains(&name.as_str()));
+        }
+        self.open_form_with(PROJECT, Some(project.list), Some(shown));
     }
 
     pub(super) fn with_its_stage(&self, mut changes: Vec<Change>) -> Vec<Change> {
@@ -342,8 +383,8 @@ impl Ui {
             && self.0.store.borrow().record(PROJECT, list).is_none()
         {
             fields.entry("list").or_insert_with(|| list.clone().into());
-            let stage = self.0.screen.with(|screen| screen.stage_of(list)).unwrap_or(Stage::Idea);
-            fields.entry("state").or_insert_with(|| stage.name().into());
+            let stage = self.0.screen.with(|screen| screen.stage_of(list));
+            fields.entry("state").or_insert_with(|| stage.map_or(OFF, Stage::name).into());
         }
         changes
     }
@@ -356,7 +397,7 @@ impl Ui {
             screen.board.carried = Some(Carried {
                 list: project.list,
                 title: project.title,
-                over: project.state,
+                over: Some(Place::of(project.state)),
                 is_by_keys: true,
             });
         });
@@ -379,24 +420,22 @@ impl Ui {
         };
         self.0.screen.update(|screen| {
             if let Some(carried) = &mut screen.board.carried {
-                carried.over = match carried.over {
-                    Some(over) => over.beside(by).or(Some(over)),
-                    None => (by > 0).then_some(Stage::Idea),
-                };
+                carried.over = carried.over.and_then(|over| over.beside(by)).or(carried.over);
             }
         });
     }
 
     pub(super) fn carry_project(&self, from: &Hit, over: Option<&Hit>) {
         self.0.screen.update(|screen| {
-            let stage = match over {
+            let place = match over {
                 Some(Hit::OnBoard(OnBoard::Column(stage) | OnBoard::Name(stage) | OnBoard::New(stage))) => {
-                    Some(*stage)
+                    Some(Place::In(*stage))
                 }
                 Some(Hit::OnBoard(OnBoard::AskOn(list)) | Hit::Row(RowId::Project(list))) => {
-                    screen.stage_of(list)
+                    Some(Place::of(screen.stage_of(list)))
                 }
-                Some(Hit::OnBoard(OnBoard::Older)) => Some(Stage::Done),
+                Some(Hit::OnBoard(OnBoard::Others)) => Some(Place::OtherLists),
+                Some(Hit::OnBoard(OnBoard::Older)) => Some(Place::In(Stage::Done)),
                 _ => None,
             };
             if screen.board.carried.is_none() {
@@ -409,7 +448,7 @@ impl Ui {
                     Some(Carried { list: list.clone(), title, over: None, is_by_keys: false });
             }
             if let Some(carried) = &mut screen.board.carried {
-                carried.over = stage;
+                carried.over = place;
             }
         });
     }
@@ -418,8 +457,8 @@ impl Ui {
         let Some(carried) = self.0.screen.update(|screen| screen.board.carried.take()) else { return false };
         let project = self.0.screen.with(|screen| screen.data.projects.get(&carried.list).cloned());
         match (project, carried.over) {
-            (Some(project), Some(over)) if project.state != Some(over) => {
-                self.put_project_in(&project, over);
+            (Some(project), Some(over)) if Place::of(project.state) != over => {
+                self.put_project_at(&project, over);
             }
             _ => self.say("Nothing moved"),
         }

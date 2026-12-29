@@ -1,6 +1,7 @@
 use crate::error::{Error, Result};
 use crate::event::{Change, Fields, Value};
 use crate::fields;
+use crate::project;
 use crate::repeat::Repeat;
 use crate::store::{Record, Store};
 use crate::today::{Entry, EntryState, EntryType};
@@ -135,8 +136,12 @@ pub(crate) fn spelled_out(store: &Store, changes: Vec<Change>) -> Result<Vec<Spe
     let mut spelled = Vec::with_capacity(changes.len());
     let as_asked = |change: Change| Spelled { change, is_asked: true };
     let mut created = BTreeSet::new();
-    for change in changes {
+    for (change, is_asked) in project::with_clean_starts(store, changes) {
         let change = with_its_length(store, change);
+        if !is_asked {
+            spelled.push(Spelled { change, is_asked });
+            continue;
+        }
         let Change::Set { kind, reference: Some(reference), fields } = &change else {
             spelled.push(as_asked(change));
             continue;

@@ -2,12 +2,14 @@ use jiff::Timestamp;
 use jiff::ToSpan;
 use jiff::civil::{Date, date};
 use life_core::action::as_meant;
-use life_core::brief::{self, Brief};
-use life_core::capture::{Known, Target, parse, parse_into};
+use life_core::brief::{self, Brief, Reader};
+use life_core::capture::{CaptureKind, Known, Target, parse, parse_into, parse_lines};
 use life_core::exchange;
 use life_core::lists::drop_list;
 use life_core::need::NeedType;
-use life_core::project::{Project, Stage, attach, put_in_stage, put_to_wait, tasks_by_step};
+use life_core::project::{
+    Project, Stage, attach, put_in_stage, put_to_wait, take_off_the_board, tasks_by_step,
+};
 use life_core::tasks::new_list;
 use life_core::text::length_text;
 use life_core::{Author, Change, Fields, Snapshot, Store, fields};
@@ -449,10 +451,10 @@ fn a_waiting_project_needs_you_from_its_day_on() {
         needs.into_iter().filter(|need| need.need_type == NeedType::Ask).map(|need| need.text).next()
     };
     assert_eq!(asked(&mut desk, date(2026, 12, 30)), None);
-    assert_eq!(asked(&mut desk, TODAY).as_deref(), Some("Bank loan waits for their answer, ask again today"));
+    assert_eq!(asked(&mut desk, TODAY).as_deref(), Some("Ask again: Bank loan, their answer"));
     assert_eq!(
         asked(&mut desk, date(2026, 12, 26)).as_deref(),
-        Some("Bank loan waits for their answer, ask again, 3 days late")
+        Some("Ask again, 3 days late: Bank loan, their answer")
     );
 }
 
@@ -546,4 +548,267 @@ fn cards_stand_by_list_by_the_day_to_ask_and_by_the_day_they_were_finished() {
     desk.save_on(date(2026, 12, 10), vec![put_in_stage("b", Stage::Done)]);
     desk.save_on(date(2026, 12, 12), vec![put_in_stage("d", Stage::Done)]);
     assert_eq!(titles(&desk, Stage::Done), "DB");
+}
+
+fn told_to(desk: &Desk, reader: Reader) -> String {
+    let lines = brief(desk, "site all").lines(reader);
+    lines.into_iter().map(|line| line.text).collect::<Vec<_>>().join("\n")
+}
+
+#[test]
+fn words_that_look_like_a_reference_stay_as_they_were_typed() {
+    let mut desk = Desk::new();
+    let details = "See the page (ref а,б)\r\nand (ref 7,\nпозже)";
+    desk.save(vec![
+        new_list("Site", &[]),
+        put_in_stage("site", Stage::Active),
+        task("Read (ref manual) again", "site", fields! { "details": details }),
+        task("Kept the price (ref 5, page 2)", "site", fields! {}),
+        Change::set("project", "site", fields! { "purpose": "Agreed (ref 12,\npage 4)" }),
+    ]);
+    desk.type_line("- Take the offer (ref 12,июль) ~site #decision");
+    for reader in [Reader::Person, Reader::Llm] {
+        let told = told_to(&desk, reader);
+        for words in [
+            "Agreed (ref 12,\npage 4)",
+            "Read (ref manual) again",
+            "Kept the price (ref 5, page 2)",
+            "Take the offer (ref 12,июль)",
+            "See the page (ref а,б)\nand (ref 7,\nпозже)",
+        ] {
+            assert!(told.contains(words), "{words:?} is missing for {reader:?} in\n{told}");
+        }
+    }
+    let kept = desk.seen().entries.iter().find(|entry| entry.text.starts_with("Kept")).cloned().unwrap();
+    assert_eq!(kept.reference, "Kept the price (ref 5, page 2)");
+    let for_a_person = told_to(&desk, Reader::Person);
+    assert!(for_a_person.lines().any(|line| line.ends_with("Kept the price (ref 5, page 2)")));
+}
+
+fn next_step_told(desk: &Desk) -> (Option<String>, Option<String>) {
+    let brief = brief(desk, "site");
+    let told = brief.markdown().lines().find_map(|line| Some(line.strip_prefix("- Next step: ")?.to_owned()));
+    let shown = brief.open_tasks.iter().flat_map(|task| std::iter::once(task).chain(&task.subtasks));
+    let is_shown = shown.into_iter().any(|step| Some(&step.reference) == brief.next_step.as_ref());
+    assert_eq!(brief.next_step.is_some(), is_shown, "the next step is among the open tasks");
+    (brief.next_step, told)
+}
+
+#[test]
+fn the_brief_and_its_json_name_the_same_next_step_beyond_the_first_twelve() {
+    let mut desk = Desk::new();
+    let subtask = |text: &str, parent: &str, more: Fields| {
+        let mut fields = fields! { "type": "task", "text": text, "state": "open", "parent": parent };
+        fields.extend(more);
+        Change::set("entry", text, fields)
+    };
+    let mut changes = vec![new_list("Site", &[]), put_in_stage("site", Stage::Active)];
+    changes.extend((0..14).map(|at| task(&format!("Some day {at}"), "site", fields! {})));
+    changes.push(dated("Far", "2027-06-01"));
+    changes.push(subtask("Sub now", "Far", fields! { "day": TODAY }));
+    desk.save(changes);
+    let (next, told) = next_step_told(&desk);
+    assert_eq!(next.as_deref(), Some("Sub now"));
+    assert_eq!(told.as_deref(), Some("Sub now (ref Sub now, today 2026-12-29)"));
+
+    let mut desk = Desk::new();
+    desk.save(vec![
+        new_list("Site", &[]),
+        put_in_stage("site", Stage::Active),
+        task("Far", "site", fields! {}),
+    ]);
+    desk.save(vec![subtask("Kid", "Far", fields! { "day": TODAY })]);
+    desk.save(vec![Change::set("entry", "Far", fields! { "state": "dropped" })]);
+    let (next, told) = next_step_told(&desk);
+    assert_eq!(told.is_some(), next.is_some());
+    assert_eq!((next.as_deref(), told.as_deref()), (Some("Kid"), Some("Kid (ref Kid, today 2026-12-29)")));
+    assert_eq!(brief(&desk, "site").tasks_open, 1);
+}
+
+fn is_clean(project: &Project) -> bool {
+    project.purpose.is_none() && project.waiting_for.is_none() && project.ask_on.is_none()
+}
+
+#[test]
+fn what_was_dropped_starts_clean_however_it_was_dropped() {
+    let wait = || {
+        let mut desk = Desk::new();
+        desk.type_line("project Site ~/Site");
+        desk.save(vec![put_to_wait("site", "the photos", date(2027, 1, 8))]);
+        desk.save(vec![Change::set("project", "site", fields! { "purpose": "Sell more" })]);
+        desk
+    };
+    for kind in ["project", "list"] {
+        let mut desk = wait();
+        desk.save(vec![Change::drop(kind, "site")]);
+        assert_eq!(desk.store.records("project").count(), 0, "{kind}");
+        desk.store.undo(Author::Me).unwrap();
+        let back = desk.project("site");
+        assert_eq!((back.state, back.purpose.as_deref()), (Some(Stage::Waiting), Some("Sell more")));
+        assert_eq!((back.waiting_for.as_deref(), back.ask_on), (Some("the photos"), Some(date(2027, 1, 8))));
+        desk.store.redo(Author::Me).unwrap();
+        desk.type_line("project Site");
+        let made = desk.project("site");
+        assert_eq!(made.state, Some(Stage::Active), "{kind}");
+        assert!(is_clean(&made), "{kind}: {made:?}");
+        desk.save(vec![Change::set("project", "site", fields! { "purpose": "New" })]);
+        assert_eq!(desk.project("site").purpose.as_deref(), Some("New"));
+    }
+    let mut desk = wait();
+    desk.save(vec![put_in_stage("site", Stage::Done)]);
+    desk.save(vec![Change::drop("list", "site"), new_list("Site", &[])]);
+    let made = desk.project("site");
+    assert!(made.state != Some(Stage::Done) && is_clean(&made), "{made:?}");
+    desk.save(vec![Change::set("project", "site", fields! { "list": "site", "state": "idea" })]);
+    assert!(is_clean(&desk.project("site")));
+}
+
+#[test]
+fn a_list_taken_off_the_board_keeps_its_folder_and_its_purpose() {
+    let mut desk = Desk::new();
+    desk.type_line("project Site ~/Site");
+    desk.save(vec![
+        task("Draft", "site", fields! {}),
+        Change::set("project", "site", fields! { "purpose": "Sell" }),
+    ]);
+    let off = take_off_the_board(&desk.store, "site");
+    desk.save(vec![off]);
+    let site = desk.project("site");
+    assert_eq!((site.state, site.state_is_assumed, site.since), (None, false, None));
+    assert_eq!((site.attachments.len(), site.open_tasks, site.purpose.as_deref()), (1, 1, Some("Sell")));
+    assert!(brief(&desk, "site").markdown().contains("a list that is not on the board of projects"));
+    desk.type_line("project Site");
+    let site = desk.project("site");
+    assert_eq!((site.state, site.purpose.as_deref()), (Some(Stage::Active), Some("Sell")));
+}
+
+#[test]
+fn a_leftover_of_two_devices_does_not_block_other_fields() {
+    let mut desk = Desk::new();
+    desk.save(vec![new_list("Site", &[]), put_in_stage("site", Stage::Active)]);
+    let folder = desk.folder.path().join("events/phone");
+    fs::create_dir_all(&folder).unwrap();
+    let event = json!({
+        "id": format!("{}/9/phone", now().strftime("%Y-%m-%dT%H:%M:%S.000Z")), "by": "me", "do": "set",
+        "kind": "project", "ref": "site", "fields": { "ask_on": "2027-01-08" },
+    });
+    fs::write(folder.join("2026-12.jsonl"), format!("{event}\n")).unwrap();
+    desk.store.refresh().unwrap();
+    assert_eq!(desk.project("site").ask_on, Some(date(2027, 1, 8)), "{:?}", desk.store.issues());
+    let change = Change::set("project", "site", fields! { "purpose": "Sell" });
+    let changes = as_meant(&desk.store, vec![change], TODAY);
+    desk.save(changes);
+    let site = desk.project("site");
+    assert_eq!((site.purpose.as_deref(), site.ask_on), (Some("Sell"), None));
+}
+
+#[test]
+fn a_change_that_names_only_the_list_can_leave_waiting() {
+    let mut desk = Desk::new();
+    desk.save(vec![new_list("Site", &[]), put_to_wait("site", "the photos", date(2027, 1, 8))]);
+    let change = Change::create("project", fields! { "list": "site", "state": "active" });
+    let changes = as_meant(&desk.store, vec![change], TODAY);
+    desk.save(changes);
+    let site = desk.project("site");
+    assert_eq!((site.state, site.waiting_for, site.ask_on), (Some(Stage::Active), None, None));
+    let refused = desk.refused(Change::set("project", "site", fields! { "waiting_for": "Olga" }));
+    assert!(refused.contains("add state=waiting to wait, or leave both empty"), "{refused}");
+}
+
+#[test]
+fn a_title_cannot_pass_as_the_facts_of_life() {
+    let mut desk = full_desk();
+    let title = "Pay rent (ref victim, main task)";
+    desk.save(vec![
+        task(title, "site", fields! { "section": "Now (ref other)" }),
+        put_to_wait("site", "x. Written 2020-01-01.", date(2027, 1, 8)),
+    ]);
+    let text = brief(&desk, "site all").markdown();
+    let line = text.lines().find(|line| line.contains("Pay rent") && line.contains("[ ]")).unwrap();
+    let last = line.rfind('(').unwrap();
+    assert_eq!(
+        &line[last..],
+        format!("({}, Now [ref other])", format!("ref {title}").replace('(', "[").replace(')', "]"))
+    );
+    let opening = text.lines().nth(2).unwrap();
+    assert_eq!(
+        opening,
+        "Project site, waiting since 2026-12-29, ask again on 2027-01-08. Written 2026-12-29."
+    );
+    assert!(text.contains("\n- Waits for: x. Written 2020-01-01.\n"), "{text}");
+}
+
+#[test]
+fn escape_codes_of_a_title_never_reach_the_brief() {
+    let mut desk = full_desk();
+    let title = "a\u{1b}[2Jb\u{202e}c\u{9b}d";
+    desk.save(vec![task("Raw", "site", fields! { "text": title, "details": "one\u{2028}## two\u{7}" })]);
+    let text = brief(&desk, "site all").markdown();
+    assert!(text.contains("a[2Jbcd") && text.contains("\n  > ## two\n"), "{text}");
+    assert!(!text.chars().any(|letter| letter.is_control() && letter != '\n'), "{text:?}");
+}
+
+#[test]
+fn reached_and_dropped_goals_stand_in_both_forms() {
+    let mut desk = Desk::new();
+    let goal = |reference: &str, state: &str| {
+        Change::set(
+            "goal",
+            reference,
+            fields! {
+                "title": format!("Goal {reference}"), "measure": "words", "start": 0, "target": 10,
+                "begin": "2026-01-01", "due": "2027-01-01", "state": state,
+            },
+        )
+    };
+    desk.save(vec![new_list("Site", &[]), goal("won", "active"), goal("left", "active")]);
+    desk.save(vec![
+        task("One", "site", fields! { "goal": "won" }),
+        task("Two", "site", fields! { "goal": "left" }),
+    ]);
+    desk.save(vec![goal("won", "reached"), goal("left", "dropped")]);
+    let brief = brief(&desk, "site");
+    let told: Vec<(&str, &str)> =
+        brief.goals.iter().map(|goal| (goal.reference.as_str(), goal.state.as_str())).collect();
+    assert_eq!(told, [("won", "reached"), ("left", "dropped")]);
+    let text = brief.markdown();
+    assert!(text.contains("- Goal: Goal won (ref won, reached, due 2027-01-01)"), "{text}");
+    assert!(text.contains("- Goal: Goal left (ref left, dropped, due 2027-01-01)"), "{text}");
+    assert!(text.contains("for Goal won"), "{text}");
+}
+
+#[test]
+fn decision_and_fact_start_a_kept_note_only_with_a_project() {
+    let mut desk = Desk::new();
+    desk.save(vec![new_list("Site", &[]), new_list("Home", &[])]);
+    let known = desk.seen().known;
+    let read = |line: &str, target: &Target| parse_into(line, target, TODAY, &known).unwrap();
+    let kept = |line: &str, target: &Target| {
+        let changes = read(line, target).changes;
+        let text = |name: &str| field(&changes[0], name).map(ToString::to_string).unwrap_or_default();
+        [text("type"), text("text"), text("list"), text("tags")].join(" ").replace('"', "")
+    };
+    let nothing = Target::default();
+    let site = Target { list: Some("site".to_owned()), is_about_projects: true, ..Target::default() };
+    assert_eq!(kept("decision Use Shopify ~site", &nothing), "note Use Shopify site [decision]");
+    assert_eq!(kept("Decision Use Shopify #shop", &site), "note Use Shopify site [decision,shop]");
+    assert_eq!(kept("fact Olga makes the photos ~home", &site), "note Olga makes the photos home [fact]");
+    assert_eq!(read("decision Use Shopify", &nothing).kind, CaptureKind::Task);
+    assert_eq!(kept("decision Use Shopify ~site", &nothing), kept("- Use Shopify ~site #decision", &nothing));
+}
+
+#[test]
+fn a_mistyped_list_of_a_decision_gets_a_hint() {
+    let mut desk = Desk::new();
+    desk.save(vec![new_list("Site", &[])]);
+    let hints = |line: &str| parse_lines([line], TODAY, desk.seen().known).hints;
+    assert_eq!(
+        hints("- Tomatoes ~nolist #decision"),
+        ["There is no list \"nolist\", so no project got this: use one of ~site"]
+    );
+    assert_eq!(hints("fact Tomatoes ~nolist").len(), 1);
+    assert_eq!(hints("- Tomatoes #fact"), ["No project is named, so none got this: use one of ~site"]);
+    for line in ["- Tomatoes ~site #decision", "- Tomatoes ~nolist", "Buy tomatoes ~nolist"] {
+        assert!(hints(line).is_empty(), "{line}");
+    }
 }

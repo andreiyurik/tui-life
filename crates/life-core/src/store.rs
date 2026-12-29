@@ -312,7 +312,7 @@ impl Store {
                         problems.push(format!("there is no {kind} \"{reference}\""));
                     }
                     pending.insert(key, None);
-                    references.push(reference.clone());
+                    references.extend(is_asked.then(|| reference.clone()));
                     Action::Drop { kind, reference }
                 }
             };

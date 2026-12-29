@@ -287,7 +287,7 @@ impl Ui {
             RowId::Project(list) if self.is_on_board() => {
                 let stage = self.0.screen.with(|screen| screen.stage_of(list));
                 let moves = self.0.screen.with(|screen| {
-                    [(Act::Tomorrow, ">"), (Act::NoDay, "<")].map(|(act, key)| {
+                    [(Act::Tomorrow, ">"), (Act::NoDay, "<"), (Act::Finish, "D")].map(|(act, key)| {
                         screen.move_on_board(act).map(|does| self::act(&capitalized(does), key, act))
                     })
                 });
@@ -302,7 +302,6 @@ impl Ui {
                     act("Focus on its next step", "f", Act::Focus),
                     act("Stage, purpose, waiting for", "e", Act::EditAll),
                     act("Rename", "i", Act::Edit),
-                    act("Color", "p", Act::Priority),
                     act("Archive or delete", "dd", Act::Drop),
                 ]);
                 choices

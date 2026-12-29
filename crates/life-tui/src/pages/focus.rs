@@ -558,6 +558,9 @@ fn asides(screen: &Screen, stage: Stage) -> Vec<String> {
         Stage::Waiting => with_progress(chosen()),
         Stage::RoundOver | Stage::Unsure => with_progress(screen.focus.task_title.clone()),
         Stage::Work | Stage::Paused => with_progress(about(screen)),
+        Stage::Rest if all_done(screen) && screen.has_a_project_to_ask_about() => {
+            vec!["No task is left for today. Projects shows who to ask again".to_owned()]
+        }
         Stage::Rest if all_done(screen) => {
             vec!["Nothing is waiting for you. Enjoy the rest of the day".to_owned()]
         }

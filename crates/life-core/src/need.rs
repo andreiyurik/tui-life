@@ -82,11 +82,11 @@ pub fn needs(
         needs.push(Need::new(NeedType::Deadline, &goal.reference, text));
     }
     for project in projects.in_stage(Some(Stage::Waiting)) {
-        let is_time = project.ask_on.is_some_and(|ask_on| ask_on <= today);
-        if let (true, Some(waiting_for), Some(ask)) =
-            (is_time, &project.waiting_for, project.asks_again(today))
-        {
-            let text = format!("{} waits for {waiting_for}, {ask}", project.title);
+        let ask_on = project.ask_on.filter(|ask_on| *ask_on <= today);
+        if let (Some(ask_on), Some(waiting_for)) = (ask_on, &project.waiting_for) {
+            let late = days_between(ask_on, today);
+            let late = if late > 0 { format!(", {} late", counted(late, "day")) } else { String::new() };
+            let text = format!("Ask again{late}: {}, {waiting_for}", project.title);
             needs.push(Need::new(NeedType::Ask, &project.list, text));
         }
     }

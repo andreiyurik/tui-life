@@ -1,9 +1,11 @@
+use crate::brief::Aim;
 use crate::calendar::day_to_go;
 use crate::capture::day_from_text;
 use crate::clock::Stamp;
 use crate::event::{Change, Fields, Value};
 use crate::fields;
 use crate::focus::{Focus, Period};
+use crate::schema::fixed_reference;
 use crate::series::days_between;
 use crate::store::{Record, Store};
 use crate::tasks::{List, Tasks};
@@ -18,6 +20,7 @@ pub const ATTACHMENT: &str = "attachment";
 pub const PROJECT: &str = "project";
 pub const DECISION: &str = "decision";
 pub const FACT: &str = "fact";
+pub const OFF: &str = "off";
 pub const NEAR_DAYS: i64 = 7;
 pub const QUIET_DAYS: i64 = 7;
 pub const DAYS_TO_WAIT: i64 = 7;
@@ -88,6 +91,8 @@ pub struct Project {
     #[serde(skip)]
     pub focus_minutes_in_all: u32,
     #[serde(skip)]
+    pub aims: Vec<Aim>,
+    #[serde(skip)]
     pub purpose: Option<String>,
     #[serde(skip)]
     pub tasks_to_finish: usize,
@@ -131,10 +136,27 @@ pub struct Projects {
     pub all: Vec<Project>,
 }
 
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Shown {
+    Off,
+    #[serde(untagged)]
+    In(Stage),
+}
+
+impl Shown {
+    fn stage(self) -> Option<Stage> {
+        match self {
+            Self::Off => None,
+            Self::In(stage) => Some(stage),
+        }
+    }
+}
+
 #[derive(Deserialize)]
 struct ProjectRecord {
     list: String,
-    state: Stage,
+    state: Shown,
     purpose: Option<String>,
     waiting_for: Option<String>,
     ask_on: Option<Date>,
@@ -249,6 +271,17 @@ fn goals_by_tasks(tasks: &[&Entry]) -> Vec<String> {
     goals.into_iter().map(|(goal, _)| goal.to_owned()).collect()
 }
 
+fn aim(store: &Store, goal: &str) -> Option<Aim> {
+    let record = store.record("goal", goal)?;
+    let text = |field: &str| text_of(record, field).map(str::to_owned);
+    Some(Aim {
+        reference: goal.to_owned(),
+        title: text("title")?,
+        state: text("state")?,
+        due: text("due")?.parse().ok()?,
+    })
+}
+
 impl Projects {
     pub fn of(store: &Store, tasks: &Tasks, entries: &[Entry], focus: &Focus, today: Date) -> Self {
         let mut gathered = gathered(store, entries, focus, today);
@@ -276,21 +309,23 @@ impl Projects {
             };
             let last = last.max(seen.focused_on);
             let steps = tasks_by_step(tasks, &list.reference, today);
+            let goals = goals_by_tasks(&steps);
             let since = record.and_then(|record| record.state_changed.as_ref()?.day());
             Project {
                 list: list.reference.clone(),
                 title: list.title.clone(),
                 open_tasks: list.open,
                 attachments: records.iter().filter_map(attachment).collect(),
-                state: own.as_ref().map(|own| own.state).or(assumed),
+                state: own.as_ref().map_or(assumed, |own| own.state.stage()),
                 state_is_assumed: own.is_none() && assumed.is_some(),
-                since: since.filter(|_| own.is_some()),
+                since: since.filter(|_| own.as_ref().is_some_and(|own| own.state.stage().is_some())),
                 next_step: steps.first().map(|step| step.reference.clone()),
                 nearest_date: seen.nearest,
                 tasks_done: seen.done,
                 focus_minutes_this_week: seen.minutes_this_week,
                 quiet_days: last.map_or(0, |last| days_between(last, today)).max(0),
-                goals: goals_by_tasks(&steps),
+                aims: goals.iter().filter_map(|goal| aim(store, goal)).collect(),
+                goals,
                 focus_minutes_in_all: seen.minutes_in_all,
                 tasks_to_finish: seen.to_finish,
                 is_planned: seen.is_planned,
@@ -321,7 +356,8 @@ impl Projects {
     }
 
     pub fn recorded(store: &Store) -> BTreeSet<String> {
-        store.records(PROJECT).map(|record| record.reference.clone()).collect()
+        let is_shown = |record: &&Record| text_of(record, "state") != Some(OFF);
+        store.records(PROJECT).filter(is_shown).map(|record| record.reference.clone()).collect()
     }
 
     pub fn holding(&self, attachment: &str) -> Option<(&Project, &Attachment)> {
@@ -339,6 +375,16 @@ fn day_at(millis: i64) -> Option<Date> {
 
 pub fn put_in_stage(list: &str, stage: Stage) -> Change {
     moved(list, stage, &Value::Null, &Value::Null)
+}
+
+pub fn take_off_the_board(store: &Store, list: &str) -> Change {
+    let nothing = Value::Null;
+    let known = store.record(PROJECT, list);
+    let mut fields = fields! { "list": list, "state": OFF };
+    if known.is_some() {
+        fields.extend(fields! { "waiting_for": nothing, "ask_on": nothing });
+    }
+    Change::set(PROJECT, list, fields)
 }
 
 pub fn first_stage(list: &str, stage: Stage) -> Change {
@@ -394,14 +440,82 @@ pub fn drop_record(store: &Store, list: &str) -> Vec<Change> {
     vec![Change::set(PROJECT, list, emptied), Change::drop(PROJECT, list)]
 }
 
+pub(crate) fn with_clean_starts(store: &Store, changes: Vec<Change>) -> Vec<(Change, bool)> {
+    let is_live = |list: &str| store.record(PROJECT, list).is_some();
+    let drops_project = |change: &Change, list: &str| matches!(change, Change::Drop { kind, reference } if kind == PROJECT && reference == list);
+    let mut gone: BTreeSet<String> = changes
+        .iter()
+        .filter_map(|change| match change {
+            Change::Set { kind, reference, fields } if kind == PROJECT => {
+                reference.clone().or_else(|| fixed_reference(kind, fields))
+            }
+            _ => None,
+        })
+        .filter(|list| !is_live(list))
+        .collect();
+    let drops: BTreeSet<String> = changes
+        .iter()
+        .filter_map(|change| match change {
+            Change::Drop { kind, reference } if kind == "list" => Some(reference.clone()),
+            _ => None,
+        })
+        .filter(|list| is_live(list) && !changes.iter().any(|change| drops_project(change, list)))
+        .collect();
+    let mut all = Vec::with_capacity(changes.len());
+    for mut change in changes {
+        match &mut change {
+            Change::Set { kind, reference, fields } if kind == PROJECT => {
+                let list = reference.clone().or_else(|| fixed_reference(kind, fields)).unwrap_or_default();
+                if gone.remove(&list) {
+                    let old = store.once_known(PROJECT, &list).map(|record| &record.fields);
+                    for name in old.into_iter().flat_map(Fields::keys) {
+                        fields.entry(name.clone()).or_insert(Value::Null);
+                    }
+                }
+            }
+            Change::Drop { kind, reference } if kind == PROJECT => {
+                gone.insert(reference.clone());
+            }
+            Change::Set { kind, reference: Some(list), .. }
+                if kind == "list" && store.record("list", list).is_none() && is_live(list) =>
+            {
+                all.push((Change::drop(PROJECT, list.as_str()), false));
+                gone.insert(list.clone());
+            }
+            _ => {}
+        }
+        let dropped = match &change {
+            Change::Drop { kind, reference } if kind == "list" && drops.contains(reference) => {
+                Some(reference.clone())
+            }
+            _ => None,
+        };
+        all.push((change, true));
+        if let Some(list) = dropped {
+            all.push((Change::drop(PROJECT, list.as_str()), false));
+            gone.insert(list);
+        }
+    }
+    all
+}
+
+fn leaves_waiting(fields: &Fields) -> bool {
+    fields.get("state").and_then(Value::as_str).is_some_and(|stage| stage != Stage::Waiting.name())
+}
+
 pub fn as_a_whole_move(store: &Store, change: Change) -> Change {
-    let Change::Set { kind, reference: Some(reference), mut fields } = change else { return change };
+    let Change::Set { kind, reference, mut fields } = change else { return change };
+    let reference = reference.or_else(|| fixed_reference(&kind, &fields).filter(|_| kind == PROJECT));
+    let Some(reference) = reference else { return Change::Set { kind, reference, fields } };
     if kind == PROJECT {
         if store.record(PROJECT, &reference).is_none() && !fields.contains_key("list") {
             fields.insert("list".to_owned(), reference.as_str().into());
         }
-        let stage = fields.get("state").and_then(Value::as_str);
-        if stage.is_some_and(|stage| stage != Stage::Waiting.name()) {
+        let is_left_over = |known: &Record| leaves_waiting(&known.fields);
+        let stays_out = !fields.contains_key("state")
+            && store.record(PROJECT, &reference).is_some_and(is_left_over)
+            && !["waiting_for", "ask_on"].iter().any(|name| fields.contains_key(*name));
+        if leaves_waiting(&fields) || stays_out {
             for name in ["waiting_for", "ask_on"] {
                 fields.entry(name).or_insert(Value::Null);
             }
@@ -420,7 +534,7 @@ pub fn unclear_wait(fields: &Fields) -> Vec<String> {
         );
     }
     if !waits && (has("waiting_for") || has("ask_on")) {
-        found.push("project.waiting_for and \"ask_on\" need the state waiting".to_owned());
+        found.push("project.waiting_for and \"ask_on\" need the state waiting: add state=waiting to wait, or leave both empty".to_owned());
     }
     found
 }

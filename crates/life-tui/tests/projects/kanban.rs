@@ -116,8 +116,6 @@ fn without_a_list_v_tells_how_to_make_a_project() {
 fn greater_and_less_move_a_card_and_u_brings_it_back() {
     let stage = Stage::on_board(SIZES[0]);
     stage.select(card("podcast"));
-    stage.press(&["<"]);
-    stage.must_show(&["This is the first column"]);
     stage.press(&[">"]);
     assert_eq!(stage.stage_of("podcast"), Some(InStage::Active));
     assert_eq!(stage.selected(), card("podcast"));
@@ -385,7 +383,7 @@ fn the_form_of_a_project_writes_its_purpose_and_keeps_its_stage() {
 fn the_menu_of_a_card_names_the_same_keys() {
     let stage = Stage::on_board(SIZES[0]);
     stage.right_click(&Hit::Row(card("shop")));
-    assert_eq!(stage.ui.offered()[..3], ["Next stage", "Stage before", "Its tasks"]);
+    assert_eq!(stage.ui.offered()[..3], ["Next stage", "Stage before", "Finished"]);
     stage.press(&["2"]);
     assert_eq!(stage.stage_of("shop"), Some(InStage::Idea));
 }
@@ -493,5 +491,241 @@ fn the_board_fits_windows_of_every_size() {
         if width >= 40 {
             stage.must_show(&["Groceries"]);
         }
+    }
+}
+
+fn with_a_purpose_and_a_file() -> Vec<Change> {
+    let mut changes = seven_projects();
+    changes.extend([
+        Change::set("project", "podcast", fields! { "purpose": "Talk with makers" }),
+        life_core::project::attach("podcast", "~/Documents/podcast"),
+        Change::set(
+            "entry",
+            "pilot",
+            fields! { "type": "task", "text": "Record the pilot", "state": "open", "list": "podcast" },
+        ),
+    ]);
+    changes
+}
+
+#[test]
+fn less_in_the_first_column_takes_a_card_off_the_board_and_one_u_brings_it_back() {
+    for size in SIZES {
+        let stage = Stage::on_board_with(with_a_purpose_and_a_file(), size);
+        stage.select(card("podcast"));
+        let before = stage.project("podcast");
+        stage.press(&["<"]);
+        stage.must_show(&["Back to Other lists: Podcast. Press u to undo"]);
+        let off = stage.project("podcast");
+        assert_eq!((off.state, off.open_tasks), (None, 1));
+        assert_eq!((&off.purpose, &off.attachments), (&before.purpose, &before.attachments));
+        assert_eq!(stage.selected(), card("podcast"));
+        stage.press(&["<"]);
+        stage.must_show(&["It is not on the board"]);
+        stage.press(&["u"]);
+        assert_eq!(stage.project("podcast"), before);
+    }
+}
+
+#[test]
+fn the_menu_the_keys_and_the_mouse_take_a_card_off_the_board() {
+    let stage = Stage::on_board(SIZES[0]);
+    stage.right_click(&Hit::Row(card("podcast")));
+    assert_eq!(stage.ui.offered()[..3], ["Next stage", "Off the board", "Finished"]);
+    stage.press(&["2"]);
+    assert_eq!(stage.stage_of("podcast"), None);
+    stage.press(&["u", "w", "h"]);
+    stage.must_show(&["Move to Other lists: Podcast"]);
+    stage.press(&["enter"]);
+    assert_eq!(stage.stage_of("podcast"), None);
+    stage.press(&["u"]);
+    stage.drag(&Hit::Row(card("podcast")), &Hit::OnBoard(OnBoard::Others));
+    assert_eq!(stage.stage_of("podcast"), None);
+}
+
+#[test]
+fn back_returns_to_the_card_that_left_the_board() {
+    let stage = Stage::on_board(SIZES[0]);
+    stage.select(card("podcast"));
+    stage.press(&["<", "enter"]);
+    assert_eq!(stage.page(), Page::Tasks);
+    stage.press(&["alt+left"]);
+    assert!(stage.is_on_board());
+    assert_eq!((stage.selected(), stage.stage_of("podcast")), (card("podcast"), None));
+    stage.press(&["alt+right"]);
+    assert_eq!(stage.page(), Page::Tasks);
+    stage.press(&["alt+left", ">", "D", "space", "alt+left"]);
+    assert!(stage.is_on_board() && !stage.shows("Tasks: "));
+    assert_eq!((stage.selected(), stage.stage_of("podcast")), (card("podcast"), Some(InStage::Done)));
+}
+
+#[test]
+fn one_key_finishes_a_project_and_says_what_stays_open() {
+    let stage = Stage::on_board(SIZES[0]);
+    stage.select(card("website"));
+    stage.press(&["D"]);
+    assert_eq!(stage.stage_of("website"), Some(InStage::Done));
+    stage.must_show(&["Moved to Done: Website, 1 task stays open. Press u to undo"]);
+    stage.press(&["D"]);
+    stage.must_show(&["Website is finished already"]);
+    stage.press(&["u"]);
+    assert_eq!(stage.stage_of("website"), Some(InStage::Active));
+    stage.select(card("shop"));
+    stage.press(&["D"]);
+    stage.must_show(&["Moved to Done: Shop. Press u to undo"]);
+}
+
+#[test]
+fn the_closer_look_shows_the_words_of_a_person_as_they_are() {
+    let words = "Звонок (ref 12,июль), потом (ref a) и (ref б";
+    let details = "первая (ref a, b)\r\nвторая, строка";
+    let mut changes = seven_projects();
+    changes.push(Change::set(
+        "entry",
+        "call",
+        fields! {
+            "type": "task", "text": words, "details": details, "state": "open", "list": "shop", "day": TODAY,
+        },
+    ));
+    let stage = Stage::on_board_with(changes, SIZES[0]);
+    stage.select(card("shop"));
+    stage.press(&["space"]);
+    stage.must_show(&[words, "первая (ref a, b)", "вторая, строка"]);
+    assert!(!stage.shows("(ref call"));
+}
+
+#[test]
+fn a_decision_is_found_in_tab_and_saved_for_the_chosen_project() {
+    let stage = Stage::on_board(SIZES[0]);
+    stage.select(card("website"));
+    stage.press(&["space"]);
+    stage.must_show(&["Decisions and facts", "decision One page first"]);
+    stage.press(&["escape", "a", "tab"]);
+    stage.must_show(&["decision One page first", "fact Olga makes the photos"]);
+    stage.press(&["tab"]);
+    assert_eq!(stage.ui.capture_text(), "decision ");
+    stage.app.type_text("Two pages, no more");
+    stage.must_show(&["note", "in Website", "#decision"]);
+    stage.press(&["enter"]);
+    let day = stage.saved().today;
+    let kept = day.entries.iter().find(|entry| entry.text == "Two pages, no more").unwrap();
+    assert_eq!((kept.list.as_deref(), &kept.tags[..]), (Some("website"), &["decision".to_owned()][..]));
+    stage.press(&["space"]);
+    stage.must_show(&["Decisions", "Two pages, no more"]);
+    assert!(!stage.shows("Decisions and facts"));
+    stage.press(&["escape", "1"]);
+    assert_eq!(stage.page(), Page::Cockpit);
+    let is_listed = |stage: &Stage| {
+        stage.ui.screen().with(|screen| screen.rows().contains(&RowId::Entry(kept.reference.clone())))
+    };
+    assert!(!is_listed(&stage));
+    stage.press(&["4"]);
+    assert!(is_listed(&stage));
+}
+
+#[test]
+fn a_decision_for_an_unknown_project_says_so_before_it_is_saved() {
+    let stage = Stage::on_board(SIZES[0]);
+    stage.press(&["1", "a"]);
+    stage.app.type_text("decision Two pages ~websit");
+    stage.must_show(&["There is no list \"websit\""]);
+}
+
+#[test]
+fn a_long_step_and_a_long_reason_take_a_second_line() {
+    let mut changes = seven_projects();
+    changes.extend([
+        Change::set(
+            "entry",
+            "Write-the-first-page",
+            fields! { "text": "Write the very first page about prices" },
+        ),
+        put_to_wait("loan", "the answer of the bank about the new rate", TODAY + 2.days()),
+    ]);
+    let stage = Stage::on_board_with(changes, (130, 40));
+    stage.must_show(&[
+        "→ Write the very first",
+        "about prices",
+        "waits for the answer of",
+        "the bank about the new",
+    ]);
+    let crowded: Vec<Change> = (0..12)
+        .flat_map(|at| {
+            let list = format!("p{at}");
+            let step = fields! {
+                "type": "task", "text": "Write the very first page about prices", "state": "open", "list": list,
+            };
+            in_stage(&list, InStage::Active).into_iter().chain([Change::set("entry", format!("t{at}"), step)])
+        })
+        .collect();
+    let stage = Stage::on_board_with(crowded, (130, 40));
+    assert!(!stage.shows("about prices"));
+}
+
+#[test]
+fn a_hidden_column_with_something_late_is_amber_in_a_small_window() {
+    let late = || {
+        let mut changes = in_stage("shop", InStage::Active);
+        changes.extend(in_stage("podcast", InStage::Idea));
+        changes.extend(named("loan"));
+        changes.push(put_to_wait("loan", "their answer", TODAY - 1.days()));
+        changes
+    };
+    let stage = Stage::on_board_with(late(), (80, 24));
+    stage.select(card("shop"));
+    let color_of = |stage: &Stage, name: &str| {
+        let frame = stage.app.render();
+        let row = |y: u32| (0..80).filter_map(|x| frame.cell(x, y)).collect::<Vec<_>>();
+        let told = |y: u32| row(y).iter().map(|cell| cell.symbol.to_string()).collect::<String>();
+        let y = (0..24).find(|y| told(*y).contains(name)).unwrap();
+        let at = told(y).split_once(name).unwrap().0.chars().count() + name.chars().count() - 1;
+        let color = row(y)[at].fg;
+        life_tui::theme::Rgb(color.r, color.g, color.b)
+    };
+    assert_ne!(color_of(&stage, "Waiting 1"), color_of(&stage, "Idea 1"));
+}
+
+#[test]
+fn the_first_hints_of_a_small_window_are_tasks_a_closer_look_and_the_desk() {
+    let stage = Stage::on_board((80, 24));
+    stage.select(card("website"));
+    stage.must_show(&["Enter tasks", "Space look closer", "v desk"]);
+}
+
+#[test]
+fn nothing_is_waiting_is_never_said_beside_a_project_to_ask_about() {
+    let mut changes = named("loan");
+    changes.push(put_to_wait("loan", "their answer", TODAY));
+    let stage = Stage::on_board_with(changes, SIZES[0]);
+    stage.press(&["1"]);
+    stage.must_show(&["Ask again: Loan", "No task is left for today."]);
+    assert!(!stage.shows("Nothing is waiting for you"));
+}
+
+#[test]
+fn the_form_offers_the_stages_and_forgets_what_a_moved_project_waited_for() {
+    let stage = Stage::on_board(SIZES[0]);
+    stage.select(card("groceries"));
+    stage.press(&["e"]);
+    stage.must_show(&["off", "idea", "active", "waiting", "done"]);
+    stage.press(&["ctrl+u"]);
+    stage.app.type_text("act");
+    stage.press(&["tab", "enter"]);
+    assert_eq!(stage.stage_of("groceries"), Some(InStage::Active));
+}
+
+#[test]
+fn the_keys_of_the_board_name_decisions_and_the_day_to_ask_is_written_with_its_reason() {
+    let stage = Stage::on_board(SIZES[0]);
+    stage.press(&["?"]);
+    stage.must_show(&["step, decision or fact", "finished, to Done", "finished ones from before"]);
+    stage.press(&["escape"]);
+    stage.select(card("loan"));
+    stage.press(&["m", "l", "enter"]);
+    let events = std::fs::read_dir(stage.folder.path().join("events/desktop")).unwrap();
+    let written: String = events.map(|file| std::fs::read_to_string(file.unwrap().path()).unwrap()).collect();
+    let last = written.lines().last().unwrap();
+    for part in ["\"state\"", "\"waiting_for\"", "\"ask_on\""] {
+        assert!(last.contains(part), "no {part} in {last}");
     }
 }

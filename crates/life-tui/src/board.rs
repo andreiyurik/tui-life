@@ -3,6 +3,7 @@ use crate::keys::Act;
 use crate::lanes::Shelves;
 use crate::screen::{RowId, Screen};
 use jiff::civil::Date;
+use life_core::need::NeedType;
 use life_core::project::{MOST_ACTIVE, Project, Stage};
 use life_core::series::days_between;
 use life_core::today::Entry;
@@ -26,6 +27,33 @@ pub enum Way {
     Last,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Place {
+    OtherLists,
+    In(Stage),
+}
+
+impl Place {
+    pub fn of(stage: Option<Stage>) -> Self {
+        stage.map_or(Self::OtherLists, Self::In)
+    }
+
+    pub fn beside(self, by: isize) -> Option<Self> {
+        match self {
+            Self::OtherLists => (by > 0).then_some(Self::In(Stage::Idea)),
+            Self::In(Stage::Idea) if by < 0 => Some(Self::OtherLists),
+            Self::In(stage) => stage.beside(by).map(Self::In),
+        }
+    }
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::OtherLists => "Other lists",
+            Self::In(stage) => stage.title(),
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum OnBoard {
     Turn(ProjectsView),
@@ -33,6 +61,7 @@ pub enum OnBoard {
     Name(Stage),
     New(Stage),
     AskOn(String),
+    Others,
     Older,
     Brief,
 }
@@ -41,7 +70,7 @@ pub enum OnBoard {
 pub struct Carried {
     pub list: String,
     pub title: String,
-    pub over: Option<Stage>,
+    pub over: Option<Place>,
     pub is_by_keys: bool,
 }
 
@@ -241,8 +270,11 @@ impl Screen {
         let stage = self.project()?.state;
         Some(match (act, stage) {
             (Act::Tomorrow, None) => "put it on the board",
+            (Act::NoDay, Some(Stage::Idea)) => "off the board",
+            (Act::NoDay, Some(_)) => "stage before",
+            (Act::Tomorrow, Some(Stage::Waiting)) => "finished",
             (Act::Tomorrow, Some(stage)) if stage.beside(1).is_some() => "next stage",
-            (Act::NoDay, Some(stage)) if stage.beside(-1).is_some() => "stage before",
+            (Act::Finish, Some(Stage::Idea | Stage::Active)) => "finished",
             _ => return None,
         })
     }
@@ -250,7 +282,7 @@ impl Screen {
     pub fn works_on_board(&self, act: Act) -> Option<bool> {
         let project = self.project().filter(|_| self.is_on_board())?;
         Some(match act {
-            Act::Tomorrow | Act::NoDay => self.move_on_board(act).is_some(),
+            Act::Tomorrow | Act::NoDay | Act::Finish => self.move_on_board(act).is_some(),
             Act::PickUp | Act::ShowInList | Act::EditAll => true,
             Act::Move => project.state == Some(Stage::Waiting),
             Act::Fold => self.has_older(),
@@ -259,14 +291,33 @@ impl Screen {
         })
     }
 
+    pub fn has_a_project_to_ask_about(&self) -> bool {
+        self.data.needs.iter().any(|need| need.need_type == NeedType::Ask)
+    }
+
+    pub fn needs_a_look(&self, project: &Project) -> bool {
+        let today = self.data.today.day;
+        match project.state {
+            Some(Stage::Idea | Stage::Active) => {
+                project.is_quiet() || project.nearest_date.is_some_and(|day| day < today)
+            }
+            Some(Stage::Waiting) => project.ask_on.is_some_and(|day| day <= today),
+            Some(Stage::Done) | None => false,
+        }
+    }
+
+    pub fn has_something_to_look_at(&self, stage: Stage) -> bool {
+        self.data.projects.in_stage(Some(stage)).into_iter().any(|project| self.needs_a_look(project))
+    }
+
     pub fn carried_project_told(&self) -> Option<String> {
         let Carried { list, title, over, is_by_keys } = self.board.carried.as_ref()?;
-        let over = over.filter(|over| Some(*over) != self.stage_of(list));
+        let over = over.filter(|over| *over != Place::of(self.stage_of(list)));
         Some(match over {
-            Some(stage) if *is_by_keys => {
-                format!("Move to {}: {title}. Enter puts it here, Esc cancels", stage.title())
+            Some(place) if *is_by_keys => {
+                format!("Move to {}: {title}. Enter puts it here, Esc cancels", place.title())
             }
-            Some(stage) => format!("Move to {}: {title}", stage.title()),
+            Some(place) => format!("Move to {}: {title}", place.title()),
             None if *is_by_keys => format!("Carry {title}: h l move it, Enter puts it there, Esc cancels"),
             None => format!("Drop it in another column: {title}"),
         })
@@ -284,18 +335,28 @@ impl Screen {
         let mut hints = vec![("?", "all keys")];
         let Some(project) = self.project() else { return hints };
         let Some(stage) = project.state else {
-            let more = [("a", "add"), (">", "put it on the board"), ("h l", "another list"), ("v", "desk")];
+            let more = [
+                ("Enter", "tasks"),
+                ("Space", "look closer"),
+                ("v", "desk"),
+                (">", "put it on the board"),
+                ("a", "add"),
+                ("h l", "another list"),
+            ];
             hints.extend(more);
             return hints;
         };
+        hints.extend([("Enter", "tasks"), ("Space", "look closer"), ("v", "desk")]);
+        let is_last_step = stage == Stage::Waiting;
+        let next = if is_last_step { "finished" } else { "next stage" };
+        hints.extend(stage.beside(1).map(|_| (">", next)));
+        hints.push(("<", if stage == Stage::Idea { "off the board" } else { "before" }));
+        hints.extend(matches!(stage, Stage::Idea | Stage::Active).then_some(("D", "finished")));
         hints.push(("a", "add a step"));
-        hints.extend(stage.beside(1).map(|_| (">", "next stage")));
-        hints.extend(stage.beside(-1).map(|_| ("<", "before")));
-        hints.extend([("Enter", "tasks"), ("Space", "look closer")]);
         if stage == Stage::Waiting {
             hints.push(("m", "day to ask"));
         }
-        hints.extend([("v", "desk"), ("w", "carry"), ("e", "edit"), ("f", "focus"), ("u", "undo")]);
+        hints.extend([("w", "carry"), ("e", "edit"), ("f", "focus"), ("u", "undo")]);
         hints
     }
 }

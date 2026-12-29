@@ -54,7 +54,7 @@ use jiff::{Timestamp, ToSpan, Zoned};
 use library::Rated;
 use life_core::action;
 use life_core::calendar::day_to_go;
-use life_core::capture::{self, Capture, CaptureKind, Target, recipe_for, trimmed};
+use life_core::capture::{self, Capture, CaptureKind, Target, kept_note_without_a_list, recipe_for, trimmed};
 use life_core::filter::Filter;
 use life_core::focus::Period;
 use life_core::project::Stage;
@@ -873,6 +873,9 @@ impl Ui {
         }
         let Some(capture) = self.understand(text) else { return self.hint() };
         let described = self.told(&capture);
+        if let Some(hint) = self.lacks_a_project(text) {
+            return format!("{described}. {hint}");
+        }
         if self.may_be_an_event(&capture) {
             return format!("{described}. Type event before it to make it an event");
         }
@@ -882,6 +885,14 @@ impl Ui {
             }
             _ => described,
         }
+    }
+
+    fn lacks_a_project(&self, text: &str) -> Option<String> {
+        self.0.screen.with(|screen| {
+            let goes_to_the_chosen = screen.is_on_projects() && screen.project().is_some();
+            let hint = kept_note_without_a_list(text, &screen.data.known);
+            hint.filter(|_| !goes_to_the_chosen || text.contains('~'))
+        })
     }
 
     fn chosen_hour(&self) -> Option<String> {

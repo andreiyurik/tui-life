@@ -198,14 +198,14 @@ impl Tools {
                 if lines.iter().any(String::is_empty) {
                     return Err("every line needs text".to_owned());
                 }
-                let capture::ReadLines { captures, refused } =
+                let capture::ReadLines { captures, refused, hints } =
                     capture::parse_lines(lines.iter().map(String::as_str), day, known);
                 if captures.is_empty() && !refused.is_empty() {
                     return Err(refused.join("\n"));
                 }
                 let changes = captures.into_iter().flat_map(|capture| capture.changes).collect();
                 let saved = self.save(&mut store, changes)?;
-                Ok([vec![saved], refused].concat().join("\n"))
+                Ok([vec![saved], hints, refused].concat().join("\n"))
             }
             "change" => {
                 let changes = given.get("changes").and_then(Value::as_array).ok_or("change needs changes")?;

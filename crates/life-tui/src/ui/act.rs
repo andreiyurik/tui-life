@@ -164,6 +164,7 @@ impl Ui {
             Act::MoveDown | Act::MoveUp | Act::Fold | Act::NextGroup | Act::PreviousGroup | Act::Arrange => {
                 self.say("That key works in Tasks and in the Calendar. Press 2 or 3")
             }
+            Act::Finish => self.say("That key works on the Kanban of projects. Press 0 to open it"),
             Act::Mark | Act::FoldAll => self.say("That key works on the Tasks page. Press 2 to open it"),
             Act::Target => self.say("That key sets a target on the Health page. Press 6 to open it"),
             Act::StopTimer => self.go(Page::Projects),

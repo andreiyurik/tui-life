@@ -1,3 +1,4 @@
+use crate::output::complain;
 use jiff::Zoned;
 use life_core::Store;
 use life_core::location::state_folder;
@@ -24,7 +25,7 @@ pub fn stay(store: &mut Store) -> ! {
         });
         let problem = looked.err();
         if let Some(problem) = problem.as_ref().filter(|problem| Some(*problem) != last_problem.as_ref()) {
-            eprintln!("life: {problem}");
+            complain(problem);
         }
         last_problem = problem;
         thread::sleep(nap(&Zoned::now()));

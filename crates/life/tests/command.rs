@@ -729,9 +729,7 @@ fn show_project_prints_markdown_and_json() {
     let wait =
         ["set", "project", "website", "state=waiting", "waiting_for=their answer", "ask_on=2099-01-08"];
     assert!(run(&wait).status.success());
-    assert!(
-        text(&run(&["show", "project", "website"])).contains("for their answer, ask again on 2099-01-08")
-    );
+    assert!(text(&run(&["show", "project", "website"])).contains(", ask again on 2099-01-08. Written "));
     assert!(text(&run(&["undo"])).contains("undo: Website (project)"));
 }
 

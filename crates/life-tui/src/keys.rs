@@ -73,6 +73,7 @@ pub enum Act {
     Arrange,
     ShowInList,
     Skip,
+    Finish,
     Today,
     Drop,
     ClearLeftovers,
@@ -287,11 +288,13 @@ pub const SHORTCUTS: &[Shortcut] = &[
     hidden(Act::Go(Page::Review), &["9"]),
     on_desk(Act::Open, "Enter", "open, or into the project"),
     on_board(Act::Open, "Enter", "its tasks"),
+    on_board(Act::Add, "a", "step, decision or fact"),
     on_board(Act::Tomorrow, ">", "to the next stage"),
-    on_board(Act::NoDay, "<", "to the stage before"),
+    on_board(Act::NoDay, "<", "stage before, or off"),
+    told(Where::OnBoard, shortcut(Act::Finish, &["shift+d"], "D", "finished, to Done")),
     on_board(Act::PickUp, "w", "carry it to another column"),
     on_board(Act::Move, "m", "another day to ask again"),
-    on_board(Act::EditAll, "e", "stage, purpose, waiting for"),
+    on_board(Act::EditAll, "e", "stage, purpose, waits for"),
     on_board(Act::Focus, "f", "focus on its next step"),
     on_projects(Act::Longer, "+", "attach a folder or a file"),
     with_next(on_projects(Act::Toggle, "Space", "look closer")),
@@ -416,6 +419,9 @@ pub const SHORTCUTS: &[Shortcut] = &[
     shortcut(Act::Quit, &["q"], "q", "quit"),
 ];
 
+pub const WIDTH_OF_KEYS: usize = 8;
+pub const WIDTH_OF_HELP: usize = 27;
+
 pub struct HelpLine {
     pub shown: String,
     pub does: String,
@@ -438,7 +444,14 @@ pub fn help_lines(is_told: impl Fn(Where) -> bool) -> Vec<HelpLine> {
             joins = false;
             continue;
         }
-        match lines.last_mut().filter(|_| joins) {
+        let fits = |line: &&mut HelpLine| {
+            let width = |parts: [&str; 2], between: usize| {
+                parts.map(|part| part.chars().count()).iter().sum::<usize>() + between
+            };
+            width([&line.shown, shortcut.shown], 1) < WIDTH_OF_KEYS
+                && width([&line.does, shortcut.does], 2) <= WIDTH_OF_HELP
+        };
+        match lines.last_mut().filter(|_| joins).filter(fits) {
             Some(line) => {
                 line.shown = format!("{} {}", line.shown, shortcut.shown);
                 line.does = format!("{}, {}", line.does, shortcut.does);
