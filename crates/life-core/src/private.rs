@@ -1,6 +1,5 @@
 use crate::calendar::{Plan, PlanKind};
 use crate::goal::GoalNow;
-use crate::health::is_about_the_body;
 use crate::need::{Need, NeedType};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -34,7 +33,7 @@ impl Private {
     pub fn of_goal(goal: &GoalNow) -> Option<Self> {
         match goal {
             goal if goal.follows_money => Some(Self::Money),
-            goal if is_about_the_body(&goal.measure, &goal.unit) => Some(Self::Health),
+            goal if goal.is_about_the_body => Some(Self::Health),
             _ => None,
         }
     }

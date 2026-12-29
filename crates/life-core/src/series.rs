@@ -1,4 +1,5 @@
 use crate::store::{Record, Store};
+use crate::vital::Gathered;
 use jiff::ToSpan;
 use jiff::civil::Date;
 use serde::Deserialize;
@@ -9,6 +10,7 @@ pub type Point = (Date, f64);
 const PACE_WINDOW_DAYS: i64 = 28;
 const PACE_NEEDS_DAYS: i64 = 10;
 const PACE_NEEDS_POINTS: usize = 3;
+const LEAST_DIFFERENCE: f64 = 0.005;
 const FURTHEST_FORECAST_DAYS: f64 = 3650.0;
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -17,12 +19,24 @@ struct Measure {
     day: Date,
     value: f64,
     unit: Option<String>,
+    #[serde(default)]
+    readings: Vec<f64>,
+}
+
+impl Measure {
+    fn true_readings(&mut self) -> Vec<f64> {
+        let readings = std::mem::take(&mut self.readings);
+        let gathered = Gathered::by(&self.name, self.unit.as_deref().unwrap_or_default());
+        let are_true = readings.len() > 1 && (gathered.of(&readings) - self.value).abs() < LEAST_DIFFERENCE;
+        if are_true { readings } else { Vec::new() }
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Series {
     pub unit: Option<String>,
     pub values: BTreeMap<Date, f64>,
+    pub readings: BTreeMap<Date, Vec<f64>>,
 }
 
 impl Series {
@@ -33,14 +47,23 @@ impl Series {
     pub fn latest(&self, day: Date) -> Option<Point> {
         self.until(day).next_back()
     }
+
+    pub fn readings_on(&self, day: Date) -> Vec<f64> {
+        let single = || self.values.get(&day).map(|value| vec![*value]);
+        self.readings.get(&day).cloned().or_else(single).unwrap_or_default()
+    }
 }
 
 pub fn measures(store: &Store) -> BTreeMap<String, Series> {
     let mut measures: BTreeMap<String, Series> = BTreeMap::new();
     let mut records: Vec<&Record> = store.records("measure").collect();
     records.sort_by(|left, right| left.changed.cmp(&right.changed));
-    for measure in records.into_iter().filter_map(Record::read::<Measure>) {
+    for mut measure in records.into_iter().filter_map(Record::read::<Measure>) {
+        let readings = measure.true_readings();
         let series = measures.entry(measure.name).or_default();
+        if !readings.is_empty() {
+            series.readings.insert(measure.day, readings);
+        }
         series.values.insert(measure.day, measure.value);
         series.unit = measure.unit.or_else(|| series.unit.take());
     }

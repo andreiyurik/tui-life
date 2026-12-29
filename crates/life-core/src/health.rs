@@ -1,10 +1,12 @@
-use crate::capture::trimmed;
+use crate::capture::{is_a_body_word, trimmed};
 use crate::goal::GoalNow;
 use crate::series::{self, Point, Series, days_between};
 use crate::store::Store;
-use crate::tracked::{HRV, Tracked};
+use crate::tracked::{HRV, Thing, Tracked};
 pub use crate::vital::{BODY_FAT, WEIGHT};
-use crate::vital::{HBA1C, LDL, MUSCLE, TAPE_MEASURES, Vital, WATCH_HRV, is_from_the_watch, title_of, told};
+use crate::vital::{
+    HBA1C, LDL, MUSCLE, TAPE_MEASURES, Vital, WATCH_HRV, converted_for, is_from_the_watch, title_of, told,
+};
 use crate::wellbeing::{Measured, Told, Wellbeing};
 use jiff::ToSpan;
 use jiff::civil::Date;
@@ -42,7 +44,40 @@ pub fn converted(value: f64, from: &str, to: &str) -> Option<f64> {
 }
 
 pub fn is_about_the_body(measure: &str, unit: &str) -> bool {
-    is_from_the_watch(measure) || Vital::named(measure).is_some_and(|vital| vital.counts_in(unit))
+    const NEVER_ANYTHING_ELSE: &[&str] = &[
+        "weight",
+        "fat",
+        "bodyfat",
+        "waist",
+        "muscle",
+        "muscles",
+        "pulse",
+        "sleep",
+        "slept",
+        "pressure",
+        "bp",
+        "ldl",
+        "hba1c",
+        "vo2max",
+        "hrv",
+        "вес",
+        "жир",
+        "талия",
+        "мышцы",
+        "пульс",
+        "сон",
+        "давление",
+        "лпнп",
+    ];
+    const UNITS_OF_THE_BODY: &[&str] =
+        &["mmhg", "bpm", "ml/kg/min", "mmol/l", "mmol/mol", "mg/dl", "уд/мин", "ммоль/л", "мг/дл"];
+    let is_named = is_from_the_watch(measure)
+        || Vital::named(measure).is_some()
+        || is_a_body_word(measure)
+        || Thing::named(measure).is_some();
+    is_named
+        || measure.split('-').any(|word| NEVER_ANYTHING_ELSE.contains(&word))
+        || UNITS_OF_THE_BODY.contains(&unit.to_lowercase().as_str())
 }
 
 pub fn believable_range(name: &str, unit: &str) -> Option<(f64, f64)> {
@@ -81,6 +116,10 @@ impl Alarm {
 
     pub fn of(upper: f64, lower: f64) -> Option<Self> {
         (upper > 180.0 || lower > 120.0).then_some(Self { upper, lower })
+    }
+
+    pub fn rank((upper, lower): (f64, f64)) -> f64 {
+        (upper / 180.0).max(lower / 120.0)
     }
 
     pub fn title(self) -> String {
@@ -183,7 +222,10 @@ impl Health {
     pub fn of(store: &Store, measures: &BTreeMap<String, Series>, goals: &[GoalNow], today: Date) -> Self {
         let in_unit_of = |name: &str, value: f64, unit: Option<&str>| {
             let own = measures.get(name).and_then(|series| series.unit.as_deref());
-            unit.zip(own).and_then(|(unit, own)| converted(value, unit, own)).unwrap_or(value)
+            let is_time = Vital::named(name)
+                .is_some_and(|vital| vital.is_time_spent() && unit.is_some_and(|unit| vital.counts_in(unit)));
+            let own = if is_time { usual_unit(name) } else { own };
+            unit.zip(own).and_then(|(unit, own)| converted_for(name, value, unit, own)).unwrap_or(value)
         };
         let own_aim = |name: &str| {
             let record = store.record("target", name)?;
@@ -377,7 +419,11 @@ mod tests {
     fn a_body_in_inches_has_the_same_fat_as_in_centimetres() {
         let day = date(2026, 12, 27);
         let fat = |unit: &str, values: [f64; 3]| {
-            let series = |value| Series { unit: Some(unit.to_owned()), values: [(day, value)].into() };
+            let series = |value| Series {
+                unit: Some(unit.to_owned()),
+                values: [(day, value)].into(),
+                ..Series::default()
+            };
             let names = ["height", "waist", "neck"].map(str::to_owned);
             let measures = names.into_iter().zip(values.map(series)).collect();
             calculated_body_fat(&measures, Some(Sex::Male), day).0[0].1

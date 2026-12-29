@@ -207,7 +207,9 @@ impl Place {
             Self::Neck => "Around the neck, just below the larynx",
             Self::Chest => "Around the fullest part, arms down",
             Self::Arm => "Around the middle of the upper arm, relaxed",
-            Self::Waist => "Around the navel, after breathing out",
+            Self::Waist => {
+                "Halfway between the lowest rib and the hip bone, after breathing out. Measured at the navel before? Stay there"
+            }
             Self::Hips => "Around the widest part",
             Self::Thigh => "Around the widest part of the leg",
             Self::Weight => "In the morning, before breakfast",

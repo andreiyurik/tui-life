@@ -16,6 +16,7 @@ use life_core::occurrence::occurrence_ref;
 use life_core::store::Reverted;
 use life_core::text::days_told;
 use life_core::today::{Entry, EntryState, EntryType};
+use life_core::tracked::TRACKED;
 use life_core::{Author, Change, fields};
 
 fn steps_closed(changes: &[Change]) -> usize {
@@ -757,6 +758,11 @@ impl Ui {
     }
 
     fn select_what_came_back(&self, reverted: &Reverted, forward: bool) {
+        if reverted.kind == TRACKED && self.is_on_health() {
+            let row = RowId::Measure(reverted.reference.clone());
+            self.select(Some(row).filter(|id| self.shows(id)));
+            return;
+        }
         let is_back =
             reverted.was_gone || (!forward && matches!(reverted.kind.as_str(), "entry" | "project"));
         if !is_back {

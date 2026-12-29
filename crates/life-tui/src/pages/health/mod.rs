@@ -42,8 +42,35 @@ impl Screen {
             Some(RowId::Measure(name) | RowId::MeasureDay(name, _)) => Some(name.as_str()),
             _ => None,
         };
-        let usual = || if self.data.health.weight.is_some() { Place::Weight } else { Place::Waist };
-        name.and_then(|name| self.place_named(name)).unwrap_or_else(usual)
+        name.and_then(|name| self.place_named(name)).unwrap_or_else(|| self.first_to_look_at())
+    }
+
+    fn first_to_look_at(&self) -> Place {
+        let health = &self.data.health;
+        let is_empty = health.weight.is_none() && health.measures.iter().all(|one| one.value.is_none());
+        let in_front = || Place::IN_FRONT.into_iter().filter(|place| health.is_shown(place.name()));
+        let has_a_value = |place: &Place| !health.told(place.name()).value.is_empty();
+        let needs_something = |place: &Place| !health.told(place.name()).is_good;
+        match () {
+            () if self.very_high_pressure().is_some() => Place::Pressure,
+            () if is_empty => Place::Waist,
+            () => in_front()
+                .filter(has_a_value)
+                .find(needs_something)
+                .or_else(|| health.weight.as_ref().map(|_| Place::Weight))
+                .or_else(|| in_front().find(needs_something))
+                .unwrap_or(Place::Waist),
+        }
+    }
+
+    pub fn very_high_pressure(&self) -> Option<(f64, f64)> {
+        let high = self.data.health.wellbeing.pressure?.very_high_now?;
+        Some((high.upper, high.lower))
+    }
+
+    pub fn works_out_fat(&self) -> bool {
+        let health = &self.data.health;
+        health.is_shown("neck") || health.has_values("neck")
     }
 
     pub fn measured(&self, place: Place) -> Option<&MeasureNow> {
@@ -222,6 +249,20 @@ fn paint_note(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
     let palette = canvas.palette;
     let (health, today) = (&screen.data.health, screen.data.today.day);
     let mut y = area.y + i32::from(area.height > 4);
+    if let Some((upper, lower)) = screen.very_high_pressure().filter(|_| y < area.bottom()) {
+        let texts = [
+            format!("▲ {upper}/{lower}: measure again"),
+            "▲ Measure BP again".to_owned(),
+            "▲ Measure again".to_owned(),
+            "▲ BP again".to_owned(),
+        ];
+        if let Some(text) = fitting(canvas, area.width, &texts) {
+            let end = told_as_due(canvas, area.x, y, text);
+            let place = Area::new(area.x, y, end - area.x, 1);
+            screen.mark(place, Hit::Ask(Typed { place: Place::Pressure, asks: Asks::Value }));
+            y += 1;
+        }
+    }
     let tape_due = health.tape_due.map(|due| days_between(today, due));
     let ago = |days: i64| if days == 1 { "1 day ago".to_owned() } else { format!("{days} days ago") };
     if let Some(days) = health.days_since_tape(today).filter(|_| screen.is_tape_due()) {

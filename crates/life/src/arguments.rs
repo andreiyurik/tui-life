@@ -51,7 +51,7 @@ life undo <word> --llm            take back a change of an assistant by the word
 life waiting [ref] [--json]       changes of an assistant that wait for you, and what became of one;
                                   you answer them in the app: ga
 life check [--repair]             look for damaged data; --repair moves damaged lines into a file beside it
-life garmin check                what Garmin answers: names of fields and their types, no value of yours
+life garmin check                 what Garmin answers: names of fields and their types, no value of yours
 life schema                       every kind and its fields, as JSON
 life ledger                       your money as an hledger journal
 life guide [topic]                instructions for an assistant such as Claude, or more about one thing

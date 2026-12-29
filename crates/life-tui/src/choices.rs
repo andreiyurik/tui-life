@@ -4,7 +4,6 @@ use crate::details::Detail;
 use crate::focus::RhythmPart;
 use crate::keys::Act;
 use crate::theme::{Palette, Rgb};
-use crate::ui::OwnMeasure;
 use crate::watching::WatchWish;
 use life_core::arrange::{Grouping, Sorting};
 use life_core::countdown::CountdownState;
@@ -15,6 +14,7 @@ use life_core::own_filter::{Part, TagsMatch, When};
 use life_core::timeline::Scale;
 use life_core::timer::{Kept, Subject};
 use life_core::today::Priority;
+use life_core::tracked::OwnMeasure;
 use life_core::views::{Layer, Shelf, Showing};
 use opentui::prelude::{Component, Painter};
 

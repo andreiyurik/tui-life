@@ -7,7 +7,7 @@ use crate::money::plain;
 use crate::schema::{is_currency, slug};
 use crate::store::{Record, Store};
 use crate::text::with_capital;
-use crate::tracked::{ENDURANCE, shown};
+use crate::tracked::{ENDURANCE, OwnMeasure, shown};
 use crate::vital::{HBA1C, LDL, PRESSURE, SLEEP, STRENGTH, WAIST};
 use crate::{Change, Fields, Snapshot};
 use jiff::ToSpan;
@@ -85,6 +85,7 @@ pub enum Ask {
     Neck,
     Hips,
     Sex,
+    OwnMeasure,
     BirthDate,
     Currency,
 }
@@ -190,10 +191,15 @@ pub const QUESTIONS: &[Question] = &[
             blank(Ask::Weight, "Weight, kg", "For example 82.4"),
             blank(Ask::WantedWeight, "Weight you want, kg", "For example 78"),
             blank(Ask::Height, "Height, cm", "For example 180"),
-            blank(Ask::Waist, "Waist, cm", "Around the navel, relaxed"),
+            blank(Ask::Waist, "Waist, cm", "Halfway between the lowest rib and the hip bone"),
             blank(Ask::Neck, "Neck, cm", "Just below the larynx"),
             blank(Ask::Hips, "Hips, cm", "At the widest place. Only women's body fat needs it"),
             blank(Ask::Sex, "Sex", "male or female, for body fat from the tape. Or leave it empty"),
+            blank(
+                Ask::OwnMeasure,
+                "Your own",
+                "Anything you want to follow, like grip 48 kg. Or leave it empty",
+            ),
         ]),
     },
     Question {
@@ -430,6 +436,7 @@ impl Answers {
                 named(Ask::Neck, "neck"),
                 named(Ask::Hips, "hips"),
                 ask(Ask::Sex).map(str::to_owned),
+                ask(Ask::OwnMeasure).map(str::to_owned),
             ],
             Topic::Follow => {
                 let on = TICKS.iter().enumerate().filter(|(at, _)| self.is_ticked(*at));
@@ -590,6 +597,18 @@ impl Answers {
             ("", _) => {}
             (_, Some(sex)) => changes.push(setting("sex", sex)),
             _ => return Err(Problem::at(Ask::Sex, "Write male or female, or leave it empty")),
+        }
+        if !self.blank(Ask::OwnMeasure).is_empty() {
+            let typed = OwnMeasure::read(self.blank(Ask::OwnMeasure)).ok_or_else(|| {
+                Problem::at(Ask::OwnMeasure, "Write a short name, a number and a unit: grip 48 kg")
+            })?;
+            if typed.is_known_already() {
+                return Err(Problem::at(
+                    Ask::OwnMeasure,
+                    "Life already knows this one. It is in the list before",
+                ));
+            }
+            changes.extend(typed.changes(self.today));
         }
         Ok(changes)
     }

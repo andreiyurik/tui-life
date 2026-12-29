@@ -1,8 +1,10 @@
-use crate::health::{converted, is_about_the_body};
+use crate::health::is_about_the_body;
 use crate::money::Book;
 use crate::private::Private;
 use crate::series::{self, Point, Series, days_between};
 use crate::store::{Record, Store};
+use crate::tracked::TRACKED;
+use crate::vital::converted_for;
 use jiff::civil::Date;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -41,6 +43,8 @@ pub struct GoalNow {
     pub needed_per_week: f64,
     pub reaches_on: Option<Date>,
     pub follows_money: bool,
+    #[serde(skip)]
+    pub is_about_the_body: bool,
     pub why: Option<String>,
     pub plan: Option<String>,
     pub begin: Date,
@@ -73,6 +77,10 @@ pub struct Reached {
     pub on: Date,
 }
 
+fn is_health(store: &Store, measure: &str, unit: &str) -> bool {
+    is_about_the_body(measure, unit) || store.record(TRACKED, measure).is_some()
+}
+
 fn in_state<'a>(store: &'a Store, state: &'a str) -> impl Iterator<Item = (&'a Record, GoalRecord)> {
     let goals = store.records("goal").filter_map(|record| Some((record, record.read::<GoalRecord>()?)));
     goals.filter(move |(_, goal)| goal.state == state)
@@ -90,7 +98,7 @@ pub fn private_ones(
             true => Private::Money,
             false => {
                 let unit = record.fields.get("unit").and_then(Value::as_str).unwrap_or_default();
-                is_about_the_body(measure, unit).then_some(Private::Health)?
+                is_health(store, measure, unit).then_some(Private::Health)?
             }
         };
         Some((record.reference.clone(), kind))
@@ -100,7 +108,7 @@ pub fn private_ones(
 
 pub fn reached(store: &Store, measures: &BTreeMap<String, Series>, book: &Book, today: Date) -> Vec<Reached> {
     let closed = |(record, goal): (&Record, GoalRecord)| {
-        let mut goal = describe(&record.reference, goal, measures, book, today);
+        let mut goal = describe(store, &record.reference, goal, measures, book, today);
         let day_of_target = goal.points.iter().find(|(_, value)| goal.share_of(*value) >= 1.0);
         let on = day_of_target
             .map(|(day, _)| *day)
@@ -118,14 +126,16 @@ pub fn reached(store: &Store, measures: &BTreeMap<String, Series>, book: &Book, 
 }
 
 pub fn active(store: &Store, measures: &BTreeMap<String, Series>, book: &Book, today: Date) -> Vec<GoalNow> {
-    let now =
-        |(record, goal): (&Record, GoalRecord)| describe(&record.reference, goal, measures, book, today);
+    let now = |(record, goal): (&Record, GoalRecord)| {
+        describe(store, &record.reference, goal, measures, book, today)
+    };
     let mut goals: Vec<GoalNow> = in_state(store, "active").map(now).collect();
     goals.sort_by(|left, right| left.due.cmp(&right.due).then_with(|| left.title.cmp(&right.title)));
     goals
 }
 
 fn describe(
+    store: &Store,
     reference: &str,
     goal: GoalRecord,
     measures: &BTreeMap<String, Series>,
@@ -134,7 +144,9 @@ fn describe(
 ) -> GoalNow {
     let own = measures.get(&goal.measure).map(|series| {
         let units = series.unit.as_deref().zip(goal.unit.as_deref());
-        let in_unit = |value| units.and_then(|(own, wanted)| converted(value, own, wanted)).unwrap_or(value);
+        let in_unit = |value| {
+            units.and_then(|(own, wanted)| converted_for(&goal.measure, value, own, wanted)).unwrap_or(value)
+        };
         series.until(today).map(|(day, value)| (day, in_unit(value))).collect::<Vec<Point>>()
     });
     let from_money = if own.is_none() { book.values_of(&goal.measure, today) } else { None };
@@ -157,6 +169,7 @@ fn describe(
         reaches_on: per_week.and_then(|pace| series::reaches_on(current, goal.target, pace, today)),
         per_week,
         follows_money,
+        is_about_the_body: is_health(store, &goal.measure, goal.unit.as_deref().unwrap_or_default()),
         title: goal.title,
         measure: goal.measure,
         unit: goal.unit.or(money_unit).unwrap_or_default(),

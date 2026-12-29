@@ -424,6 +424,7 @@ impl Setup {
                 Row::Item(Item {
                     index,
                     mark: Some(self.answers.is_ticked(index)),
+                    is_a_tick: true,
                     name: tick.name.to_owned(),
                     note: tick.about.to_owned(),
                     is_active: index == self.field,

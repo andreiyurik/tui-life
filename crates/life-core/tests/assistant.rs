@@ -167,6 +167,33 @@ fn the_context_never_names_money_or_health_unless_asked() {
 }
 
 #[test]
+fn goals_about_the_body_are_left_out_whatever_their_unit_is() {
+    let mut life = Life::empty();
+    let goal = |title: &str, unit: &str| {
+        let fields = fields! {
+            "title": title, "measure": title.to_lowercase(), "unit": unit, "start": 5, "target": 8,
+            "begin": date(2026, 11, 1), "due": date(2027, 3, 1), "state": "active",
+        };
+        Change::create("goal", fields)
+    };
+    let body = [("Pressure", "mmHg"), ("Sleep", "h"), ("Endurance", "points"), ("Muscle", "kg")];
+    let other = [("Spanish", "words"), ("Boxes", "kg")];
+    let all = body.iter().chain(&other).map(|(title, unit)| goal(title, unit)).collect();
+    life.store.commit(Author::Me, all).unwrap();
+    let context = life.context("");
+    let json = serde_json::to_value(&context).unwrap();
+    let told =
+        [context.markdown(), life.context("large").markdown(), json.to_string(), life.told("goals", "all")];
+    for text in &told {
+        assert!(body.iter().all(|(title, _)| !text.contains(title)), "{text}");
+        assert!(other.iter().all(|(title, _)| text.contains(title)), "{text}");
+    }
+    assert_eq!(json["health_left_out"]["goals"], 4);
+    let named = life.context("health").markdown();
+    assert!(body.iter().all(|(title, _)| named.contains(title)), "{named}");
+}
+
+#[test]
 fn the_context_says_what_it_left_out_and_how_to_see_it() {
     let told = Life::very_full().context("").markdown();
     let line = told.lines().find(|line| line.starts_with("Left out for size: ")).unwrap();

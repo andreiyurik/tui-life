@@ -7,7 +7,7 @@ use crate::private::Private;
 use crate::series::days_between;
 use crate::text::{shortened, signed, value_text};
 use crate::tracked::ENDURANCE;
-use crate::vital;
+use crate::vital::{self, PRESSURE};
 use jiff::civil::Date;
 
 const GOALS: usize = 10;
@@ -103,8 +103,12 @@ fn told_line(health: &Health, name: &str) -> Option<String> {
     let from = if told.from.is_empty() { String::new() } else { format!(" ({})", told.from) };
     let here = if told.here.is_empty() { &told.value } else { &told.here };
     let aim = if told.aim.is_empty() { String::new() } else { format!(", aim: {}", told.aim) };
-    let under = if name == ENDURANCE { format!(", {} this week", told.under) } else { String::new() };
-    Some(format!("{name}: {here}{under}{from}{aim}"))
+    let minutes = told.under.strip_prefix("VO2max, ").filter(|_| name == ENDURANCE);
+    let under = minutes.map(|minutes| format!(", {minutes} brisk this week")).unwrap_or_default();
+    let is_very_high =
+        name == PRESSURE && health.wellbeing.pressure.is_some_and(|now| now.very_high_now.is_some());
+    let next = if is_very_high { format!(". {}", told.next) } else { String::new() };
+    Some(format!("{name}: {here}{under}{from}{aim}{next}"))
 }
 
 pub(super) fn health(question: &Question<'_>) -> Page {

@@ -1,4 +1,4 @@
-use crate::consent::needs_consent;
+use crate::consent::{needs_consent, never_from_an_assistant};
 use crate::describe::describe;
 use crate::desk::{self, Answer, Note};
 use crate::outside::{self, Client, IN_THE_CHAT};
@@ -394,7 +394,8 @@ impl Tools {
             }
             "add" => {
                 let lines = given.get("lines").and_then(Value::as_array).ok_or("add needs lines")?;
-                let known = Snapshot::of(store, day, day).known;
+                let mut known = Snapshot::of(store, day, day).known;
+                known.now = Some(now.time());
                 let text = |line: &'_ Value| line.as_str().map(str::trim).unwrap_or_default().to_owned();
                 let lines: Vec<String> = lines.iter().map(text).collect();
                 if lines.iter().any(String::is_empty) {
@@ -477,6 +478,7 @@ impl Tools {
         }
         let topic = changes.iter().find_map(|change| guide::topic_of_kind(change.kind()));
         store.validate(&changes).map_err(|error| with_topic(&error.to_string(), topic))?;
+        never_from_an_assistant(&changes).map_err(|error| error.to_string())?;
         let Some(socket) = &self.desk else {
             let now = (self.clock)().timestamp();
             let waits = outside::waits_instead(store, &changes, client, self.asks_always(), now);

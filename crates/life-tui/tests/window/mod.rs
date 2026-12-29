@@ -189,6 +189,7 @@ fn a_click_while_the_window_flashes_reaches_the_page() {
 fn a_refused_line_stays_and_turns_the_border_until_it_is_changed() {
     let stage = Stage::demo(Page::Health);
     let palette = Palette::default().on_paper(paper(Palette::default()));
+    stage.select(RowId::Measure("weight".to_owned()));
     stage.press(&["a", "enter"]);
     assert!(stage.ui.is_typing() && stage.shows("Nothing added yet"));
     assert_eq!(stage.color_of_the_border(), Some(palette.warn));
@@ -242,7 +243,7 @@ fn every_kind_of_line_has_its_own_title() {
         (&["i"], "─ Edit ─"),
         (&["A"], "─ Subtask ─"),
         (&["4", "g", "d"], "─ Go to a day ─"),
-        (&["6", "a"], "─ Measurement ─"),
+        (&["6", "j", "j", "a"], "─ Measurement ─"),
         (&["2", "a"], "─ Add ─"),
     ] {
         stage.press(keys);

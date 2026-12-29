@@ -351,6 +351,7 @@ impl Choosing {
         for (row, index) in fitting.iter().enumerate().skip(first).take(MODELS_SHOWN) {
             let model = &self.models.choices[*index];
             rows.push(Row::Item(Item {
+                is_a_tick: false,
                 index: row,
                 mark: Some(model.id == self.models.current),
                 name: model.name.clone(),
@@ -712,6 +713,7 @@ impl Connections {
                 None => ("…".to_owned(), Tone::Quiet),
             };
             rows.push(Row::Item(Item {
+                is_a_tick: false,
                 index,
                 mark: Some(agent == chosen && self.preferences.is_chosen()),
                 name: agent.name().to_owned(),
@@ -724,6 +726,7 @@ impl Connections {
         let asks = self.preferences.asks_always;
         rows.push(Row::Space);
         rows.push(Row::Item(Item {
+            is_a_tick: false,
             index: CAUTION,
             name: "Ask before every change".to_owned(),
             note: if asks { "" } else { "now small additions are saved at once" }.to_owned(),

@@ -1,4 +1,4 @@
-use crate::consent::{may_undo, needs_consent};
+use crate::consent::{may_undo, needs_consent, never_from_an_assistant};
 use crate::describe::describe;
 use jiff::Timestamp;
 use jiff::civil::Date;
@@ -89,6 +89,7 @@ pub fn waits_instead(
     now: Timestamp,
 ) -> life_core::Result<Option<Taken>> {
     store.validate(changes)?;
+    never_from_an_assistant(changes)?;
     let today = now.to_zoned(jiff::tz::TimeZone::system()).date();
     let all = one_star_a_day(store, changes.to_vec(), today);
     if !asks_always && !needs_consent(&all, store) {

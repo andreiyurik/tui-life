@@ -316,6 +316,10 @@ fn shown(field: Option<&Field>, value: &Value, store: &Store) -> String {
         Value::Array(names) if names.is_empty() && field.is_some_and(|field| field.name == "priorities") => {
             return "any".to_owned();
         }
+        Value::Array(numbers) if field.is_some_and(|field| field.field_type == FieldType::Numbers) => {
+            let told = numbers.iter().filter_map(Value::as_f64).map(life_core::capture::trimmed);
+            return told.collect::<Vec<_>>().join(", ");
+        }
         Value::Array(names) => {
             let names = names.iter().filter_map(Value::as_str);
             return match field.map(|field| field.field_type) {

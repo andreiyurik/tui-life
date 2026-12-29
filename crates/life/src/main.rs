@@ -198,7 +198,8 @@ fn run(command: Command, author: Author, wants_json: bool) -> Result<ExitCode, B
     let day = Zoned::now().date();
     match command {
         Command::Add(lines) => {
-            let known = Snapshot::of(&store, day, day).known;
+            let mut known = Snapshot::of(&store, day, day).known;
+            known.now = Some(Zoned::now().time());
             let capture::ReadLines { captures, refused, hints } =
                 capture::parse_lines(lines.iter().map(String::as_str), day, known);
             if captures.is_empty() {

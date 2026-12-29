@@ -1,6 +1,6 @@
 use crate::capture::{
-    CURRENCIES, Known, KnownAccount, KnownHabit, KnownThing, RECIPES, day_from_text, decimal, several_days,
-    time_and_length_at_start, trimmed,
+    CURRENCIES, Known, KnownAccount, KnownHabit, KnownThing, RECIPES, day_from_text, decimal,
+    meant_for_the_body, several_days, time_and_length_at_start, trimmed,
 };
 use crate::habit::DailyAmount;
 use crate::layout::on_us_layout;
@@ -110,6 +110,9 @@ pub fn every_command() -> Completion {
 pub fn complete(input: &str, today: Date, known: &Known) -> Completion {
     if let Some(line) = retyped(input, known) {
         return Completion { start: 0, suggestions: vec![line] };
+    }
+    if let Some(line) = meant_for_the_body(input.trim_end(), today, known) {
+        return Completion { start: 0, suggestions: vec![suggestion(line, "as a value of your body")] };
     }
     if let Some(completion) = retyped_phrase(input, today, known) {
         return completion;

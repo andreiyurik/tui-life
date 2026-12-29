@@ -56,9 +56,13 @@ pub fn paint(canvas: &mut Canvas<'_, '_>, label: Label, typed: Option<Typed>, sc
     screen.mark_row(label.paper(), row);
 }
 
+const SHORT_PRESSURE: &str = "BP";
+
 fn title(canvas: &Canvas<'_, '_>, place: Place, room: i32) -> String {
     if canvas.width_of(place.title()) <= room {
         place.title().to_owned()
+    } else if place == Place::Pressure {
+        SHORT_PRESSURE.to_owned()
     } else {
         canvas.fit(place.short_title(), room)
     }
@@ -86,10 +90,17 @@ fn paint_value(
     let (area, place) = (label.area, label.place);
     let is_chosen = screen.chosen_place() == place;
     let paper = if is_chosen { palette.selection } else { palette.base };
-    let name_width = canvas.width_of(place.short_title());
+    let is_very_high = place == Place::Pressure && screen.very_high_pressure().is_some();
+    let ink_of_the_value = match () {
+        () if is_very_high => palette.warn,
+        () if told.is_good => palette.good,
+        () => palette.bright,
+    };
+    let name_width =
+        canvas.width_of(if place == Place::Pressure { SHORT_PRESSURE } else { place.short_title() });
     let values = values_told(place, told, measure.map_or("", |measure| measure.unit.as_str()));
     let value = fitting(canvas, area.width - name_width - 1, &values).unwrap_or(&values[values.len() - 1]);
-    let start = canvas.right(area.right(), area.y, value, clear(palette.bright, paper).bold());
+    let start = canvas.right(area.right(), area.y, value, clear(ink_of_the_value, paper).bold());
     let name = title(canvas, place, start - area.x - 1);
     let ink = if is_chosen { palette.bright } else { palette.text };
     canvas.text(area.x, area.y, &name, clear(ink, paper));
@@ -106,6 +117,7 @@ fn paint_value(
     unders.extend(told.under.strip_suffix(" a week").map(|pace| format!("{pace}/week")));
     unders.extend(told.under.strip_prefix("tape about ").map(|fat| format!("tape ~{fat}")));
     unders.extend(told.under.strip_suffix(" this week").map(str::to_owned));
+    unders.extend(told.under.strip_suffix(" today").map(str::to_owned));
     if told.under.is_empty() {
         unders = change.into_iter().collect();
     }
@@ -113,7 +125,9 @@ fn paint_value(
     if let Some(text) = fitting(canvas, area.width, &unders) {
         let has_way = measure.is_some_and(|measure| measure.target.is_some());
         let color = match measure.filter(|_| has_way && !matches!(place, Place::Waist | Place::BodyFat)) {
+            _ if is_very_high => palette.warn,
             Some(measure) => tone(palette, measure),
+            None if told.is_good => palette.good,
             None => palette.muted,
         };
         from = canvas.text(area.x, y, text, clear(color, paper)) + 1;
@@ -169,6 +183,7 @@ fn paint_unmeasured(canvas: &mut Canvas<'_, '_>, label: Label, is_chosen: bool, 
     let mut x = area.x;
     for (need, text, asks) in [(NEEDS_HEIGHT, "+ height", Asks::Height), (NEEDS_SEX, "+ sex", Asks::Sex)] {
         let is_needed = match place {
+            Place::BodyFat if !screen.works_out_fat() => false,
             Place::BodyFat => screen.data.health.body_fat_needs.contains(&need),
             Place::Waist => asks == Asks::Height && !screen.data.health.wellbeing.has_height(),
             _ => false,

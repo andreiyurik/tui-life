@@ -3,8 +3,9 @@ use crate::typing::{Understanding, is_unfinished_command, understand, whole};
 use jiff::Zoned;
 use jiff::civil::Date;
 use life_core::action;
-use life_core::capture::{CaptureKind, parse_for, refusal};
+use life_core::capture::{CaptureKind, Target, parse_for, parse_into, refusal};
 use life_core::event::Value;
+use life_core::health::Alarm;
 use life_core::journal::Journal;
 use life_core::money::capitalized;
 use life_core::store::Reverted;
@@ -156,7 +157,9 @@ impl Life {
             LifeError::new(reason.unwrap_or_else(|| "Type what to add".to_owned()))
         })?;
         capture.summary = whole(&capture.summary).to_owned();
-        let said = format!("Added {}", capture.told(today));
+        let more = capture.notes.iter().cloned().chain(capture.alarm.map(Alarm::told));
+        let said =
+            more.fold(format!("Added {}", capture.told(today)), |said, more| format!("{said}. {more}"));
         desk.save(capture.changes)?;
         Ok(said)
     }
@@ -285,7 +288,8 @@ impl Life {
         let mut said = Vec::new();
         for Measured { name, value } in values.iter().filter(|measured| !measured.value.trim().is_empty()) {
             let line = format!("{name} {}", value.trim());
-            let capture = parse_for(&line, today, today, known)
+            let on_health = Target { day: Some(today), is_about_health: true, ..Target::default() };
+            let capture = parse_into(&line, &on_health, today, known)
                 .filter(|capture| capture.kind == CaptureKind::Measure)
                 .ok_or_else(|| LifeError::new(format!("{} is not a number for {name}", value.trim())))?;
             changes.extend(capture.changes);

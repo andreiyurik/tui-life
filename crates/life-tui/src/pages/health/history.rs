@@ -15,6 +15,7 @@ use life_core::wellbeing::{BRISK_MINUTES_A_WEEK, STRENGTH_DAYS_A_WEEK, Told};
 
 pub const WIDE_FROM: i32 = 36;
 const TALL_FROM: i32 = 18;
+const LEAST_BESIDE_THE_WORDS: i32 = 10;
 const LEAST_CHART: i32 = 14;
 const NEW_TARGET: &str = "+ target";
 const FARTHEST_ROWS: i32 = 4;
@@ -180,6 +181,7 @@ impl Chart {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Fact {
+    Better,
     Here,
     Aim,
     Next,
@@ -189,6 +191,7 @@ enum Fact {
 impl Fact {
     fn name(self) -> &'static str {
         match self {
+            Self::Better => "Good",
             Self::Here => "Here",
             Self::Aim => "Aim",
             Self::Next => "Next",
@@ -234,7 +237,7 @@ impl Plan {
             both.into_iter().find(|way| way.chars().count() as i32 <= room)
         });
         let has_own_aim = matches!(place, Place::Waist | Place::Steps);
-        let mut facts = vec![(Fact::Here, told.here.clone())];
+        let mut facts = vec![(Fact::Better, told.better.clone()), (Fact::Here, told.here.clone())];
         if has_own_aim || !place.takes_a_target() {
             facts.push((Fact::Aim, told.aim.clone()));
         }
@@ -258,6 +261,12 @@ impl Plan {
         let rows =
             |facts: &[(Fact, Vec<String>)]| -> i32 { facts.iter().map(|(_, text)| text.len() as i32).sum() };
         let left = |facts: &[(Fact, Vec<String>)]| area.bottom() - facts_at - rows(facts) - 1;
+        let is_told_twice = |fact: Fact| matches!(fact, Fact::Better | Fact::Here);
+        while facts.iter().filter(|(fact, _)| is_told_twice(*fact)).count() > 1
+            && left(&facts) < LEAST_BESIDE_THE_WORDS
+        {
+            facts.retain(|(fact, _)| *fact != Fact::Here);
+        }
         while facts.len() > 1 && left(&facts) < 3 {
             facts.remove(0);
         }
@@ -324,7 +333,12 @@ fn paint_measure(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen, place
         _ => plan.told.value.clone(),
     };
     let value = canvas.fit(&value, area.width - canvas.width_of(place.title()) - 1);
-    canvas.right(area.right(), area.y, &value, Ink::new(palette.bright).bold());
+    let ink = match () {
+        () if place == Place::Pressure && screen.very_high_pressure().is_some() => palette.warn,
+        () if plan.told.is_good => palette.good,
+        () => palette.bright,
+    };
+    canvas.right(area.right(), area.y, &value, clear(ink, palette.base).bold());
     canvas.text(
         area.x,
         area.y + 1,
@@ -335,7 +349,11 @@ fn paint_measure(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen, place
     for (fact, lines) in &plan.facts {
         canvas.text(area.x, y, fact.name(), clear(palette.muted, palette.base));
         let from = y;
-        let ink = if *fact == Fact::Next && !plan.told.is_good { palette.bright } else { palette.text };
+        let ink = match fact {
+            Fact::Better => palette.good,
+            Fact::Next if !plan.told.is_good => palette.bright,
+            _ => palette.text,
+        };
         for line in lines {
             if y < area.bottom() {
                 canvas.text(area.x + plan.label, y, line, clear(ink, palette.base));
@@ -597,8 +615,10 @@ fn paint_first_step(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen, pl
     canvas.text(area.x, area.y, place.title(), clear(palette.accent, palette.base).bold());
     let mut y = area.y + 2;
     let mut tell = |canvas: &mut Canvas<'_, '_>, text: &str, color: Rgb| {
-        for line in wrapped(canvas, text, area.width) {
-            if y < area.bottom() {
+        let lines = wrapped(canvas, text, area.width);
+        let is_whole = y + lines.len() as i32 <= area.bottom();
+        for line in lines {
+            if is_whole {
                 canvas.hint(area.x, y, &line, clear(color, palette.base));
             }
             y += 1;
@@ -606,7 +626,7 @@ fn paint_first_step(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen, pl
         y += 1;
         y
     };
-    if place == Place::BodyFat {
+    if place == Place::BodyFat && screen.works_out_fat() {
         let from = tell(canvas, "Life works it out from your height, sex, waist and neck", palette.text);
         let y = paint_needs(canvas, Area { y: from, height: area.bottom() - from, ..area }, screen);
         if y < area.bottom() && area.width >= WIDE_FROM {

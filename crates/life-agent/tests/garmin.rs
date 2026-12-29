@@ -518,6 +518,29 @@ fn disconnecting_keeps_the_numbers_and_forgets_the_key_also_during_a_fetch() {
 }
 
 #[test]
+fn a_new_key_saved_while_the_old_one_is_refused_is_not_marked_refused() {
+    let is_closed = Arc::new(AtomicI64::new(0));
+    let closed = is_closed.clone();
+    let server = Server::start(move |asked| match closed.load(Ordering::Relaxed) {
+        0 => usual(asked),
+        _ => Answer::of(401),
+    });
+    let stage = Stage::connected(&server);
+    let mut is_renewed = false;
+    let outcome = stage.garmin.fetch(|| {
+        if !is_renewed {
+            is_renewed = true;
+            let renew = || stage.garmin.connect(Secret::new("new-key").unwrap(), 365);
+            thread::scope(|scope| scope.spawn(renew).join().unwrap()).unwrap();
+            is_closed.store(1, Ordering::Relaxed);
+        }
+    });
+    assert!(matches!(outcome, Outcome::Done(fetched) if fetched.troubles == [Trouble::Refused]));
+    let state = stage.garmin.state();
+    assert!(state.is_connected && !state.is_refused && state.problem.is_none(), "{state:?}");
+}
+
+#[test]
 fn two_programs_do_not_fetch_at_once() {
     let server = Server::start(usual);
     let stage = Stage::connected(&server);

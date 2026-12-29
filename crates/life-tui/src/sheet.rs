@@ -4,6 +4,7 @@ use crate::theme::{Palette, Rgb};
 use opentui::prelude::{Component, Painter};
 use std::cell::RefCell;
 
+const WIDEST_TICK: i32 = 19;
 const WIDEST: i32 = 104;
 const RAIL_WIDTH: i32 = 18;
 const WIDE_ENOUGH_FOR_RAIL: i32 = 78;
@@ -63,6 +64,7 @@ pub struct Field {
 pub struct Item {
     pub index: usize,
     pub mark: Option<bool>,
+    pub is_a_tick: bool,
     pub name: String,
     pub note: String,
     pub aside: String,
@@ -271,7 +273,11 @@ impl Sheet {
                 paint_label(canvas, body, y, label, *is_active);
                 self.mark(line, Spot::Field(*index));
                 let mut x = body.x + label_width(body.width) + 1;
-                for (option, name) in options.iter().enumerate() {
+                let wide = |names: &[String]| names.iter().map(|name| canvas.width_of(name) + 3).sum::<i32>();
+                let room = body.right() - x + 1;
+                let first = (0..*chosen).find(|first| wide(&options[*first..=*chosen]) <= room);
+                let first = first.unwrap_or(*chosen);
+                for (option, name) in options.iter().enumerate().skip(first) {
                     let shown = format!(" {name} ");
                     let width = canvas.width_of(&shown);
                     if x + width > body.right() {
@@ -340,19 +346,22 @@ impl Sheet {
             canvas.fill(Area::new(line.x - 1, line.y, line.width + 1, 1), palette.selection);
         }
         let (sign, ink) = match item.mark {
+            Some(true) if item.is_a_tick => ("[x]", Ink::new(palette.accent)),
+            Some(false) if item.is_a_tick => ("[ ]", Ink::new(palette.muted)),
             Some(true) => ("●", Ink::new(palette.accent)),
             Some(false) => ("○", Ink::new(palette.muted)),
             None => ("›", Ink::new(palette.accent)),
         };
         canvas.text(line.x, line.y, sign, ink);
+        let (from, column) = if item.is_a_tick { (line.x + 4, WIDEST_TICK) } else { (line.x + 3, 14) };
         let mut end = line.right() - 1;
         if !item.aside.is_empty() {
             let aside = canvas.fit(&item.aside, line.width / 2);
             end = canvas.right(end, line.y, &aside, Ink::new(color(palette, item.tone))) - 2;
         }
-        let name = canvas.fit(&item.name, end - line.x - 3);
-        let after = canvas.text(line.x + 3, line.y, &name, Ink::new(palette.bright));
-        let start = (line.x + 3 + 14).max(after + 2);
+        let name = canvas.fit(&item.name, end - from);
+        let after = canvas.text(from, line.y, &name, Ink::new(palette.bright));
+        let start = (from + column).max(after + 2);
         if !item.note.is_empty() && end - start >= 8 {
             canvas.text(start, line.y, &canvas.fit(&item.note, end - start), Ink::new(palette.muted));
         }

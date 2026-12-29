@@ -52,7 +52,6 @@ use consent::{HOW_TO_SAY_WHY, Questions};
 use filters::{Draft, FilterStep};
 use find::Finder;
 use health::Measurer;
-pub use health::OwnMeasure;
 use jiff::civil::Date;
 use jiff::{Timestamp, ToSpan, Zoned};
 use library::Rated;
@@ -741,6 +740,12 @@ impl Ui {
                 ..Target::default()
             }
         };
+        let is_a_value = matches!(&*self.0.typing.borrow(), Typing::Value(_));
+        let target = Target {
+            is_about_health: is_a_value || (screen.is_on_health() && !screen.is_focused),
+            now: Some(self.now().time()),
+            ..target
+        };
         match &*self.0.typing.borrow() {
             Typing::Step(goal) => screen.target_of_a_step(goal),
             _ => target,
@@ -771,6 +776,7 @@ impl Ui {
                         )
                     })
                 }
+                _ if screen.is_on_health() && text.trim() == screen.first_words().trim() => None,
                 _ => {
                     let capture = capture::parse_into(text, &target, today, known);
                     capture.map(|capture| match wanted_on {

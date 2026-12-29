@@ -1,7 +1,7 @@
 use super::{CAPTURE_PROMPT, CapturePanel, Typing, Ui};
 use crate::suggestions::SuggestionList;
 use crate::typing_window::PADDING;
-use life_core::capture::starts_a_kept_note;
+use life_core::capture::{meant_for_the_body, starts_a_kept_note};
 use life_core::complete::{Completion, complete, complete_day, every_command};
 use life_core::layout::on_us_layout;
 use opentui::prelude::*;
@@ -62,7 +62,14 @@ impl Ui {
         let completion = if is_day && !text.is_empty() {
             complete_day(text, self.today())
         } else if self.is_completing(text) && self.is_cursor_at_end(text) {
-            self.0.screen.with(|screen| complete(text, screen.data.today.day, &screen.data.known))
+            self.0.screen.with(|screen| {
+                let (today, known) = (screen.data.today.day, &screen.data.known);
+                let is_read_here = screen.is_on_health() && !screen.is_focused;
+                match is_read_here && meant_for_the_body(text.trim_end(), today, known).is_some() {
+                    true => Completion::default(),
+                    false => complete(text, today, known),
+                }
+            })
         } else {
             Completion::default()
         };

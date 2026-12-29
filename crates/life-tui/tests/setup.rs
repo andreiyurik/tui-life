@@ -206,6 +206,8 @@ fn a_whole_setup_is_answered_from_the_keyboard() {
     assert_eq!(stage.step(), HEALTH);
     stage.write(&["82.4", "78", "180", "88", "38", ""]);
     stage.press(&["right", "enter"]);
+    stage.must_show(&["Your own", "grip 48 kg"]);
+    stage.write(&["grip 48 kg"]);
     assert_eq!(stage.step(), BIRTH_DATE);
     stage.must_show(&["When were you born?", "Shows your weeks in Review"]);
     stage.write(&["31.05.1990"]);
@@ -227,7 +229,7 @@ fn a_whole_setup_is_answered_from_the_keyboard() {
             _ => None,
         })
     };
-    let health = "weight 82.4, wanted weight 78, height 180, waist 88, neck 38, male";
+    let health = "weight 82.4, wanted weight 78, height 180, waist 88, neck 38, male, grip 48 kg";
     assert_eq!(told("Body").as_deref(), Some(health));
     assert_eq!(told("Birth date").as_deref(), Some("31 May 1990"));
     stage.must_show(&["neck", "male", "Cash account Cash, 300 EUR"]);
@@ -243,6 +245,7 @@ fn a_whole_setup_is_answered_from_the_keyboard() {
     assert_eq!(saved.money.currency, "EUR");
     assert_eq!(stage.born(), Some(date(1990, 5, 31)));
     assert!(saved.health.body_fat.is_some());
+    assert_eq!(saved.health.told("grip").value, "48 kg");
     stage.press(&["u"]);
     assert!(stage.saved().today.goals.is_empty() && stage.saved().money.accounts.is_empty());
 }
@@ -490,7 +493,7 @@ fn the_setup_works_on_the_russian_layout() {
     stage.go_to(GOAL);
     stage.write(&["Выучить испанский"]);
     stage.go_to(HEALTH);
-    stage.press(&["shift+tab"]);
+    stage.press(&["shift+tab", "shift+tab"]);
     stage.press(&["а"]);
     let is_female = |row: &Row| matches!(row, Row::Picks { chosen: 2, .. });
     assert!(stage.ui.sheet().unwrap().rows.iter().any(is_female));

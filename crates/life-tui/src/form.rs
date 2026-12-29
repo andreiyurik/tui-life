@@ -67,7 +67,7 @@ fn is_hidden(kind: &str, field: &str, is_new: bool, is_series: bool, is_one_of_m
         (_, "snooze" | "order") | ("project", "list") => true,
         ("project", "state") => false,
         (_, "state" | "begin" | "since" | "added" | "finished" | "week")
-        | ("measure", "name" | "day" | "unit") => true,
+        | ("measure", "name" | "day" | "unit" | "readings") => true,
         ("goal", "measure") | ("account", "name") | ("entry", "parent") => true,
         ("budget", "category") => !is_new,
         _ => false,

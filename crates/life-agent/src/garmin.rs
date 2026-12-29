@@ -7,7 +7,7 @@ use life_core::watch::{Kind, Reading, Span, names_and_types};
 use life_core::{Author, Store};
 use reqwest::header::{AUTHORIZATION, HeaderMap, HeaderValue, RETRY_AFTER};
 use reqwest::redirect::Policy;
-use reqwest::{Client, Method, StatusCode};
+use reqwest::{Client, Method, Response, StatusCode};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -35,6 +35,7 @@ const DAYS_OF_HISTORY: i32 = 365;
 const DAYS_OF_WARNING: i32 = 7;
 const ACTIVITIES_ON_A_PAGE: usize = 99;
 const MOST_PAGES: usize = 40;
+const LARGEST_ANSWER: usize = 32 * 1024 * 1024;
 const USUAL_WAIT: SignedDuration = SignedDuration::from_hours(1);
 const LONGEST_WAIT: SignedDuration = SignedDuration::from_hours(24);
 const SHORTEST_BREAK: SignedDuration = SignedDuration::from_mins(1);
@@ -57,6 +58,7 @@ pub struct State {
     wait_until: Option<Timestamp>,
     history_from: Option<Date>,
     reached: BTreeMap<Kind, Reached>,
+    key_number: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -254,6 +256,17 @@ fn end_of_token(token: &str) -> Option<Timestamp> {
     Timestamp::from_second(claims.get("exp")?.as_i64()?).ok()
 }
 
+async fn whole_body(mut answer: Response) -> Option<Vec<u8>> {
+    let mut body = Vec::new();
+    while let Some(part) = answer.chunk().await.ok()? {
+        body.extend_from_slice(&part);
+        if body.len() > LARGEST_ANSWER {
+            return None;
+        }
+    }
+    Some(body)
+}
+
 fn as_header(word: &str, secret: &str) -> Option<HeaderValue> {
     let mut value = HeaderValue::from_str(&format!("{word} {secret}")).ok()?;
     value.set_sensitive(true);
@@ -329,7 +342,7 @@ impl Line<'_> {
             match answer.status() {
                 StatusCode::NO_CONTENT => return Ok(Value::Null),
                 StatusCode::OK => {
-                    let body = answer.bytes().await.map_err(|_| Trouble::Half(kind))?;
+                    let body = whole_body(answer).await.ok_or(Trouble::Half(kind))?;
                     return serde_json::from_slice(&body).map_err(|_| Trouble::Half(kind));
                 }
                 StatusCode::UNAUTHORIZED if !self.is_renewed => {
@@ -443,6 +456,7 @@ impl Garmin {
                 key_ends: Some(today.saturating_add(days_it_works.days())),
                 history_from: old.history_from.or(Some(today.saturating_sub(DAYS_OF_HISTORY.days()))),
                 reached: old.reached,
+                key_number: old.key_number + 1,
                 ..State::default()
             };
             state.note_end_of_token(ends, &now);
@@ -455,44 +469,49 @@ impl Garmin {
 
     pub fn disconnect(&self) -> Result<(), String> {
         self.keys.forget(PLACE);
-        self.change(|state| *state = State::default()).map_err(|trouble| trouble.told(None, &self.now()))
+        self.change(|state| *state = State { key_number: state.key_number + 1, ..State::default() })
+            .map_err(|trouble| trouble.told(None, &self.now()))
     }
 
     pub fn fetch(&self, mut saw: impl FnMut()) -> Outcome {
-        if !self.state().is_connected {
+        let State { is_connected, key_number, .. } = self.state();
+        if !is_connected {
             return Outcome::NotConnected;
         }
         let lock = match self.lock(FETCH_LOCK) {
             Ok(lock) => lock,
-            Err(trouble) => return self.end(Fetched { troubles: vec![trouble], ..Fetched::default() }),
+            Err(trouble) => {
+                return self.end(Fetched { troubles: vec![trouble], ..Fetched::default() }, key_number);
+            }
         };
         match lock.try_lock() {
             Ok(()) => {}
             Err(TryLockError::WouldBlock) => return Outcome::Busy,
             Err(TryLockError::Error(error)) => {
                 let trouble = Trouble::Disk(format!("The Garmin file is locked: {error}"));
-                return self.end(Fetched { troubles: vec![trouble], ..Fetched::default() });
+                return self.end(Fetched { troubles: vec![trouble], ..Fetched::default() }, key_number);
             }
         }
         let now = self.now().timestamp();
         if self.state().is_refused {
-            return self.end(Fetched { troubles: vec![Trouble::Refused], ..Fetched::default() });
+            return self.end(Fetched { troubles: vec![Trouble::Refused], ..Fetched::default() }, key_number);
         }
         if let Some(until) = self.state().waits_until(now) {
-            return self.end(Fetched { troubles: vec![Trouble::Wait(until)], ..Fetched::default() });
+            return self
+                .end(Fetched { troubles: vec![Trouble::Wait(until)], ..Fetched::default() }, key_number);
         }
         let mut fetched = Fetched::default();
         let runtime = match Builder::new_current_thread().enable_all().build() {
             Ok(runtime) => runtime,
             Err(error) => {
                 fetched.troubles.push(Trouble::Disk(error.to_string()));
-                return self.end(fetched);
+                return self.end(fetched, key_number);
             }
         };
         if let Err(trouble) = runtime.block_on(self.fetch_all(&mut fetched, &mut saw)) {
             fetched.troubles.push(trouble);
         }
-        self.end(fetched)
+        self.end(fetched, key_number)
     }
 
     async fn fetch_all(&self, fetched: &mut Fetched, saw: &mut impl FnMut()) -> Result<(), Trouble> {
@@ -550,9 +569,12 @@ impl Garmin {
         Ok(())
     }
 
-    fn end(&self, fetched: Fetched) -> Outcome {
+    fn end(&self, fetched: Fetched, key_number: u64) -> Outcome {
         let now = self.now();
         let told = self.while_connected(|state| {
+            if state.key_number != key_number {
+                return;
+            }
             let numbers_from = state.numbers_from();
             state.problem = fetched.troubles.first().map(|trouble| trouble.told(numbers_from, &now));
             state.is_refused = fetched.troubles.contains(&Trouble::Refused);

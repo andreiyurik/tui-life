@@ -6,7 +6,7 @@ use crate::screen::Cover;
 use crate::suggestions::SuggestionList;
 use crate::typing_window::{MOST_ROWS_READ, Outcome, PADDING, Press, Reading, Rows, Tone, Understood};
 use jiff::civil::Date;
-use life_core::capture::{Capture, CaptureKind, recipe_for};
+use life_core::capture::{Capture, CaptureKind, is_a_body_word, recipe_for};
 use life_core::series::days_between;
 use life_core::text::with_capital;
 use opentui::prelude::*;
@@ -347,7 +347,11 @@ impl Ui {
                 Some(day) if day == self.today() => "Main task".to_owned(),
                 Some(_) => "Main task for tomorrow".to_owned(),
                 None => {
-                    recipe_for(text).map_or_else(|| "Add".to_owned(), |recipe| with_capital(recipe.makes))
+                    let is_a_value =
+                        self.is_on_health() && text.split_whitespace().next().is_some_and(is_a_body_word);
+                    let made = recipe_for(text).map(|recipe| recipe.makes);
+                    let made = made.or_else(|| is_a_value.then(|| CaptureKind::Measure.name()));
+                    made.map_or_else(|| "Add".to_owned(), with_capital)
                 }
             },
             Typing::Step(_) => "Next step".to_owned(),

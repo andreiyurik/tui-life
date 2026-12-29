@@ -115,13 +115,15 @@ fn an_average_from_135_85_sends_to_a_doctor_without_a_diagnosis() {
     assert_eq!(high.next, "Your average at home is 138/87. From 135/85 on, show it to a doctor.");
     let only_the_lower = days([(120.0, 86.0), (121.0, 85.0), (119.0, 85.0)]);
     assert!(only_the_lower.next.contains("show it to a doctor") && !only_the_lower.is_good);
-    let fine = days([(134.0, 84.0), (133.0, 83.0), (135.0, 82.0)]);
-    assert!(fine.is_good && fine.next == "nothing now", "{fine:?}");
+    let near = days([(134.0, 84.0), (133.0, 83.0), (135.0, 82.0)]);
+    assert_eq!((near.is_good, near.next.as_str()), (true, "close to 135/85: go on, morning and evening"));
+    let fine = days([(121.0, 78.0), (120.0, 77.0), (122.0, 79.0)]);
+    assert!(fine.is_good && fine.next == "reached. Nothing to do today", "{fine:?}");
     let one = [measure("pressure-upper", "mmHg", 0, 150.0), measure("pressure-lower", "mmHg", 0, 95.0)];
     let one = Life::with(one.into()).health().told(PRESSURE);
     assert_eq!(one.next, "One reading says little. Measure for 7 days, morning and evening.");
     let very_high = days([(184.0, 121.0), (120.0, 78.0), (121.0, 79.0)]);
-    assert!(very_high.next.starts_with("The last one was very high") && !very_high.is_good);
+    assert!(very_high.next.contains("show it to a doctor") && !very_high.is_good, "{very_high:?}");
     for told in [very_high, high, only_the_lower, fine, one] {
         let all = format!("{told:?}").to_lowercase();
         assert!(!all.contains("hypertension") && !all.contains("you have"), "{all}");
@@ -140,4 +142,95 @@ fn an_older_life_reads_every_measure_without_a_problem() {
     for name in [SLEEP, "strength", WAIST, "endurance", PRESSURE, "pulse", "steps", "hrv"] {
         let _ = health.told(name);
     }
+}
+
+fn pressure(back: i64, readings: &[(f64, f64)]) -> Vec<Change> {
+    let one = |name: &str, all: Vec<f64>| {
+        let mean = (all.iter().sum::<f64>() / all.len() as f64).round();
+        let day = ago(back);
+        let fields =
+            fields! { "name": name, "unit": "mmHg", "day": day, "value": mean, "readings": all.clone() };
+        Change::create("measure", fields)
+    };
+    vec![
+        one("pressure-upper", readings.iter().map(|one| one.0).collect()),
+        one("pressure-lower", readings.iter().map(|one| one.1).collect()),
+    ]
+}
+
+#[test]
+fn a_very_high_reading_of_today_stands_until_a_later_one_is_lower_or_the_day_is_over() {
+    let calm = [(1, vec![(120.0, 78.0)]), (2, vec![(121.0, 79.0)]), (3, vec![(119.0, 77.0)])];
+    let calm: Vec<Change> = calm.iter().flat_map(|(back, all)| pressure(*back, all)).collect();
+    let mut life = Life::with(calm);
+    assert!(life.health().told(PRESSURE).is_good);
+    for change in pressure(0, &[(118.0, 76.0), (184.0, 121.0)]) {
+        life.save(change);
+    }
+    let told = life.health().told(PRESSURE);
+    assert_eq!(
+        (told.value.as_str(), told.under.as_str(), told.is_good),
+        ("184/121", "very high today", false)
+    );
+    assert!(told.next.contains("minute") && told.next.contains("doctor"), "{told:?}");
+    for change in pressure(0, &[(118.0, 76.0), (184.0, 121.0), (128.0, 82.0)]) {
+        life.save(change);
+    }
+    let told = life.health().told(PRESSURE);
+    assert!(told.here.contains("highest today 184/121") && !told.is_good, "{told:?}");
+    assert!(told.next.starts_with("the last one is lower. 184/121 came before it"), "{told:?}");
+    let tomorrow = Snapshot::of(&life.store, TODAY.tomorrow().unwrap(), TODAY).health.told(PRESSURE);
+    assert!(tomorrow.under == "7-day mean" && !tomorrow.next.contains("184/121"), "{tomorrow:?}");
+}
+
+#[test]
+fn morning_and_evening_both_count_in_the_mean_of_seven_days() {
+    let days = (0..3).flat_map(|back| pressure(back, &[(120.0, 70.0), (140.0, 80.0)])).collect();
+    let told = Life::with(days).health().told(PRESSURE);
+    assert_eq!(told.value, "130/75");
+    assert!(told.here.contains("the mean of 6 readings on 3 days"), "{told:?}");
+}
+
+#[test]
+fn readings_that_do_not_match_the_value_are_ignored() {
+    let mut changes = pressure(0, &[(120.0, 70.0), (140.0, 80.0)]);
+    changes.extend([
+        Change::set("measure", format!("pressure-upper/{TODAY}"), fields! { "value": 125.0 }),
+        Change::set("measure", format!("pressure-lower/{TODAY}"), fields! { "value": 81.0 }),
+    ]);
+    assert_eq!(Life::with(changes).health().told(PRESSURE).value, "125/81");
+}
+
+#[test]
+fn the_next_step_follows_the_numbers() {
+    let aim =
+        |value: f64| Change::create("target", fields! { "name": "weight", "value": value, "unit": "kg" });
+    let next = |changes: Vec<Change>| Life::with(changes).health().told(WEIGHT);
+    let weights = |last: f64| vec![measure("weight", "kg", 20, 84.0), measure("weight", "kg", 0, last)];
+    let no_aim = next(weights(83.0));
+    assert!(no_aim.next.starts_with("T sets a target") && !no_aim.is_good, "{no_aim:?}");
+    let far = next([weights(83.0), vec![aim(78.0)]].concat());
+    let near = next([weights(78.4), vec![aim(78.0)]].concat());
+    let reached = next([weights(78.0), vec![aim(78.0)]].concat());
+    assert!(reached.is_good && !far.is_good && !near.is_good, "{far:?}\n{near:?}\n{reached:?}");
+    assert!(far.next != near.next && near.next != reached.next && far.next != reached.next);
+    let long_ago = next(vec![measure("weight", "kg", 40, 83.0), aim(78.0)]);
+    assert!(long_ago.next.contains("40 days ago"), "{long_ago:?}");
+}
+
+#[test]
+fn the_words_of_sleep_are_true_for_what_was_typed() {
+    let hours = Life::with((0..5).map(|back| measure("sleep", "min", back, 430.0)).collect());
+    let told = format!("{:?}", hours.health().told(SLEEP));
+    assert!(!told.contains("bedtime") || told.contains("times"), "{told}");
+    let nights = (0..5).flat_map(|back| {
+        let start = [1410.0, 1430.0, 1400.0, 1425.0, 1390.0][back as usize];
+        [
+            measure("sleep", "min", back, 430.0),
+            measure("sleep-start", "min", back, start),
+            measure("sleep-end", "min", back, 400.0),
+        ]
+    });
+    let told = Life::with(nights.collect()).health().told(SLEEP);
+    assert!(format!("{told:?}").contains("bedtime"), "{told:?}");
 }

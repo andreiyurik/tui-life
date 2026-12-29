@@ -230,6 +230,10 @@ pub fn serve(input: impl BufRead, output: impl Write + Send + 'static, tools: To
             continue;
         };
         desk.begin(&id);
+        if message["method"] == "initialize" {
+            desk.work(&id, &message);
+            continue;
+        }
         let desk = desk.clone();
         running.retain(|call: &thread::JoinHandle<_>| !call.is_finished());
         running.push(thread::spawn(move || desk.work(&id, &message)));

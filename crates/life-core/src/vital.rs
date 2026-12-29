@@ -33,6 +33,8 @@ pub const WATCH_PULSE: &str = "watch-pulse";
 pub const WATCH_STEPS: &str = "watch-steps";
 pub const WATCH_HRV: &str = "watch-hrv";
 
+pub const READINGS: &str = "readings";
+
 pub const TAPE_MEASURES: &[&str] = &["waist", "neck", "hips", "chest", "arm", "thigh"];
 
 const MINUTES: &str = "min";
@@ -53,6 +55,7 @@ pub struct Vital {
     pub least: f64,
     pub most: f64,
     pub words: &'static [&'static str],
+    pub words_of_the_unit: &'static [&'static str],
     pub source: Source,
 }
 
@@ -63,7 +66,11 @@ const fn vital(
     (least, most): (f64, f64),
     words: &'static [&'static str],
 ) -> Vital {
-    Vital { name, title, unit, least, most, words, source: Source::Hand }
+    Vital { name, title, unit, least, most, words, words_of_the_unit: &[], source: Source::Hand }
+}
+
+const fn counted_in(vital: Vital, words_of_the_unit: &'static [&'static str]) -> Vital {
+    Vital { words_of_the_unit, ..vital }
 }
 
 const fn of_scale(vital: Vital) -> Vital {
@@ -76,7 +83,7 @@ const fn of_watch(
     unit: &'static str,
     (least, most): (f64, f64),
 ) -> Vital {
-    Vital { name, title, unit, least, most, words: &[], source: Source::Watch }
+    Vital { name, title, unit, least, most, words: &[], words_of_the_unit: &[], source: Source::Watch }
 }
 
 const A_DAY: (f64, f64) = (0.0, 1440.0);
@@ -101,8 +108,11 @@ pub const VITALS: &[Vital] = &[
     vital(SLEEP_END, "Awake at", MINUTES, AROUND_MIDNIGHT, &[]),
     vital(PRESSURE_UPPER, "Upper pressure", "mmHg", (50.0, 300.0), &[]),
     vital(PRESSURE_LOWER, "Lower pressure", "mmHg", (20.0, 200.0), &[]),
-    vital(PULSE, "Resting pulse", "bpm", (25.0, 230.0), &["pulse", "пульс"]),
-    vital(STEPS, "Steps", "steps", (0.0, 200_000.0), &["steps", "шаги"]),
+    counted_in(vital(PULSE, "Resting pulse", "bpm", (25.0, 230.0), &["pulse", "пульс"]), &["уд", "уд/мин"]),
+    counted_in(
+        vital(STEPS, "Steps", "steps", (0.0, 200_000.0), &["steps", "шаги"]),
+        &["step", "шаг", "шага", "шагов"],
+    ),
     vital(LDL, "LDL", "mmol/L", (0.2, 15.0), &["ldl", "лпнп"]),
     vital(HBA1C, "HbA1c", "%", (3.0, 20.0), &["hba1c"]),
     of_watch(WATCH_VO2MAX, "VO2max", "ml/kg/min", (10.0, 100.0)),
@@ -130,6 +140,10 @@ impl Vital {
         unit.is_empty() || converted_for(self.name, self.least, unit, self.unit).is_some()
     }
 
+    pub fn is_a_count(&self) -> bool {
+        matches!(self.unit, STEPS | "bpm")
+    }
+
     pub fn is_time_spent(&self) -> bool {
         self.unit == MINUTES && self.least >= 0.0
     }
@@ -147,16 +161,59 @@ pub fn is_from_the_watch(name: &str) -> bool {
     name.starts_with(WATCH)
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Gathered {
+    Last,
+    Sum,
+    Mean,
+}
+
+impl Gathered {
+    pub fn by(name: &str, unit: &str) -> Self {
+        match name {
+            _ if !Vital::named(name).is_some_and(|vital| vital.counts_in(unit)) => Self::Last,
+            CARDIO | STRENGTH => Self::Sum,
+            PRESSURE_UPPER | PRESSURE_LOWER => Self::Mean,
+            _ => Self::Last,
+        }
+    }
+
+    pub fn of(self, readings: &[f64]) -> f64 {
+        let sum: f64 = readings.iter().sum();
+        match self {
+            Self::Last => readings.last().copied().unwrap_or_default(),
+            Self::Sum => (sum * 100.0).round() / 100.0,
+            Self::Mean => (sum / readings.len().max(1) as f64).round(),
+        }
+    }
+}
+
 pub fn title_of(name: &str) -> String {
     let named = Vital::named(name).map(|vital| vital.title.to_owned());
     named.unwrap_or_else(|| crate::money::capitalized(&name.replace('-', " ")))
 }
 
+pub fn title_in(name: &str, unit: &str) -> String {
+    match Vital::named(name).filter(|vital| vital.counts_in(unit)) {
+        Some(vital) => vital.title.to_owned(),
+        None => crate::money::capitalized(&name.replace('-', " ")),
+    }
+}
+
 pub fn converted_for(name: &str, value: f64, from: &str, to: &str) -> Option<f64> {
     const MILLIGRAMS_OF_CHOLESTEROL: f64 = 38.67;
-    const PERCENT_OF_A_MILLIMOLE: f64 = 0.0915;
-    const PERCENT_AT_NOTHING: f64 = 2.15;
+    const PERCENT_OF_A_MILLIMOLE: f64 = 0.09148;
+    const PERCENT_AT_NOTHING: f64 = 2.152;
     let rounded = |value: f64| (value * 100.0).round() / 100.0;
+    let is_time = Vital::named(name).is_some_and(Vital::is_time_spent);
+    let minutes_in = |unit: &str| match unit.to_lowercase().as_str() {
+        MINUTES | "mins" | "minutes" | "мин" => Some(1.0),
+        "h" | "hr" | "hrs" | "hour" | "hours" | "ч" | "час" | "часов" => Some(60.0),
+        _ => None,
+    };
+    if let Some((own, wanted)) = minutes_in(from).zip(minutes_in(to)).filter(|_| is_time && from != to) {
+        return Some(rounded(value * own / wanted));
+    }
     match (name, from.to_lowercase().as_str(), to.to_lowercase().as_str()) {
         (LDL, "mg/dl", "mmol/l") => Some(rounded(value / MILLIGRAMS_OF_CHOLESTEROL)),
         (LDL, "mmol/l", "mg/dl") => Some(rounded(value * MILLIGRAMS_OF_CHOLESTEROL)),

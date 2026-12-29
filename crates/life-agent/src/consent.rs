@@ -2,7 +2,7 @@ use life_core::event::{Fields, Value};
 use life_core::occurrence::origin;
 use life_core::project::PROJECT;
 use life_core::vital::is_from_the_watch;
-use life_core::{Change, Store};
+use life_core::{Change, Error, Store};
 
 const MOST_SAVED_AT_ONCE: usize = 12;
 const FREE_TO_CREATE: &[&str] = &[
@@ -38,6 +38,7 @@ const FREE_TO_CHANGE: &[(&str, &[&str])] = &[
     ("focus", &["entry", "habit"]),
 ];
 
+const ONLY_THE_WATCH: &str = "values that begin with watch- come only from the watch, nobody writes them. A value of the person has no watch-";
 const NEVER_FREE: &[(&str, &str)] = &[("habit", "remind")];
 const FREE_WHILE_EMPTY: &[(&str, &str)] = &[("entry", "details"), ("focus", "note"), ("project", "purpose")];
 
@@ -49,11 +50,18 @@ pub fn may_undo<'a>(kinds: impl IntoIterator<Item = &'a str>) -> bool {
     kinds.into_iter().all(|kind| FREE_TO_CREATE.contains(&kind))
 }
 
+pub fn never_from_an_assistant(changes: &[Change]) -> Result<(), Error> {
+    let is_of_the_watch = |change: &Change| {
+        change.kind() == "measure" && change.reference().is_some_and(|name| is_from_the_watch(&name))
+    };
+    if changes.iter().any(is_of_the_watch) {
+        return Err(Error::invalid(ONLY_THE_WATCH));
+    }
+    Ok(())
+}
+
 fn is_small(change: &Change, store: &Store) -> bool {
     let Change::Set { kind, fields, .. } = change else { return false };
-    if kind == "measure" && change.reference().is_some_and(|name| is_from_the_watch(&name)) {
-        return false;
-    }
     let removes = fields.get("state").and_then(Value::as_str) == Some("dropped");
     let known = change.reference().and_then(|reference| {
         store.record(kind, &reference).or_else(|| store.record(kind, origin(&reference)?))
@@ -131,6 +139,16 @@ mod tests {
         ] {
             assert!(!needs_consent(std::slice::from_ref(&change), &home.store), "{change:?}");
         }
+    }
+
+    #[test]
+    fn a_value_of_the_watch_is_never_written_by_an_assistant() {
+        let value = |name: &str| {
+            Change::create("measure", fields! { "name": name, "day": "2026-12-27", "value": 400 })
+        };
+        assert!(never_from_an_assistant(&[value("sleep")]).is_ok());
+        assert!(never_from_an_assistant(&[value("sleep"), value("watch-sleep")]).is_err());
+        assert!(never_from_an_assistant(&[Change::drop("measure", "watch-sleep/2026-12-27")]).is_err());
     }
 
     #[test]

@@ -475,16 +475,16 @@ fn every_hotkey_does_the_same_on_a_russian_layout() {
         (Page::Cockpit, "E", ">", "Ю"),
         (Page::Cockpit, "!", "!", "!"),
         (Page::Cockpit, "!", "i", "ш"),
-        (Page::Health, "", "k", "л"),
+        (Page::Health, "j", "k", "л"),
         (Page::Health, "k", "j", "о"),
         (Page::Health, "", "l", "д"),
         (Page::Health, "l", "h", "р"),
-        (Page::Health, "l", "gg", "пп"),
+        (Page::Health, "jj", "gg", "пп"),
         (Page::Health, "", "o", "щ"),
         (Page::Health, "", "T", "Е"),
         (Page::Health, "", "dd", "вв"),
         (Page::Health, "", "i", "ш"),
-        (Page::Health, "k ", "102.5\t", "102ю5\t"),
+        (Page::Health, "jjjl ", "102.5\t", "102ю5\t"),
         (Page::Health, "", "S", "Ы"),
         (Page::Health, "S", "S", "Ы"),
         (Page::Health, "k", "z", "я"),
@@ -661,6 +661,7 @@ fn russian_text_is_saved_as_typed() {
 #[test]
 fn adding_previews_what_the_text_means_and_saves_it() {
     let stage = Stage::demo(Page::Health);
+    stage.select(RowId::Measure("weight".to_owned()));
     stage.press(&["a"]);
     assert_eq!(stage.ui.capture_text(), "weight ");
     stage.app.type_text("80.2");

@@ -466,7 +466,11 @@ A line is as long as what remains to the target, and the wall is the target. Wit
 | `i` `dd` | Correct the last value in its label, drop the last value |
 | `Tab`, a click on a day | Goes into the history: `j` `k` choose a day, `Space` or `i` corrects it in its row, `dd` drops it, `h` goes back |
 
-The numbers of a scale go in one line with `a`, in any order and as one change to undo: `weight 83.15, fat 19.7, muscle 36.7`, or `вес 83,15, жир 19,7, мышцы 36,7`. When one part is not understood, nothing is saved. Also `pressure 124/79`, `sleep 23:30-7:05`, `strength 40`, `cardio 30`, `steps 9000`, `pulse 58`, `ldl 2.9`. Two pressures in one line are saved as their mean.
+The numbers of a scale go in one line with `a`, in any order and as one change to undo: `weight 83.15, fat 19.7, muscle 36.7`, or `вес 83,15, жир 19,7, мышцы 36,7`. When one part is not understood, nothing is saved. On this page every word of the body takes a bare number: `fat 19.7`, `sleep 7`, `strength 40`, `steps 9000`. Elsewhere only `weight` and the English words of the tape do, because `fat 4.50` may be butter: type the unit there, like `fat 19.7%`, `sleep 7h`, `strength 40 min`, `arm 35 cm`, or take the offer with `Tab`. `pressure 124/79` and `sleep 23:30-7:05` work everywhere.
+
+A day keeps every pressure you type, and all of them count in the mean of 7 days. Strength and brisk minutes of a day add up. A second weight or sleep replaces the first, and Life says so. A very high pressure stays in sight with what to do until a later one is lower or the day is over. `@12-08` is the last 8 December, never one to come.
+
+The page opens on the first of sleep, endurance, strength and waist that needs something. What got better stands first on the right, and an aim you reached is green. The first setup has one line for a measure of your own, like `grip 48 kg`. On the page `O` adds one, and finds older measures that have values but are not on the page.
 
 The tape is asked for every 2 weeks, by the oldest place you still measure, so the waist alone does not silence the rest. A place that you left out for 4 weeks while you measured others is not asked for again.
 
@@ -501,7 +505,7 @@ Books, films and articles stand on shelves: books to read, films to watch, finis
 | `r`, then `1` to `5` | That many stars. `r` alone gives five, and one star less each time |
 | `w` | Writes why you want it, or for a finished one what to remember |
 | `Enter` or `i` | Edits every field, from the title on |
-| `o` | Adds to this shelf: `book ` or `film ` is already typed. `a` always starts with `book `. Another word typed after it wins: `film Stalker by Tarkovsky`. A bare link becomes an article |
+| `o` | Adds to this shelf: `book ` or `film ` is already typed. `a` always starts with `book `. Another word typed after it wins: `film Stalker by Tarkovsky`. A bare link becomes an article. With a list, a marked day, a priority or a tag the line is a task: `Film the first video ~channel` |
 | `gx` | Opens its link |
 
 | Mouse | What it does |

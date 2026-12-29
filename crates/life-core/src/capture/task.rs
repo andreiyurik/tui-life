@@ -574,7 +574,7 @@ fn tag(word: &str) -> Option<String> {
     typed.contains(char::is_alphabetic).then(|| slug(typed))
 }
 
-fn priority(word: &str) -> Option<Priority> {
+pub(super) fn priority(word: &str) -> Option<Priority> {
     let typed = word.strip_prefix('!')?.to_lowercase();
     match typed.as_str() {
         "1" => Some(Priority::High),

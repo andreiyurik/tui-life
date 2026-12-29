@@ -136,7 +136,7 @@ impl KeyWindow {
             }),
             Row::Picks {
                 index: WORKS,
-                label: "Works".to_owned(),
+                label: "Key works".to_owned(),
                 options: DAYS_A_KEY_WORKS.iter().map(|(name, _)| (*name).to_owned()).collect(),
                 chosen: self.works,
                 is_active: self.at == WORKS,
@@ -153,6 +153,7 @@ impl KeyWindow {
             rows.extend([words(text, tone), Row::Space]);
         }
         rows.extend([
+            words("Then the last year comes in by itself.", Tone::Quiet),
             Row::Buttons {
                 next: "Check and save".to_owned(),
                 next_key: if self.at == KEY_PAGE { "PgDn" } else { "Enter" },

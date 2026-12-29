@@ -9,17 +9,13 @@ use jiff::civil::Date;
 use life_core::capture::{Capture, CaptureKind, Target, parse_into, trimmed};
 use life_core::health::{Alarm, MeasureNow, NEEDS_HEIGHT, NEEDS_SEX, unbelievable};
 use life_core::layout;
-use life_core::schema::slug;
 use life_core::setup::sex_named;
-use life_core::text::{value_text, with_capital};
-use life_core::tracked::{Group, THINGS, Thing, own, shown};
-use life_core::vital::{VO2MAX, Vital, clock_of, is_from_the_watch, length_of};
+use life_core::text::value_text;
+use life_core::tracked::{Group, OwnMeasure, THINGS, Thing, own, shown};
+use life_core::vital::{VO2MAX, Vital, clock_of, is_from_the_watch, length_of, title_of};
 use life_core::{Change, fields};
 use opentui::prelude::*;
 use std::cell::RefCell;
-
-const LONGEST_NAME: usize = 24;
-const LONGEST_UNIT: usize = 12;
 
 #[derive(Debug, Default)]
 struct Round {
@@ -76,6 +72,13 @@ fn value_on(measure: &MeasureNow, day: Date) -> Option<f64> {
     measure.points.iter().find(|(known, _)| *known == day).map(|(_, value)| *value)
 }
 
+fn is_known_by_life(name: &str) -> bool {
+    Thing::of_measure(name).is_some()
+        || Thing::named(name).is_some()
+        || Vital::named(name).is_some()
+        || is_from_the_watch(name)
+}
+
 fn in_words(places: &[Place]) -> String {
     match places {
         [] => String::new(),
@@ -87,33 +90,14 @@ fn in_words(places: &[Place]) -> String {
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
-pub struct OwnMeasure {
-    pub name: String,
-    pub title: String,
-    pub unit: String,
-    pub value: Option<f64>,
-}
-
 fn own_measure(text: &str) -> Option<Choice> {
-    let words: Vec<&str> = text.split_whitespace().collect();
-    let as_number = |word: &str| as_a_number(word).replace(',', ".").parse::<f64>().ok();
-    let at = words.iter().position(|word| as_number(word).is_some()).unwrap_or(words.len());
-    let title = with_capital(&words[..at].join(" "));
-    let name = slug(&title);
-    let unit = words.get(at + 1..).unwrap_or_default().concat();
-    if name.is_empty() || name.chars().count() > LONGEST_NAME || unit.chars().count() > LONGEST_UNIT {
-        return None;
-    }
-    let value = words.get(at).and_then(|word| as_number(word)).filter(|value| value.is_finite());
-    let label = match value {
-        Some(value) => format!("{title}, {} today", value_text(value, &unit)),
-        None => format!("Follow {title}"),
+    let words = text.split_whitespace().map(as_a_number).collect::<Vec<_>>().join(" ");
+    let own = OwnMeasure::read(&words)?;
+    let label = match own.value {
+        Some(value) => format!("{}, {} today", own.title, value_text(value, &own.unit)),
+        None => format!("Follow {}", own.title),
     };
-    Some(
-        Choice::new(label, Pick::FollowOwn(OwnMeasure { name, title, unit, value }))
-            .aside("Your own measure"),
-    )
+    Some(Choice::new(label, Pick::FollowOwn(own)).aside("Your own measure"))
 }
 
 impl Ui {
@@ -273,6 +257,7 @@ impl Ui {
             let needs = &screen.data.health.body_fat_needs;
             match () {
                 () if place != Place::BodyFat || screen.measured(place).is_some() => Asks::Value,
+                () if !screen.works_out_fat() => Asks::Value,
                 () if needs.contains(&NEEDS_HEIGHT) => Asks::Height,
                 () if needs.contains(&NEEDS_SEX) => Asks::Sex,
                 () => Asks::Value,
@@ -451,11 +436,22 @@ impl Ui {
             let garmin = std::iter::once(garmin).filter(|_| tracked.is_hidden(GARMIN));
             let is_absent =
                 |(name, ..): &(String, String, Group, &str)| name == GARMIN || !health.is_shown(name);
-            let all = known.chain(own).chain(garmin).filter(is_absent);
+            let mut counted: Vec<(String, String)> = Vec::new();
+            for (name, measure) in &screen.data.known.measures {
+                let is_other = measure.has_goal || measure.day.is_none() || is_known_by_life(name);
+                if !is_other && screen.place_named(name).is_none() {
+                    counted.push((name.clone(), title_of(name)));
+                }
+            }
+            let counted = counted
+                .into_iter()
+                .map(|(name, title)| (name, title, Group::Own, "Has values, not on the page yet"));
+            let all = known.chain(own).chain(counted).chain(garmin).filter(is_absent);
             let choice = |(name, title, group, about): (String, String, Group, &str)| {
                 let aside = match tracked.is_hidden(&name) {
                     true if health.has_values(&name) => "Hidden, its values stay".to_owned(),
                     true => "Hidden".to_owned(),
+                    false if group == Group::More => about.to_owned(),
                     false => format!("{}. {about}", group.title()),
                 };
                 Choice::new(title, Pick::Follow(name)).aside(aside)
@@ -469,7 +465,12 @@ impl Ui {
     }
 
     pub(super) fn follow_measure(&self, name: &str) {
-        if self.commit(vec![shown(name, true)]).is_none() {
+        let before = self.0.screen.with(|screen| {
+            let measure = screen.data.known.measures.get(name)?;
+            let is_new = !is_known_by_life(name) && screen.place_named(name).is_none();
+            is_new.then(|| own(name, &title_of(name), measure.unit.as_deref().unwrap_or_default()))
+        });
+        if self.commit(vec![before.unwrap_or_else(|| shown(name, true))]).is_none() {
             return;
         }
         let place = self.0.screen.with(|screen| screen.place_named(name));
@@ -485,23 +486,20 @@ impl Ui {
 
     pub(super) fn follow_own_measure(&self, new: &OwnMeasure) {
         let OwnMeasure { name, title, unit, value } = new;
-        let is_known = self.0.screen.with(|screen| {
-            let measures = &screen.data.known.measures;
-            screen.place_named(name).is_some() || measures.contains_key(name.as_str())
-        });
-        if is_known || Vital::typed(name).is_some() || is_from_the_watch(name) {
+        let is_followed = self.0.screen.with(|screen| screen.place_named(name).is_some());
+        if is_followed || new.is_known_already() {
             self.0.is_unsaved.set(true);
             self.complain(&format!("Life already knows {name}. Choose it in the list, or take another name"));
             return;
         }
-        let mut changes = vec![own(name, title, unit)];
-        if let Some(value) = value {
-            let mut fields = fields! { "name": name, "day": self.today(), "value": value };
-            if !unit.is_empty() {
-                fields.extend(fields! { "unit": unit });
-            }
-            changes.push(Change::create("measure", fields));
+        let used = self.0.screen.with(|screen| screen.data.known.measures.get(name)?.unit.clone());
+        if let Some(used) = used.as_ref().filter(|used| !unit.is_empty() && *used != unit) {
+            self.0.is_unsaved.set(true);
+            self.complain(&format!("Your values of {title} are in {used}. Type it in {used}"));
+            return;
         }
+        let unit = used.as_ref().unwrap_or(unit);
+        let changes = OwnMeasure { unit: unit.clone(), ..new.clone() }.changes(self.today());
         if self.commit(changes).is_none() {
             return;
         }
@@ -584,6 +582,14 @@ impl Ui {
 
     fn text_of_the_day(&self, place: Place, day: Date) -> String {
         let Some((_, names)) = self.typed_on(place, Some(day)) else { return String::new() };
+        if let Some(told) = self
+            .0
+            .screen
+            .with(|screen| screen.data.health.wellbeing.readings_told(day))
+            .filter(|_| place == Place::Pressure)
+        {
+            return told;
+        }
         let store = self.0.store.borrow();
         let value = |name: &str| {
             let record = store.record("measure", &format!("{name}/{day}"))?;
@@ -810,7 +816,10 @@ impl Ui {
         };
         let capture = self.0.screen.with(|screen| {
             let today = screen.data.today.day;
-            parse_into(&line, &Target { day: Some(today), ..Target::default() }, today, &screen.data.known)
+            let is_corrected = matches!(asks, Asks::Correct(_));
+            let target =
+                Target { day: Some(today), is_about_health: true, is_corrected, ..Target::default() };
+            parse_into(&line, &target, today, &screen.data.known)
         });
         let capture = capture.filter(|capture| capture.kind == kind);
         let refused = || {
@@ -831,13 +840,20 @@ impl Ui {
         let saved = saved.map(|(_, names)| names).unwrap_or_default();
         let word = if saved.contains(&VO2MAX) { VO2MAX } else { place.first_words().trim() };
         let text = match place {
+            Place::Pressure if text.contains('/') => text.to_owned(),
             Place::Pressure => text.replace(['.', ',', '-', '\\'], "/"),
             Place::Sleep => text.replace(['Ж', 'ж'], ":"),
             _ => as_a_number(text),
         };
         let line = format!("{word} {text}");
         let capture = self.0.screen.with(|screen| {
-            let target = Target { day: Some(day), ..Target::default() };
+            let target = Target {
+                day: Some(day),
+                is_about_health: true,
+                is_corrected: matches!(asks, Asks::Correct(_)),
+                now: Some(self.now().time()),
+                ..Target::default()
+            };
             parse_into(&line, &target, screen.data.today.day, &screen.data.known)
         });
         let Some(capture) = capture.filter(|capture| capture.kind == CaptureKind::Measure) else {

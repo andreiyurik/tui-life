@@ -144,9 +144,11 @@ health.measures[].aim.below
 health.measures[].aim.from
 health.measures[].aim.lower_below
 health.measures[].day
+health.measures[].highest_today
 health.measures[].lower
 health.measures[].mean_of_days
 health.measures[].name
+health.measures[].readings
 health.measures[].regularity
 health.measures[].shown
 health.measures[].source

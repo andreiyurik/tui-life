@@ -23,6 +23,7 @@ pub enum FieldType {
     Slug,
     Slugs,
     Names,
+    Numbers,
     Day,
     Month,
     DayOrMonthAndDay,
@@ -239,12 +240,13 @@ pub const KINDS: &[Kind] = &[
     },
     Kind {
         name: "measure",
-        about: "One number on one day, such as weight or waist; its ref is name/day. Names that start with watch- come from the watch of the person and are never written by hand. sleep, cardio and strength count minutes; sleep-start and sleep-end are minutes from midnight of the day of waking, -30 is 23:30; pressure-upper and pressure-lower are mmHg",
+        about: "One number on one day, such as weight or waist; its ref is name/day. Names that start with watch- come from the watch of the person and are never written by hand. sleep, cardio and strength count minutes; sleep-start and sleep-end are minutes from midnight of the day of waking, -30 is 23:30; pressure-upper and pressure-lower are mmHg. When a day has several readings, readings lists them in order and value is their sum for cardio and strength, their mean for pressure; readings that do not add up to value do not count",
         fields: &[
             must("name", FieldType::Slug),
             must("day", FieldType::Day),
             must("value", FieldType::Number),
             may("unit", FieldType::Text),
+            may("readings", FieldType::Numbers),
         ],
     },
     Kind {
@@ -637,6 +639,7 @@ pub fn coerce(kind_name: &str, fields: &mut Fields) {
             field.field_type,
             FieldType::Names
                 | FieldType::Slugs
+                | FieldType::Numbers
                 | FieldType::SomeOf(_)
                 | FieldType::Nearness
                 | FieldType::Dates
@@ -740,6 +743,13 @@ pub fn value_from_text(field_type: FieldType, text: &str) -> Value {
             moment_from_text(text).map_or_else(|| json!(text), |moment| json!(moment_text(moment)))
         }
         FieldType::Names => json!(names_from_text(text)),
+        FieldType::Numbers => {
+            let numbers = serde_json::from_str::<Vec<f64>>(text).ok().or_else(|| {
+                let words = text.split([' ', ';']).filter(|word| !word.is_empty());
+                words.map(|word| word.trim_end_matches(',').replace(',', ".").parse().ok()).collect()
+            });
+            numbers.map_or_else(|| json!(text), |numbers| json!(numbers))
+        }
         FieldType::Nearness => Near::parse(text).map_or_else(|| json!(text), |near| json!(near)),
         FieldType::Dates => {
             let mut dates: Vec<String> = Vec::new();
@@ -774,6 +784,9 @@ pub fn accepts(field_type: FieldType, value: &Value) -> bool {
         FieldType::Text => text.is_some_and(is_line),
         FieldType::LongText => text.is_some_and(|text| !text.trim().is_empty()),
         FieldType::Names => all(&is_line),
+        FieldType::Numbers => value
+            .as_array()
+            .is_some_and(|numbers| numbers.iter().all(|one| one.as_f64().is_some_and(f64::is_finite))),
         FieldType::Slugs => all(&is_slug),
         FieldType::Minutes => {
             value.as_u64().is_some_and(|minutes| (1..=u64::from(MOST_MINUTES)).contains(&minutes))
@@ -815,6 +828,7 @@ pub fn describe(field_type: FieldType) -> String {
         FieldType::LongText => "text with one or more lines".into(),
         FieldType::Path => "a path like ~/Documents/blog or /data/photos".into(),
         FieldType::Names => "a list of names like [\"To do\", \"Waiting\"]".into(),
+        FieldType::Numbers => "a list of numbers like [128, 120]".into(),
         FieldType::Slugs => "a list of short names like [\"home\", \"deep-work\"]".into(),
         FieldType::Minutes => format!("whole minutes from 1 to {MOST_MINUTES}"),
         FieldType::Repeat => REPEAT_EXAMPLES.into(),

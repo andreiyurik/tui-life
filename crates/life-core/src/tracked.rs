@@ -1,11 +1,15 @@
+use crate::capture::is_a_body_word;
 use crate::event::Change;
 use crate::fields;
+use crate::schema::slug;
 use crate::store::{Record, Store};
+use crate::text::with_capital;
 use crate::vital::{
     BODY_FAT, CARDIO, GARMIN, HBA1C, HEIGHT, LDL, MUSCLE, PRESSURE, PRESSURE_LOWER, PRESSURE_UPPER, PULSE,
     SLEEP, STEPS, STRENGTH, VO2MAX, Vital, WAIST, WATCH_HRV, WATCH_MODERATE, WATCH_PULSE, WATCH_SLEEP,
     WATCH_STEPS, WATCH_STRENGTH, WATCH_VIGOROUS, WATCH_VO2MAX, WEIGHT, is_from_the_watch, title_of,
 };
+use jiff::civil::Date;
 use serde::Deserialize;
 use std::collections::BTreeMap;
 
@@ -101,7 +105,7 @@ pub const THINGS: &[Thing] = &[
     thing("hips", "Hips", Group::Shape, false, &["hips"], "For looks, and for fat from the tape"),
     thing("thigh", "Thigh", Group::Shape, false, &["thigh"], "For looks and training"),
     thing("neck", "Neck", Group::Shape, false, &["neck"], "Only for body fat from the tape"),
-    thing(LDL, "LDL", Group::Blood, true, &[LDL], "Your doctor says when to test"),
+    thing(LDL, "LDL", Group::Blood, false, &[LDL], "Your doctor says when to test"),
     thing(HBA1C, "HbA1c", Group::Blood, false, &[HBA1C], "Your doctor says when to test"),
     thing(PULSE, "Pulse", Group::More, false, &[PULSE, WATCH_PULSE], "At rest, compared with your usual"),
     thing(STEPS, "Steps", Group::More, false, &[STEPS, WATCH_STEPS], "From a watch, or typed"),
@@ -180,6 +184,10 @@ pub fn title_of_thing(name: &str) -> String {
     Thing::named(name).map_or_else(|| title_of(name), |thing| thing.title.to_owned())
 }
 
+pub fn has_an_own_aim(name: &str) -> bool {
+    matches!(name, SLEEP | STRENGTH | ENDURANCE | CARDIO | VO2MAX | PRESSURE | LDL | HBA1C)
+}
+
 pub fn is_a_place_name(name: &str) -> bool {
     Thing::named(name).is_some() || name == HEIGHT
 }
@@ -194,4 +202,55 @@ pub fn own(name: &str, title: &str, unit: &str) -> Change {
         fields.extend(fields! { "unit": unit });
     }
     Change::set(TRACKED, name, fields)
+}
+
+const LONGEST_NAME: usize = 24;
+const LONGEST_UNIT: usize = 12;
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct OwnMeasure {
+    pub name: String,
+    pub title: String,
+    pub unit: String,
+    pub value: Option<f64>,
+}
+
+impl OwnMeasure {
+    pub fn read(text: &str) -> Option<Self> {
+        let words: Vec<&str> = text.split_whitespace().collect();
+        let as_number = |word: &str| {
+            let starts_well = word.starts_with(|letter: char| letter.is_ascii_digit() || letter == '-');
+            starts_well.then(|| word.replace(',', ".").parse::<f64>().ok()).flatten()
+        };
+        let at = words.iter().position(|word| as_number(word).is_some()).unwrap_or(words.len());
+        let title = with_capital(&words[..at].join(" "));
+        let name = slug(&title);
+        let unit = words.get(at + 1..).unwrap_or_default().concat();
+        if name.is_empty() || name.chars().count() > LONGEST_NAME || unit.chars().count() > LONGEST_UNIT {
+            return None;
+        }
+        let value = words.get(at).and_then(|word| as_number(word)).filter(|value| value.is_finite());
+        Some(Self { name, title, unit, value })
+    }
+
+    pub fn is_known_already(&self) -> bool {
+        Thing::named(&self.name).is_some()
+            || Vital::named(&self.name).is_some()
+            || is_a_body_word(&self.name)
+            || is_from_the_watch(&self.name)
+            || self.name == GARMIN
+    }
+
+    pub fn changes(&self, today: Date) -> Vec<Change> {
+        let Self { name, title, unit, value } = self;
+        let mut changes = vec![own(name, title, unit)];
+        if let Some(value) = value {
+            let mut fields = fields! { "name": name, "day": today, "value": value };
+            if !unit.is_empty() {
+                fields.extend(fields! { "unit": unit });
+            }
+            changes.push(Change::create("measure", fields));
+        }
+        changes
+    }
 }

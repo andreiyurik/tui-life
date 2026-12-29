@@ -4,7 +4,7 @@ use crate::day_words;
 use crate::event::{Change, Fields, Value};
 use crate::fields;
 use crate::goal::GoalNow;
-use crate::health::{Alarm, converted};
+use crate::health::Alarm;
 use crate::library::{ItemType, is_web};
 use crate::lifetime::{BORN, birth_date};
 use crate::money::{
@@ -17,8 +17,8 @@ use crate::series::{Series, days_between};
 use crate::tasks::List;
 use crate::today::Priority;
 pub use crate::vital::TAPE_MEASURES;
-use crate::vital::Vital;
-use jiff::civil::Date;
+use crate::vital::{READINGS, Vital, converted_for, is_from_the_watch};
+use jiff::civil::{Date, Time};
 use rust_decimal::Decimal;
 use std::collections::{BTreeMap, BTreeSet};
 use task::{list, task_or_event};
@@ -36,6 +36,7 @@ pub use countdown::day_of_countdown;
 pub use focus::KnownThing;
 pub(crate) use focus::time_and_length_at_start;
 pub use habit::KnownHabit;
+pub use measured::is_a_body_word;
 pub use note::{kept_note_without_a_list, kept_word_without_a_colon, starts_a_kept_note};
 pub(crate) use task::clock_time;
 
@@ -294,11 +295,11 @@ fn after_a_ready_word<'a>(input: &'a str, context: Context<'_>) -> &'a str {
     let Some((ready, rest)) = input.split_once(' ') else { return input };
     let ready = ready.to_lowercase();
     let typed = rest.split(' ').next().unwrap_or_default();
-    let is_measure = |word: &str| Vital::typed(word).is_some() || measured::PRESSURE_WORDS.contains(&word);
+    let is_measure = measured::is_a_body_word;
     let kind_of =
         |word: &str| THINGS_ON_ONE_PAGE.iter().find(|(known, _)| *known == word).map(|(_, kind)| *kind);
     let read = |text: &str| command(&Line::read(text, context), context).map(|capture| capture.kind);
-    if typed == ready && (COMMANDS.contains(&typed) || is_measure(typed)) {
+    if typed == ready && COMMANDS.contains(&typed) {
         return rest;
     }
     if is_measure(&ready) && is_measure(typed) {
@@ -452,6 +453,8 @@ pub struct KnownMeasure {
     pub unit: Option<String>,
     pub latest: Option<f64>,
     pub day: Option<Date>,
+    pub has_goal: bool,
+    pub readings: BTreeMap<Date, Vec<f64>>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -482,8 +485,10 @@ pub struct Known {
     pub things: Vec<KnownThing>,
     pub habits: Vec<KnownHabit>,
     pub projects: BTreeSet<String>,
+    pub now: Option<Time>,
     pub(crate) spending: BTreeMap<String, Used>,
     last_account: BTreeMap<String, String>,
+    measured: BTreeMap<String, BTreeMap<Date, Vec<f64>>>,
 }
 
 impl Default for Known {
@@ -499,8 +504,10 @@ impl Default for Known {
             things: Vec::new(),
             habits: Vec::new(),
             projects: BTreeSet::new(),
+            now: None,
             spending: BTreeMap::new(),
             last_account: BTreeMap::new(),
+            measured: BTreeMap::new(),
         }
     }
 }
@@ -510,7 +517,8 @@ impl Known {
         let mut known = Self { currency: book.currency.clone(), ..Self::default() };
         for goal in goals.iter().filter(|goal| !goal.follows_money) {
             let unit = Some(goal.unit.clone()).filter(|unit| !unit.is_empty());
-            let measure = KnownMeasure { unit, latest: Some(goal.current), day: None };
+            let measure =
+                KnownMeasure { unit, latest: Some(goal.current), has_goal: true, ..KnownMeasure::default() };
             known.measures.insert(goal.measure.clone(), measure);
         }
         for (name, series) in measures {
@@ -519,6 +527,9 @@ impl Known {
             let latest = series.latest(today);
             measure.latest = latest.map(|(_, value)| value).or(measure.latest);
             measure.day = latest.map(|(day, _)| day);
+            if Vital::named(name).is_some() && !is_from_the_watch(name) {
+                measure.readings = series.values.keys().map(|day| (*day, series.readings_on(*day))).collect();
+            }
         }
         known.goals = goals
             .iter()
@@ -567,6 +578,7 @@ impl Known {
             match kind.as_str() {
                 "list" => self.learn_list(reference, fields),
                 "account" => self.learn_account(reference, fields),
+                "measure" => self.learn_measure(fields),
                 PROJECT => {
                     self.projects.insert(reference);
                 }
@@ -589,6 +601,24 @@ impl Known {
             Some(at) => self.lists[at] = list,
             None => self.lists.push(list),
         }
+    }
+
+    fn learn_measure(&mut self, fields: &Fields) {
+        let text = |name: &str| fields.get(name).and_then(Value::as_str);
+        let (Some(name), Some(day)) = (text("name"), text("day").and_then(|day| day.parse().ok())) else {
+            return;
+        };
+        let several = fields.get(READINGS).and_then(Value::as_array);
+        let several = several.map(|readings| readings.iter().filter_map(Value::as_f64).collect::<Vec<_>>());
+        let single = || fields.get("value").and_then(Value::as_f64).map(|value| vec![value]);
+        if let Some(readings) = several.or_else(single).filter(|_| Vital::named(name).is_some()) {
+            self.measured.entry(name.to_owned()).or_default().insert(day, readings);
+        }
+    }
+
+    fn readings_on(&self, name: &str, day: Date) -> Option<&[f64]> {
+        let just_now = self.measured.get(name).and_then(|days| days.get(&day));
+        just_now.or_else(|| self.measures.get(name)?.readings.get(&day)).map(Vec::as_slice)
     }
 
     fn learn_account(&mut self, name: String, fields: &Fields) {
@@ -685,6 +715,9 @@ pub struct Target {
     pub is_about_library: bool,
     pub goal: Option<String>,
     pub is_about_projects: bool,
+    pub is_about_health: bool,
+    pub is_corrected: bool,
+    pub now: Option<Time>,
     pub stage: Option<Stage>,
 }
 
@@ -716,6 +749,14 @@ impl<'a> Context<'a> {
 
     fn is_about_library(self) -> bool {
         self.target.is_some_and(|target| target.is_about_library)
+    }
+
+    fn is_about_health(self) -> bool {
+        self.target.is_some_and(|target| target.is_about_health)
+    }
+
+    fn now(self) -> Option<f64> {
+        self.target.and_then(|target| target.now).or(self.known.now).map(measured::minutes_of)
     }
 
     fn happened(self) -> Date {
@@ -842,6 +883,18 @@ pub fn parse_lines<'a>(lines: impl IntoIterator<Item = &'a str>, today: Date, mu
         }
     }
     read
+}
+
+pub fn meant_for_the_body(input: &str, today: Date, known: &Known) -> Option<String> {
+    let first = input.split_whitespace().next()?;
+    let is_measured = |capture: &Capture| capture.kind == CaptureKind::Measure;
+    if !measured::is_a_body_word(first) || parse(input, today, known).as_ref().is_some_and(is_measured) {
+        return None;
+    }
+    let on_health = Target { day: Some(today), is_about_health: true, ..Target::default() };
+    let meant = parse_into(input, &on_health, today, known).filter(is_measured)?;
+    let line = measured::sure_line(&meant, today)?;
+    parse(&line, today, known).filter(is_measured).map(|_| line)
 }
 
 pub fn parse_into(input: &str, target: &Target, today: Date, known: &Known) -> Option<Capture> {
@@ -980,7 +1033,8 @@ impl GoalPlan {
             let (measure, unit) = (slug(&title), rest[index + 1..].join(" "));
             let usual = known.measures.get(&measure).and_then(|measure| measure.unit.clone());
             let in_usual = usual.filter(|_| !unit.is_empty()).and_then(|usual| {
-                let (start, target) = (converted(start, &unit, &usual)?, converted(target, &unit, &usual)?);
+                let in_usual = |value: f64| converted_for(&measure, value, &unit, &usual);
+                let (start, target) = (in_usual(start)?, in_usual(target)?);
                 Some((start, target, usual))
             });
             let (start, target, unit) = in_usual.unwrap_or((start, target, unit));
@@ -990,7 +1044,7 @@ impl GoalPlan {
             let (name, value) = (slug(rest.first()?), number(rest.get(1)?)?);
             let (latest, unit) = known.measure(&name)?;
             let typed = rest.get(2).map_or(unit.as_str(), |typed| typed);
-            let (value, unit) = match converted(value, typed, &unit) {
+            let (value, unit) = match converted_for(&name, value, typed, &unit) {
                 Some(value) => (value, unit),
                 None => (value, typed.to_owned()),
             };
@@ -1047,7 +1101,23 @@ fn corrected_library_word(title: &str) -> Option<(ItemType, &str)> {
     library_word(word).filter(|_| !goes_on_as_a_title).map(|item_type| (item_type, rest))
 }
 
+fn has_a_mark_of_a_task(input: &str, context: Context<'_>) -> bool {
+    let line = Line::read(input, context);
+    let has_a_day = line.day_word.is_some() || line.last_day.is_some() || line.month.is_some();
+    has_a_day
+        || line.is_undated
+        || line.words.iter().skip(1).any(|word| {
+            let begins_a_name = |mark: char| {
+                word.strip_prefix(mark).is_some_and(|name| name.starts_with(char::is_alphabetic))
+            };
+            begins_a_name('~') || begins_a_name('#') || task::priority(word).is_some()
+        })
+}
+
 fn library(input: &str, context: Context<'_>) -> Option<Capture> {
+    if has_a_mark_of_a_task(input, context) {
+        return None;
+    }
     let is_bare_link = |text: &str| is_web(text) && !text.contains(' ');
     let (item_type, title) = if context.is_about_library() && is_bare_link(input) {
         (ItemType::Article, input)
@@ -1513,7 +1583,8 @@ mod tests {
             is_for_spending,
             balance: 4000.0,
         };
-        let weight = KnownMeasure { unit: Some("kg".to_owned()), latest: Some(84.0), day: None };
+        let weight =
+            KnownMeasure { unit: Some("kg".to_owned()), latest: Some(84.0), ..KnownMeasure::default() };
         let used = Used {
             text: "Coffee".to_owned(),
             times: 1,
@@ -1833,7 +1904,8 @@ mod tests {
     #[test]
     fn ordinary_lines_that_start_with_a_measure_can_be_saved_as_tasks() {
         let mut known = known();
-        let words = KnownMeasure { unit: Some("words".to_owned()), latest: Some(120.0), day: None };
+        let words =
+            KnownMeasure { unit: Some("words".to_owned()), latest: Some(120.0), ..KnownMeasure::default() };
         known.measures.insert("spanish".to_owned(), words);
         known.measures.insert("piano".to_owned(), KnownMeasure::default());
         for input in [
@@ -1875,7 +1947,8 @@ mod tests {
     fn a_value_in_another_unit_is_converted_to_the_unit_of_the_values_before() {
         let mut known = known();
         for (name, unit) in [("weight", "kg"), ("waist", "cm"), ("run", "km")] {
-            let measure = KnownMeasure { unit: Some(unit.to_owned()), latest: Some(80.0), day: None };
+            let measure =
+                KnownMeasure { unit: Some(unit.to_owned()), latest: Some(80.0), ..KnownMeasure::default() };
             known.measures.insert(name.to_owned(), measure);
         }
         for (input, value, unit) in [
@@ -1927,7 +2000,8 @@ mod tests {
     #[test]
     fn a_goal_with_a_range_takes_the_unit_of_the_values_before() {
         let mut known = known();
-        let weight = KnownMeasure { unit: Some("kg".to_owned()), latest: Some(82.0), day: None };
+        let weight =
+            KnownMeasure { unit: Some("kg".to_owned()), latest: Some(82.0), ..KnownMeasure::default() };
         known.measures.insert("weight".to_owned(), weight);
         let (_, fields) = captured_with("goal Weight 180..165 lb @06-01", &known);
         let told = (fields["start"].as_f64(), fields["target"].as_f64(), text(&fields, "unit"));
