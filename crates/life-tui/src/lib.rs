@@ -17,6 +17,7 @@ pub mod desk;
 pub mod details;
 pub mod dial;
 pub mod finder;
+pub mod flow;
 pub mod focus;
 pub mod form;
 pub mod goals;

@@ -16,8 +16,10 @@ impl Ui {
             Act::PickUp => {
                 self.0.screen.update(|screen| screen.money.shows_worth = !screen.money.shows_worth)
             }
+            Act::OpenFolder => self.0.screen.update(Screen::turn_money_year),
             Act::Today => {
                 self.jump();
+                self.0.screen.update(|screen| screen.money.shows_year = false);
                 self.show_money_of(self.0.screen.with(Screen::this_month));
             }
             Act::Toggle | Act::Open | Act::Edit | Act::EditAll | Act::Drop if self.shows_worth() => {
@@ -35,15 +37,18 @@ impl Ui {
 
     fn close_on_money(&self) -> bool {
         let has_something = self.0.screen.with(|screen| {
-            let is_changed = screen.money.shows_worth || screen.money.category.is_some();
+            let money = &screen.money;
+            let is_changed = money.shows_worth || money.category.is_some() || money.shows_year;
             screen.message.is_none() && is_changed && !self.0.chat.is_open()
         });
         if has_something {
             self.0.screen.update(|screen| {
                 if screen.money.shows_worth {
                     screen.money.shows_worth = false;
-                } else {
+                } else if screen.money.category.is_some() {
                     screen.money.category = None;
+                } else {
+                    screen.turn_money_year();
                 }
             });
         }
@@ -51,16 +56,21 @@ impl Ui {
     }
 
     fn step_money(&self, by: i32) {
-        let month = self.0.screen.with(Screen::money_month);
-        self.show_money_of(month.saturating_add(by.months()));
+        let (month, step) = self.0.screen.with(|screen| (screen.money_month(), screen.months_of_a_step()));
+        self.show_money_of(month.saturating_add((by * step).months()));
     }
 
     fn show_money_of(&self, month: Date) {
-        let (first, last) = self.0.screen.with(|screen| (screen.first_money_month(), screen.this_month()));
+        let (first, last, shows_year) = self
+            .0
+            .screen
+            .with(|screen| (screen.first_money_month(), screen.this_month(), screen.money.shows_year));
+        let is_inside = |bound: Date| shows_year && month.year() == bound.year();
+        let month = if is_inside(first) || is_inside(last) { month.clamp(first, last) } else { month };
         if month < first {
             self.say(&first.strftime("Nothing is written before %B %Y").to_string());
         } else if month > last {
-            self.say("That month is still ahead");
+            self.say(if shows_year { "That year is still ahead" } else { "That month is still ahead" });
         } else {
             self.0.screen.update(|screen| screen.show_money_of(month));
         }
@@ -68,7 +78,10 @@ impl Ui {
 
     pub(super) fn do_on_money(&self, what: OnMoney) {
         match what {
-            OnMoney::Month(month) => self.show_money_of(month),
+            OnMoney::Month(month) => {
+                self.0.screen.update(|screen| screen.money.shows_year = false);
+                self.show_money_of(month);
+            }
             OnMoney::NetWorth => self.perform(Act::PickUp),
             OnMoney::EveryEntry => self.0.screen.update(|screen| screen.money.category = None),
             OnMoney::Type(typed) => self.open_capture(Typing::New, typed),

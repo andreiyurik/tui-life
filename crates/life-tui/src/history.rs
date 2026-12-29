@@ -113,7 +113,7 @@ pub enum Spot {
     Calendar(Box<CalendarPlace>),
     Journal(Option<Date>),
     Goals { month: Option<Date>, open_shelves: Vec<Shelf>, shown: Option<String> },
-    Money { month: Option<Date>, category: Option<String>, shows_worth: bool },
+    Money { month: Option<Date>, category: Option<String>, shows_worth: bool, shows_year: bool },
     Projects(Box<ProjectsPlace>),
     Review { week: Date, question: Option<usize> },
     Library { first_piles: [usize; RackType::COUNT], first_rack: usize },
@@ -154,7 +154,10 @@ impl Place {
                 is_among_lists || (one.which == two.which && one.view == two.view)
             }
             (Spot::Calendar(one), Spot::Calendar(two)) => one.has_the_view_of(two),
-            (Spot::Money { shows_worth: one, .. }, Spot::Money { shows_worth: two, .. }) => one == two,
+            (
+                Spot::Money { shows_worth: one, shows_year: year, .. },
+                Spot::Money { shows_worth: two, shows_year: other_year, .. },
+            ) => (one, year) == (two, other_year),
             (Spot::Projects(one), Spot::Projects(two)) => {
                 (one.view, one.is_large, one.is_reading) == (two.view, two.is_large, two.is_reading)
             }
@@ -347,6 +350,7 @@ impl Screen {
                 month: self.money.month,
                 category: self.money.category.clone(),
                 shows_worth: self.money.shows_worth,
+                shows_year: self.money.shows_year,
             },
             Page::Projects => Spot::Projects(Box::new(ProjectsPlace {
                 view: self.tasks.views.projects(),
@@ -430,7 +434,8 @@ impl Screen {
                 self.goals.shown = shown.clone().filter(|goal| self.goal(goal).is_some());
                 self.choose_again(place.chosen.as_ref());
             }
-            Spot::Money { month, category, shows_worth } => {
+            Spot::Money { month, category, shows_worth, shows_year } => {
+                self.money.shows_year = *shows_year;
                 self.money.month = *month;
                 self.money.category.clone_from(category);
                 self.choose_again(place.chosen.as_ref());

@@ -369,6 +369,29 @@ fn money_of_a_month_flows_from_its_sources_to_its_categories_in_one_currency() {
     assert_eq!(money.without_rate, ["UAH"]);
     assert_eq!(river.categories, money.categories);
     assert_eq!(river_of(&money, date(2026, 11, 1)).income, amount("500"));
+    let payees = |category: &str| {
+        let payees = river.payees[category].iter();
+        payees.map(|payee| (payee.name.clone(), payee.amount)).collect::<Vec<_>>()
+    };
+    let expected = [("Dinner".to_owned(), amount("60.0")), ("Groceries".to_owned(), amount("40"))];
+    assert_eq!(payees("food"), expected);
+    assert_eq!(money.first_seen, ["food", "car", "gifts"]);
+}
+
+#[test]
+fn a_year_is_the_sum_of_its_months_without_budgets_and_categories_keep_their_first_order() {
+    let mut life = Life::empty();
+    life.add_on(date(2025, 12, 20), &["balance bank 1000 usd", "+90 usd Salary", "Tea 7 usd #tea"]);
+    life.add_on(date(2026, 11, 20), &["+500 usd Salary", "Fuel 60 usd #car"]);
+    life.add(&["budget food 300 usd", "+700 usd Salary", "Fuel 40 usd #car", "Pens 5 usd"]);
+    let money = life.now().money;
+    assert_eq!(money.first_seen, ["tea", "car", "food"]);
+    let year = &money.years[&2026];
+    assert_eq!((year.income, year.spent), (amount("1200"), amount("105")));
+    let categories: Vec<(&str, Decimal, Option<Decimal>)> =
+        year.categories.iter().map(|one| (one.category.as_str(), one.spent, one.budget)).collect();
+    assert_eq!(categories, [("car", amount("100"), None), ("other", amount("5"), None)]);
+    assert_eq!(money.years[&2025].income, amount("90"));
 }
 
 #[test]

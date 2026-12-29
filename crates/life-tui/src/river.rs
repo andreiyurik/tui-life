@@ -1,14 +1,13 @@
-use crate::canvas::{Area, Canvas};
-use crate::screen::{Hit, RowId, Screen};
+use crate::flow::{self, Course, Edge, Span};
+use crate::screen::{RowId, Screen};
 use crate::theme::Rgb;
 use jiff::ToSpan;
 use jiff::civil::Date;
-use life_core::money::{River, Transaction, TransactionType};
+use life_core::money::{CategoryNow, River, Transaction, TransactionType, UNSORTED};
+use std::cell::RefCell;
+use std::rc::Rc;
 
-pub const EIGHTHS: i32 = 8;
 const RECENT_SHOWN: usize = 60;
-const COST_OF_A_LOST_STREAM: i32 = 4;
-const THINNEST_GAP: usize = 5;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Part {
@@ -55,11 +54,41 @@ pub enum OnMoney {
     Rate(String),
 }
 
+type Paths = Rc<Vec<Vec<Span>>>;
+
+struct Laid {
+    courses: Vec<Course>,
+    columns: usize,
+    exact: Edge,
+    paths: Paths,
+}
+
 #[derive(Default)]
 pub struct MoneyPage {
     pub month: Option<Date>,
     pub category: Option<String>,
     pub shows_worth: bool,
+    pub shows_year: bool,
+    laid: RefCell<Vec<Laid>>,
+}
+
+impl MoneyPage {
+    pub fn paths(&self, courses: Vec<Course>, columns: usize, exact: Edge) -> Paths {
+        const MOST_LAID: usize = 6;
+        let mut laid = self.laid.borrow_mut();
+        let known = laid
+            .iter()
+            .find(|one| (one.columns, one.exact) == (columns, exact) && one.courses == courses)
+            .map(|one| Rc::clone(&one.paths));
+        known.unwrap_or_else(|| {
+            let paths = Rc::new(flow::paths(&courses, columns, exact));
+            if laid.len() == MOST_LAID {
+                laid.remove(0);
+            }
+            laid.push(Laid { courses, columns, exact, paths: Rc::clone(&paths) });
+            paths
+        })
+    }
 }
 
 impl Screen {
@@ -76,7 +105,56 @@ impl Screen {
     }
 
     pub fn river(&self) -> Option<&River> {
-        self.data.money.rivers.get(&self.money_month())
+        let month = self.money_month();
+        if self.money.shows_year {
+            self.data.money.years.get(&month.year())
+        } else {
+            self.data.money.rivers.get(&month)
+        }
+    }
+
+    pub fn is_now_on_money(&self) -> bool {
+        self.money.month.is_none() && !self.money.shows_year
+    }
+
+    pub fn is_in_money_period(&self, day: Date) -> bool {
+        let month = self.money_month();
+        day.year() == month.year() && (self.money.shows_year || day.month() == month.month())
+    }
+
+    pub fn money_period_told(&self) -> String {
+        self.money_month().strftime(if self.money.shows_year { "%Y" } else { "%B" }).to_string()
+    }
+
+    pub fn months_of_a_step(&self) -> i32 {
+        if self.money.shows_year { 12 } else { 1 }
+    }
+
+    pub fn categories_by_size(&self) -> Vec<&CategoryNow> {
+        let mut categories: Vec<&CategoryNow> =
+            self.river().map(|river| river.categories.iter().collect()).unwrap_or_default();
+        categories.sort_by(|left, right| (right.spent, &left.category).cmp(&(left.spent, &right.category)));
+        categories
+    }
+
+    pub fn category_in_sight(&self) -> Option<&str> {
+        let selected = match self.selected() {
+            Some(RowId::Budget(category)) => Some(category),
+            _ => None,
+        };
+        self.money.category.as_ref().or(selected).map(String::as_str)
+    }
+
+    pub fn colors_of_categories(&self, palette: crate::theme::Palette) -> impl Fn(&str) -> Rgb {
+        let colors = palette.of_categories();
+        let first_seen = &self.data.money.first_seen;
+        move |category| {
+            let at = first_seen.iter().position(|seen| seen == category);
+            match at.filter(|_| category != UNSORTED) {
+                Some(at) => colors[at % colors.len()],
+                None => palette.muted,
+            }
+        }
     }
 
     pub fn first_money_month(&self) -> Date {
@@ -88,7 +166,7 @@ impl Screen {
         let all = &self.data.money.transactions;
         let month = self.money_month();
         let today = self.data.today.day;
-        let is_of_month = |one: &&Transaction| one.day.first_of_month() == month;
+        let is_of_month = |one: &&Transaction| self.is_in_money_period(one.day);
         match &self.money.category {
             Some(category) => {
                 let is_spent = |one: &&Transaction| {
@@ -98,7 +176,7 @@ impl Screen {
                 };
                 all.iter().filter(is_of_month).filter(is_spent).collect()
             }
-            None if self.money.month.is_some() => all.iter().filter(is_of_month).collect(),
+            None if !self.is_now_on_money() => all.iter().filter(is_of_month).collect(),
             None => {
                 let recent = all.iter().enumerate();
                 recent
@@ -111,7 +189,7 @@ impl Screen {
 
     pub fn money_panes(&self) -> Vec<Vec<RowId>> {
         let money = &self.data.money;
-        let categories = self.river().map(|river| &river.categories[..]).unwrap_or_default();
+        let categories = self.categories_by_size();
         vec![
             money.accounts.iter().map(|account| RowId::Account(account.name.clone())).collect(),
             categories.iter().map(|category| RowId::Budget(category.category.clone())).collect(),
@@ -139,6 +217,7 @@ impl Screen {
         }
         if !self.rows().contains(id) {
             self.money.month = None;
+            self.money.shows_year = false;
         }
         if let RowId::Transaction(reference) = id
             && !self.rows().contains(id)
@@ -151,6 +230,13 @@ impl Screen {
             RowId::Account(_) | RowId::Bill(_) => self.money.category = None,
             _ => {}
         }
+    }
+
+    pub fn turn_money_year(&mut self) {
+        self.forget_every_scroll();
+        self.money.shows_worth = false;
+        self.money.shows_year = !self.money.shows_year;
+        self.choose_something();
     }
 
     pub fn show_money_of(&mut self, month: Date) {
@@ -172,11 +258,10 @@ impl Screen {
     }
 
     pub fn entry_of_source(&self, key: &str) -> Option<RowId> {
-        let month = self.money_month();
         let mut entries = self.data.money.transactions.iter();
         let newest = entries.find(|one| {
             one.transaction_type == TransactionType::Income
-                && one.day.first_of_month() == month
+                && self.is_in_money_period(one.day)
                 && one.day <= self.data.today.day
                 && one.source_key() == key
         });
@@ -192,174 +277,17 @@ impl Screen {
         let has_row = self.selected().is_some();
         hints.extend(has_row.then(|| ("Space", self.space_does())));
         hints.extend(self.money.category.is_some().then_some(("Esc", "every entry")));
-        hints.extend([("Tab", "next part"), ("w", "net worth"), ("[ ]", "month")]);
-        hints.extend(self.money.month.is_some().then_some(("t", "this month")));
+        hints.extend([
+            ("Tab", "next part"),
+            ("w", "net worth"),
+            ("[ ]", if self.money.shows_year { "year" } else { "month" }),
+        ]);
+        hints.extend((!self.is_now_on_money()).then_some(("t", "this month")));
+        hints.push(("y", if self.money.shows_year { "month" } else { "year" }));
         if has_row {
             hints.extend([("i", "edit"), ("dd", "drop")]);
         }
         hints.extend([("u", "undo"), ("c", "ask")]);
         hints
-    }
-}
-
-#[derive(Clone, Debug)]
-pub struct Stream {
-    pub columns: (i32, i32),
-    pub start: (f32, f32),
-    pub end: (f32, f32),
-    pub colors: (Rgb, Rgb),
-    pub turns_by: f32,
-    pub hit: Option<Hit>,
-}
-
-impl Stream {
-    fn at(&self, column: i32) -> Option<(i32, i32, Rgb)> {
-        let (from, to) = self.columns;
-        if column < from || column >= to {
-            return None;
-        }
-        let along = (column - from) as f32 / (to - from).max(1) as f32;
-        let bend = along + 0.5 / (to - from).max(1) as f32;
-        let bend = bend * bend * (3.0 - 2.0 * bend);
-        let top = self.start.0 + (self.end.0 - self.start.0) * bend;
-        let bottom = self.start.1 + (self.end.1 - self.start.1) * bend;
-        let top = top.round() as i32;
-        let color = self.colors.0.mix(self.colors.1, (along * self.turns_by).min(1.0));
-        Some((top, (bottom.round() as i32).max(top + 1), color))
-    }
-}
-
-pub fn settle(sizes: &[f32], centres: &[f32], (top, bottom): (f32, f32), gap: f32) -> Vec<f32> {
-    let mut free_from = top;
-    let mut places: Vec<f32> = Vec::with_capacity(sizes.len());
-    for (size, centre) in sizes.iter().zip(centres) {
-        let place = (centre - size / 2.0).max(free_from);
-        free_from = place + size + gap;
-        places.push(place);
-    }
-    let mut free_to = bottom;
-    for (place, size) in places.iter_mut().zip(sizes).rev() {
-        *place = place.min(free_to - size);
-        free_to = *place - gap;
-    }
-    places
-}
-
-fn cost(color: Rgb, base: Rgb) -> i32 {
-    if color == base { 1 } else { COST_OF_A_LOST_STREAM }
-}
-
-fn most_common(part: &[Rgb], base: Rgb) -> Rgb {
-    let weight = |color: Rgb| part.iter().filter(|other| **other == color).count() as i32 * cost(color, base);
-    part.iter().copied().max_by_key(|color| weight(*color)).unwrap_or(base)
-}
-
-fn split(part: &[Rgb], base: Rgb) -> (usize, Rgb, Rgb) {
-    let lost = |kept: Rgb, part: &[Rgb]| -> i32 {
-        let costs = part.iter().filter(|color| **color != kept);
-        costs.map(|color| cost(*color, base)).sum()
-    };
-    let splits = (0..=part.len()).map(|lower| {
-        let (above, below) = part.split_at(part.len() - lower);
-        let (upper, under) = (most_common(above, base), most_common(below, base));
-        (lost(upper, above) + lost(under, below), (lower, under, upper))
-    });
-    splits.min_by_key(|(cost, _)| *cost).map_or((0, base, base), |(_, split)| split)
-}
-
-fn close_thin_gaps(column: &mut [Rgb], base: Rgb) {
-    let mut last_stream: Option<usize> = None;
-    for index in 0..column.len() {
-        if column[index] == base {
-            continue;
-        }
-        if let Some(last) = last_stream.filter(|last| index - last - 1 < THINNEST_GAP) {
-            let color = column[last];
-            column[last + 1..index].fill(color);
-        }
-        last_stream = Some(index);
-    }
-}
-
-pub fn paint(canvas: &mut Canvas<'_, '_>, screen: &Screen, area: Area, streams: &[Stream]) {
-    const BLOCKS: [char; 9] = [' ', '▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'];
-    let base = canvas.palette.base;
-    let height = area.height * EIGHTHS;
-    for x in area.x..area.right() {
-        let mut column = vec![base; height.max(0) as usize];
-        let mut hits: Vec<Option<&Hit>> = vec![None; height.max(0) as usize];
-        for stream in streams {
-            let Some((top, bottom, color)) = stream.at(x) else { continue };
-            let (top, bottom) = (top.clamp(0, height) as usize, bottom.clamp(0, height) as usize);
-            column[top..bottom].fill(color);
-            hits[top..bottom].fill(stream.hit.as_ref());
-        }
-        close_thin_gaps(&mut column, base);
-        for (row, part) in column.chunks(EIGHTHS as usize).enumerate() {
-            if part.iter().all(|color| *color == base) {
-                continue;
-            }
-            let y = area.y + row as i32;
-            let (lower, ink, paper) = split(part, base);
-            canvas.cell(x, y, BLOCKS[lower], ink, paper);
-            let inside = &hits[row * EIGHTHS as usize..(row + 1) * EIGHTHS as usize];
-            let count = |hit: &Hit| inside.iter().filter(|other| **other == Some(hit)).count();
-            if let Some(hit) = inside.iter().flatten().max_by_key(|hit| count(hit)) {
-                screen.mark(Area::new(x, y, 1, 1), (*hit).clone());
-            }
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    const BASE: Rgb = Rgb(0, 0, 0);
-    const ONE: Rgb = Rgb(200, 0, 0);
-    const TWO: Rgb = Rgb(0, 200, 0);
-
-    #[test]
-    fn a_thin_stream_is_never_lost_between_empty_eighths() {
-        let mut part = [BASE; 8];
-        assert_eq!(split(&part, BASE), (0, BASE, BASE));
-        part[7] = ONE;
-        assert_eq!(split(&part, BASE), (1, ONE, BASE));
-        part[7] = BASE;
-        part[3] = ONE;
-        let (lower, ink, paper) = split(&part, BASE);
-        assert!((1..8).contains(&lower) && (ink == ONE || paper == ONE));
-        assert_eq!(split(&[ONE, ONE, ONE, TWO, TWO, TWO, TWO, TWO], BASE), (5, TWO, ONE));
-        assert_eq!(split(&[ONE; 8], BASE), (0, BASE, ONE));
-    }
-
-    #[test]
-    fn a_gap_too_thin_to_be_drawn_is_closed_and_a_wide_one_stays() {
-        let mut column = [vec![ONE; 3], vec![BASE; 4], vec![TWO; 2], vec![BASE; 5], vec![ONE; 1]].concat();
-        close_thin_gaps(&mut column, BASE);
-        assert_eq!(column, [vec![ONE; 7], vec![TWO; 2], vec![BASE; 5], vec![ONE; 1]].concat());
-    }
-
-    #[test]
-    fn stream_ends_stand_near_their_labels_and_never_over_each_other() {
-        assert_eq!(settle(&[8.0, 8.0], &[12.0, 36.0], (0.0, 100.0), 2.0), [8.0, 32.0]);
-        let places = settle(&[70.0, 6.0, 4.0], &[12.0, 36.0, 60.0], (0.0, 100.0), 3.0);
-        assert_eq!(places, [0.0, 73.0, 82.0]);
-        let places = settle(&[4.0, 50.0], &[80.0, 95.0], (0.0, 100.0), 3.0);
-        assert_eq!(places, [43.0, 50.0]);
-    }
-
-    #[test]
-    fn a_stream_is_at_least_an_eighth_thick_and_never_turned_over() {
-        let stream = Stream {
-            columns: (0, 20),
-            start: (10.0, 10.1),
-            end: (3.0, 3.0),
-            colors: (ONE, TWO),
-            turns_by: 1.5,
-            hit: None,
-        };
-        assert!((0..20).all(|x| stream.at(x).is_some_and(|(top, bottom, _)| bottom == top + 1)));
-        assert!(stream.at(20).is_none());
     }
 }

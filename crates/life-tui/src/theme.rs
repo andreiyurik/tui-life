@@ -25,12 +25,33 @@ impl Rgb {
         Self(blend(self.0, other.0), blend(self.1, other.1), blend(self.2, other.2))
     }
 
-    fn luminance(self) -> f32 {
-        let linear = |channel: u8| {
+    fn linear(self) -> [f32; 3] {
+        [self.0, self.1, self.2].map(|channel| {
             let value = f32::from(channel) / 255.0;
             if value <= 0.040_45 { value / 12.92 } else { ((value + 0.055) / 1.055).powf(2.4) }
+        })
+    }
+
+    fn luminance(self) -> f32 {
+        let [red, green, blue] = self.linear();
+        0.2126 * red + 0.7152 * green + 0.0722 * blue
+    }
+
+    fn oklab(self) -> [f32; 3] {
+        let mixed = |weights: [f32; 3], of: [f32; 3]| {
+            weights.iter().zip(of).map(|(weight, value)| weight * value).sum::<f32>()
         };
-        0.2126 * linear(self.0) + 0.7152 * linear(self.1) + 0.0722 * linear(self.2)
+        let light = self.linear();
+        let cones =
+            [[0.412_22, 0.536_33, 0.051_45], [0.211_9, 0.680_7, 0.107_4], [0.088_3, 0.281_72, 0.629_98]]
+                .map(|weights| mixed(weights, light).cbrt());
+        [[0.210_45, 0.793_62, -0.004_07], [1.978, -2.428_59, 0.450_59], [0.025_9, 0.782_77, -0.808_68]]
+            .map(|weights| mixed(weights, cones))
+    }
+
+    pub fn distance(self, other: Self) -> f32 {
+        let pairs = self.oklab().into_iter().zip(other.oklab());
+        pairs.map(|(one, two)| (one - two).powi(2)).sum::<f32>().sqrt()
     }
 
     pub fn contrast(self, other: Self) -> f32 {
@@ -196,6 +217,53 @@ impl Palette {
         }
     }
 
+    pub fn of_categories(&self) -> Vec<Rgb> {
+        const NEAREST_IN_THEME: f32 = 0.05;
+        const NEAREST_MADE: f32 = 0.07;
+        const FROM_SIGNS_IN_THEME: f32 = 0.07;
+        const FROM_SIGNS_MADE: f32 = 0.11;
+        let [_, orange, yellow, _, cyan, blue, magenta, pink] = self.lists;
+        let own = [blue, orange, magenta, yellow, pink, cyan];
+        let between = [
+            (blue, magenta),
+            (orange, pink),
+            (cyan, blue),
+            (orange, yellow),
+            (magenta, pink),
+            (yellow, cyan),
+        ];
+        let made = between.into_iter().map(|(one, two)| one.mix(two, 0.5));
+        let made = made.chain(own.map(|color| color.mix(self.text, 0.5)));
+        let mut kept: Vec<Rgb> = Vec::new();
+        for (colors, from_signs, nearest) in [
+            (own.to_vec(), FROM_SIGNS_IN_THEME, NEAREST_IN_THEME),
+            (made.collect(), FROM_SIGNS_MADE, NEAREST_MADE),
+        ] {
+            let is_no_sign =
+                |color: &Rgb| [self.good, self.alarm].iter().all(|sign| color.distance(*sign) >= from_signs);
+            let mut left: Vec<Rgb> = colors.into_iter().filter(is_no_sign).collect();
+            while !left.is_empty() {
+                let apart = |color: Rgb| {
+                    let taken = kept.iter().chain([&self.muted]);
+                    taken.map(|other| color.distance(*other)).fold(f32::INFINITY, f32::min)
+                };
+                let farthest = |best: usize, at: usize| {
+                    if apart(left[at]) > apart(left[best]) { at } else { best }
+                };
+                let best = if kept.is_empty() { 0 } else { (0..left.len()).fold(0, farthest) };
+                let is_apart = apart(left[best]) >= nearest;
+                let color = left.remove(best);
+                kept.extend(is_apart.then_some(color));
+            }
+        }
+        if kept.is_empty() {
+            kept.push(self.accent);
+        }
+        let darker: Vec<Rgb> = kept.iter().map(|color| color.mix(self.base, 0.35)).collect();
+        kept.extend(darker);
+        kept
+    }
+
     pub fn is_dark(&self) -> bool {
         self.base.luminance() < self.text.luminance()
     }
@@ -250,6 +318,37 @@ mod tests {
         assert!(palette.text.contrast(palette.base) >= 7.0);
         assert!(palette.muted.contrast(palette.raised) >= 4.5);
         assert!(palette.accent.contrast(palette.raised) >= 3.6);
+    }
+
+    #[test]
+    fn category_colors_differ_from_each_other_and_from_good_and_alarm_in_three_themes() {
+        let light = "accent = \"#1e66f5\"\nbackground = \"#eff1f5\"\nforeground = \"#4c4f69\"\nred = \"#d20f39\"\n\
+            yellow = \"#df8e1d\"\ngreen = \"#40a02b\"\nblue = \"#04a5e5\"\nmuted = \"#8c8fa1\"";
+        let green = "accent = \"#e8918a\"\nbackground = \"#0f1a1b\"\nforeground = \"#e4e2d6\"\nred = \"#dd6f66\"\n\
+            yellow = \"#e3b567\"\ngreen = \"#8fb37a\"\ncyan = \"#66b8b4\"\nblue = \"#74a7cf\"\nmagenta = \"#c78bab\"\n\
+            orange = \"#e2874d\"\nbright_magenta = \"#dda9c5\"\nmuted = \"#6d8784\"";
+        for theme in [None, Some(light), Some(green)] {
+            let palette = theme.map_or_else(Palette::default, |theme| Palette::from_colors(theme).unwrap());
+            let colors = palette.of_categories();
+            assert!(colors.len() >= 10, "{theme:?} {}", colors.len());
+            for (index, color) in colors[..colors.len() / 2].iter().enumerate() {
+                for sign in [palette.good, palette.alarm] {
+                    assert!(color.distance(sign) >= 0.07, "{theme:?} {color:?}");
+                }
+                for other in colors[..index].iter().chain([&palette.muted]) {
+                    assert!(color.distance(*other) >= 0.05, "{theme:?} {color:?} {other:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_theme_with_one_color_still_gives_categories_a_color() {
+        let same = ["red", "yellow", "green", "blue", "cyan", "magenta", "orange", "bright_magenta"];
+        let colors: String = same.iter().map(|name| format!("{name} = \"#8fb37a\"\n")).collect();
+        let theme =
+            format!("accent = \"#8fb37a\"\nbackground = \"#0f1a1b\"\nforeground = \"#e4e2d6\"\n{colors}");
+        assert!(!Palette::from_colors(&theme).unwrap().of_categories().is_empty());
     }
 
     #[test]

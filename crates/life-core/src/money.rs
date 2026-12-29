@@ -416,6 +416,7 @@ pub struct River {
     pub spent: Decimal,
     pub sources: Vec<Source>,
     pub categories: Vec<CategoryNow>,
+    pub payees: BTreeMap<String, Vec<Source>>,
     pub uncounted: BTreeMap<String, Uncounted>,
 }
 
@@ -440,11 +441,31 @@ impl River {
 }
 
 #[derive(Default)]
+struct Sums(BTreeMap<String, Source>);
+
+impl Sums {
+    fn add(&mut self, transaction: &Transaction, amount: Decimal) {
+        let source = self
+            .0
+            .entry(transaction.source_key())
+            .or_insert_with(|| Source { name: transaction.text.trim().to_owned(), amount: Decimal::ZERO });
+        source.amount += amount;
+    }
+
+    fn by_amount(self) -> Vec<Source> {
+        let mut sources: Vec<Source> = self.0.into_values().collect();
+        sources.sort_by(|left, right| (right.amount, &left.name).cmp(&(left.amount, &right.name)));
+        sources
+    }
+}
+
+#[derive(Default)]
 struct MonthSums {
     income: Decimal,
     spent: Decimal,
-    sources: BTreeMap<String, Source>,
+    sources: Sums,
     categories: BTreeMap<String, Decimal>,
+    payees: BTreeMap<String, Sums>,
     uncounted: BTreeMap<String, Uncounted>,
 }
 
@@ -458,25 +479,23 @@ impl MonthSums {
     fn add(&mut self, transaction: &Transaction, amount: Decimal) {
         if transaction.transaction_type == TransactionType::Income {
             self.income += amount;
-            let source = self.sources.entry(transaction.source_key()).or_insert_with(|| Source {
-                name: transaction.text.trim().to_owned(),
-                amount: Decimal::ZERO,
-            });
-            source.amount += amount;
+            self.sources.add(transaction, amount);
         } else {
             self.spent += amount;
-            *self.categories.entry(transaction.category_name().to_owned()).or_default() += amount;
+            let category = transaction.category_name().to_owned();
+            *self.categories.entry(category.clone()).or_default() += amount;
+            self.payees.entry(category).or_default().add(transaction, amount);
         }
     }
 
     fn river(self, budgets: &[(String, Decimal)]) -> River {
-        let mut sources: Vec<Source> = self.sources.into_values().collect();
-        sources.sort_by(|left, right| (right.amount, &left.name).cmp(&(left.amount, &right.name)));
+        let payees = self.payees.into_iter().map(|(category, sums)| (category, sums.by_amount()));
         River {
             income: self.income,
             spent: self.spent,
-            sources,
+            sources: self.sources.by_amount(),
             categories: categories(budgets, self.categories),
+            payees: payees.collect(),
             uncounted: self.uncounted,
         }
     }
@@ -501,6 +520,10 @@ pub struct Money {
     pub history: Vec<Point>,
     #[serde(skip)]
     pub rivers: BTreeMap<Date, River>,
+    #[serde(skip)]
+    pub years: BTreeMap<i16, River>,
+    #[serde(skip)]
+    pub first_seen: Vec<String>,
     #[serde(skip)]
     pub transactions: Vec<Transaction>,
 }
@@ -541,6 +564,7 @@ impl Money {
             })
             .collect();
         let mut sums = BTreeMap::from([(month, MonthSums::default())]);
+        let mut sums_of_years: BTreeMap<i16, MonthSums> = BTreeMap::new();
         for (_, transaction) in &book.transactions {
             if transaction.transaction_type == TransactionType::Transfer || transaction.day > today {
                 continue;
@@ -550,6 +574,7 @@ impl Money {
             else {
                 without_rate.insert(transaction.currency.clone());
                 sums.entry(of_month).or_default().leave_out(transaction);
+                sums_of_years.entry(of_month.year()).or_default().leave_out(transaction);
                 continue;
             };
             let is_income = transaction.transaction_type == TransactionType::Income;
@@ -557,6 +582,7 @@ impl Money {
                 *(if is_income { &mut flow.income } else { &mut flow.spent }) += amount;
             }
             sums.entry(of_month).or_default().add(transaction, amount);
+            sums_of_years.entry(of_month.year()).or_default().add(transaction, amount);
         }
         let first_flow = months
             .iter()
@@ -586,6 +612,8 @@ impl Money {
             recent: book.transactions.iter().rev().take(RECENT_SHOWN).map(|(_, one)| one.clone()).collect(),
             without_rate: without_rate.into_iter().collect(),
             rivers,
+            years: sums_of_years.into_iter().map(|(year, sums)| (year, sums.river(&[]))).collect(),
+            first_seen: first_seen(store, book),
             transactions: book.transactions.iter().rev().map(|(_, one)| one.clone()).collect(),
             history: book
                 .first_day()
@@ -605,6 +633,25 @@ impl Money {
     pub fn balances_are_old(&self, today: Date) -> Option<i64> {
         self.oldest_count.map(|day| days_between(day, today)).filter(|days| *days > 31)
     }
+}
+
+fn first_seen(store: &Store, book: &Book) -> Vec<String> {
+    let budgeted = store.records("budget").filter_map(|record| {
+        let budget = record.read::<BudgetRecord>()?;
+        Some((&record.created, budget.category))
+    });
+    let is_spent = |one: &&(Stamp, Transaction)| one.1.transaction_type == TransactionType::Expense;
+    let spent = book.transactions.iter().filter(is_spent);
+    let spent = spent.filter_map(|(created, one)| Some((created, one.category.clone()?)));
+    let mut seen: BTreeMap<String, &Stamp> = BTreeMap::new();
+    for (created, category) in budgeted.chain(spent) {
+        let first = seen.entry(category).or_insert(created);
+        *first = created.min(*first);
+    }
+    let mut seen: Vec<(&Stamp, String)> =
+        seen.into_iter().map(|(category, first)| (first, category)).collect();
+    seen.sort();
+    seen.into_iter().map(|(_, category)| category).filter(|category| category != UNSORTED).collect()
 }
 
 fn budgets(store: &Store, book: &Book, today: Date) -> Vec<(String, Decimal)> {

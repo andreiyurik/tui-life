@@ -18,11 +18,11 @@ impl Stage {
         self.settle();
     }
 
-    fn back(&self) {
+    pub fn back(&self) {
         self.side_button(SIDE);
     }
 
-    fn forward(&self) {
+    pub fn forward(&self) {
         self.side_button(EXTRA);
     }
 

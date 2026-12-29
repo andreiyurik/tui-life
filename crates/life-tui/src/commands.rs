@@ -204,6 +204,7 @@ pub fn works_here(screen: &Screen, act: Act, history: History) -> bool {
         Act::Star if is_countdown => true,
         Act::Tomorrow | Act::Move | Act::Star | Act::Priority | Act::Tag => entry.is_some(),
         Act::Mark => entry.is_some() && screen.column() == Column::Tasks,
+        Act::OpenFolder if screen.is_on_money() => true,
         Act::OpenFolder => screen.is_on_projects() && screen.project().is_some_and(Project::has_files),
         Act::Drop => is_a_thing && is_written,
         Act::Edit => {
