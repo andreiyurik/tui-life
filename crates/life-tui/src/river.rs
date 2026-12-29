@@ -52,6 +52,7 @@ pub enum OnMoney {
     EveryEntry,
     Part(Part),
     Type(&'static str),
+    Rate(String),
 }
 
 #[derive(Default)]
@@ -86,11 +87,14 @@ impl Screen {
     pub fn entries_of_money(&self) -> Vec<&Transaction> {
         let all = &self.data.money.transactions;
         let month = self.money_month();
+        let today = self.data.today.day;
         let is_of_month = |one: &&Transaction| one.day.first_of_month() == month;
         match &self.money.category {
             Some(category) => {
                 let is_spent = |one: &&Transaction| {
-                    one.transaction_type == TransactionType::Expense && one.category_name() == category
+                    one.transaction_type == TransactionType::Expense
+                        && one.category_name() == category
+                        && one.day <= today
                 };
                 all.iter().filter(is_of_month).filter(is_spent).collect()
             }
@@ -119,8 +123,11 @@ impl Screen {
     pub fn shows_money(&self, id: &RowId) -> bool {
         let money = &self.data.money;
         match id {
-            RowId::Transaction(reference) => money.recent.iter().any(|one| one.reference == *reference),
-            RowId::Budget(name) => money.categories.iter().any(|one| one.category == *name),
+            RowId::Transaction(reference) => money.transactions.iter().any(|one| one.reference == *reference),
+            RowId::Budget(name) => {
+                let mut categories = money.rivers.values().flat_map(|river| &river.categories);
+                categories.any(|one| one.category == *name)
+            }
             _ => self.rows().contains(id),
         }
     }
@@ -132,6 +139,12 @@ impl Screen {
         }
         if !self.rows().contains(id) {
             self.money.month = None;
+        }
+        if let RowId::Transaction(reference) = id
+            && !self.rows().contains(id)
+        {
+            let day = self.transaction(reference).map(|one| one.day.first_of_month());
+            self.money.month = day.filter(|month| *month < self.this_month());
         }
         match id {
             RowId::Budget(category) => self.money.category = Some(category.clone()),
@@ -148,17 +161,36 @@ impl Screen {
     pub fn months_beside(&self, count: i32) -> Vec<Date> {
         let last = self.money_month().saturating_add(2.months()).min(self.this_month());
         let months = (0..count).rev().map(|back| last.saturating_sub(back.months()));
-        months.filter(|month| *month >= self.first_money_month()).collect()
+        let mut months: Vec<Date> = months.filter(|month| *month >= self.first_money_month()).collect();
+        if last < self.this_month() {
+            months.push(self.this_month());
+        }
+        months
+    }
+
+    pub fn entry_of_source(&self, key: &str) -> Option<RowId> {
+        let month = self.money_month();
+        let mut entries = self.data.money.transactions.iter();
+        let newest = entries.find(|one| {
+            one.transaction_type == TransactionType::Income
+                && one.day.first_of_month() == month
+                && one.day <= self.data.today.day
+                && one.source_key() == key
+        });
+        newest.map(|one| RowId::Transaction(one.reference.clone()))
     }
 
     pub fn hints_on_money(&self) -> Vec<(&'static str, &'static str)> {
         let mut hints = vec![("?", "all keys"), ("a", "add")];
+        if self.money.shows_worth {
+            hints.extend([("w", "back"), ("[ ]", "month"), ("u", "undo"), ("c", "ask")]);
+            return hints;
+        }
         let has_row = self.selected().is_some();
         hints.extend(has_row.then(|| ("Space", self.space_does())));
-        if self.money.shows_worth || self.money.category.is_some() {
-            hints.push(("Esc", if self.money.shows_worth { "back" } else { "every entry" }));
-        }
-        hints.extend([("[ ]", "month"), ("Tab", "next part"), ("w", "net worth")]);
+        hints.extend(self.money.category.is_some().then_some(("Esc", "every entry")));
+        hints.extend([("Tab", "next part"), ("w", "net worth"), ("[ ]", "month")]);
+        hints.extend(self.money.month.is_some().then_some(("t", "this month")));
         if has_row {
             hints.extend([("i", "edit"), ("dd", "drop")]);
         }

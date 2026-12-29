@@ -1,12 +1,12 @@
 use super::stacked;
 use crate::canvas::{Area, Canvas, Ink, Mosaic};
+use crate::details::wrap;
 use crate::list::{self, Item, ListPlace};
 use crate::page::Page;
-use crate::panel::wrapped;
 use crate::screen::{Hit, RowId, Screen, counted};
 use crate::theme::{Palette, Rgb};
 use crate::weeks::{
-    Life, LifeGrid, OnReview, QUESTIONS, Steps, WEEKS_A_YEAR, WeekOfLife, YearGrid, weeks_of_year, year_of,
+    Life, LifeGrid, OnReview, Steps, WEEKS_A_YEAR, WeekOfLife, YearGrid, weeks_of_year, year_of,
 };
 use jiff::civil::Date;
 use life_core::focus::Period;
@@ -21,6 +21,8 @@ const PANE: i32 = 30;
 const NARROW_GRID: i32 = 41;
 const HIGH_ENOUGH_FOR_LISTS_BELOW: i32 = 35;
 const LISTS_BELOW: i32 = 6;
+const HEADER_OF_A_LIFE: i32 = 2;
+const WIDEST_PANE: i32 = 76;
 const HIGHEST_PANE: i32 = 34;
 const LEAST_HEIGHT_OF_A_GRID: i32 = 10;
 const ROWS_LEFT_FOR_THE_SUMMARY: i32 = 3;
@@ -36,55 +38,88 @@ struct Sides {
     is_framed: bool,
 }
 
-fn sides(area: Area, wanted: i32) -> Sides {
-    if area.width < TWO_PARTS_FROM || area.height < LEAST_HEIGHT_OF_A_GRID {
-        return Sides { grid: None, pane: area, below: None, is_framed: false };
+impl Sides {
+    fn of(area: Area, screen: &Screen) -> Self {
+        if area.width < TWO_PARTS_FROM || area.height < LEAST_HEIGHT_OF_A_GRID {
+            return Self { grid: None, pane: area, below: None, is_framed: false };
+        }
+        let is_framed = area.width >= FRAMED_FROM;
+        let has_lists_below = is_framed && area.height >= HIGH_ENOUGH_FOR_LISTS_BELOW;
+        let below = if has_lists_below { LISTS_BELOW + 1 } else { 0 };
+        let wanted = |height: i32| wanted_grid(screen, area.width - PANE - 6, height - HEADER_OF_A_LIFE);
+        let highest = match wanted(area.height - below) {
+            (_, rows) if rows > HIGHEST_PANE => rows + HEADER_OF_A_LIFE + 2,
+            _ => HIGHEST_PANE,
+        };
+        let height = if has_lists_below { (area.height - below).min(highest) } else { area.height };
+        let [upper, lower] = stacked(area, [height, area.height]);
+        let (columns, _) = wanted(height);
+        let left = if is_framed {
+            columns.max(NARROW_GRID).min(area.width - PANE - 6)
+        } else {
+            (area.width - PANE - 3).min(NARROW_GRID)
+        };
+        let gap = if is_framed { 2 } else { 3 };
+        let width = (upper.width - left - gap).min(WIDEST_PANE);
+        Self {
+            grid: Some(Area { width: left, ..upper }),
+            pane: Area { x: upper.right() - width, width, ..upper },
+            below: has_lists_below.then_some(Area::new(lower.x, lower.y + 1, lower.width, lower.height - 1)),
+            is_framed,
+        }
     }
-    let is_framed = area.width >= FRAMED_FROM;
-    let has_lists_below = is_framed && area.height >= HIGH_ENOUGH_FOR_LISTS_BELOW;
-    let below = if has_lists_below { LISTS_BELOW + 1 } else { 0 };
-    let height = if has_lists_below { (area.height - below).min(HIGHEST_PANE) } else { area.height };
-    let [upper, lower] = stacked(area, [height, area.height]);
-    let left = if is_framed { wanted } else { (area.width - PANE - 3).min(NARROW_GRID) };
-    let gap = if is_framed { 2 } else { 3 };
-    let right = Area::new(upper.x + left + gap, upper.y, upper.width - left - gap, upper.height);
-    Sides {
-        grid: Some(Area { width: left, ..upper }),
-        pane: right,
-        below: has_lists_below.then_some(Area::new(lower.x, lower.y + 1, lower.width, lower.height - 1)),
-        is_framed,
+
+    fn inside(&self) -> Area {
+        let pane = self.pane;
+        match self.grid {
+            None => Area { width: pane.width - 2, ..pane },
+            Some(_) if self.is_framed => pane.inset(3, 1),
+            Some(_) => Area { width: pane.width - 1, ..pane },
+        }
     }
+}
+
+fn wanted_grid(screen: &Screen, width: i32, height: i32) -> (i32, i32) {
+    match Life::of(&screen.data.weeks) {
+        Some(life) => {
+            let grid = LifeGrid::within(life.years, width, height).filter(|grid| grid.is_whole);
+            grid.map_or((width.min(87), 0), |grid| (grid.columns(), grid.rows()))
+        }
+        None => (YearGrid::within(i32::MAX, height).map_or(0, YearGrid::width).max(87), 0),
+    }
+}
+
+struct Spot {
+    x: i32,
+    y: i32,
+    covered: Vec<(i32, i32)>,
 }
 
 pub fn paint(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
     let before = canvas.legible_on(Some(canvas.palette.base));
     screen.review.lists.borrow_mut().clear();
     let review = screen.shown_review();
-    let life = Life::of(&screen.data.weeks);
-    let whole = life.map_or(YearGrid::within(i32::MAX, 28).map_or(0, YearGrid::width), |life| {
-        LifeGrid::within(life.years, i32::MAX, i32::MAX).map_or(0, LifeGrid::columns)
-    });
-    let sides = sides(area, whole.max(87).min(area.width - PANE - 6));
-    let spot = sides.grid.and_then(|grid| match life {
+    let sides = Sides::of(area, screen);
+    let spot = sides.grid.and_then(|grid| match Life::of(&screen.data.weeks) {
         Some(life) => paint_life(canvas, grid, screen, life),
         None => paint_year(canvas, grid, screen),
     });
     if spot.is_none() {
         screen.review.steps.set(Steps::ByWeek);
     }
-    let inside = paint_edge(canvas, &sides, spot);
-    paint_pane(canvas, inside, screen, &review, sides.below.is_none());
+    paint_edge(canvas, &sides, spot);
+    paint_pane(canvas, &sides, screen, &review);
     if let Some(below) = sides.below.filter(|_| screen.is_written_week(review.week)) {
         paint_lists(canvas, below, screen, &review);
     }
     canvas.legible_on(before);
 }
 
-fn paint_edge(canvas: &mut Canvas<'_, '_>, sides: &Sides, spot: Option<(i32, i32)>) -> Area {
+fn paint_edge(canvas: &mut Canvas<'_, '_>, sides: &Sides, spot: Option<Spot>) {
     let palette = canvas.palette;
     let faint = Ink::new(palette.faint);
     let pane = sides.pane;
-    let Some(grid) = sides.grid else { return Area { width: pane.width - 2, ..pane } };
+    let Some(grid) = sides.grid else { return };
     let edge = if sides.is_framed { pane.x } else { pane.x - 2 };
     if sides.is_framed {
         let line = "─".repeat((pane.width - 2).max(0) as usize);
@@ -99,16 +134,59 @@ fn paint_edge(canvas: &mut Canvas<'_, '_>, sides: &Sides, spot: Option<(i32, i32
             canvas.text(edge, y, "│", faint);
         }
     }
-    if let Some((x, y)) = spot {
-        let calm = Ink::new(palette.base.mix(palette.bright, 0.55));
-        canvas.text(x, y, &"─".repeat((edge - x).max(0) as usize), calm);
-        canvas.text(edge, y, "┤", Ink::new(palette.bright));
+    if let Some(Spot { x, y, covered }) = spot {
+        let line = Ink::new(tone_of_shown(palette));
+        let is_free = |x: &i32| !covered.iter().any(|(from, to)| (*from..*to).contains(x));
+        for x in (x..edge).filter(is_free) {
+            canvas.text(x, y, "─", line);
+        }
+        canvas.text(edge, y, "┤", line);
     }
-    if sides.is_framed { pane.inset(3, 1) } else { Area { width: pane.width - 1, ..pane } }
+}
+
+fn tone_of_shown(palette: Palette) -> Rgb {
+    palette.warn
+}
+
+fn tone_of_records(palette: Palette) -> Rgb {
+    palette.base.mix(palette.text, 0.36)
 }
 
 fn tone_of_goals(palette: Palette, share: f32) -> Rgb {
-    palette.base.mix(palette.good, 0.28 + 0.62 * share)
+    if share > 0.0 { palette.base.mix(palette.good, 0.30 + 0.62 * share) } else { tone_of_records(palette) }
+}
+
+struct Legend {
+    parts: Vec<(Vec<Rgb>, &'static str)>,
+}
+
+impl Legend {
+    fn of(palette: Palette, has_a_life: bool) -> Self {
+        let mut parts = vec![
+            (vec![tone_of_goals(palette, 0.1), tone_of_goals(palette, 1.0)], "time on goals"),
+            (vec![tone_of_records(palette)], "other"),
+        ];
+        if has_a_life {
+            parts.push((vec![tone_of_life(palette, true, false)], "lived"));
+        }
+        parts.push((vec![palette.bright], "now"));
+        Self { parts }
+    }
+
+    fn width(&self, canvas: &Canvas<'_, '_>) -> i32 {
+        let part = |(colors, words): &(Vec<Rgb>, &str)| colors.len() as i32 + 3 + canvas.width_of(words);
+        self.parts.iter().map(part).sum::<i32>() - 2
+    }
+
+    fn paint(&self, canvas: &mut Canvas<'_, '_>, mut x: i32, y: i32) {
+        for (colors, words) in &self.parts {
+            for color in colors {
+                canvas.cell(x, y, '■', *color, canvas.palette.base);
+                x += 1;
+            }
+            x = canvas.text(x + 1, y, words, Ink::new(canvas.palette.muted)) + 2;
+        }
+    }
 }
 
 fn tone_of_life(palette: Palette, is_lived: bool, is_odd: bool) -> Rgb {
@@ -119,33 +197,42 @@ fn tone_of_life(palette: Palette, is_lived: bool, is_odd: bool) -> Rgb {
     }
 }
 
+fn share_of(screen: &Screen, week: Date) -> f32 {
+    let weeks = &screen.data.weeks;
+    weeks.minutes_on_goals(week) as f32 / weeks.most_minutes_on_goals().max(1) as f32
+}
+
 type Written = BTreeMap<WeekOfLife, (Date, f32)>;
 
 fn written_in(screen: &Screen, life: Life) -> Written {
     let weeks = &screen.data.weeks;
-    let share = |week: Date| weeks.share_on_goals(week).unwrap_or_default();
+    let share = |week: Date| share_of(screen, week);
     weeks.written().map(|week| (life.cell_of(week), (week, share(week)))).collect()
 }
 
-fn paint_life(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen, life: Life) -> Option<(i32, i32)> {
+fn paint_life(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen, life: Life) -> Option<Spot> {
     let palette = canvas.palette;
     let muted = Ink::new(palette.muted);
     let has_legend = area.height >= 14;
-    let room = area.height - 2 - if has_legend { 2 } else { 0 };
-    let grid = LifeGrid::within(life.years, area.width, area.height - 2)
+    let room = area.height - HEADER_OF_A_LIFE - if has_legend { 2 } else { 0 };
+    let grid = LifeGrid::within(life.years, area.width, area.height - HEADER_OF_A_LIFE)
         .filter(|grid| grid.is_whole)
         .or_else(|| LifeGrid::within(life.years, area.width, room))?;
     screen.review.steps.set(Steps::DownTheYears);
-    let now = screen.data.review.week;
-    let lived = amount_text((life.number_of(now) - 1).into());
+    let now = screen.data.weeks.running;
     let measure = format!("a measure of {} years", life.years);
     let width = grid.columns().max(40).min(area.width);
-    let start = canvas.right(area.x + width, area.y, &format!("{lived} lived"), muted);
     let title = "Your life in weeks";
-    let end =
-        canvas.text(area.x, area.y, &canvas.fit(title, start - area.x - 1), Ink::new(palette.text).bold());
-    if end + 3 + canvas.width_of(&measure) < start {
-        canvas.text(end + 2, area.y, &measure, muted);
+    let end = canvas.text(area.x, area.y, &canvas.fit(title, width), Ink::new(palette.text).bold());
+    let measured_to = (area.x + width).max(end + 2 + canvas.width_of(&measure));
+    if measured_to <= area.right() {
+        canvas.right(measured_to, area.y, &measure, muted);
+    }
+    let legend = Legend::of(palette, true);
+    let is_beside =
+        grid.is_whole && end + canvas.width_of(&measure) + legend.width(canvas) + 4 <= area.x + width;
+    if is_beside {
+        legend.paint(canvas, end + 2, area.y);
     }
     for year in (0..life.years).step_by(10) {
         let x = area.x + grid.column_of(year);
@@ -164,20 +251,14 @@ fn paint_life(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen, life: Li
     }
     mark_weeks(screen, Area { y: top, ..area }, grid, life, &written, at);
     let below = top + grid.rows() + 1;
-    if has_legend && !grid.is_whole && below < area.bottom() {
-        let x = canvas.text(area.x, below, "■", Ink::new(palette.bright));
-        let x = canvas.text(x + 1, below, "this week", muted) + 3;
-        canvas.text(x, below, "⣿", Ink::new(palette.good));
-        canvas.text(x + 2, below, "greener: more on goals", muted);
-        if below + 1 < area.bottom() {
-            canvas.text(area.x, below + 1, &canvas.fit(&capital(&measure), area.width), muted);
-        }
+    if !is_beside && below < area.bottom() {
+        legend.paint(canvas, area.x, below);
     }
-    Some((area.x + grid.column_of(shown.year) + 1, top + grid.row_of(shown.week)))
-}
-
-fn capital(text: &str) -> String {
-    life_core::money::capitalized(text)
+    Some(Spot {
+        x: area.x + grid.column_of(shown.year) + grid.scale,
+        y: top + grid.row_of(shown.week),
+        covered: Vec::new(),
+    })
 }
 
 fn paint_whole_life(
@@ -194,11 +275,12 @@ fn paint_whole_life(
             let at = WeekOfLife { year, week };
             let color = match written.get(&at) {
                 _ if at == now => palette.bright,
-                _ if at == shown => palette.accent,
+                _ if at == shown => tone_of_shown(palette),
                 Some((_, share)) => tone_of_goals(palette, *share),
                 None => tone_of_life(palette, at < now, (year + week) % 2 == 1),
             };
-            mosaic.fill((grid.column_of(year), 1), (week, week + 1), color);
+            let halves = (week * grid.scale, (week + 1) * grid.scale);
+            mosaic.fill((grid.column_of(year), grid.scale), halves, color);
         }
     }
     mosaic.paint(canvas, Area::new(area.x, area.y, grid.columns(), grid.rows()), 0);
@@ -228,14 +310,14 @@ fn paint_small_life(
             let best = shares.reduce(f32::max);
             let is_lived = inside.first().is_some_and(|week| *week < now);
             let paper = match best {
-                Some(share) => on(palette.good, 0.12 + 0.24 * share),
+                Some(share) => tone_of_goals(palette, share).mix(palette.base, 0.6),
                 None if is_lived => on(palette.accent, 0.24),
                 None => on(palette.text, 0.06),
             };
             let (character, ink) = match best {
                 _ if inside.contains(&now) => ('■', palette.bright),
-                _ if inside.contains(&shown) => ('■', palette.accent),
-                Some(share) => ('⣿', on(palette.good, 0.5 + 0.5 * share)),
+                _ if inside.contains(&shown) => ('■', tone_of_shown(palette)),
+                Some(share) => ('⣿', tone_of_goals(palette, share)),
                 None if is_lived => ('⣿', on(palette.accent, 0.75)),
                 None => ('⣿', on(palette.text, 0.26)),
             };
@@ -252,38 +334,32 @@ fn mark_weeks(screen: &Screen, area: Area, grid: LifeGrid, life: Life, written: 
                 weeks_inside(grid, column, row).filter(|week| *week <= now).collect();
             let latest_written = || inside.iter().rev().find(|week| written.contains_key(week));
             let week = match inside.first() {
-                _ if inside.contains(&now) => screen.data.review.week,
+                _ if inside.contains(&now) => screen.data.weeks.running,
                 Some(first) => {
                     let chosen = *latest_written().unwrap_or(first);
                     written.get(&chosen).map_or_else(|| life.week_at(chosen), |(week, _)| *week)
                 }
                 None => continue,
             };
-            screen.mark_row(Area::new(area.x + column, area.y + row, 1, 1), RowId::Review(week));
+            screen.mark_row(Area::new(area.x + column, area.y + row, grid.scale, 1), RowId::Review(week));
         }
     }
 }
 
-fn paint_year(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) -> Option<(i32, i32)> {
-    const ROWS_FOR_THE_BUTTON: i32 = 2;
+fn paint_year(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) -> Option<Spot> {
+    const ROWS_AROUND: i32 = 4;
     let palette = canvas.palette;
-    let grid = YearGrid::within(area.width, area.height - 2 - ROWS_FOR_THE_BUTTON)?;
+    let grid = YearGrid::within(area.width, area.height - ROWS_AROUND)?;
     screen.review.steps.set(Steps::AlongTheYear);
-    let (now, shown) = (screen.data.review.week, screen.shown_week());
+    let (now, shown) = (screen.data.weeks.running, screen.shown_week());
     let year = year_of(shown);
     let muted = Ink::new(palette.muted);
-    let title = format!("The weeks of {year}");
-    let end = canvas.text(area.x, area.y, &title, Ink::new(palette.text).bold());
-    let right = area.x + grid.width() - grid.step.0;
-    let legend = ["greener: more time on goals", "greener: more on goals"];
-    if let Some(legend) = legend.into_iter().find(|legend| end + 2 + canvas.width_of(legend) <= right) {
-        canvas.right(right, area.y, legend, muted);
-    }
-    let top = area.y + 2;
-    let weeks = weeks_of_year(year);
-    let mut spot = None;
+    canvas.text(area.x, area.y, &format!("The weeks of {year}"), Ink::new(palette.text).bold());
+    let free = area.height - ROWS_AROUND - grid.height();
+    let top = area.y + 1 + i32::from(free > 0);
+    let mut spot: Option<Spot> = None;
     let mut named = None;
-    for (index, week) in weeks.iter().enumerate() {
+    for (index, week) in weeks_of_year(year).iter().enumerate() {
         let (x, y) = grid.place_of(index as i32);
         let square = Area::new(area.x + x, top + y, grid.square.0, grid.square.1);
         let month = week.saturating_add(jiff::Span::new().days(3)).strftime("%b").to_string();
@@ -293,12 +369,9 @@ fn paint_year(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) -> Optio
         named = Some(month);
         let color = match () {
             () if *week == now => palette.bright,
-            () if *week == shown => palette.accent,
-            () if *week > now => palette.base.mix(palette.text, 0.06),
-            () if screen.data.weeks.is_written(*week) => {
-                tone_of_goals(palette, screen.data.weeks.share_on_goals(*week).unwrap_or_default())
-            }
-            () => palette.base.mix(palette.text, 0.13),
+            () if *week > now => palette.base.mix(palette.text, 0.09),
+            () if screen.data.weeks.is_written(*week) => tone_of_goals(palette, share_of(screen, *week)),
+            () => palette.base.mix(palette.text, 0.16),
         };
         canvas.fill(square, color);
         if *week == now && square.width >= 5 {
@@ -309,13 +382,42 @@ fn paint_year(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) -> Optio
         if *week <= now {
             screen.mark_row(square, RowId::Review(*week));
         }
+        if let Some(spot) = spot.as_mut().filter(|spot| (square.y..square.bottom()).contains(&spot.y)) {
+            spot.covered.push((square.x, square.right()));
+        }
         if *week == shown {
-            spot = Some((square.right(), square.y + square.height / 2));
+            paint_frame(canvas, square, tone_of_shown(palette), color);
+            let y = square.y + square.height / 2;
+            spot = Some(Spot { x: square.right(), y, covered: Vec::new() });
         }
     }
-    let y = (top + grid.height() + 1).min(area.bottom() - 1);
-    paint_birth_date_button(canvas, Area::new(area.x, y, area.width, 1), screen);
+    let legend = (top + grid.height() + i32::from(free > 1)).min(area.bottom() - 2);
+    Legend::of(palette, false).paint(canvas, area.x, legend);
+    let button = (legend + 1 + i32::from(free > 2)).min(area.bottom() - 1);
+    paint_birth_date_button(canvas, Area::new(area.x, button, area.width, 1), screen);
     spot
+}
+
+fn paint_frame(canvas: &mut Canvas<'_, '_>, square: Area, frame: Rgb, inside: Rgb) {
+    let (last_x, last_y) = (square.right() - 1, square.bottom() - 1);
+    for y in square.y..=last_y {
+        for x in square.x..=last_x {
+            let edge = match (x == square.x, x == last_x, y == square.y, y == last_y) {
+                (true, _, true, true) => '▌',
+                (_, true, true, true) => '▐',
+                (true, _, true, _) => '▛',
+                (_, true, true, _) => '▜',
+                (true, _, _, true) => '▙',
+                (_, true, _, true) => '▟',
+                (true, ..) => '▌',
+                (_, true, ..) => '▐',
+                (_, _, true, _) => '▀',
+                (_, _, _, true) => '▄',
+                _ => continue,
+            };
+            canvas.cell(x, y, edge, frame, inside);
+        }
+    }
 }
 
 fn paint_birth_date_button(canvas: &mut Canvas<'_, '_>, line: Area, screen: &Screen) {
@@ -340,36 +442,104 @@ fn paint_list(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen, items: &
     list::paint(canvas, area, screen, items);
 }
 
-fn paint_pane(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen, review: &Review, has_lists: bool) {
-    let mut items = vec![title_item(screen, review)];
+type Measure<'a> = &'a dyn Fn(&str) -> i32;
+
+struct Pane<'a> {
+    items: Vec<Item<'a>>,
+    questions: [(i32, i32); 3],
+    bars: i32,
+}
+
+fn list_of(sides: &Sides) -> Area {
+    let inside = sides.inside();
+    Area { y: inside.y + 1, height: inside.height - 1, ..inside }
+}
+
+fn typed_rows(screen: &Screen, width: i32, measure: Measure<'_>) -> Option<(usize, i32)> {
+    let answering = screen.review.answering.as_ref()?;
+    let text = &answering.text;
+    let rows =
+        wrap(text, width - 1, measure).len() as i32 + i32::from(text.is_empty() || text.ends_with('\n'));
+    Some((answering.question, rows))
+}
+
+pub fn answer_field(screen: &Screen, area: Area, measure: Measure<'_>) -> Option<Area> {
+    let place = list_of(&Sides::of(area, screen));
+    let (question, rows) = typed_rows(screen, place.width, measure)?;
+    let review = screen.shown_review();
+    let top = place.y + 1 + bring_into_view(screen, &review, area, measure, question);
+    Some(Area::new(place.x, top, place.width, rows.min(place.bottom() - top)))
+}
+
+pub fn show_question(screen: &Screen, area: Area, measure: Measure<'_>, question: usize) {
+    bring_into_view(screen, &screen.shown_review(), area, measure, question);
+}
+
+fn bring_into_view(
+    screen: &Screen,
+    review: &Review,
+    area: Area,
+    measure: Measure<'_>,
+    question: usize,
+) -> i32 {
+    let sides = Sides::of(area, screen);
+    let place = list_of(&sides);
+    let pane = pane_of(measure, place, screen, review, sides.below.is_none());
+    let block = pane.questions[question];
+    block.0 - list::bring_into_view(screen, place, block, list::height(&pane.items))
+}
+
+fn paint_pane(canvas: &mut Canvas<'_, '_>, sides: &Sides, screen: &Screen, review: &Review) {
+    paint_title(canvas, Area { height: 1, ..sides.inside() }, screen, review);
+    let place = list_of(sides);
+    let pane = pane_of(&|text| canvas.width_of(text), place, screen, review, sides.below.is_none());
+    if screen.review.answering.is_none() {
+        screen.review.bars.set(pane.bars);
+    }
+    paint_list(canvas, place, screen, &pane.items);
+}
+
+fn pane_of<'a>(
+    measure: Measure<'_>,
+    area: Area,
+    screen: &'a Screen,
+    review: &'a Review,
+    has_lists: bool,
+) -> Pane<'a> {
+    let mut items = vec![Item::Gap];
     if !screen.is_written_week(review.week) {
-        items.push(Item::Gap);
-        let is_ahead = review.week > screen.data.review.week;
+        let is_ahead = review.week > screen.data.weeks.running;
         let text = if is_ahead { "This week is still ahead" } else { "Nothing was written that week" };
-        items.push(plain_item(text.to_owned(), Paper::Muted));
-        paint_list(canvas, area, screen, &items);
-        return;
+        items.extend(told_in_lines(measure, text, area.width, Paper::Muted));
+        return Pane { items, questions: [(0, 1); 3], bars: 0 };
     }
-    let effort = effort_items(canvas, area.width, review);
-    let mut questions = question_items(canvas, area.width, screen, review);
-    if !has_lists {
-        questions.pop();
-    }
+    let effort = effort_items(measure, area.width, screen, review);
+    let questions = question_items(measure, area.width, screen, review);
     let below = if has_lists { ROWS_LEFT_FOR_THE_SUMMARY } else { 0 };
-    let taken = list::height(&items) + list::height(&effort) + list::height(&questions) + below;
-    let gaps_and_names = 3;
-    let rows = (area.height - taken - gaps_and_names).min(MOST_ROWS_OF_COLUMNS);
-    if rows >= LEAST_ROWS_OF_COLUMNS && !review.effort.is_empty() {
-        items.push(Item::Gap);
-        items.push(Item::block(rows + 1, |canvas, area| paint_columns(canvas, area, &review.effort)));
-        items.push(Item::Gap);
-    } else if review.effort.is_empty() && rows > 0 {
+    let asked: i32 = questions.iter().map(|question| list::height(std::slice::from_ref(question))).sum();
+    let (gaps, names_of_days) = (5, 1);
+    let taken = list::height(&effort) + asked + gaps + names_of_days + below;
+    let bars = match &screen.review.answering {
+        Some(_) => screen.review.bars.get(),
+        None if review.effort.is_empty() => 0,
+        None => Some((area.height - taken).min(MOST_ROWS_OF_COLUMNS))
+            .filter(|rows| *rows >= LEAST_ROWS_OF_COLUMNS)
+            .unwrap_or_default(),
+    };
+    if bars > 0 {
+        items.push(Item::block(bars + 1, |canvas, area| paint_columns(canvas, area, &review.effort)));
         items.push(Item::Gap);
     }
     items.extend(effort);
-    items.push(Item::Gap);
-    items.extend(questions);
+    let mut places = [(0, 1); 3];
+    for (question, place) in questions.into_iter().zip(&mut places) {
+        items.push(Item::Gap);
+        let top = list::height(&items);
+        items.push(question);
+        *place = (top, list::height(&items));
+    }
     if has_lists {
+        items.push(Item::Gap);
         items.extend(summary_items(screen, review));
         items.push(Item::Gap);
         items.extend(goal_items(screen, review));
@@ -383,7 +553,7 @@ fn paint_pane(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen, review: 
             }));
         }
     }
-    paint_list(canvas, area, screen, &items);
+    Pane { items, questions: places, bars }
 }
 
 #[derive(Clone, Copy)]
@@ -411,10 +581,16 @@ fn plain_item(text: String, ink: Paper) -> Item<'static> {
     })
 }
 
+fn told_in_lines(measure: Measure<'_>, text: &str, width: i32, ink: Paper) -> Vec<Item<'static>> {
+    let lines = wrap(text, width, measure).into_iter();
+    lines.map(|line| plain_item(line.trim_end().to_owned(), ink)).collect()
+}
+
 fn link_item<'a>(left: String, right: String, ink: Paper, hit: Hit, screen: &'a Screen) -> Item<'a> {
     Item::block(1, move |canvas, line| {
         let palette = canvas.palette;
-        let right = canvas.fit(&right, line.width * 2 / 3);
+        let own = canvas.width_of(&left).min(line.width / 2);
+        let right = canvas.fit(&right, line.width - own - 2);
         let is_alone = right.is_empty();
         let end = if is_alone {
             line.right()
@@ -427,29 +603,20 @@ fn link_item<'a>(left: String, right: String, ink: Paper, hit: Hit, screen: &'a 
     })
 }
 
-fn title_item<'a>(screen: &'a Screen, review: &'a Review) -> Item<'a> {
-    let is_one_month = review.week.month() == review.last_day.month();
-    let first = review.week.strftime(if is_one_month { "%-d" } else { "%-d %B" }).to_string();
-    let last = review.last_day.strftime("%-d %B").to_string();
-    let title = format!("{first} to {last}");
-    let year = if review.last_day.year() == screen.data.today.day.year() {
-        String::new()
-    } else {
-        review.last_day.strftime(" %Y").to_string()
-    };
+fn paint_title(canvas: &mut Canvas<'_, '_>, line: Area, screen: &Screen, review: &Review) {
+    let palette = canvas.palette;
+    let mut title = life_core::text::days_told(review.week, review.last_day);
+    if review.last_day.year() != screen.data.today.day.year() {
+        title = format!("{title} {}", review.last_day.year());
+    }
     let number = match Life::of(&screen.data.weeks) {
         Some(life) => format!("week {}", amount_text(life.number_of(review.week).into())),
         None => format!("week {}", review.week.iso_week_date().week()),
     };
-    Item::block(1, move |canvas, line| {
-        let palette = canvas.palette;
-        let title = format!("{title}{year}");
-        let end =
-            canvas.text(line.x, line.y, &canvas.fit(&title, line.width), Ink::new(palette.bright).bold());
-        if end + 1 + canvas.width_of(&number) <= line.right() {
-            canvas.right(line.right(), line.y, &number, Ink::new(palette.muted));
-        }
-    })
+    let end = canvas.text(line.x, line.y, &canvas.fit(&title, line.width), Ink::new(palette.bright).bold());
+    if end + 1 + canvas.width_of(&number) <= line.right() {
+        canvas.right(line.right(), line.y, &number, Ink::new(palette.muted));
+    }
 }
 
 fn short(minutes: u32) -> String {
@@ -467,24 +634,29 @@ fn effort_told(effort: &Effort) -> (String, &'static str, String) {
     }
 }
 
-fn without_told(effort: &Effort, has_goals: bool) -> Option<String> {
+fn without_told(effort: &Effort, has_goals: bool, is_running: bool) -> Option<String> {
     let what = match effort.counted_in {
         CountedIn::Minutes => "time",
         CountedIn::Tasks => "finished task",
     };
+    let no = if is_running { format!("No {what} yet for") } else { format!("No {what} for") };
     match &effort.goals_without[..] {
         [] if has_goals => Some(format!("Every goal had {}", if what == "time" { "time" } else { "a task" })),
         [] => None,
-        [one] => Some(format!("No {what} for {one}")),
-        [first @ .., last] => Some(format!("No {what} for {} and {last}", first.join(", "))),
+        [one] => Some(format!("{no} {one}")),
+        [first @ .., last] => Some(format!("{no} {} and {last}", first.join(", "))),
     }
 }
 
-fn effort_items<'a>(canvas: &Canvas<'_, '_>, width: i32, review: &'a Review) -> Vec<Item<'a>> {
+fn effort_items<'a>(measure: Measure<'_>, width: i32, screen: &Screen, review: &'a Review) -> Vec<Item<'a>> {
     let effort = &review.effort;
     if effort.is_empty() {
-        let text = "Time from Focus will be here, on goals and the rest";
-        return wrapped(canvas, text, width).into_iter().map(|line| plain_item(line, Paper::Muted)).collect();
+        let text = if screen.is_long_ago(review.week) {
+            "No time in Focus that week"
+        } else {
+            "Time from Focus will be here, on goals and the rest"
+        };
+        return told_in_lines(measure, text, width, Paper::Muted);
     }
     let mut items = Vec::new();
     items.push(Item::block(1, move |canvas, line| {
@@ -508,8 +680,9 @@ fn effort_items<'a>(canvas: &Canvas<'_, '_>, width: i32, review: &'a Review) -> 
     if effort.counted_in == CountedIn::Tasks {
         items.push(plain_item("Tasks done, no focus time".to_owned(), Paper::Muted));
     }
-    let without = without_told(effort, !review.goals.is_empty()).unwrap_or_default();
-    items.extend(wrapped(canvas, &without, width).into_iter().map(|line| plain_item(line, Paper::Text)));
+    let is_running = review.last_day >= screen.data.today.day;
+    let without = without_told(effort, !review.goals.is_empty(), is_running).unwrap_or_default();
+    items.extend(told_in_lines(measure, &without, width, Paper::Text));
     items
 }
 
@@ -553,16 +726,23 @@ fn eighth_block(eighths: i32) -> char {
 }
 
 fn question_items<'a>(
-    canvas: &Canvas<'_, '_>,
+    measure: Measure<'_>,
     width: i32,
     screen: &'a Screen,
     review: &'a Review,
 ) -> Vec<Item<'a>> {
     let mut items: Vec<Item<'a>> = Vec::new();
-    let chosen = screen.question(review);
-    for (index, (question, answer)) in QUESTIONS.into_iter().zip(Screen::answers_of(review)).enumerate() {
-        let is_chosen = chosen == Some(index);
-        let lines = answer.map(|answer| wrapped(canvas, answer, width));
+    let next = screen.question(review);
+    let questions = screen.questions(review.week);
+    let typed = typed_rows(screen, width, measure);
+    for (index, (question, answer)) in questions.into_iter().zip(Screen::answers_of(review)).enumerate() {
+        let is_next = next == Some(index);
+        let is_chosen = screen.review.question == Some(index);
+        let lines = answer.map(|answer| wrap(answer, width - 1, measure));
+        let lines = match typed {
+            Some((typed, rows)) if typed == index => Some(vec![String::new(); rows as usize]),
+            _ => lines,
+        };
         let plans = index == 2 && screen.answer_to_plan().is_some();
         let height = 1 + lines.as_ref().map_or(1, |lines| lines.len() as i32) + i32::from(plans);
         items.push(Item::block(height, move |canvas, area| {
@@ -583,7 +763,7 @@ fn question_items<'a>(
                         canvas.text(area.x, y, line, Ink::new(palette.bright));
                     }
                 }
-                None if is_chosen => {
+                None if is_next => {
                     canvas.hint(area.x, area.y + 1, "Space: write a line", Ink::new(palette.muted).italic());
                 }
                 None => {
@@ -598,7 +778,6 @@ fn question_items<'a>(
             canvas.legible_on(before);
             screen.mark(around, Hit::OnReview(OnReview::Question(index)));
         }));
-        items.push(Item::Gap);
     }
     items
 }
@@ -614,11 +793,23 @@ fn statistics_of(review: &Review) -> Hit {
 fn money_told(review: &Review) -> String {
     let (income, spent) = (amount_text(review.income), amount_text(review.spent));
     let currency = &review.currency;
-    match (review.income.is_zero(), review.spent.is_zero()) {
-        (true, true) => "nothing written".to_owned(),
-        (true, false) => format!("{spent} {currency} out"),
-        (false, true) => format!("{income} {currency} in"),
-        (false, false) => format!("{income} in, {spent} {currency} out"),
+    let counted = match (review.income.is_zero(), review.spent.is_zero()) {
+        (true, true) => None,
+        (true, false) => Some(format!("{spent} {currency} out")),
+        (false, true) => Some(format!("{income} {currency} in")),
+        (false, false) => Some(format!("{income} in, {spent} {currency} out")),
+    };
+    let without = review.without_rate.iter();
+    let without =
+        without.map(|(currency, amount)| format!("{} {currency} without a rate", amount_text(*amount)));
+    let told: Vec<String> = counted.into_iter().chain(without).collect();
+    if told.is_empty() { "nothing written".to_owned() } else { told.join(", ") }
+}
+
+fn tasks_told(review: &Review) -> String {
+    match review.tasks_done_and_total() {
+        (_, 0) => "none".to_owned(),
+        (done, total) => format!("{done} of {total}"),
     }
 }
 
@@ -632,8 +823,7 @@ fn summary_items<'a>(screen: &'a Screen, review: &Review) -> Vec<Item<'a>> {
         let ink = if moved > 0 { Paper::Good } else { Paper::Warn };
         row("Goals", format!("{moved} of {} moved", review.goals.len()), ink, visit(Page::Goals));
     }
-    let (done, total) = review.tasks_done_and_total();
-    row("Tasks", format!("{done} of {total}"), Paper::Text, statistics_of(review));
+    row("Tasks", tasks_told(review), Paper::Text, statistics_of(review));
     if !review.habits.is_empty() {
         let done: usize = review.habits.iter().map(|habit| habit.done).sum();
         let asked: f64 = review.habits.iter().map(|habit| habit.per_week).sum();
@@ -661,7 +851,7 @@ fn goal_items<'a>(screen: &'a Screen, review: &Review) -> Vec<Item<'a>> {
         };
         (goal.title.clone(), text, goal.is_progress, RowId::Goal(goal.reference.clone()))
     });
-    titled(screen, "Goals", rows.collect(), "Your goals will be here")
+    titled(screen, "Goals", rows.collect(), empty_told(screen.data.today.goals.is_empty(), "goals"))
 }
 
 fn habit_items<'a>(screen: &'a Screen, review: &Review) -> Vec<Item<'a>> {
@@ -670,18 +860,22 @@ fn habit_items<'a>(screen: &'a Screen, review: &Review) -> Vec<Item<'a>> {
         let text = format!("{} of {}", habit.done, habit.per_week);
         (habit.title.clone(), text, is_kept, RowId::Habit(habit.reference.clone()))
     });
-    titled(screen, "Habits", rows.collect(), "Your habits will be here")
+    titled(screen, "Habits", rows.collect(), empty_told(screen.data.today.habits.is_empty(), "habits"))
+}
+
+fn empty_told(is_new: bool, what: &str) -> String {
+    if is_new { format!("Your {what} will be here") } else { format!("No {what} yet that week") }
 }
 
 fn titled<'a>(
     screen: &'a Screen,
     title: &str,
     rows: Vec<(String, String, bool, RowId)>,
-    empty: &str,
+    empty: String,
 ) -> Vec<Item<'a>> {
     let mut items = vec![Item::Heading(title.to_owned())];
     if rows.is_empty() {
-        items.push(plain_item(empty.to_owned(), Paper::Muted));
+        items.push(plain_item(empty, Paper::Muted));
     }
     items.extend(rows.into_iter().map(|(left, right, is_good, id)| {
         let ink = if is_good { Paper::Good } else { Paper::Warn };
@@ -704,8 +898,7 @@ fn paint_lists(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen, review:
     let mut row = |left: &str, right: String, ink: Paper, hit: Hit| {
         also.push(link_item(left.to_owned(), right, ink, hit, screen));
     };
-    let (done, total) = review.tasks_done_and_total();
-    row("Tasks done", format!("{done} of {total}"), Paper::Text, statistics_of(review));
+    row("Tasks done", tasks_told(review), Paper::Text, statistics_of(review));
     if review.focus.minutes > 0 {
         row("Focus", focus_told(review), Paper::Text, statistics_of(review));
     }

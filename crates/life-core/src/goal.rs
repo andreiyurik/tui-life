@@ -1,3 +1,4 @@
+use crate::health::converted;
 use crate::money::Book;
 use crate::series::{self, Point, Series, days_between};
 use crate::store::{Record, Store};
@@ -109,7 +110,11 @@ fn describe(
     book: &Book,
     today: Date,
 ) -> GoalNow {
-    let own = measures.get(&goal.measure).map(|series| series.until(today).collect::<Vec<Point>>());
+    let own = measures.get(&goal.measure).map(|series| {
+        let units = series.unit.as_deref().zip(goal.unit.as_deref());
+        let in_unit = |value| units.and_then(|(own, wanted)| converted(value, own, wanted)).unwrap_or(value);
+        series.until(today).map(|(day, value)| (day, in_unit(value))).collect::<Vec<Point>>()
+    });
     let from_money = if own.is_none() { book.values_of(&goal.measure, today) } else { None };
     let follows_money = from_money.is_some();
     let money_unit = from_money.as_ref().map(|(currency, _)| currency.clone());

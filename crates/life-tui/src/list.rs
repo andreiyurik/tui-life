@@ -60,6 +60,12 @@ impl Scrolled {
         Self { offset: offset.clamp(0, furthest), furthest, selected: selected.cloned(), is_free }
     }
 
+    fn showing(self, (start, end): (i32, i32), height: i32, total: i32) -> Self {
+        let furthest = (total - height).max(0);
+        let offset = self.offset.max(end - height).min(start).clamp(0, furthest);
+        Self { offset, furthest, is_free: true, ..self }
+    }
+
     pub fn rows_below(&self) -> i32 {
         self.furthest - self.offset
     }
@@ -100,6 +106,16 @@ impl<'a> Item<'a> {
             Self::Row { height, .. } | Self::Block { height, .. } => *height,
         }
     }
+}
+
+pub fn bring_into_view(screen: &Screen, area: Area, block: (i32, i32), total: i32) -> i32 {
+    let own = ListPlace::of(area, screen);
+    let before = screen.scrolled(own).unwrap_or_default();
+    let scrolled = Scrolled { selected: screen.selected().cloned(), ..before };
+    let scrolled = scrolled.showing(block, area.height, total);
+    let offset = scrolled.offset;
+    screen.keep_scrolled(own, scrolled);
+    offset
 }
 
 pub fn height(items: &[Item<'_>]) -> i32 {

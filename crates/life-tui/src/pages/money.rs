@@ -20,7 +20,6 @@ const WIDE_FROM: i32 = 114;
 const HIGH_FROM: i32 = 34;
 const SMALL_FROM: (i32, i32) = (66, 17);
 const HEADER: i32 = 2;
-const ROWS_OF_A_BLOCK: i32 = 3;
 const ROWS_OF_THE_REST: i32 = 5;
 const GAP: f32 = 8.0;
 
@@ -34,7 +33,7 @@ struct Shape {
 }
 
 impl Shape {
-    fn of(area: Area) -> Option<Self> {
+    fn of(area: Area, widest_source: i32) -> Option<Self> {
         let is_wide = area.width >= WIDE_FROM && area.height >= HIGH_FROM;
         if !is_wide && (area.width < SMALL_FROM.0 || area.height < SMALL_FROM.1) {
             return None;
@@ -43,7 +42,11 @@ impl Shape {
         let (names, ends, rows) = if is_wide {
             (14, (area.width * 32 / 100).clamp(38, 54), (area.height / 2).clamp(18, 24))
         } else {
-            (9, (area.width * 42 / 100).clamp(28, 44), if area.height >= 24 { 10 } else { 8 })
+            (
+                widest_source.clamp(8, area.width / 6) + 1,
+                (area.width * 42 / 100).clamp(28, 44),
+                if area.height >= 24 { 10 } else { 8 },
+            )
         };
         let ends = Area::new(area.right() - ends, y, ends, rows);
         let from = area.x + names;
@@ -109,7 +112,9 @@ struct Inflow {
 pub fn paint(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
     let before = canvas.legible_on(Some(canvas.palette.base));
     let is_empty = screen.data.money.transactions.is_empty() && screen.rows().is_empty();
-    match Shape::of(area) {
+    let sources = screen.river().map(|river| &river.sources[..]).unwrap_or_default();
+    let widest_source = sources.iter().map(|source| canvas.width_of(&source.name)).max().unwrap_or_default();
+    match Shape::of(area, widest_source) {
         _ if is_empty => paint_start(canvas, area, screen),
         None => {
             canvas.legible_on(before);
@@ -235,8 +240,14 @@ fn paint_header(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen, is_wid
         }
     }
     let money = &screen.data.money;
-    if let Some(left) = money.budget_left_per_day.filter(|_| !has_later) {
-        let text = format!("{} a day left to spend", amount_text(left.round_dp(0)));
+    if let Some((currency, text)) = screen.river().and_then(uncounted_told).filter(|_| !is_wide) {
+        let text = canvas.fit(&text, area.right() - x - 2);
+        let start = canvas.right(area.right(), y, &text, Ink::new(palette.warn));
+        let place = Area::new(start, y, area.right() - start, 1);
+        screen.mark(place, Hit::OnMoney(OnMoney::Rate(currency)));
+    } else if let Some(left) = money.budget_left_per_day.filter(|_| !has_later) {
+        let left = if left >= Decimal::TEN { left.floor() } else { left };
+        let text = format!("{} a day left in budgets", amount_text(left));
         if x + 2 + canvas.width_of(&text) <= area.right() {
             canvas.right(area.right(), y, &text, muted);
         }
@@ -247,16 +258,7 @@ fn inflows(screen: &Screen, river: &River, most: usize) -> Vec<Inflow> {
     let from_accounts = river.from_accounts();
     let is_short = !from_accounts.is_zero();
     let room = most - usize::from(is_short);
-    let newest = |name: &str| {
-        let key = name.to_lowercase();
-        let entries = screen.entries_of_money().into_iter();
-        let mut of_source = entries.filter(|one| {
-            one.transaction_type == TransactionType::Income
-                && one.source_key() == key
-                && one.day.first_of_month() == screen.money_month()
-        });
-        of_source.next().map(|one| Hit::Row(RowId::Transaction(one.reference.clone())))
-    };
+    let newest = |name: &str| screen.entry_of_source(&name.to_lowercase()).map(Hit::Row);
     let named = if river.sources.len() > room { room.saturating_sub(1) } else { river.sources.len() };
     let (own, joined) = river.sources.split_at(named);
     let mut flows: Vec<Inflow> = own
@@ -296,7 +298,14 @@ fn paint_river(canvas: &mut Canvas<'_, '_>, shape: &Shape, screen: &Screen) {
         paint_pale_river(canvas, screen, shape.river);
         let words = if shape.is_wide { "Nothing came in or went out" } else { "Nothing yet" };
         let ink = Ink::new(palette.text);
-        canvas.centered(shape.river, shape.river.y + shape.river.height / 2, words, ink);
+        let middle = shape.river.y + shape.river.height / 2;
+        if let Some((currency, told)) = uncounted_told(river) {
+            canvas.centered(shape.river, middle, &canvas.fit(&told, shape.river.width), ink);
+            let place = Area { y: middle, height: 1, ..shape.river };
+            screen.mark(place, Hit::OnMoney(OnMoney::Rate(currency)));
+        } else {
+            canvas.centered(shape.river, middle, words, ink);
+        }
         paint_category_list(canvas, shape, screen, river, false);
         return;
     }
@@ -308,6 +317,7 @@ fn paint_river(canvas: &mut Canvas<'_, '_>, shape: &Shape, screen: &Screen) {
         canvas,
         shape,
         &tones,
+        screen,
         &inflows(screen, river, if shape.is_wide { 4 } else { 2 }),
         &width,
         &mut streams,
@@ -348,9 +358,12 @@ fn paint_river(canvas: &mut Canvas<'_, '_>, shape: &Shape, screen: &Screen) {
 
 fn paint_trunk_words(canvas: &mut Canvas<'_, '_>, shape: &Shape, tones: &Tones, river: &River) {
     let is_short = river.spent > river.income;
-    let amount = amount_text(river.income.max(river.spent).round_dp(0));
+    let amount = river.income.max(river.spent);
     let words = if is_short { "went out" } else { "came in" };
     let place = Area::new(shape.trunk.0, shape.river.y, shape.trunk.1 - shape.trunk.0, shape.river.height);
+    let amount = fitting_amount(canvas, amount, place.width);
+    let is_cut = canvas.width_of(words) > place.width;
+    let words = if is_cut { words.rsplit(' ').next().unwrap_or(words) } else { words };
     let y = place.y + place.height / 2 - 1;
     let ink = Ink::new(canvas.palette.on(tones.trunk));
     let before = canvas.legible_on(Some(tones.trunk));
@@ -363,6 +376,7 @@ fn paint_sources(
     canvas: &mut Canvas<'_, '_>,
     shape: &Shape,
     tones: &Tones,
+    screen: &Screen,
     flows: &[Inflow],
     width: &impl Fn(Decimal) -> f32,
     streams: &mut Vec<Stream>,
@@ -400,8 +414,66 @@ fn paint_sources(
         };
         canvas.text(place.x, y, &canvas.fit(name, place.width), Ink::new(palette.text));
         let color = if flow.is_from_accounts { palette.text } else { palette.good };
-        let amount = canvas.fit(&amount_text(flow.amount.round_dp(0)), place.width);
+        let amount = fitting_amount(canvas, flow.amount, place.width);
         canvas.text(place.x, y + 1, &amount, Ink::new(color).bold());
+        if let Some(hit) = &flow.hit {
+            screen.mark(place, hit.clone());
+        }
+    }
+}
+
+fn fitting_amount(canvas: &Canvas<'_, '_>, amount: Decimal, room: i32) -> String {
+    let whole = amount_text(amount);
+    if canvas.width_of(&whole) <= room { whole } else { canvas.fit(&compact(amount), room) }
+}
+
+fn percent_of(part: Decimal, whole: Decimal) -> String {
+    let share = if whole.is_zero() { 0.0 } else { plain(part) / plain(whole) * 100.0 };
+    let is_exact = part.is_zero() || part == whole;
+    let share = if is_exact { share } else { share.clamp(1.0, 99.0) };
+    format!("{share:.0}%")
+}
+
+fn uncounted_told(river: &River) -> Option<(String, String)> {
+    let currency = river.uncounted.keys().next()?.clone();
+    let told = river.uncounted.iter().map(|(currency, left_out)| {
+        let sides = [(left_out.income, "in"), (left_out.spent, "out")];
+        let sides = sides.iter().filter(|(amount, _)| !amount.is_zero());
+        let sides: Vec<String> =
+            sides.map(|(amount, side)| format!("{} {currency} {side}", amount_text(*amount))).collect();
+        sides.join(", ")
+    });
+    let told = told.collect::<Vec<_>>().join(", ");
+    Some((currency, format!("{told}, no rate yet")))
+}
+
+struct Block {
+    top: i32,
+    height: i32,
+}
+
+struct Blocks {
+    own: Vec<Block>,
+    rest: Option<i32>,
+}
+
+impl Blocks {
+    fn within(room: i32, categories: &[CategoryNow]) -> Self {
+        let height = |category: &CategoryNow| if category.budget.is_some() { 2 } else { 1 };
+        let total: i32 = categories.iter().map(height).sum();
+        let gap = i32::from(total + categories.len() as i32 - 1 <= room);
+        let free = if total <= room { room } else { room - 1 };
+        let mut own = Vec::new();
+        let mut top = 0;
+        for category in categories {
+            if top + height(category) > free {
+                break;
+            }
+            own.push(Block { top, height: height(category) });
+            top += height(category) + gap;
+        }
+        let rest = (own.len() < categories.len()).then_some(top);
+        Self { own, rest }
     }
 }
 
@@ -438,34 +510,49 @@ fn paint_spending(
 ) {
     let palette = canvas.palette;
     let categories = &river.categories;
-    let most = ((shape.ends.height - ROWS_OF_THE_REST) / ROWS_OF_A_BLOCK).max(2) as usize;
-    let own = if categories.len() > most { most - 1 } else { categories.len() };
+    let blocks_of = Blocks::within(shape.ends.height - ROWS_OF_THE_REST, categories);
+    let own = blocks_of.own.len();
     let is_hidden_chosen = categories[own..].iter().any(|category| is_chosen(screen, category));
     let out = (shape.trunk.1, shape.river.right());
     if !shape.is_wide || is_hidden_chosen {
         let size = spent.width(river.spent);
         let rows = paint_category_list(canvas, shape, screen, river, true);
         let centre = (rows * EIGHTHS) as f32 / 2.0;
-        let end = settle(&[size], &[centre], (0.0, spent.until), 0.0)[0].max(0.0);
-        if let Some(first) = categories.iter().find(|one| !one.spent.is_zero()) {
-            streams.push(Stream {
+        let mut end = settle(&[size], &[centre], (0.0, spent.until), 0.0)[0].max(0.0);
+        let mut start = spent.trunk;
+        let mut lit = None;
+        for category in categories.iter().filter(|one| one.spent > Decimal::ZERO) {
+            let size = spent.width(category.spent);
+            let is_lit = is_chosen(screen, category);
+            let row = EIGHTHS as f32;
+            let whole_rows = ((end / row).floor() * row, ((end + size) / row).ceil() * row);
+            let stream = Stream {
                 columns: out,
-                start: (spent.trunk, spent.trunk + size),
-                end: (end, end + size),
-                colors: (tones.trunk, tones.out),
+                start: (start, start + size),
+                end: if is_lit { whole_rows } else { (end, end + size) },
+                colors: (tones.trunk, tone_of(palette, tones, category, is_lit)),
                 turns_by: 1.5,
-                hit: Some(Hit::Row(RowId::Budget(first.category.clone()))),
-            });
+                hit: Some(Hit::Row(RowId::Budget(category.category.clone()))),
+            };
+            if is_lit {
+                lit = Some(stream)
+            } else {
+                streams.push(stream)
+            }
+            start += size;
+            end += size;
         }
+        streams.extend(lit);
         return;
     }
     let mut blocks: Vec<(Decimal, Rgb, Hit)> = Vec::new();
+    let mut centres = Vec::new();
     let passed = month_passed(screen);
-    for (index, category) in categories[..own].iter().enumerate() {
+    for (category, block) in categories.iter().zip(&blocks_of.own) {
         let id = RowId::Budget(category.category.clone());
-        let place =
-            Area::new(shape.ends.x, shape.ends.y + index as i32 * ROWS_OF_A_BLOCK, shape.ends.width, 2);
-        let around = Area::new(place.x - 1, place.y, place.width + 2, 2);
+        let place = Area::new(shape.ends.x, shape.ends.y + block.top, shape.ends.width, block.height);
+        let around = Area::new(place.x - 1, place.y, place.width + 2, place.height);
+        centres.push(((2 * block.top + block.height) * EIGHTHS) as f32 / 2.0);
         let is_selected = screen.is_selected(&id);
         let paper = if is_selected { palette.selection } else { palette.base };
         if is_selected {
@@ -478,25 +565,24 @@ fn paint_spending(
         let tone = tone_of(palette, tones, category, is_chosen(screen, category));
         blocks.push((category.spent, tone, Hit::Row(id)));
     }
-    if let Some(first) = categories.get(own) {
+    if let Some((first, top)) = categories.get(own).zip(blocks_of.rest) {
         let rest = &categories[own..];
         let sum: Decimal = rest.iter().map(|category| category.spent).sum();
         let hit = Hit::Row(RowId::Budget(first.category.clone()));
-        let y = shape.ends.y + own as i32 * ROWS_OF_A_BLOCK;
-        let place = Area::new(shape.ends.x, y, shape.ends.width, 2);
+        let y = shape.ends.y + top;
+        centres.push(((2 * top + 1) * EIGHTHS) as f32 / 2.0);
+        let place = Area::new(shape.ends.x, y, shape.ends.width, 1);
         let end = canvas.right(place.right(), y, &amount_text(sum), Ink::new(palette.text)) - 2;
         let x = canvas.text(place.x, y, &format!("{} more", rest.len()), Ink::new(palette.accent));
         let names: Vec<String> = rest.iter().map(|category| capitalized(&category.category)).collect();
-        if end - x > 0 {
-            let names = canvas.fit(&names.join(", "), place.width);
-            canvas.text(place.x, y + 1, &names, Ink::new(palette.muted));
+        if end - x > 8 {
+            let names = canvas.fit(&names.join(", "), end - x - 2);
+            canvas.text(x + 2, y, &names, Ink::new(palette.muted));
         }
         screen.mark(place, hit.clone());
         blocks.push((sum, tones.out, hit));
     }
     let sizes: Vec<f32> = blocks.iter().map(|(amount, ..)| spent.width(*amount)).collect();
-    let block = (ROWS_OF_A_BLOCK * EIGHTHS) as f32;
-    let centres: Vec<f32> = (0..blocks.len()).map(|index| index as f32 * block + block / 3.0 + 1.0).collect();
     let ends = settle(&sizes, &centres, (0.0, spent.until), GAP);
     let mut start = spent.trunk;
     for (((amount, tone, hit), size), end) in blocks.into_iter().zip(sizes).zip(ends) {
@@ -573,30 +659,40 @@ fn paint_rest(canvas: &mut Canvas<'_, '_>, shape: &Shape, screen: &Screen, river
     let color = if is_short { palette.warn } else { palette.good };
     if !shape.is_wide {
         let y = ends.bottom() - 2;
-        let text = format!("{} {}", amount_text(amount.round_dp(0)), money.currency);
+        let text = format!("{} {}", amount_text(amount), money.currency);
         let x = canvas.text(ends.x, y, &text, Ink::new(color).bold());
         let words = if x + 1 + canvas.width_of(word) <= ends.right() { word } else { "over" };
         let x = canvas.text(x + 1, y, words, Ink::new(palette.text));
         screen.mark(Area::new(ends.x, y, x - ends.x, 1), Hit::OnMoney(OnMoney::Part(Part::Accounts)));
-        let worth = canvas.fit(&format!("{} net worth", amount_text(money.net_worth)), ends.width);
+        let today = if screen.money.month.is_some() { " today" } else { "" };
+        let worth = canvas.fit(&format!("{} net worth{today}", amount_text(money.net_worth)), ends.width);
         let x = canvas.text(ends.x, y + 1, &worth, Ink::new(palette.muted));
         screen.mark(Area::new(ends.x, y + 1, x - ends.x, 1), Hit::OnMoney(OnMoney::NetWorth));
         return;
     }
     let y = ends.bottom() - ROWS_OF_THE_REST + 1;
-    let number = amount_text(amount.round_dp(0));
+    let number = big_amount(amount, ends.width - canvas.width_of(word) - 2);
     let to = palette.bright.mix(color, 0.5);
     let after = big_number(canvas, ends.x, y, &number, palette.bright, to) + 2;
-    let share = if river.income.is_zero() { 0.0 } else { plain(amount) / plain(river.income) * 100.0 };
     let told = match is_short {
         true => format!("{}, more out than in", money.currency),
-        false => format!("{}, {share:.0}% of it", money.currency),
+        false => format!("{}, {} of it", money.currency, percent_of(amount, river.income)),
     };
     let room = ends.right() - after;
     canvas.text(after, y + 1, &canvas.fit(word, room), Ink::new(color).bold());
     let told = if canvas.width_of(&told) <= room { told } else { money.currency.clone() };
     canvas.text(after, y + 2, &canvas.fit(&told, room), Ink::new(palette.muted));
     screen.mark(Area::new(ends.x, y, ends.width, 3), Hit::OnMoney(OnMoney::Part(Part::Accounts)));
+    if let Some((currency, told)) = uncounted_told(river) {
+        let end = canvas.text(ends.x, y + 3, &canvas.fit(&told, ends.width), Ink::new(palette.warn));
+        screen.mark(Area::new(ends.x, y + 3, end - ends.x, 1), Hit::OnMoney(OnMoney::Rate(currency)));
+    }
+}
+
+fn big_amount(amount: Decimal, room: i32) -> String {
+    let whole = amount_text(amount);
+    let width = crate::bigtext::render(&whole).map(|rows| rows[0].chars().count() as i32);
+    if width.is_some_and(|width| width <= room) { whole } else { compact(amount) }
 }
 
 fn paint_title(canvas: &mut Canvas<'_, '_>, line: Area, title: &str, aside: &str, is_active: bool) -> i32 {
@@ -608,6 +704,11 @@ fn paint_title(canvas: &mut Canvas<'_, '_>, line: Area, title: &str, aside: &str
         canvas.hint(start, line.y, aside, Ink::new(palette.muted));
     }
     end
+}
+
+fn part_title(screen: &Screen, part: Part) -> &'static str {
+    let is_earlier = screen.money.month.is_some();
+    if is_earlier && part == Part::Accounts { "Accounts today" } else { part.title() }
 }
 
 fn latest_title(screen: &Screen) -> String {
@@ -660,30 +761,50 @@ fn paint_three_lists(canvas: &mut Canvas<'_, '_>, area: Area, shape: &Shape, scr
     }
     list::paint(canvas, list_of(latest), screen, &items_of(screen, Part::Latest));
 
-    paint_title(canvas, payments, Part::Payments.title(), "Space: paid", is_active(Part::Payments));
-    let mut items = items_of(screen, Part::Payments);
-    items.extend(notes(screen));
-    list::paint(canvas, list_of(payments), screen, &items);
+    let is_earlier = screen.money.month.is_some();
+    let aside = if is_earlier { "from today" } else { "Space: paid" };
+    paint_title(canvas, payments, Part::Payments.title(), aside, is_active(Part::Payments));
+    list::paint(canvas, list_of(payments), screen, &items_of(screen, Part::Payments));
 
     let hint = "Space: new balance";
-    paint_title(canvas, accounts, Part::Accounts.title(), hint, is_active(Part::Accounts));
-    let items = items_of(screen, Part::Accounts);
+    paint_title(canvas, accounts, part_title(screen, Part::Accounts), hint, is_active(Part::Accounts));
+    let mut items = items_of(screen, Part::Accounts);
+    items.extend(untracked_told(canvas, accounts.width, screen).map(Item::Heading));
+    items.extend(notes(screen));
     let place = list_of(accounts);
     let rows = list::height(&items).min(place.height - NET_WORTH_ROWS);
     list::paint(canvas, Area { height: rows, ..place }, screen, &items);
     paint_worth_in_short(canvas, Area { y: place.y + rows + 1, height: NET_WORTH_ROWS - 1, ..place }, screen);
 }
 
+fn untracked_told(canvas: &Canvas<'_, '_>, width: i32, screen: &Screen) -> Option<String> {
+    let money = &screen.data.money;
+    if money.untracked <= Decimal::ZERO || screen.money.month.is_some() {
+        return None;
+    }
+    let left = format!("{} {} left", amount_text(money.untracked), money.currency);
+    let month = |form: &str| screen.this_month().strftime(form).to_string();
+    let forms = [
+        format!("{left} the accounts without an entry in {}", month("%B")),
+        format!("{left} without an entry in {}", month("%b")),
+        format!("{left} without an entry"),
+    ];
+    let fitting = forms.iter().find(|form| canvas.width_of(form) <= width);
+    Some(fitting.cloned().unwrap_or_else(|| canvas.fit(&forms[2], width)))
+}
+
 fn notes(screen: &Screen) -> Vec<Item<'_>> {
     let money = &screen.data.money;
     let mut items = Vec::new();
-    if money.untracked > Decimal::ZERO {
-        let text = format!("{} {} not written down", amount_text(money.untracked), money.currency);
-        items.extend([Item::Gap, Item::Heading(text)]);
-    }
-    if !money.without_rate.is_empty() {
-        let text = format!("No rate yet for {}", money.without_rate.join(", "));
-        items.extend([Item::Gap, Item::Heading(text)]);
+    if let Some(first) = money.without_rate.first() {
+        let text = format!("No rate yet for {}: set it", money.without_rate.join(", "));
+        items.push(Item::Gap);
+        items.push(Item::block(1, move |canvas, line| {
+            let end =
+                canvas.text(line.x, line.y, &canvas.fit(&text, line.width), Ink::new(canvas.palette.accent));
+            let place = Area::new(line.x, line.y, end - line.x, 1);
+            screen.mark(place, Hit::OnMoney(OnMoney::Rate(first.clone())));
+        }));
     }
     items
 }
@@ -703,7 +824,8 @@ fn paint_worth_in_short(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen
     let palette = canvas.palette;
     let money = &screen.data.money;
     let muted = Ink::new(palette.muted);
-    canvas.text(area.x, area.y, "Net worth", muted);
+    let title = if screen.money.month.is_some() { "Net worth today" } else { "Net worth" };
+    canvas.text(area.x, area.y, title, muted);
     let worth = format!("{} {}", amount_text(money.net_worth), money.currency);
     canvas.right(area.right(), area.y, &worth, Ink::new(palette.bright).bold());
     let color = palette.base.mix(palette.good, 0.55);
@@ -734,7 +856,8 @@ fn paint_one_part(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
     let shown = shown.unwrap_or(if is_on_a_budget { Part::Latest } else { Part::Accounts });
     let mut x = area.x;
     for part in Part::ALL {
-        let title = if part == Part::Latest { latest_title(screen) } else { part.title().to_owned() };
+        let title =
+            if part == Part::Latest { latest_title(screen) } else { part_title(screen, part).to_owned() };
         let title = canvas.fit(&title, area.right() - x - 2);
         let place = Area::new(x, area.y, canvas.width_of(&title) + 2, 1);
         let is_shown = part == shown;
@@ -753,11 +876,14 @@ fn paint_one_part(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
     }
     let counted = counted_told(screen).filter(|_| screen.money.category.is_none() && shown == Part::Accounts);
     let counted = counted.map(|told| told.replace("Oldest count: ", "counted "));
+    let is_on_accounts = screen.money.category.is_none() && shown == Part::Accounts;
+    let untracked = is_on_accounts.then(|| untracked_told(canvas, area.right() - x - 1, screen)).flatten();
+    let counted = untracked.or(counted);
     if let Some(counted) = counted.filter(|told| x + 1 + canvas.width_of(told) <= area.right()) {
         canvas.right(area.right(), area.y, &counted, Ink::new(palette.muted));
     }
     let mut items = items_of(screen, shown);
-    if shown == Part::Payments {
+    if shown == Part::Accounts {
         items.extend(notes(screen));
     }
     let list = Area::new(area.x + 2, area.y + 2, area.width - 4, area.height - 2);
@@ -935,5 +1061,7 @@ fn paint_one_list(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
             items.extend(rows);
         }
     }
+    items.extend(untracked_told(canvas, inner.width, screen).map(Item::Heading));
+    items.extend(notes(screen));
     list::paint(canvas, inner, screen, &items);
 }

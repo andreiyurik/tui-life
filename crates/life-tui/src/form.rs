@@ -70,7 +70,7 @@ fn label(kind: &str, field: &str) -> String {
     match (kind, field) {
         ("review", "went_well") => "What went well?",
         ("review", "change") => "What will you change?",
-        ("review", "focus") => "What matters next?",
+        ("review", "focus") => "What matters next week?",
         ("goal", "due") => "By when",
         ("goal", "plan") => "If-then plan",
         ("goal", "why") => "Why it matters",

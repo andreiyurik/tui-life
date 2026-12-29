@@ -281,6 +281,7 @@ pub const SHORTCUTS: &[Shortcut] = &[
     on_library(Act::PickUp, "w", "why, or what to remember"),
     on_library(Act::NoDay, "<", "back to now, to want"),
     told(Where::OnMoney, shortcut(Act::PickUp, &[], "w", "net worth by month")),
+    told(Where::OnMoney, shortcut(Act::Today, &[], "t", "back to this month")),
     on_review(Act::Open, "Enter", "write the answers"),
     on_review(Act::Right, "hjkl", "another week"),
     on_review(Act::TakeBreak, "b", "birth date, for the grid"),

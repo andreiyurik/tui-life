@@ -556,7 +556,7 @@ fn the_days_of_a_life_are_set_in_the_settings_and_counted_at_once() {
         "8 h",
     ]);
     stage.press(&["enter"]);
-    stage.must_show(&["No date yet", "Type it with the year"]);
+    stage.must_show(&["Day, month and year", "Type it with the year"]);
     stage.app.type_text("01.01.1990");
     stage.press(&["enter"]);
     stage.must_show(&["1 January 1990", "6 h free a day", "3928 free days left"]);

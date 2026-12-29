@@ -19,15 +19,22 @@ impl Ui {
         if !self.is_on_review() {
             return false;
         }
+        let question = self.0.screen.with(|screen| screen.review.question);
         match act {
+            Act::Down if question.is_some() => self.step_question(1),
+            Act::Up if question.is_some() => self.step_question(-1),
+            Act::Left | Act::Right | Act::Close if question.is_some() => self.leave_questions(),
             Act::Down | Act::Up | Act::Left | Act::Right => self.step_weeks(act),
             Act::First => self.go_to_week(self.0.screen.with(|screen| {
                 let first = screen.data.weeks.written().next();
                 first.unwrap_or(screen.data.review.week)
             })),
-            Act::Last | Act::Today => self.go_to_week(self.0.screen.with(|screen| screen.data.review.week)),
+            Act::Last | Act::Today => self.go_to_week(self.today()),
+            Act::NextPane if question == Some(QUESTIONS.len() - 1) => self.leave_questions(),
+            Act::PreviousPane if question == Some(0) => self.leave_questions(),
             Act::NextPane => self.step_question(1),
-            Act::PreviousPane => self.step_question(QUESTIONS.len() - 1),
+            Act::PreviousPane if question.is_none() => self.choose_question(QUESTIONS.len() - 1),
+            Act::PreviousPane => self.step_question(-1),
             Act::TakeBreak => self.choose_days_value(DaysPart::Born),
             Act::AddList => self.plan_the_answer(),
             Act::MoveDown => self.scroll_the_week(LINES_A_STEP),
@@ -57,7 +64,7 @@ impl Ui {
     }
 
     pub(super) fn go_to_week(&self, day: Date) {
-        let (first, last) = self.0.screen.with(|screen| (screen.first_week(), screen.data.review.week));
+        let (first, last) = self.0.screen.with(|screen| (screen.first_week(), screen.data.weeks.running));
         let week = monday_of(day);
         self.select(Some(RowId::Review(week.clamp(first.min(last), last))));
         if week > last {
@@ -67,11 +74,22 @@ impl Ui {
         }
     }
 
-    fn step_question(&self, by: usize) {
-        self.0.screen.update(|screen| {
-            let now = screen.question(&screen.shown_review());
-            screen.review.question = Some(now.map_or(0, |now| (now + by) % QUESTIONS.len()));
-        });
+    fn step_question(&self, by: isize) {
+        let now = self.0.screen.with(|screen| screen.review.question);
+        match now {
+            None => self.choose_question(self.asked_question()),
+            Some(now) if by > 0 && now + 1 == QUESTIONS.len() => self.scroll_the_week(LINES_A_STEP),
+            Some(now) => self.choose_question(now.saturating_add_signed(by)),
+        }
+    }
+
+    fn choose_question(&self, question: usize) {
+        self.0.screen.update(|screen| screen.review.question = Some(question));
+        self.bring_question(question);
+    }
+
+    fn leave_questions(&self) {
+        self.0.screen.update(|screen| screen.review.question = None);
     }
 
     pub(super) fn asked_question(&self) -> usize {
@@ -87,7 +105,7 @@ impl Ui {
 
     fn plan_the_answer(&self) {
         let (answer, last_day) =
-            self.0.screen.with(|screen| (screen.answer_to_plan(), screen.data.review.last_day));
+            self.0.screen.with(|screen| (screen.answer_to_plan(), screen.shown_review().last_day));
         let Some(answer) = answer else {
             self.say("Write what matters next week first. Press Space");
             return;
@@ -101,9 +119,9 @@ impl Ui {
         match what {
             OnReview::BirthDate => self.perform(Act::TakeBreak),
             OnReview::MakeTask => self.perform(Act::AddList),
-            OnReview::Question(index) if self.asked_question() == index => self.perform(Act::Toggle),
             OnReview::Question(index) => {
-                self.0.screen.update(|screen| screen.review.question = Some(index));
+                let was_chosen = self.0.screen.with(|screen| screen.review.question == Some(index));
+                if was_chosen { self.write_answer(index) } else { self.choose_question(index) }
             }
             OnReview::Visit(page, id) => {
                 let from = self.standing();

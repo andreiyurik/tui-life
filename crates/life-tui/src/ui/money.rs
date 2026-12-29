@@ -16,10 +16,18 @@ impl Ui {
             Act::PickUp => {
                 self.0.screen.update(|screen| screen.money.shows_worth = !screen.money.shows_worth)
             }
+            Act::Today => self.show_money_of(self.0.screen.with(Screen::this_month)),
+            Act::Toggle | Act::Open | Act::Edit | Act::EditAll | Act::Drop if self.shows_worth() => {
+                self.perform(Act::PickUp);
+            }
             Act::Close => return self.close_on_money(),
             _ => return false,
         }
         true
+    }
+
+    fn shows_worth(&self) -> bool {
+        self.0.screen.with(|screen| screen.money.shows_worth)
     }
 
     fn close_on_money(&self) -> bool {
@@ -62,6 +70,7 @@ impl Ui {
             OnMoney::EveryEntry => self.0.screen.update(|screen| screen.money.category = None),
             OnMoney::Type(typed) => self.open_capture(Typing::New, typed),
             OnMoney::Part(part) => self.show_part(part),
+            OnMoney::Rate(currency) => self.ask_value(&format!("rate {}", currency.to_lowercase())),
         }
     }
 

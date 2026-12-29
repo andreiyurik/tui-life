@@ -2,7 +2,7 @@ use crate::focus::{Focus, Sum};
 use crate::goal::GoalNow;
 use crate::library::{ItemState, Library};
 use crate::lifetime::Plan;
-use crate::money::{Book, TransactionType};
+use crate::money::{Book, Transaction, TransactionType};
 use crate::series::{Point, Series};
 use crate::store::{Record, Store};
 use crate::today::{Entry, EntryState, EntryType, Today};
@@ -85,6 +85,7 @@ pub struct Review {
     pub income: Decimal,
     pub spent: Decimal,
     pub currency: String,
+    pub without_rate: Vec<(String, Decimal)>,
     pub finished: Vec<String>,
     pub focus: Sum,
     pub focus_before: Sum,
@@ -110,6 +111,7 @@ struct Totals {
     finished: Split,
     income: Decimal,
     spent: Decimal,
+    without_rate: BTreeMap<String, Decimal>,
     read: Vec<String>,
     focus: Sum,
 }
@@ -131,16 +133,12 @@ impl Split {
     fn total(&self) -> u32 {
         self.on_goals.iter().chain(&self.rest).sum()
     }
-
-    fn share_on_goals(&self) -> Option<f32> {
-        let total = self.total();
-        (total > 0).then(|| self.on_goals.iter().sum::<u32>() as f32 / total as f32)
-    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Weeks {
     pub under_review: Date,
+    pub running: Date,
     pub born: Option<Date>,
     pub years: i16,
     today: Date,
@@ -148,6 +146,10 @@ pub struct Weeks {
     totals: BTreeMap<Date, Totals>,
     notes: BTreeMap<Date, ReviewNote>,
     weight: Vec<Point>,
+}
+
+fn finished_on(store: &Store, entry: &Entry) -> Option<Date> {
+    store.record("entry", &entry.reference)?.finished.as_ref()?.at.day()
 }
 
 pub fn monday_of(day: Date) -> Date {
@@ -167,13 +169,14 @@ impl Weeks {
             .filter_map(|entry| Some((entry.reference.as_str(), entry.goal.as_deref()?)))
             .collect();
         for entry in entries.iter().filter(|entry| entry.state != EntryState::Dropped) {
-            let Some(day) = entry.final_day().filter(|_| entry.entry_type == EntryType::Task) else {
-                continue;
-            };
+            let is_done = entry.state == EntryState::Done;
+            let finished = || finished_on(store, entry).filter(|_| is_done && entry.last_day.is_some());
+            let day = entry.final_day().map(|last| finished().map_or(last, |day| day.min(last)));
+            let Some(day) = day.filter(|_| entry.entry_type == EntryType::Task) else { continue };
             let week = totals.entry(monday_of(day)).or_default();
             let at = day_in_week(day);
             week.tasks[at].1 += 1;
-            if entry.state == EntryState::Done {
+            if is_done {
                 let of_parent = || goal_of.get(entry.parent.as_deref()?).copied();
                 week.tasks[at].0 += 1;
                 week.finished.add(at, entry.goal.as_deref().or_else(of_parent), 1);
@@ -185,14 +188,15 @@ impl Weeks {
             week.focus.minutes += session.minutes;
             week.focus.rounds += u32::from(session.round);
         }
-        for (_, transaction) in &book.transactions {
-            let amount =
-                book.convert(transaction.amount, &transaction.currency, &book.currency, transaction.day);
-            let week = totals.entry(monday_of(transaction.day)).or_default();
-            match transaction.transaction_type {
-                TransactionType::Income => week.income += amount.unwrap_or_default(),
-                TransactionType::Expense => week.spent += amount.unwrap_or_default(),
-                TransactionType::Transfer => {}
+        for (_, transaction) in book.transactions.iter().filter(|(_, one)| one.day <= today.day) {
+            let Transaction { amount, currency, day, .. } = transaction;
+            let counted = book.convert(*amount, currency, &book.currency, *day);
+            let week = totals.entry(monday_of(*day)).or_default();
+            match (transaction.transaction_type, counted) {
+                (TransactionType::Transfer, _) => {}
+                (_, None) => *week.without_rate.entry(currency.clone()).or_default() += *amount,
+                (TransactionType::Income, Some(amount)) => week.income += amount,
+                (TransactionType::Expense, Some(amount)) => week.spent += amount,
             }
         }
         for item in library.in_state(ItemState::Done) {
@@ -210,6 +214,7 @@ impl Weeks {
         let plan = Plan::of(store);
         Self {
             under_review: week_to_review(today.day),
+            running: monday_of(today.day),
             born: plan.born.filter(|born| *born <= today.day),
             years: plan.years,
             today: today.day,
@@ -230,12 +235,15 @@ impl Weeks {
 
     pub fn written(&self) -> impl DoubleEndedIterator<Item = Date> {
         let weeks: BTreeSet<Date> = self.totals.keys().chain(self.notes.keys()).copied().collect();
-        weeks.into_iter().filter(|week| *week <= self.under_review)
+        weeks.into_iter().filter(|week| *week <= self.running)
     }
 
-    pub fn share_on_goals(&self, week: Date) -> Option<f32> {
-        let totals = self.totals.get(&week)?;
-        totals.minutes.share_on_goals().or_else(|| totals.finished.share_on_goals())
+    pub fn minutes_on_goals(&self, week: Date) -> u32 {
+        self.totals.get(&week).map_or(0, |totals| totals.minutes.on_goals.iter().sum())
+    }
+
+    pub fn most_minutes_on_goals(&self) -> u32 {
+        self.written().map(|week| self.minutes_on_goals(week)).max().unwrap_or_default()
     }
 
     fn effort(&self, totals: &Totals, goals: &[GoalNow], last_day: Date) -> Effort {
@@ -291,6 +299,7 @@ impl Weeks {
             income: totals.income,
             spent: totals.spent,
             currency: self.currency.clone(),
+            without_rate: totals.without_rate.clone().into_iter().collect(),
             finished: totals.read.clone(),
             focus: totals.focus,
             focus_before: before.focus,

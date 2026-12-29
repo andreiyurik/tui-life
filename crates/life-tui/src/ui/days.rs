@@ -32,7 +32,8 @@ impl Ui {
         let maker: Maker = Box::new(move |typed| part.read(typed, today).map(choice).into_iter().collect());
         if part == DaysPart::Born {
             self.choose(part.title(), Vec::new(), Vec::new(), None);
-            self.0.chooser.search_with(maker, "No date yet");
+            self.0.chooser.search_with(maker, "Day, month and year");
+            self.0.chooser.asks_for("31.05.1990");
         } else {
             self.choose(part.title(), Vec::new(), usual.collect(), Some(maker));
         }

@@ -1,5 +1,6 @@
 use crate::capture::trimmed;
 use crate::money::amount_text;
+use jiff::civil::Date;
 use rust_decimal::Decimal;
 
 pub fn value_text(value: f64, unit: &str) -> String {
@@ -25,6 +26,12 @@ pub fn short_length(minutes: u32) -> String {
         (hours, 0) => format!("{hours}h"),
         (hours, minutes) => format!("{hours}h{minutes:02}m"),
     }
+}
+
+pub fn days_told(first: Date, last: Date) -> String {
+    let is_one_month = first.month() == last.month();
+    let first = first.strftime(if is_one_month { "%-d" } else { "%-d %B" });
+    format!("{first} to {}", last.strftime("%-d %B"))
 }
 
 pub fn with_capital(text: &str) -> String {

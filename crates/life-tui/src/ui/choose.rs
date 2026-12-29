@@ -51,6 +51,10 @@ impl Chooser {
         self.list.update(|list| list.palette = palette);
     }
 
+    pub fn asks_for(&self, what: &str) {
+        self.input.placeholder(what);
+    }
+
     pub fn search_with(&self, search: Maker, says_when_empty: &'static str) {
         self.list.update(|list| list.search_with(search, says_when_empty));
     }
@@ -133,6 +137,7 @@ impl Ui {
         chooser.hint.set_text(hint);
         *chooser.targets.borrow_mut() = targets;
         chooser.input.set_value("");
+        chooser.input.placeholder("Type to find");
         chooser.list.update(|list| list.offer(choices, maker));
         *self.0.typing.borrow_mut() = Typing::Choosing;
         chooser.panel.visible(true);

@@ -201,21 +201,17 @@ fn every_other_kind_opens_on_its_own_page() {
         ("waist", Page::Health, "Waist"),
         ("hosting", Page::Money, "Hosting"),
         ("shop 3", Page::Money, "Shop 3"),
+        ("shop 69", Page::Money, "Shop 69"),
         ("week of 7 december", Page::Review, "Week of 7 December"),
     ] {
         stage.press(&["2"]);
         stage.open(text);
         assert_eq!((stage.page(), stage.selected_title().as_str()), (page, title), "{text}");
     }
-    for (text, page, shown) in
-        [("run a marathon", Page::Goals, "Run a marathon"), ("shop 69", Page::Money, "Shop 69")]
-    {
-        stage.press(&["2"]);
-        stage.open(text);
-        assert_eq!(stage.page(), page);
-        assert!(stage.ui.form_hint().is_some() && stage.shows(shown), "{text}\n{}", stage.app.text());
-        stage.press(&["escape"]);
-    }
+    stage.press(&["2"]);
+    stage.open("run a marathon");
+    assert_eq!(stage.page(), Page::Goals);
+    assert!(stage.ui.form_hint().is_some() && stage.shows("Run a marathon"), "{}", stage.app.text());
 }
 
 #[test]

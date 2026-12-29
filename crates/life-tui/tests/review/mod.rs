@@ -21,6 +21,10 @@ impl Stage {
         self.ui.screen().with(|screen| screen.shown_week())
     }
 
+    fn is_answering(&self) -> bool {
+        self.ui.is_typing() && self.ui.screen().with(|screen| screen.review.answering.is_some())
+    }
+
     fn born(&self) -> Option<Date> {
         Plan::of(&Store::open(self.folder.path(), "desktop").unwrap()).born
     }
@@ -100,7 +104,7 @@ fn a_click_on_a_square_shows_its_week_and_a_second_one_opens_the_questions() {
         stage.click(&row);
         assert_eq!(Hit::Row(RowId::Review(stage.week())), row);
         stage.click(&row);
-        assert!(stage.ui.form_hint().is_some(), "{size:?}");
+        assert!(stage.is_answering(), "{size:?}");
     }
 }
 
@@ -110,7 +114,7 @@ fn the_time_on_goals_comes_from_focus_through_tasks_subtasks_and_habits() {
     let effort = stage.saved().review.effort;
     assert_eq!(effort.counted_in, CountedIn::Minutes);
     assert_eq!(effort.goals_without, ["Weigh 78 kg", "Save 12 000 USD"]);
-    assert!(stage.shows("on goals") && stage.shows("No time for Weigh 78 kg"));
+    assert!(stage.shows("on goals") && stage.shows("No time yet for Weigh 78 kg"));
 }
 
 #[test]
@@ -138,15 +142,16 @@ fn without_focus_the_finished_tasks_are_counted_and_the_page_says_so() {
 #[test]
 fn tab_and_clicks_choose_a_question_and_space_opens_it_there() {
     let stage = Stage::demo(Page::Review);
-    stage.press(&["tab", "tab", "enter"]);
-    assert!(stage.ui.form_hint().unwrap().ends_with("Enter save, Esc cancel"));
+    stage.press(&["tab", "tab", "tab", "enter"]);
+    assert!(stage.footer().contains("save, next question"), "{}", stage.footer());
     stage.enter("Sleep");
     assert_eq!(stage.saved().review.note.unwrap().focus.as_deref(), Some("Sleep"));
     stage.click(&Hit::OnReview(OnReview::Question(1)));
     assert!(!stage.ui.is_typing());
     stage.click(&Hit::OnReview(OnReview::Question(1)));
     stage.app.type_text("Fewer calls");
-    stage.press(&["enter", "escape"]);
+    stage.press(&["enter", "escape", "escape"]);
+    assert_eq!(stage.saved().review.note.unwrap().change.as_deref(), Some("Fewer calls"));
     stage.click(&Hit::OnReview(OnReview::MakeTask));
     assert_eq!(stage.ui.capture_text(), "Sleep @mon");
     stage.press(&["enter"]);
@@ -189,6 +194,120 @@ fn everything_is_reached_at_80x24_by_keys_the_arrow_and_the_wheel() {
         stage.settle();
     }
     assert!(stage.shows(last));
+}
+
+#[test]
+fn from_monday_the_running_week_is_now_and_the_page_opens_on_the_week_before() {
+    for (size, born) in [((130, 40), None), ((80, 24), None), ((130, 40), Some(BORN)), ((80, 24), Some(BORN))]
+    {
+        let stage = Stage::review(size, born);
+        stage.clock.set(date(2026, 12, 29).at(9, 0, 0, 0));
+        stage.app.idle(Duration::from_secs(2));
+        let running = date(2026, 12, 28);
+        assert_eq!(stage.week(), DUE);
+        assert!(stage.shows("21 to 27 December"));
+        stage.click(&Hit::Row(RowId::Review(running)));
+        assert_eq!(stage.week(), running, "{size:?}");
+        assert!(stage.shows("28 December to 3 January") && !stage.shows("ahead"));
+        stage.press(&["k", "h", "t"]);
+        assert_eq!(stage.week(), running);
+        stage.press(&["enter"]);
+        stage.enter("A calm start");
+        stage.press(&["escape"]);
+        let note = stage.ui.screen().with(|screen| screen.data.review_of(running).note).unwrap();
+        assert_eq!(note.went_well.as_deref(), Some("A calm start"));
+        stage.press(&["escape", "l", "j"]);
+        assert!(stage.shows("That week is still ahead"));
+    }
+}
+
+#[test]
+fn an_answer_is_typed_under_its_question_and_enter_keeps_it() {
+    for size in [(130, 40), (80, 24), (60, 20), (200, 55), (40, 12)] {
+        let stage = Stage::review(size, None);
+        stage.press(&["enter"]);
+        let long = "We finished the pricing page and the whole team was calm about the launch";
+        stage.app.type_text(long);
+        stage.settle();
+        let text = stage.app.text();
+        let row = |wanted: &str| text.lines().position(|line| line.contains(wanted));
+        let question = row("What went well?").unwrap_or_else(|| panic!("{size:?}\n{text}"));
+        assert_eq!(row("We finished the"), Some(question + 1), "{size:?}\n{text}");
+        assert!(text.contains("21 to 27 December"), "{size:?}\n{text}");
+        stage.press(&["enter"]);
+        stage.app.type_text("Half of a thou");
+        stage.press(&["escape"]);
+        let note = stage.saved().review.note.unwrap();
+        assert_eq!((note.went_well.as_deref(), note.change), (Some(long), None));
+        stage.press(&["enter"]);
+        assert!(stage.is_answering());
+        stage.press(&["shift+tab", "ctrl+a"]);
+        stage.press(&["escape", "u"]);
+        assert!(stage.saved().review.note.is_none());
+        let told = if size.0 < 60 { "Undone: the review" } else { "Undone: the review of 21 to 27" };
+        assert!(stage.footer().contains(told), "{}", stage.footer());
+    }
+}
+
+#[test]
+fn a_click_elsewhere_keeps_the_answer_being_typed() {
+    let stage = Stage::review((130, 40), None);
+    stage.press(&["enter"]);
+    stage.app.type_text("Slept well");
+    stage.click(&Hit::OnReview(OnReview::Question(2)));
+    assert!(!stage.ui.is_typing());
+    assert_eq!(stage.saved().review.note.unwrap().went_well.as_deref(), Some("Slept well"));
+}
+
+#[test]
+fn in_the_panel_j_and_k_step_over_the_questions_and_the_date_stays() {
+    let stage = Stage::review((80, 24), Some(BORN));
+    let question = || stage.ui.screen().with(|screen| screen.review.question);
+    stage.press(&["tab", "j", "j"]);
+    assert_eq!((question(), stage.week()), (Some(2), DUE));
+    stage.press(&["k"]);
+    assert_eq!(question(), Some(1));
+    stage.press(&["escape"]);
+    assert_eq!((question(), stage.page()), (None, Page::Review));
+    stage.press(&["shift+j", "shift+j", "shift+j"]);
+    assert!(stage.shows("21 to 27 December") && !stage.shows("What went well?"), "{}", stage.app.text());
+    assert!(stage.footer().contains("J K scroll"), "{}", stage.footer());
+    stage.press(&["k"]);
+    assert!(stage.shows("14 to 20 December") && stage.shows("What went well?"), "{}", stage.app.text());
+}
+
+#[test]
+fn all_three_questions_are_seen_at_once_in_usual_windows() {
+    for size in [(130, 40), (80, 24), (200, 55), (300, 80)] {
+        for born in [None, Some(BORN)] {
+            let stage = Stage::review(size, born);
+            for question in ["What went well?", "What will you change?", "What matters next week?"] {
+                assert!(stage.shows(question), "{size:?} {question}\n{}", stage.app.text());
+            }
+            for words in ["time on goals", "other", "now"] {
+                assert!(stage.shows(words), "{size:?} {words}\n{}", stage.app.text());
+            }
+        }
+    }
+}
+
+#[test]
+fn old_weeks_speak_of_the_past() {
+    let stage = Stage::demo(Page::Review);
+    stage.app.type_text("gd");
+    stage.enter("2026-02-04");
+    stage.commit(vec![Change::create(
+        "entry",
+        fields! { "type": "task", "text": "Old", "state": "dropped", "day": date(2026, 2, 4) },
+    )]);
+    stage.commit(vec![Change::create(
+        "focus",
+        fields! { "day": date(2026, 2, 4), "minutes": 5, "round": false },
+    )]);
+    for text in ["What did you want to change?", "No goals yet that week", "none"] {
+        assert!(stage.shows(text), "{text}\n{}", stage.app.text());
+    }
+    assert!(!stage.shows("will be here"));
 }
 
 #[test]

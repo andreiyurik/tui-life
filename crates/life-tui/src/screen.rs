@@ -496,7 +496,10 @@ impl Screen {
         match &id {
             RowId::Project(list) => self.projects.choose(list),
             RowId::Collection(file_type) => self.projects.choose_all(*file_type),
-            RowId::Review(_) if !self.is_selected(&id) => self.review.question = None,
+            RowId::Review(_) if !self.is_selected(&id) => {
+                self.review.question = None;
+                self.forget_scrolled(&self.review.lists.borrow());
+            }
             _ => {}
         }
         self.chosen.insert(self.place(), id);
@@ -935,6 +938,10 @@ impl Screen {
             Hit::List(place) => Some(*place),
             _ => None,
         })
+    }
+
+    pub fn forget_scrolled(&self, places: &[ListPlace]) {
+        self.scrolled.borrow_mut().retain(|place, _| !places.contains(place));
     }
 
     pub fn turn_list(&self, place: ListPlace, by: i32) {

@@ -8,6 +8,7 @@ use life_core::series::days_between;
 use std::cell::{Cell, RefCell};
 
 pub const QUESTIONS: [&str; 3] = ["What went well?", "What will you change?", "What matters next week?"];
+const QUESTIONS_THEN: [&str; 3] = ["What went well?", "What did you want to change?", "What mattered next?"];
 pub const WEEKS_A_YEAR: i32 = 52;
 pub const YEARS_BETWEEN_GAPS: i32 = 10;
 const DAYS_A_WEEK: i64 = 7;
@@ -30,9 +31,18 @@ pub enum Steps {
     AlongTheYear,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Answering {
+    pub week: Date,
+    pub question: usize,
+    pub text: String,
+}
+
 #[derive(Default)]
 pub struct ReviewPage {
     pub question: Option<usize>,
+    pub answering: Option<Answering>,
+    pub bars: Cell<i32>,
     pub steps: Cell<Steps>,
     pub lists: RefCell<Vec<ListPlace>>,
 }
@@ -52,7 +62,7 @@ pub struct Life {
 impl Life {
     pub fn of(weeks: &Weeks) -> Option<Self> {
         let born = weeks.born?;
-        let lived = weeks.under_review.year() - born.year() + 1;
+        let lived = weeks.running.year() - born.year() + 1;
         Some(Self { born, years: i32::from(weeks.years.max(lived)) })
     }
 
@@ -74,7 +84,7 @@ impl Life {
     }
 
     pub fn number_of(self, week: Date) -> i64 {
-        days_between(monday_of(self.born), week) / DAYS_A_WEEK + 1
+        (days_between(monday_of(self.born), week) / DAYS_A_WEEK + 1).max(1)
     }
 
     pub fn a_year_away(self, week: Date, by: i32) -> Date {
@@ -90,14 +100,18 @@ pub struct LifeGrid {
     pub years_in_a_cell: i32,
     pub weeks_in_a_row: i32,
     pub is_whole: bool,
+    pub scale: i32,
 }
 
 impl LifeGrid {
     pub fn within(years: i32, width: i32, height: i32) -> Option<Self> {
         const LEAST_COLUMNS: i32 = 20;
         const LEAST_ROWS: i32 = 4;
-        let whole = Self { years, years_in_a_cell: 1, weeks_in_a_row: 2, is_whole: true };
-        if whole.columns() <= width && whole.rows() <= height {
+        let whole = |scale: i32| {
+            let grid = Self { years, years_in_a_cell: 1, weeks_in_a_row: 2 / scale, is_whole: true, scale };
+            (grid.columns() <= width && grid.rows() <= height).then_some(grid)
+        };
+        if let Some(whole) = whole(2).or_else(|| whole(1)) {
             return Some(whole);
         }
         if width < LEAST_COLUMNS || height < LEAST_ROWS {
@@ -105,11 +119,11 @@ impl LifeGrid {
         }
         let years_in_a_cell = (years + width - 1) / width;
         let weeks_in_a_row = ((WEEKS_A_YEAR + height - 1) / height).max(2);
-        Some(Self { years, years_in_a_cell, weeks_in_a_row, is_whole: false })
+        Some(Self { years, years_in_a_cell, weeks_in_a_row, is_whole: false, scale: 1 })
     }
 
     pub fn columns(self) -> i32 {
-        self.column_of(self.years - 1) + 1
+        self.column_of(self.years - 1) + self.scale
     }
 
     pub fn rows(self) -> i32 {
@@ -117,7 +131,11 @@ impl LifeGrid {
     }
 
     pub fn column_of(self, year: i32) -> i32 {
-        if self.is_whole { year + year / YEARS_BETWEEN_GAPS } else { year / self.years_in_a_cell }
+        if self.is_whole {
+            (year + year / YEARS_BETWEEN_GAPS) * self.scale
+        } else {
+            year / self.years_in_a_cell
+        }
     }
 
     pub fn row_of(self, week: i32) -> i32 {
@@ -199,8 +217,18 @@ impl Screen {
         self.review.question.or_else(|| Self::answers_of(review).iter().position(Option::is_none))
     }
 
+    pub fn questions(&self, week: Date) -> [&'static str; 3] {
+        if self.is_long_ago(week) { QUESTIONS_THEN } else { QUESTIONS }
+    }
+
+    pub fn is_long_ago(&self, week: Date) -> bool {
+        week < self.data.weeks.under_review
+    }
+
     pub fn is_written_week(&self, week: Date) -> bool {
-        week == self.data.weeks.under_review || self.data.weeks.is_written(week)
+        week == self.data.weeks.under_review
+            || week == self.data.weeks.running
+            || self.data.weeks.is_written(week)
     }
 
     pub fn first_week(&self) -> Date {
@@ -213,15 +241,26 @@ impl Screen {
     }
 
     pub fn answer_to_plan(&self) -> Option<String> {
-        let review = &self.data.review;
-        let is_here = self.is_on_review() && self.shown_week() == review.week;
-        Self::answers_of(review)[2].filter(|_| is_here).map(str::to_owned)
+        let review = self.shown_review();
+        let is_here = self.is_on_review() && !self.is_long_ago(review.week);
+        Self::answers_of(&review)[2].filter(|_| is_here).map(str::to_owned)
     }
 
     pub fn hints_on_review(&self) -> Vec<(&'static str, &'static str)> {
-        let mut hints = vec![("?", "all keys"), ("a", "add"), ("Space", self.space_does())];
-        hints.push(("hjkl", "another week"));
-        if self.shown_week() != self.data.review.week {
+        if self.review.answering.is_some() {
+            return vec![("Enter", "save, next question"), ("Tab", "next"), ("Esc", "leave")];
+        }
+        let mut hints = vec![("?", "all keys")];
+        if self.review.question.is_some() {
+            hints.extend([("j k", "question"), ("Esc", "the weeks")]);
+        } else {
+            hints.extend([("hjkl", "week"), ("Tab", "questions")]);
+        }
+        if self.review_goes_on_below() {
+            hints.push(("J K", "scroll"));
+        }
+        hints.extend([("Space", self.space_does()), ("a", "add")]);
+        if self.shown_week() != self.data.weeks.running {
             hints.push(("t", "this week"));
         }
         if self.data.weeks.born.is_none() {
@@ -232,6 +271,14 @@ impl Screen {
         }
         hints.extend([("v", "statistics"), ("gd", "go to a week"), ("u", "undo"), ("c", "ask")]);
         hints
+    }
+}
+
+impl Screen {
+    fn review_goes_on_below(&self) -> bool {
+        let lists = self.review.lists.borrow();
+        let mut lists = lists.iter().filter_map(|place| self.scrolled(*place));
+        lists.any(|scrolled| scrolled.rows_below() > 0 || scrolled.offset() > 0)
     }
 }
 

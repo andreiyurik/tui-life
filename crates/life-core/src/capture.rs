@@ -671,6 +671,25 @@ impl<'a> Line<'a> {
         line
     }
 
+    fn read_as_spent(input: &'a str, context: Context<'a>) -> Self {
+        let mut line = Self::read(input, context);
+        let today = context.today;
+        let written = line.day_word.filter(|_| line.day.is_some_and(|day| day > today));
+        if let Some(past) = written.and_then(|word| dated_before(word, today)) {
+            line.day = Some(past);
+        }
+        if line.day.is_none()
+            && line.words.len() > 1
+            && let Some((at, day)) = line.words.iter().enumerate().find_map(|(at, word)| {
+                Some((at, spent_on(word, today).filter(|_| at > 0 || !word.starts_with('@'))?))
+            })
+        {
+            line.words.remove(at);
+            line.day = Some(day);
+        }
+        line
+    }
+
     fn due_after(&self, today: Date) -> Option<Date> {
         let month = self.month.as_ref().and_then(|month| format!("{month}-01").parse::<Date>().ok());
         self.day.or_else(|| month.map(Date::last_of_month)).filter(|due| *due > today)
@@ -754,8 +773,10 @@ fn parse_in(input: &str, context: Context<'_>) -> Option<Capture> {
     }
     measure(&line, context)
         .or_else(|| library(input, context))
-        .or_else(|| income(&line, context))
-        .or_else(|| expense(&line, context))
+        .or_else(|| {
+            let line = Line::read_as_spent(input, context);
+            income(&line, context).or_else(|| expense(&line, context))
+        })
         .or_else(|| task_or_event(&line, context))
 }
 
@@ -839,6 +860,12 @@ impl GoalPlan {
         if let Some((index, start, target)) = range {
             let title = rest[..index].join(" ");
             let (measure, unit) = (slug(&title), rest[index + 1..].join(" "));
+            let usual = known.measures.get(&measure).and_then(|measure| measure.unit.clone());
+            let in_usual = usual.filter(|_| !unit.is_empty()).and_then(|usual| {
+                let (start, target) = (converted(start, &unit, &usual)?, converted(target, &unit, &usual)?);
+                Some((start, target, usual))
+            });
+            let (start, target, unit) = in_usual.unwrap_or((start, target, unit));
             return Self { title, measure, start, target, unit, has_range: true };
         }
         let measured = || {
@@ -1339,6 +1366,19 @@ fn dated_before(word: &str, today: Date) -> Option<Date> {
     years.filter_map(|year| Date::new(year, month, day).ok()).find(|date| *date <= today)
 }
 
+fn spent_on(word: &str, today: Date) -> Option<Date> {
+    let lower = word.to_lowercase();
+    match lower.strip_prefix('@').unwrap_or(&lower) {
+        "today" | "сегодня" => Some(today),
+        "yesterday" | "вчера" => today.yesterday().ok(),
+        marked if marked.len() < lower.len() => {
+            let (day, month) = marked.split_once('-')?;
+            dated_before(&format!("{month}-{day}"), today)
+        }
+        _ => None,
+    }
+}
+
 fn month_and_day(word: &str) -> Option<(i8, i8)> {
     let (month, day) = word.split_once('-')?;
     if month.len() > 2 || day.len() > 2 {
@@ -1725,6 +1765,41 @@ mod tests {
         assert!(refused.contains("is not a value in kg for weight"), "{refused}");
         assert!(refusal("weight 900 lb", SUNDAY, &known).unwrap().contains("hard to believe"));
         assert_eq!(text(&captured("weight 180 lb").1, "unit"), "lb");
+    }
+
+    #[test]
+    fn an_expense_takes_a_past_day_named_in_words_or_by_its_date() {
+        for (input, day) in [
+            ("taxi 12.30 yesterday", "2026-12-26"),
+            ("taxi 12.30 usd yesterday", "2026-12-26"),
+            ("такси 12,30 вчера", "2026-12-26"),
+            ("такси 12,30 usd сегодня", "2026-12-27"),
+            ("taxi 12.30 today", "2026-12-27"),
+            ("yesterday taxi 12.30", "2026-12-26"),
+            ("taxi 12.30 @26-12", "2026-12-26"),
+            ("taxi 12.30 @28-12", "2025-12-28"),
+            ("taxi 12.30 usd @12-20", "2026-12-20"),
+            ("taxi 12.30 @12-28", "2025-12-28"),
+            ("taxi 12.30 @2026-12-01", "2026-12-01"),
+        ] {
+            let (kind, fields) = captured(input);
+            assert_eq!((kind, text(&fields, "day")), (CaptureKind::Expense, day), "{input}");
+            assert!(!text(&fields, "text").contains(' '), "{input}: {}", text(&fields, "text"));
+        }
+        assert_eq!(text(&captured("+500 usd Acme вчера").1, "day"), "2026-12-26");
+        for task in ["Call Anna yesterday", "Read 12 pages yesterday", "Pay the rent @28-12"] {
+            assert_eq!(captured(task).0, CaptureKind::Task, "{task}");
+        }
+    }
+
+    #[test]
+    fn a_goal_with_a_range_takes_the_unit_of_the_values_before() {
+        let mut known = known();
+        let weight = KnownMeasure { unit: Some("kg".to_owned()), latest: Some(82.0) };
+        known.measures.insert("weight".to_owned(), weight);
+        let (_, fields) = captured_with("goal Weight 180..165 lb @06-01", &known);
+        let told = (fields["start"].as_f64(), fields["target"].as_f64(), text(&fields, "unit"));
+        assert_eq!(told, (Some(81.65), Some(74.84), "kg"));
     }
 
     #[test]

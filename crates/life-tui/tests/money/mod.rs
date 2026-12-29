@@ -20,6 +20,17 @@ const MANY: [&str; 13] = [
 ];
 const OVERSPENT: [&str; 4] =
     ["balance bank 3000 usd", "+900 usd Acme", "Rent 1250 usd #home", "Flight 420 usd #trips"];
+const MORE: [&str; 9] = [
+    "Tea 5 usd #tea",
+    "Milk 6 usd #milk",
+    "Yoga 7 usd #yoga",
+    "Golf 8 usd #golf",
+    "Chess 9 usd #chess",
+    "Snack 11 usd #snacks",
+    "Paint 12 usd #paint",
+    "Post 13 usd #post",
+    "Wood 14 usd #wood",
+];
 const NO_INCOME: [&str; 2] = ["balance bank 3000 usd", "Rent 850 usd #home"];
 
 fn budget(name: &str) -> RowId {
@@ -91,7 +102,7 @@ fn brackets_and_names_change_the_month_and_its_streams_work_too() {
         assert!(stage.shows("That month is still ahead"));
         stage.press(&["["]);
         assert_eq!(stage.month(), date(2026, 11, 1));
-        assert!(stage.shows("Written in November") && !stage.shows("a day left to spend"));
+        assert!(stage.shows("Written in November") && !stage.shows("a day left in budgets"));
         stage.click(&Hit::Row(budget("food")));
         assert!(stage.shows("Food in November") && stage.latest().iter().all(|text| text == "Groceries"));
         stage.press(&["["]);
@@ -125,10 +136,10 @@ fn a_month_over_its_income_takes_the_difference_from_the_accounts() {
 #[test]
 fn many_small_categories_are_joined_and_every_one_is_reached() {
     for size in [(130, 40), (80, 24), (200, 55)] {
-        let stage = Stage::money(size, &MANY);
-        assert_eq!(stage.shows(" more"), size.0 == 130 || size.0 == 200, "{}", stage.app.text());
+        let stage = Stage::money(size, &[&MANY[..], &MORE[..]].concat());
+        assert_eq!(stage.shows(" more"), size.0 == 130, "{}", stage.app.text());
         let names: Vec<String> = stage.river().categories.iter().map(|one| one.category.clone()).collect();
-        assert_eq!(names.len(), 9);
+        assert_eq!(names.len(), 18);
         stage.select(budget(&names[0]));
         for name in &names {
             assert_eq!(stage.selected(), budget(name));
@@ -138,8 +149,115 @@ fn many_small_categories_are_joined_and_every_one_is_reached() {
         }
     }
     let stage = Stage::money((130, 40), &MANY);
-    stage.click_text("6 more");
-    assert!(stage.shows("Office") && !stage.shows("6 more"), "{}", stage.app.text());
+    assert!(stage.shows("Office") && !stage.shows(" more"), "{}", stage.app.text());
+    let stage = Stage::money((130, 40), &[&MANY[..], &MORE[..]].concat());
+    stage.click_text(" more");
+    assert!(stage.shows("Snacks") && !stage.shows(" more"), "{}", stage.app.text());
+}
+
+#[test]
+fn income_is_clicked_by_its_stream_name_and_amount_even_beside_a_chosen_budget() {
+    for size in [(130, 40), (80, 24)] {
+        let stage = Stage::money(size, &MANY);
+        let salary = stage.ui.screen().with(|screen| screen.entry_of_source("salary")).unwrap();
+        let places = stage.places_of(&Hit::Row(salary.clone()));
+        let on_the_name = places.iter().find(|(x, y)| *x < 6 && *y < 20).copied();
+        let on_the_river = places
+            .iter()
+            .find(|(x, y)| (if size.0 > 100 { 17..24 } else { 11..16 }).contains(x) && *y < 18)
+            .copied();
+        for place in [on_the_name, on_the_river] {
+            let (x, y) = place.unwrap_or_else(|| panic!("{size:?}\n{}", stage.app.text()));
+            stage.select(budget("food"));
+            assert!(stage.shows("Food in December"));
+            stage.app.click(x, y);
+            stage.settle();
+            assert_eq!(stage.selected(), salary, "{size:?}");
+            assert!(!stage.shows("Food in December"));
+        }
+    }
+}
+
+#[test]
+fn money_without_a_rate_is_told_beside_the_river_and_a_click_asks_the_rate() {
+    for size in [(130, 40), (80, 24)] {
+        for lines in [
+            &["balance bank 100 usd", "+900 usd Acme", "Taxi 500 uah #car"][..],
+            &["balance bank 100 usd", "Taxi 500 uah #car"],
+        ] {
+            let stage = Stage::money(size, lines);
+            assert!(stage.shows("500 UAH out, no rate yet"), "{size:?}\n{}", stage.app.text());
+            stage.click(&Hit::OnMoney(OnMoney::Rate("UAH".to_owned())));
+            assert_eq!(stage.ui.capture_text(), "rate uah ");
+        }
+    }
+}
+
+#[test]
+fn money_that_left_without_an_entry_stands_with_the_accounts() {
+    let stage = Stage::new(130, 40, Page::Money, true);
+    assert!(stage.shows("USD left without an entry in Dec"), "{}", stage.app.text());
+    let wide = Stage::new(200, 55, Page::Money, true);
+    assert!(wide.shows("USD left the accounts without an entry in December"), "{}", wide.app.text());
+    let small = Stage::new(80, 24, Page::Money, true);
+    assert!(small.shows("USD left without an entry"), "{}", small.app.text());
+    small.click(&Hit::OnMoney(OnMoney::Part(Part::Payments)));
+    assert!(!small.shows("without an entry"));
+}
+
+#[test]
+fn small_sums_are_never_rounded_and_large_ones_are_never_cut() {
+    let stage = Stage::money((80, 24), &["+3000 usd Salary", "Coffee 10.50 usd #food"]);
+    assert!(!stage.shows("100%"));
+    let stage = Stage::money((130, 40), &["+3000 usd Salary", "Coffee 10.50 usd #food"]);
+    assert!(stage.shows("99% of it"), "{}", stage.app.text());
+    let stage = Stage::money((80, 24), &["Coffee 4.50 usd #food"]);
+    assert!(stage.shows("4.50 USD from your accounts"), "{}", stage.app.text());
+    for size in [(130, 40), (80, 24)] {
+        let stage = Stage::money(size, &["+12345678 usd Sale", "Yacht 22345678 usd #sea"]);
+        assert!(!stage.shows("12 34…") && !stage.shows("22 34…"), "{}", stage.app.text());
+    }
+}
+
+#[test]
+fn an_earlier_month_says_what_is_of_today_and_t_comes_back() {
+    let stage = Stage::new(130, 40, Page::Money, true);
+    stage.press(&["[", "[", "["]);
+    assert_eq!(stage.month(), date(2026, 9, 1));
+    for text in ["Accounts today", "Net worth today", "from today", "Dec", "t this month"] {
+        assert!(stage.shows(text), "{text}\n{}", stage.app.text());
+    }
+    stage.press(&["t"]);
+    assert_eq!(stage.month(), date(2026, 12, 1));
+    assert!(!stage.shows("Accounts today"));
+}
+
+#[test]
+fn an_open_net_worth_promises_and_does_nothing_to_hidden_rows() {
+    let stage = Stage::new(130, 40, Page::Money, true);
+    stage.press(&["w"]);
+    assert!(!stage.footer().contains("dd drop") && !stage.footer().contains("Space"), "{}", stage.footer());
+    let count = stage.latest().len();
+    stage.press(&["d", "d"]);
+    assert!(stage.latest().len() == count && !stage.shows("w: back"));
+}
+
+#[test]
+fn in_a_small_window_a_chosen_category_lights_its_own_part_of_the_stream() {
+    let stage = Stage::new(80, 24, Page::Money, true);
+    let colors = || {
+        let frame = stage.app.render();
+        let cells = (5..15).flat_map(|y| (38..42).map(move |x| (x, y)));
+        let cells = cells.map(|(x, y)| frame.cell(x, y).unwrap());
+        cells.map(|cell| (Rgb(cell.fg.r, cell.fg.g, cell.fg.b), cell.symbol.to_string())).collect::<Vec<_>>()
+    };
+    let mut seen = vec![colors()];
+    for name in ["home", "food", "eating-out", "car"] {
+        stage.select(budget(name));
+        assert!(!seen.contains(&colors()), "{name}\n{}", stage.app.text());
+        assert!(stage.places_of(&Hit::Row(budget(name))).len() > 1, "{name} is clicked in the river too");
+        seen.push(colors());
+    }
 }
 
 #[test]

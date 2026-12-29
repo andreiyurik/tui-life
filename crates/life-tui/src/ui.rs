@@ -1,4 +1,5 @@
 mod act;
+mod answers;
 mod calendar;
 mod carry;
 mod choose;
@@ -36,6 +37,7 @@ use crate::pixels::Squares;
 use crate::screen::{Message, RowId, Screen};
 use crate::suggestions::SuggestionList;
 use crate::theme::Palette;
+use answers::Answerer;
 use choose::Chooser;
 use filters::{Draft, FilterStep};
 use find::Finder;
@@ -146,6 +148,7 @@ enum Typing {
     Choosing,
     Writing,
     Measuring,
+    Answering,
     Finding,
 }
 
@@ -159,6 +162,7 @@ struct Inner {
     finder: Finder,
     writer: Writer,
     measurer: Measurer,
+    answerer: Answerer,
     files: Files,
     typing: RefCell<Typing>,
     form: RefCell<Option<Rc<Form>>>,
@@ -216,6 +220,7 @@ impl Ui {
         app.root().add(files.picture());
         let writer = Writer::new(app);
         let measurer = Measurer::new(app);
+        let answerer = Answerer::new(app);
         app.root().add(chat.view()).add(&capture.panel);
         let chooser = Chooser::new(app, palette);
         let overlay = Overlay::new(app, palette);
@@ -232,6 +237,7 @@ impl Ui {
             finder,
             writer,
             measurer,
+            answerer,
             files,
             typing: RefCell::new(Typing::Nothing),
             form: RefCell::new(None),
@@ -375,6 +381,7 @@ impl Ui {
                 ui.close_finder();
                 ui.close_chooser();
                 ui.finish_writing();
+                ui.finish_answer();
                 if ui.is_measuring() && ui.click_while_measuring(event) {
                     return;
                 }
@@ -404,12 +411,14 @@ impl Ui {
         self.listen_to_finder();
         self.listen_to_writer();
         self.listen_to_measurer();
+        self.listen_to_answerer();
         self.listen_to_files();
     }
 
     pub fn keep_what_is_typed(&self) {
         self.settle_nudges();
         self.finish_writing();
+        self.finish_answer();
         self.show_sign_of_life();
     }
 
@@ -495,6 +504,7 @@ impl Ui {
         self.settle_focus();
         self.place_writer();
         self.place_measurer();
+        self.place_answerer();
         self.forget_answered_reminders();
         self.renew_finder();
         self.follow_files();
@@ -545,6 +555,7 @@ impl Ui {
         self.0.finder.apply_palette(palette);
         self.0.writer.apply_palette(palette);
         self.0.measurer.apply_palette(palette);
+        self.0.answerer.apply_palette(palette);
         if let Some(form) = &*self.0.form.borrow() {
             form.apply_palette(palette);
         }
@@ -579,6 +590,7 @@ impl Ui {
         self.place_finder();
         self.place_writer();
         self.place_measurer();
+        self.place_answerer();
         self.follow_files();
     }
 
@@ -867,7 +879,12 @@ impl Ui {
                 self.complain(&format!("Not saved. {}", self.refused_value(&text, &asked)));
             }
             Typing::Value(_) => self.add(understood, &text),
-            Typing::Nothing | Typing::Choosing | Typing::Writing | Typing::Measuring | Typing::Finding => {}
+            Typing::Nothing
+            | Typing::Choosing
+            | Typing::Writing
+            | Typing::Measuring
+            | Typing::Answering
+            | Typing::Finding => {}
         }
     }
 

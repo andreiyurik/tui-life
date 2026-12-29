@@ -416,6 +416,13 @@ pub struct River {
     pub spent: Decimal,
     pub sources: Vec<Source>,
     pub categories: Vec<CategoryNow>,
+    pub uncounted: BTreeMap<String, Uncounted>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Uncounted {
+    pub income: Decimal,
+    pub spent: Decimal,
 }
 
 impl River {
@@ -438,9 +445,16 @@ struct MonthSums {
     spent: Decimal,
     sources: BTreeMap<String, Source>,
     categories: BTreeMap<String, Decimal>,
+    uncounted: BTreeMap<String, Uncounted>,
 }
 
 impl MonthSums {
+    fn leave_out(&mut self, transaction: &Transaction) {
+        let left_out = self.uncounted.entry(transaction.currency.clone()).or_default();
+        let is_income = transaction.transaction_type == TransactionType::Income;
+        *(if is_income { &mut left_out.income } else { &mut left_out.spent }) += transaction.amount;
+    }
+
     fn add(&mut self, transaction: &Transaction, amount: Decimal) {
         if transaction.transaction_type == TransactionType::Income {
             self.income += amount;
@@ -463,6 +477,7 @@ impl MonthSums {
             spent: self.spent,
             sources,
             categories: categories(budgets, self.categories),
+            uncounted: self.uncounted,
         }
     }
 }
@@ -530,12 +545,13 @@ impl Money {
             if transaction.transaction_type == TransactionType::Transfer || transaction.day > today {
                 continue;
             }
+            let of_month = transaction.day.first_of_month();
             let Some(amount) = book.in_main(transaction.amount, &transaction.currency, transaction.day)
             else {
                 without_rate.insert(transaction.currency.clone());
+                sums.entry(of_month).or_default().leave_out(transaction);
                 continue;
             };
-            let of_month = transaction.day.first_of_month();
             let is_income = transaction.transaction_type == TransactionType::Income;
             if let Some(flow) = months.iter_mut().find(|flow| flow.month == of_month) {
                 *(if is_income { &mut flow.income } else { &mut flow.spent }) += amount;

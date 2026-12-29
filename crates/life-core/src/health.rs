@@ -82,6 +82,7 @@ struct Aim {
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 struct TargetRecord {
     value: f64,
+    unit: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -160,9 +161,14 @@ pub struct Health {
 
 impl Health {
     pub fn of(store: &Store, measures: &BTreeMap<String, Series>, goals: &[GoalNow], today: Date) -> Self {
+        let in_unit_of = |name: &str, value: f64, unit: Option<&str>| {
+            let own = measures.get(name).and_then(|series| series.unit.as_deref());
+            unit.zip(own).and_then(|(unit, own)| converted(value, unit, own)).unwrap_or(value)
+        };
         let own_aim = |name: &str| {
             let record = store.record("target", name)?;
-            let target = record.read::<TargetRecord>()?.value;
+            let TargetRecord { value, unit } = record.read::<TargetRecord>()?;
+            let target = in_unit_of(name, value, unit.as_deref());
             let day = record.changed.day()?;
             let measured_that_day = store.record("measure", &format!("{name}/{day}"));
             let is_measured_later = measured_that_day.is_some_and(|one| one.changed > record.changed);
@@ -173,7 +179,8 @@ impl Health {
         let aim = |name: &str| {
             own_aim(name).or_else(|| {
                 let goal = goals.iter().find(|goal| goal.measure == name)?;
-                Some(Aim { target: goal.target, from: Some(goal.start) })
+                let in_unit = |value: f64| in_unit_of(name, value, Some(&goal.unit));
+                Some(Aim { target: in_unit(goal.target), from: Some(in_unit(goal.start)) })
             })
         };
         let now = |name: &str, default_unit: &str| {
@@ -243,7 +250,11 @@ fn calculated_body_fat(
     sex: Option<Sex>,
     today: Date,
 ) -> (Vec<Point>, Vec<&'static str>) {
-    let on = |name: &str, day: Date| measures.get(name)?.latest(day).map(|(_, value)| value);
+    let in_cm = |name: &str, value: f64| {
+        let unit = measures.get(name).and_then(|series| series.unit.as_deref()).unwrap_or("cm");
+        converted(value, unit, "cm").unwrap_or(value)
+    };
+    let on = |name: &str, day: Date| measures.get(name)?.latest(day).map(|(_, value)| in_cm(name, value));
     let mut needs = Vec::new();
     if sex.is_none() {
         needs.push(NEEDS_SEX);
@@ -255,14 +266,16 @@ fn calculated_body_fat(
     needs.extend(parts.iter().filter(|(name, _)| on(name, today).is_none()).map(|(_, example)| *example));
     let (Some(sex), Some(waist)) = (sex, measures.get("waist")) else { return (Vec::new(), needs) };
     let height = |day: Date| {
-        on("height", day)
-            .or_else(|| measures.get("height")?.values.first_key_value().map(|(_, value)| *value))
+        on("height", day).or_else(|| {
+            measures.get("height")?.values.first_key_value().map(|(_, value)| in_cm("height", *value))
+        })
     };
     let points = waist
         .until(today)
         .filter_map(|(day, waist)| {
             let hips = if sex == Sex::Female { on("hips", day)? } else { 0.0 };
-            navy_body_fat(sex, height(day)?, waist, on("neck", day)?, hips).map(|fat| (day, fat))
+            navy_body_fat(sex, height(day)?, in_cm("waist", waist), on("neck", day)?, hips)
+                .map(|fat| (day, fat))
         })
         .collect();
     (points, needs)
@@ -300,6 +313,18 @@ mod tests {
             let told = values.map(|value| (weight.left_to_target(value).unwrap() * 10.0).round() / 10.0);
             assert_eq!(told, left, "{values:?} {target}");
         }
+    }
+
+    #[test]
+    fn a_body_in_inches_has_the_same_fat_as_in_centimetres() {
+        let day = date(2026, 12, 27);
+        let fat = |unit: &str, values: [f64; 3]| {
+            let series = |value| Series { unit: Some(unit.to_owned()), values: [(day, value)].into() };
+            let names = ["height", "waist", "neck"].map(str::to_owned);
+            let measures = names.into_iter().zip(values.map(series)).collect();
+            calculated_body_fat(&measures, Some(Sex::Male), day).0[0].1
+        };
+        assert_eq!(fat("cm", [180.34, 89.92, 38.1]), fat("in", [71.0, 35.4, 15.0]));
     }
 
     #[test]

@@ -9,9 +9,11 @@ use jiff::civil::Date;
 use life_core::action;
 use life_core::filter::Filter;
 use life_core::focus::Period;
+use life_core::lifetime::BORN;
 use life_core::need::NeedType;
 use life_core::occurrence::occurrence_ref;
 use life_core::store::Reverted;
+use life_core::text::days_told;
 use life_core::today::{Entry, EntryState, EntryType};
 use life_core::{Author, Change, fields};
 
@@ -695,13 +697,20 @@ impl Ui {
             Ok(Some(reverted)) => {
                 self.reload();
                 self.select_what_came_back(&reverted);
+                let text = match (reverted.kind.as_str(), reverted.reference.parse::<Date>()) {
+                    ("review", Ok(week)) => {
+                        format!("the review of {}", days_told(week, week.saturating_add(6.days())))
+                    }
+                    ("setting", _) if reverted.reference == BORN => "the birth date".to_owned(),
+                    _ => reverted.text.clone(),
+                };
                 let verb = if forward { "Redone" } else { "Undone" };
                 let more = if reverted.count > 1 {
                     format!(" and {} more", reverted.count - 1)
                 } else {
                     String::new()
                 };
-                self.say(&format!("{verb}: {}{more}", reverted.text));
+                self.say(&format!("{verb}: {text}{more}"));
             }
             Ok(None) => self.say(if forward { "Nothing to redo" } else { "Nothing to undo" }),
             Err(error) => self.complain(&error.not_saved()),
@@ -748,21 +757,7 @@ impl Ui {
                     self.open_capture(Typing::New, &format!("budget {category} "));
                 }
             }
-            RowId::Review(week) => {
-                let reference = week.to_string();
-                let store = self.0.store.borrow();
-                let mut values = store
-                    .record("review", &reference)
-                    .map(|record| record.fields.clone())
-                    .unwrap_or_default();
-                drop(store);
-                values.extend(fields! { "week": week });
-                let question = self.asked_question();
-                self.open_form_with("review", Some(reference), Some(values));
-                if let Some(form) = &*self.0.form.borrow() {
-                    form.focus(question);
-                }
-            }
+            RowId::Review(_) => self.write_answer(self.asked_question()),
             RowId::Measure(name) => self.correct(&name, None),
             RowId::MeasureDay(name, day) => self.correct(&name, Some(day)),
             RowId::Need(need_type, about) => self.take_care(need_type, about),

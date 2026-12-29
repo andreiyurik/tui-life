@@ -312,8 +312,8 @@ fn time_in_focus_leads_to_goals_through_tasks_subtasks_and_habits() {
     assert_eq!(effort.counted_in, CountedIn::Minutes);
     assert_eq!((effort.on_goals, effort.rest), ([50, 0, 15, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0, 40]));
     assert_eq!(effort.goals_without, ["Save"]);
-    let share = life.now().weeks.share_on_goals(monday).unwrap();
-    assert!((share - 65.0 / 105.0).abs() < 1e-6);
+    let weeks = life.now().weeks;
+    assert_eq!((weeks.minutes_on_goals(monday), weeks.most_minutes_on_goals()), (65, 65));
 }
 
 #[test]
@@ -410,4 +410,47 @@ fn many_categories_keep_their_own_sums_and_come_by_budget_then_by_size() {
     let names: Vec<&str> = river.categories.iter().map(|one| one.category.as_str()).collect();
     assert_eq!((names.len(), &names[..4]), (13, &["books", "trips", "kind-11", "kind-10"][..]));
     assert_eq!(river.spent, amount("672"));
+}
+
+#[test]
+fn money_without_a_rate_is_told_beside_the_month_and_the_week() {
+    let mut life = Life::empty();
+    life.add_on(date(2026, 8, 4), &["Gift 700 uah"]);
+    life.add(&["balance bank 1000 usd", "Lunch 5 usd", "Taxi 500 uah", "+90 uah Refund"]);
+    let now = life.now();
+    let december = &river_of(&now.money, date(2026, 12, 1)).uncounted["UAH"];
+    assert_eq!((december.income, december.spent), (amount("90"), amount("500")));
+    assert!(river_of(&now.money, date(2026, 8, 1)).uncounted.contains_key("UAH"));
+    assert_eq!(now.review.spent, amount("5"));
+    assert_eq!(now.review.without_rate, [("UAH".to_owned(), amount("590"))]);
+}
+
+#[test]
+fn a_task_of_several_days_counts_on_the_day_it_was_finished() {
+    let life = Life::empty();
+    let today = jiff::Zoned::now().date();
+    let ends = today.saturating_add(10.days());
+    let mut store = life.store;
+    let task = fields! {
+        "type": "task", "text": "Paint the house", "state": "done",
+        "day": today.saturating_sub(3.days()), "last_day": ends,
+    };
+    store.commit(Author::Me, vec![Change::create("entry", task)]).unwrap();
+    let now = Snapshot::of(&store, today, today);
+    assert_eq!(now.review_of(now.weeks.running).tasks_done_and_total(), (1, 1));
+}
+
+#[test]
+fn targets_and_goals_in_another_unit_are_compared_in_one() {
+    let mut life = Life::empty();
+    life.add(&["target weight 75 kg", "weight 180 lb"]);
+    let weight = life.now().health.weight.unwrap();
+    assert_eq!((weight.unit.as_str(), weight.target), ("lb", Some(165.35)));
+    let goal = fields! {
+        "title": "Weight", "measure": "weight", "unit": "kg", "start": 85, "target": 75,
+        "begin": TODAY, "due": date(2027, 6, 1), "state": "active",
+    };
+    life.store.commit(Author::Me, vec![Change::create("goal", goal)]).unwrap();
+    let goal = life.now().today.goals.remove(0);
+    assert_eq!((goal.current, goal.unit.as_str()), (81.65, "kg"));
 }

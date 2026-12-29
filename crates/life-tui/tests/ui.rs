@@ -1151,12 +1151,11 @@ fn the_weekly_review_is_written_in_three_answers() {
     stage.select(RowId::Need(review.need_type, review.about));
     stage.press(&["space"]);
     assert_eq!(stage.page(), Page::Review);
-    assert!(stage.ui.form_hint().unwrap().ends_with("Enter next, Esc cancel"));
     stage.enter("Shipped the page");
-    assert!(stage.ui.is_typing() && stage.saved().review.note.is_none());
+    assert!(stage.ui.is_typing() && stage.saved().review.note.unwrap().change.is_none());
     stage.enter("Fewer calls");
-    assert!(stage.ui.form_hint().unwrap().ends_with("Enter save, Esc cancel"));
     stage.enter("Sleep");
+    assert!(!stage.ui.is_typing() && stage.shows("Saved the review"));
     let review = stage.saved().review;
     let note = review.note.unwrap();
     assert_eq!((note.went_well.as_deref(), note.focus.as_deref()), (Some("Shipped the page"), Some("Sleep")));
