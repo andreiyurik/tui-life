@@ -33,7 +33,9 @@ impl Stage {
     }
 
     fn demo_goals(size: (u16, u16)) -> Self {
-        Self::new(size.0, size.1, Page::Goals, true)
+        let stage = Self::new(size.0, size.1, Page::Goals, true);
+        stage.press(&["v"]);
+        stage
     }
 
     fn goal(&self, title: &str) -> GoalNow {

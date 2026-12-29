@@ -722,3 +722,42 @@ fn a_moved_series_does_not_leave_its_changed_date_beside_the_new_one() {
         assert!(!shown.contains("11:00 Planning"), "{shown}");
     }
 }
+
+#[test]
+fn the_context_tells_big_goals_without_sums_until_money_is_named() {
+    let life = Life::demo();
+    let snapshot = Snapshot::of(&life.store, TODAY, TODAY);
+    let context =
+        |asked: Asked| Context::of(&snapshot, TODAY.at(10, 0, 0, 0), &[], asked, Caller::Command).markdown();
+    let line = |text: &str| text.lines().find(|line| line.starts_with("- Buy a house:")).unwrap().to_owned();
+    let usual = context(Asked::default());
+    assert!(usual.contains("## Big goals") && !line(&usual).contains("60 000"), "{usual}");
+    assert!(!line(&usual).contains(" of "), "{usual}");
+    assert!(line(&context(Asked { money: true, ..Asked::default() })).contains("60 000"));
+    assert!(!told(&life, "big-goals", "").contains("60 000"));
+    assert!(told(&life, "big-goals", "money").contains("60 000"));
+}
+
+#[test]
+fn an_assistant_sees_the_name_and_the_host_of_a_link_and_never_its_address() {
+    let mut life = Life::demo();
+    let link =
+        fields! { "url": "https://docs.example.com/d/secret-key?token=1", "name": "Plan", "list": "work" };
+    life.store.commit(Author::Me, vec![Change::set("link", "plan", link)]).unwrap();
+    let snapshot = Snapshot::of(&life.store, TODAY, TODAY);
+    let kept = life.store.records("link").map(|record| exchange::record(record).to_string());
+    let texts = [
+        told(&life, "project", "work"),
+        whole(&life, "project", "work").to_string(),
+        short::record::told(&life.store, &snapshot, None, "plan").unwrap(),
+        short::record::as_json(&life.store, None, "plan").unwrap().to_string(),
+        kept.collect::<String>(),
+    ];
+    for text in texts {
+        assert!(text.contains("docs.example.com") && !text.contains("secret"), "{text}");
+    }
+    for words in ["secret", "secret-key", "example"] {
+        let found = exchange::find(&life.store, &snapshot, words, 9).told(TODAY, Caller::Command);
+        assert!(!found.contains("/d/secret"), "{found}");
+    }
+}

@@ -12,7 +12,7 @@ use life_core::filter::Filter;
 use life_core::focus::Period;
 use life_core::project::Stage;
 use life_core::series::days_between;
-use life_core::views::{CalendarView, ProjectsView, TasksView};
+use life_core::views::{CalendarView, GoalsView, ProjectsView, TasksView};
 use std::collections::BTreeMap;
 
 const MOST_STEPS: usize = 200;
@@ -107,12 +107,22 @@ pub struct ProjectsPlace {
 }
 
 #[derive(Clone, Debug, PartialEq)]
+pub struct GoalsPlace {
+    view: GoalsView,
+    month: Option<Date>,
+    open_shelves: Vec<Shelf>,
+    shown: Option<String>,
+    big_goal: Option<String>,
+    shows_peaks: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub enum Spot {
     Focus(FocusPlace),
     Tasks(Box<TasksPlace>),
     Calendar(Box<CalendarPlace>),
     Journal(Option<Date>),
-    Goals { month: Option<Date>, open_shelves: Vec<Shelf>, shown: Option<String> },
+    Goals(GoalsPlace),
     Money { month: Option<Date>, category: Option<String>, shows_worth: bool, shows_year: bool },
     Projects(Box<ProjectsPlace>),
     Review { week: Date, question: Option<usize> },
@@ -179,8 +189,10 @@ impl Place {
             }
             (Spot::Calendar(one), Spot::Calendar(two)) => one.has_the_period_of(two),
             (Spot::Journal(one), Spot::Journal(two)) => one == two,
-            (Spot::Goals { month: one, .. }, Spot::Goals { month: two, .. })
-            | (Spot::Money { month: one, .. }, Spot::Money { month: two, .. }) => one == two,
+            (Spot::Goals(one), Spot::Goals(two)) => {
+                (one.month, one.view, one.shows_peaks) == (two.month, two.view, two.shows_peaks)
+            }
+            (Spot::Money { month: one, .. }, Spot::Money { month: two, .. }) => one == two,
             (Spot::Review { week: one, .. }, Spot::Review { week: two, .. }) => one == two,
             _ => true,
         }
@@ -342,11 +354,14 @@ impl Screen {
             Page::Tasks => Spot::Tasks(Box::new(self.spot_on_tasks())),
             Page::Calendar => Spot::Calendar(Box::new(self.spot_on_calendar())),
             Page::Journal => Spot::Journal(journal_day),
-            Page::Goals => Spot::Goals {
+            Page::Goals => Spot::Goals(GoalsPlace {
+                view: self.goals_view(),
+                big_goal: self.mountains.shown.clone(),
+                shows_peaks: self.mountains.shows_peaks,
                 month: self.habits.month,
                 open_shelves: self.habits.open_shelves.clone(),
                 shown: self.goals.shown.clone(),
-            },
+            }),
             Page::Money => Spot::Money {
                 month: self.money.month,
                 category: self.money.category.clone(),
@@ -430,7 +445,10 @@ impl Screen {
             Spot::Calendar(spot) => self.stand_on_calendar(spot),
             Spot::Focus(spot) => self.stand_in_focus(spot),
             Spot::Projects(spot) => self.stand_on_projects(spot, place.chosen.as_ref()),
-            Spot::Goals { month, open_shelves, shown } => {
+            Spot::Goals(GoalsPlace { view, month, open_shelves, shown, big_goal, shows_peaks }) => {
+                self.turn_goals(*view);
+                self.mountains.shown.clone_from(big_goal);
+                self.mountains.shows_peaks = *shows_peaks;
                 self.habits.month = *month;
                 self.habits.open_shelves.clone_from(open_shelves);
                 self.goals.shown = shown.clone().filter(|goal| self.goal(goal).is_some());

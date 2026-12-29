@@ -49,7 +49,7 @@ pub fn topic_of_kind(kind: &str) -> Option<&'static str> {
     Some(match kind {
         "entry" | "list" => "tasks",
         "habit" | "check" | "portion" | "countdown" => "habits",
-        "project" | "attachment" => "projects",
+        "project" | "attachment" | "link" | "big_goal" | "milestone" | "tie" => "projects",
         "filter" => "filters",
         "matrix" => "matrix",
         "focus" => "time",

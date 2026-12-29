@@ -69,7 +69,7 @@ const MARKS_OF_DIRECTION: [RangeInclusive<char>; 4] =
     ['\u{200e}'..='\u{200f}', '\u{202a}'..='\u{202e}', '\u{2066}'..='\u{2069}', '\u{61c}'..='\u{61c}'];
 const OTHER_LINE_ENDS: [char; 3] = ['\u{2028}', '\u{2029}', '\u{85}'];
 
-fn is_unprintable(letter: char) -> bool {
+pub(crate) fn is_unprintable(letter: char) -> bool {
     letter.is_control()
         || OTHER_LINE_ENDS.contains(&letter)
         || MARKS_OF_DIRECTION.iter().any(|marks| marks.contains(&letter))

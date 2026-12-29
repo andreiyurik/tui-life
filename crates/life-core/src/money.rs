@@ -215,6 +215,10 @@ impl AccountBook {
         }
     }
 
+    pub fn days_moved(&self) -> impl Iterator<Item = Date> {
+        self.balances.keys().copied()
+    }
+
     pub fn balance_on(&self, day: Date) -> Decimal {
         self.balances.range(..=day).next_back().map_or(self.opening, |(_, balance)| *balance)
     }

@@ -306,12 +306,32 @@ impl Ui {
                 ]);
                 choices
             }
+            RowId::BigGoal(goal) => self.menu_of_a_big_goal(goal),
+            RowId::Milestone(_) => vec![
+                act("Done, or open again", "Space", Act::Toggle),
+                act("Change", "i", Act::Edit),
+                act("Move up", "K", Act::MoveUp),
+                act("Move down", "J", Act::MoveDown),
+                act("Drop", "dd", Act::Drop),
+            ],
+            RowId::Project(_) | RowId::Goal(_) if self.0.screen.with(Screen::is_on_mountains) => vec![
+                act("Open", "Enter", Act::Open),
+                act("Tie to another big goal", "b", Act::TakeBreak),
+                act("Untie", "dd", Act::Drop),
+            ],
+            RowId::Goal(_) => vec![
+                act("Change", "i", Act::Edit),
+                act("Tie to a big goal", "b", Act::TakeBreak),
+                act("Drop", "dd", Act::Drop),
+            ],
             RowId::Session(_) => vec![act("Correct", "i", Act::Edit), act("Drop", "dd", Act::Drop)],
             RowId::List(Filter::List(_)) => vec![
                 act("Rename", "i", Act::Edit),
                 act("Color", "p", Act::Priority),
                 act("Folder", "M", Act::PutInList),
                 act("New section", "A", Act::AddSubtask),
+                act("Tie to a big goal", "b", Act::TakeBreak),
+                act("Links", "gx", Act::OpenLink),
                 act("Move up", "K", Act::MoveUp),
                 act("Move down", "J", Act::MoveDown),
                 act("Archive or delete", "dd", Act::Drop),

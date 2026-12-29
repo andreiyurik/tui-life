@@ -1,9 +1,11 @@
+use crate::big_goal::unclear_big_goal;
 use crate::capture::clock_time;
 use crate::countdown::{Anchor, Shown};
 use crate::event::Fields;
 use crate::files::is_a_path;
 use crate::health::{unbelievable, usual_unit};
 use crate::lifetime;
+use crate::link::is_web_address;
 use crate::matrix::{LEVELS, Near, QUARTERS};
 use crate::money::parse_amount;
 use crate::own_filter::{Conditions, TAGS_MATCH, When};
@@ -183,6 +185,59 @@ pub const KINDS: &[Kind] = &[
             may("unit", FieldType::Text),
             may("why", FieldType::Text),
             may("plan", FieldType::Text),
+        ],
+    },
+    Kind {
+        name: "big_goal",
+        about: "A big goal of years, the reason for smaller work, such as Buy a house. Only the title is needed at first. How far it is comes from the accounts it counts, added up in unit, or from the number in measure (its values are measure records), or, without both, from its milestones done. A growing number counts from zero; start is only for a number that has to fall. by is the last day it should be reached: a whole year is its 31 December. waiting rests until ask_on and is no failure. done_when tells when it is reached, obstacle what may stop the person, why is in their own words. sign, shape and hue are only how its mountain looks: leave them out and Life chooses. The state of the work, its last move and its next step are worked out, never saved",
+        fields: &[
+            must("title", FieldType::Text),
+            must("state", FieldType::OneOf(&["active", "waiting", "reached", "dropped"])),
+            must("begin", FieldType::Day),
+            may("by", FieldType::Day),
+            may("done_when", FieldType::Text),
+            may("obstacle", FieldType::Text),
+            may("why", FieldType::Text),
+            may("measure", FieldType::Slug),
+            may("start", FieldType::Number),
+            may("target", FieldType::Number),
+            may("unit", FieldType::Text),
+            may("accounts", FieldType::Slugs),
+            may("ask_on", FieldType::Day),
+            may("order", FieldType::Rank),
+            may("sign", FieldType::Slug),
+            may("shape", FieldType::Slug),
+            may("hue", FieldType::Number),
+        ],
+    },
+    Kind {
+        name: "milestone",
+        about: "A step a big goal passes on its way, such as Loan approved. One whose title is only a number, like 10 000, is passed by itself when the number of its big goal gets there",
+        fields: &[
+            must("big_goal", FieldType::RefTo("big_goal")),
+            must("title", FieldType::Text),
+            must("state", FieldType::OneOf(&["open", "done", "dropped"])),
+            may("by", FieldType::Day),
+            may("order", FieldType::Rank),
+        ],
+    },
+    Kind {
+        name: "tie",
+        about: "What leads to a big goal: a list, as a project or not, or a small goal. Everything in it, with its focus time, then counts for that big goal. Its ref is list/ and the ref of the list, like list/house, or goal/ and the ref of the goal, so each leads to one big goal at most",
+        fields: &[
+            must("big_goal", FieldType::RefTo("big_goal")),
+            may("list", FieldType::RefTo("list")),
+            may("goal", FieldType::RefTo("goal")),
+        ],
+    },
+    Kind {
+        name: "link",
+        about: "A web address kept with a list, as a project or not, or with a big goal, such as a channel or an office. At most 3 for one. name is what to call it",
+        fields: &[
+            must("url", FieldType::Text),
+            may("list", FieldType::RefTo("list")),
+            may("big_goal", FieldType::RefTo("big_goal")),
+            may("name", FieldType::Text),
         ],
     },
     Kind {
@@ -433,6 +488,10 @@ pub fn fixed_reference(kind: &str, fields: &Fields) -> Option<String> {
         "budget" => text("category").map(str::to_owned),
         "attachment" => Some(format!("{}/{}", text("list")?, text("path")?)),
         "project" => text("list").map(str::to_owned),
+        "tie" => {
+            let list = text("list").map(|list| format!("list/{list}"));
+            list.or_else(|| text("goal").map(|goal| format!("goal/{goal}")))
+        }
         "matrix" => text("place").map(str::to_owned),
         "review" => text("week").map(str::to_owned),
         _ => None,
@@ -492,6 +551,20 @@ fn rule_problems(kind: &str, fields: &Fields) -> Vec<String> {
             let number = |name: &str| fields.get(name).and_then(Value::as_f64);
             let moves = number("start").zip(number("target")).is_none_or(|(start, target)| start != target);
             require(moves, "goal.target must differ from goal.start");
+        }
+        "tie" => require(
+            text("list").is_some() != text("goal").is_some(),
+            "a tie is for a \"list\" or for a \"goal\": set one of them",
+        ),
+        "link" => {
+            require(
+                text("list").is_some() != text("big_goal").is_some(),
+                "a link belongs to a \"list\" or to a \"big_goal\": set one of them",
+            );
+            require(
+                text("url").is_none_or(is_web_address),
+                "link.url must be a web address that begins with https:// or http://",
+            );
         }
         "filter" => require(
             Conditions::read(fields).is_none_or(|asks| !asks.is_empty()),
@@ -588,6 +661,9 @@ pub fn unclear_parts(kind: &str, fields: &Fields) -> Vec<String> {
     }
     if kind == PROJECT {
         return unclear_wait(fields);
+    }
+    if kind == "big_goal" {
+        return unclear_big_goal(fields);
     }
     if kind != "entry" {
         return Vec::new();

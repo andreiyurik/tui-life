@@ -13,6 +13,7 @@ use crate::goals::{GoalsPage, OnGoal};
 use crate::habits::{HabitsPart, OnHabit, Shelf};
 use crate::keys::{Act, HelpLine, WIDTH_OF_HELP, WIDTH_OF_KEYS, Where, act_of_words, help_lines, keys_shown};
 use crate::list::{ListPlace, Scrolled, nested};
+use crate::mountains::{MountainsPage, OnBigGoal};
 use crate::page::Page;
 use crate::pages;
 use crate::panel::card;
@@ -43,7 +44,7 @@ use life_core::library::{Item, ItemState};
 use life_core::money::{Bill, Transaction};
 use life_core::need::NeedType;
 use life_core::today::{Entry, EntryState, EntryType, HabitToday};
-use life_core::views::{CalendarView, TasksView, Views};
+use life_core::views::{CalendarView, GoalsView, TasksView, Views};
 use opentui::prelude::{Component, Painter};
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
@@ -69,6 +70,8 @@ pub enum RowId {
     Waiting,
     Need(NeedType, String),
     Goal(String),
+    BigGoal(String),
+    Milestone(String),
     Measure(String),
     MeasureDay(String, Date),
     Account(String),
@@ -178,6 +181,8 @@ pub enum Hit {
     ShowTask(String),
     Library(OnLibrary),
     OnGoal(OnGoal, String),
+    OnBigGoal(OnBigGoal, String),
+    GoalsView(GoalsView),
     OnCockpit(OnCockpit),
     OnReview(OnReview),
     OnMoney(OnMoney),
@@ -248,6 +253,7 @@ pub struct Screen {
     pub focus: FocusPage,
     pub habits: HabitsPart,
     pub goals: GoalsPage,
+    pub mountains: MountainsPage,
     pub cockpit: CockpitPage,
     pub projects: ProjectsPage,
     pub board: BoardPage,
@@ -280,6 +286,7 @@ impl Screen {
             focus: FocusPage::new(data.today.day),
             habits: HabitsPart::default(),
             goals: GoalsPage::default(),
+            mountains: MountainsPage::default(),
             cockpit: CockpitPage::default(),
             projects: ProjectsPage::default(),
             board: BoardPage::default(),
@@ -480,6 +487,7 @@ impl Screen {
                 let habits = habits.map(|habit| RowId::HabitDay(habit.reference.clone(), journal.day));
                 vec![day.collect(), habits.collect(), calendar(), later()]
             }
+            Page::Goals if self.is_on_mountains() => self.panes_on_mountains(),
             Page::Goals => vec![
                 self.goal_rows(),
                 self.step_rows(),
@@ -552,8 +560,16 @@ impl Screen {
     }
 
     pub fn choose_row(&mut self, id: RowId) {
+        if self.is_on_the_goals_page()
+            && let Some(view) = self.view_with(&id)
+        {
+            self.turn_goals(view);
+        }
         if self.is_on_goals() {
             self.learn_shown_goal(&id);
+        }
+        if self.is_on_mountains() {
+            self.learn_shown_big_goal(&id);
         }
         if self.is_on_money() {
             self.learn_shown_money(&id);
@@ -598,6 +614,7 @@ impl Screen {
             () if self.is_on_calendar() => self.visible_day_of(id).is_some() || self.is_waiting(id),
             () if self.is_on_review() => matches!(id, RowId::Review(_)),
             () if self.is_on_money() => self.shows_money(id),
+            () if self.is_on_the_goals_page() => self.view_with(id).is_some(),
             () => self.rows().contains(id),
         }
     }
@@ -885,6 +902,8 @@ impl Screen {
                 .find(|need| need.need_type == *need_type && need.about == *about)
                 .map(|need| need.text.clone()),
             RowId::Goal(reference) => self.goal(reference).map(|goal| goal.title.clone()),
+            RowId::BigGoal(reference) => self.big_goal(reference).map(|goal| goal.title.clone()),
+            RowId::Milestone(reference) => self.milestone(reference).map(|(_, own)| own.title.clone()),
             RowId::Measure(name) => {
                 let place = self.place_named(name).map(|place| place.title().to_owned());
                 Some(place.unwrap_or_else(|| named(name)))
@@ -945,6 +964,14 @@ impl Screen {
                 Some(goal) if goal.is_reached() => "reached",
                 Some(goal) if goal.follows_money => "see the account",
                 _ => "new value",
+            },
+            RowId::BigGoal(reference) => {
+                self.big_goal(reference).map_or("open", |goal| self.space_does_on_a_big_goal(goal))
+            }
+            RowId::Milestone(reference) => match self.milestone(reference) {
+                Some((_, milestone)) if milestone.is_passed_by_itself => "passed by its number",
+                Some((_, milestone)) if milestone.is_done => "not done",
+                _ => "done",
             },
             RowId::Measure(name) if name == GARMIN => "open",
             RowId::Measure(_) => "new value",
@@ -1425,6 +1452,9 @@ impl Screen {
         {
             return self.hints_while_closing(closing);
         }
+        if self.is_on_mountains() {
+            return self.hints_on_mountains();
+        }
         let is_on_the_path = matches!(self.selected(), Some(RowId::Entry(_) | RowId::Goal(_)));
         if self.is_on_goals() && is_on_the_path {
             return self.hints_on_the_path();
@@ -1741,7 +1771,13 @@ impl Screen {
     }
 
     pub fn is_told(&self, told: Where) -> bool {
-        told.holds(self.page, self.is_focused, self.tasks.view(), self.tasks.views.projects())
+        told.holds(
+            self.page,
+            self.is_focused,
+            self.tasks.view(),
+            self.tasks.views.projects(),
+            self.goals_view(),
+        )
     }
 
     fn paint_help(&self, canvas: &mut Canvas<'_, '_>, area: Area) {
@@ -1830,6 +1866,13 @@ impl Component for Screen {
             return;
         }
         let (side, content, body) = Self::inside(area);
+        if let Some(showing) = &self.mountains.victory {
+            showing.paint(&mut canvas, self.squares == Squares::Joined);
+            consent::paint(&mut canvas, area, self);
+            reminder::paint(&mut canvas, area, self);
+            alarm::paint(&mut canvas, area, self);
+            return;
+        }
         if self.is_focused {
             pages::focus::paint(&mut canvas, Area::new(0, 0, area.width, area.height - 2), self);
         } else {

@@ -1,6 +1,9 @@
 mod countdown;
 mod habit;
+mod mountains;
 mod path;
+
+pub use self::mountains::time_told;
 
 use self::habit::Beside;
 use super::{TWO_COLUMNS_FROM, side_by_side, stacked};
@@ -36,6 +39,10 @@ const FIRST_STEPS: [(&str, &str); 4] = [
 ];
 
 pub fn paint(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
+    if screen.is_on_mountains() {
+        mountains::paint(canvas, area, screen);
+        return;
+    }
     let before = canvas.legible_on(Some(canvas.palette.raised));
     paint_page(canvas, area, screen);
     canvas.legible_on(before);

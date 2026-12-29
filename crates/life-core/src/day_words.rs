@@ -114,7 +114,7 @@ fn weekday(word: &str) -> Option<Weekday> {
     weekday_named(word).filter(|_| !word.ends_with("days")).or_else(|| russian_weekday(word))
 }
 
-fn month(word: &str) -> Option<i8> {
+pub(crate) fn month(word: &str) -> Option<i8> {
     let russian = RUSSIAN_MONTHS.iter().position(|names| names.contains(&word));
     month_named(word).or_else(|| i8::try_from(russian? + 1).ok())
 }

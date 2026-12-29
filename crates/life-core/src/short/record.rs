@@ -1,8 +1,11 @@
 use super::piece::{Piece, Tail};
 use super::{LETTERS_OF_A_TITLE, Page, days_left, done_told, for_its_goal, rows_of_subtasks};
+use crate::big_goal::{BIG_GOAL, BigGoal, Tied};
 use crate::caller::Caller;
+use crate::context::BigGoalNow;
 use crate::event::{Fields, Value};
 use crate::exchange;
+use crate::link::{Owner, host_of};
 use crate::occurrence::series_and_day;
 use crate::repeat::Repeat;
 use crate::schema::{self, FieldType};
@@ -62,6 +65,7 @@ fn title_of(store: &Store, kind: &str, reference: &str) -> Option<String> {
 fn value_told(store: &Store, kind: &str, name: &str, value: &Value) -> String {
     let field = schema::kind(kind).and_then(|kind| kind.fields.iter().find(|field| field.name == name));
     let text = match value {
+        Value::String(text) if name == "url" => host_of(text).unwrap_or_default(),
         Value::String(text) => one_line(text),
         Value::Array(all) => all
             .iter()
@@ -92,6 +96,30 @@ fn field_told(store: &Store, kind: &str, name: &str, value: &Value) -> Piece {
     }
 }
 
+fn leads_to(tied: Tied<'_>, snapshot: &Snapshot) -> Option<String> {
+    let goal = snapshot.big_goals.of_tied(tied)?;
+    Some(format!(
+        "leads to the big goal: {} (ref {})",
+        shortened(&goal.title, LETTERS_OF_A_TITLE),
+        goal.reference
+    ))
+}
+
+fn about_a_big_goal(goal: &BigGoal, snapshot: &Snapshot) -> Vec<String> {
+    let mut lines = vec![BigGoalNow::of(goal, snapshot, true).told()];
+    lines.extend(goal.milestones.iter().map(|milestone| {
+        let mark = if milestone.is_done { "x" } else { " " };
+        let title = shortened(&milestone.title, LETTERS_OF_A_TITLE);
+        format!("milestone: [{mark}] {title} (ref {})", milestone.reference)
+    }));
+    let lists = goal.lists.iter().filter_map(|list| snapshot.tasks.list(list));
+    lines.extend(lists.map(|list| format!("led to by the list {} (ref {})", list.title, list.reference)));
+    let goals = goal.goals.iter().map(|own| format!("small goal {}", for_its_goal(own, snapshot)));
+    lines.extend(goals);
+    lines.extend(goal.links.iter().map(|link| format!("link: {}", link.told())));
+    lines
+}
+
 fn around(snapshot: &Snapshot, kind: &str, reference: &str) -> Vec<Piece> {
     let mut lines: Vec<String> = Vec::new();
     let mut subtasks = None;
@@ -119,6 +147,18 @@ fn around(snapshot: &Snapshot, kind: &str, reference: &str) -> Vec<Piece> {
     let goal = snapshot.today.goals.iter().find(|goal| kind == "goal" && goal.reference == reference);
     if let Some(goal) = goal {
         lines.push(super::life::goal_told(goal, snapshot.today.day));
+    }
+    if let Some(goal) = snapshot.big_goals.get(reference).filter(|_| kind == BIG_GOAL) {
+        lines.extend(about_a_big_goal(goal, snapshot));
+    }
+    if ["list", "project"].contains(&kind) {
+        lines.extend(leads_to(Tied::List(reference), snapshot));
+        lines.extend(
+            snapshot.links.on(Owner::List(reference)).iter().map(|link| format!("link: {}", link.told())),
+        );
+    }
+    if kind == "goal" {
+        lines.extend(leads_to(Tied::Goal(reference), snapshot));
     }
     let list = snapshot.tasks.list(reference).filter(|_| kind == "list");
     lines.extend(list.map(|list| format!("open tasks: {}", list.open)));

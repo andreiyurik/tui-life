@@ -25,6 +25,7 @@ struct Piece {
     character: char,
     ink: Rgb,
     paper: Rgb,
+    shows_the_page: bool,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -39,15 +40,24 @@ impl Drawing {
         is_inside && self.pieces[(row * self.size.columns + column) as usize].is_some()
     }
 
+    pub fn shows_the_page(&self, column: i32, row: i32) -> bool {
+        let piece = self.pieces.get((row * self.size.columns + column) as usize).copied().flatten();
+        piece.is_some_and(|piece| piece.shows_the_page)
+    }
+
     pub fn paper_at(&self, column: i32, row: i32) -> Option<Rgb> {
         let is_drawn = self.covers(column, row);
         is_drawn.then(|| self.pieces[(row * self.size.columns + column) as usize].map(|piece| piece.paper))?
     }
 
+    pub fn characters(&self) -> String {
+        self.pieces.iter().flatten().map(|piece| piece.character).collect()
+    }
+
     pub fn paint(&self, canvas: &mut Canvas<'_, '_>, area: Area) {
         for (index, piece) in self.pieces.iter().enumerate() {
             let (column, row) = (index as i32 % self.size.columns, index as i32 / self.size.columns);
-            if let Some(Piece { character, ink, paper }) = piece {
+            if let Some(Piece { character, ink, paper, .. }) = piece {
                 canvas.cell(area.x + column, area.y + row, *character, *ink, *paper);
             }
         }
@@ -181,7 +191,16 @@ impl Tile {
             character: stamp.character(),
             ink: color(ink),
             paper: color(paper),
+            shows_the_page: self.whole.covered < SAMPLES,
         })
+    }
+}
+
+pub fn corners(bits: u8) -> char {
+    match bits & 0b11_1111 {
+        0 => ' ',
+        0b11_1111 => '█',
+        bits => Stamp::Corners(bits).character(),
     }
 }
 
@@ -191,23 +210,43 @@ fn square_of(color: Rgb) -> f32 {
 
 pub fn draw<Line>(
     size: Size,
-    page: Rgb,
+    page_at: impl Fn(i32, i32) -> Rgb,
     is_plain: bool,
     may_hold: impl Fn(i32, i32) -> bool,
     line_at: impl Fn(f32) -> Line,
     color_at: impl Fn(&Line, f32) -> Option<Rgb>,
 ) -> Drawing {
+    draw_over(None, |_, _| true, size, page_at, is_plain, may_hold, line_at, color_at)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn draw_over<Line>(
+    before: Option<&Drawing>,
+    is_changed: impl Fn(i32, i32) -> bool,
+    size: Size,
+    page_at: impl Fn(i32, i32) -> Rgb,
+    is_plain: bool,
+    may_hold: impl Fn(i32, i32) -> bool,
+    line_at: impl Fn(f32) -> Line,
+    color_at: impl Fn(&Line, f32) -> Option<Rgb>,
+) -> Drawing {
+    let before = before.filter(|before| before.size == size);
     let stamps = Stamp::all(is_plain);
-    let page_square = square_of(page);
     let mut pieces = Vec::with_capacity((size.columns * size.rows).max(0) as usize);
     for row in 0..size.rows {
         let lines: [_; LINES] =
             std::array::from_fn(|line| line_at((row as f32 + (line as f32 + 0.5) / LINES as f32) * 2.0));
         for column in 0..size.columns {
+            if let Some(before) = before.filter(|_| !is_changed(column, row)) {
+                pieces.push(before.pieces[pieces.len()]);
+                continue;
+            }
             if !may_hold(column, row) {
                 pieces.push(None);
                 continue;
             }
+            let page = page_at(column, row);
+            let page_square = square_of(page);
             let mut tile = Tile {
                 corners: Default::default(),
                 left: Default::default(),
@@ -269,7 +308,7 @@ mod tests {
     fn disc(is_plain: bool) -> Drawing {
         let is_inside =
             |y: &f32, x: f32| ((x - 8.0).powi(2) + (y - 8.0).powi(2) < 49.0).then_some(Rgb(200, 90, 40));
-        draw(Size { columns: 16, rows: 8 }, PAGE, is_plain, |_, _| true, |y| y, is_inside)
+        draw(Size { columns: 16, rows: 8 }, |_, _| PAGE, is_plain, |_, _| true, |y| y, is_inside)
     }
 
     #[test]

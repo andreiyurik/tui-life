@@ -2,7 +2,8 @@ const DONE: &str = ", u to undo";
 const TAKEN_BACK: &str = ". u takes it back";
 const AFTER_DONE: [&str; 3] = [". Next on ", ". That was the last one", ". Less than "];
 const PRESS: &str = "Press ";
-const KEYS: [&str; 29] = [
+const KEYS: [&str; 30] = [
+    "u to bring it back",
     "u to undo",
     "u to undo, P shows it",
     "u to undo, n skips just one",

@@ -125,7 +125,7 @@ impl Dial {
             let band = self.bands.iter().rev().find(|band| band.from <= share && share <= band.to)?;
             band.color_at(share)
         };
-        draw(size, self.paper, self.is_plain, may_hold, |y| y, color_at)
+        draw(size, |_, _| self.paper, self.is_plain, may_hold, |y| y, color_at)
     }
 }
 

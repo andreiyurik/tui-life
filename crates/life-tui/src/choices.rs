@@ -56,6 +56,12 @@ pub enum Asked {
     StartOver,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Tied {
+    List(String),
+    Goal(String),
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Pick {
     Place { list: Option<String>, section: Option<String> },
@@ -89,6 +95,13 @@ pub enum Pick {
     HabitState(HabitState),
     CountdownState(CountdownState),
     Remove(&'static str),
+    TieTo(Option<String>),
+    TieToANewOne,
+    TieHere(Tied),
+    CountAccount(String),
+    OpenLink(String),
+    DropLink(String),
+    AddLink,
     Attach(String),
     Manager(Option<&'static str>),
     Follow(String),

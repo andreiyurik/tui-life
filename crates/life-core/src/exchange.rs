@@ -9,6 +9,7 @@ use crate::focus::{Period, Share};
 use crate::habit::{HabitState, HabitToday};
 use crate::hours::{EVENING, LEAST_FREE, MORNING, UNKNOWN_LENGTH, clock, free_on};
 use crate::journal::Journal;
+use crate::link::host_of;
 use crate::matrix::{Quarter, Rule};
 use crate::private::Private;
 use crate::project::PROJECT;
@@ -30,6 +31,7 @@ use jiff::{ToSpan, Zoned};
 use serde::Serialize;
 use serde_json::{Value, json};
 
+pub const BIG_GOALS: &str = "big-goals";
 pub const AREAS: &[&str] = &[
     "tasks",
     "projects",
@@ -37,6 +39,7 @@ pub const AREAS: &[&str] = &[
     "board",
     "matrix",
     "timeline",
+    BIG_GOALS,
     "goals",
     "habits",
     "countdowns",
@@ -50,7 +53,7 @@ pub const AREAS: &[&str] = &[
     "statistics",
     "needs",
 ];
-const AREAS_WITHOUT_A_CHOICE: &[&str] = &["projects", "goals", "countdowns", "health", "needs"];
+const AREAS_WITHOUT_A_CHOICE: &[&str] = &["projects", BIG_GOALS, "goals", "countdowns", "health", "needs"];
 pub const PERIODS: &str =
     "days like 2026-12-28..2027-01-03, mon..fri, tomorrow, next or 2027-01, at most 3 months";
 pub const FOCUS_PERIODS: &str = "today, week, month, year, last week, or week 2026-12-20";
@@ -102,8 +105,8 @@ pub fn asked<'a>(snapshot: &Snapshot, area: &str, which: Option<&'a str>) -> Ask
             .map_or((None, which), |(rest, last)| (Some(rest.trim()).filter(|rest| !rest.is_empty()), last));
         if last.eq_ignore_ascii_case(short::ALL) {
             asked.is_whole = true;
-        } else if let Some(name) =
-            Private::named(last).filter(|_| ["goals", "needs", "calendar", "review"].contains(&area))
+        } else if let Some(name) = Private::named(last)
+            .filter(|_| [BIG_GOALS, "goals", "needs", "calendar", "review"].contains(&area))
         {
             asked.names.push(name);
         } else {
@@ -212,6 +215,7 @@ fn area(snapshot: &Snapshot, name: &str) -> Option<Value> {
         "board" => board(snapshot, "all")?,
         "matrix" => matrix(snapshot, "all")?,
         "timeline" => timeline_between(snapshot, snapshot.today.day, DAYS_ON_THE_TIMELINE - 1),
+        BIG_GOALS => as_json(&snapshot.big_goals.all),
         "goals" => as_json(&snapshot.today.goals),
         "habits" => habits(snapshot, "week")?,
         "countdowns" => as_json(&snapshot.countdowns),
@@ -524,6 +528,12 @@ pub struct Findings {
     pub things: Vec<Found>,
 }
 
+fn is_an_address(thing: &Thing, line: &str) -> bool {
+    let shown = line.trim_start_matches('…');
+    let may_have_links = !["entry", "item"].contains(&thing.what.kind());
+    may_have_links && thing.body.lines().any(|own| own.contains("://") && own.contains(shown))
+}
+
 pub fn find(store: &Store, snapshot: &Snapshot, words: &str, most: usize) -> Findings {
     let index = Index::of(store, snapshot);
     let (typed, matches) = index.find(words, most);
@@ -538,7 +548,7 @@ pub fn find(store: &Store, snapshot: &Snapshot, words: &str, most: usize) -> Fin
         },
         place: thing.place.clone(),
         day: thing.day,
-        line: thing.line_found(&typed).map(|(line, _)| line),
+        line: thing.line_found(&typed).map(|(line, _)| line).filter(|line| !is_an_address(thing, line)),
         private: match &thing.what {
             What::Goal(reference) => snapshot.private_goals.get(reference).copied(),
             what => Private::of_kind(what.kind()),
@@ -629,6 +639,11 @@ pub fn record(record: &Record) -> Value {
     let mut fields = Fields::new();
     fields.insert("ref".to_owned(), json!(record.reference));
     fields.extend(record.fields.clone());
+    if let Some(address) = fields.get("url").and_then(Value::as_str) {
+        let host = host_of(address).unwrap_or_default();
+        fields.remove("url");
+        fields.insert("host".to_owned(), json!(host));
+    }
     Value::Object(fields)
 }
 

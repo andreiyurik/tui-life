@@ -1,0 +1,466 @@
+use super::*;
+use crate::capture::{CaptureKind, parse, refusal};
+use crate::lists::drop_list;
+use crate::{Author, Snapshot};
+use jiff::civil::date;
+
+const TODAY: Date = date(2026, 12, 29);
+
+struct Home {
+    _folder: tempfile::TempDir,
+    store: Store,
+}
+
+impl Home {
+    fn new() -> Self {
+        let folder = tempfile::tempdir().unwrap();
+        let store = Store::open(folder.path(), "desktop").unwrap();
+        Self { _folder: folder, store }
+    }
+
+    fn with(changes: Vec<Change>) -> Self {
+        let mut home = Self::new();
+        home.save(changes);
+        home
+    }
+
+    fn save(&mut self, changes: Vec<Change>) {
+        self.store.commit(Author::Me, changes).unwrap();
+    }
+
+    fn on(&self, day: Date) -> Snapshot {
+        Snapshot::of(&self.store, day, day)
+    }
+
+    fn goal(&self, name: &str) -> BigGoal {
+        self.goal_on(name, self.store.records(BIG_GOAL).next().unwrap().changed.day().unwrap())
+    }
+
+    fn goal_on(&self, name: &str, day: Date) -> BigGoal {
+        self.on(day).big_goals.get(name).unwrap().clone()
+    }
+
+    fn type_in(&mut self, line: &str) -> crate::capture::Capture {
+        let capture = parse(line, TODAY, &self.on(TODAY).known).unwrap();
+        self.save(capture.changes.clone());
+        capture
+    }
+}
+
+fn goal(name: &str, more: Fields) -> Change {
+    let mut fields = fields! { "title": name, "state": "active", "begin": date(2026, 1, 1) };
+    fields.extend(more);
+    Change::set(BIG_GOAL, name, fields)
+}
+
+fn list(name: &str) -> Change {
+    Change::set("list", name, fields! { "title": name, "state": "active" })
+}
+
+fn stage(list: &str, state: &str) -> Change {
+    Change::set("project", list, fields! { "list": list, "state": state })
+}
+
+fn task(name: &str, more: Fields) -> Change {
+    let mut fields = fields! { "type": "task", "text": name, "state": "open" };
+    fields.extend(more);
+    Change::set("entry", name, fields)
+}
+
+fn focus(name: &str, day: Date, more: Fields) -> Change {
+    let mut fields = fields! { "day": day, "minutes": 60 };
+    fields.extend(more);
+    Change::set("focus", name, fields)
+}
+
+fn milestone(name: &str, state: &str) -> Change {
+    Change::set(MILESTONE, name, fields! { "big_goal": "japan", "title": name, "state": state })
+}
+
+fn value(day: Date, value: f64) -> Change {
+    Change::create("measure", fields! { "name": "subscribers", "day": day, "value": value })
+}
+
+#[test]
+fn a_big_goal_needs_only_a_name() {
+    let mut home = Home::new();
+    let capture = home.type_in("big goal Ride across all Japan");
+    assert_eq!(capture.kind, CaptureKind::BigGoal);
+    let goal = home.goal_on("ride-across-all-japan", TODAY);
+    assert_eq!((goal.title.as_str(), goal.way, goal.share), ("Ride across all Japan", Way::Open, None));
+    assert_eq!((goal.sign.as_str(), goal.next.clone()), ("motorcycle", Next::Missing));
+    assert_eq!(refusal("big goal", TODAY, &home.on(TODAY).known).unwrap(), crate::capture::BIG_GOAL_WANTED);
+    let told = refusal("goal Ride across all Japan", TODAY, &home.on(TODAY).known).unwrap();
+    assert!(told.ends_with("big goal Ride across all Japan"), "{told}");
+}
+
+#[test]
+fn done_when_decides_between_money_a_number_and_milestones() {
+    let read = |typed: &str| Plan::read(typed, TODAY);
+    let house = read("Buy a house 60 000 usd by 2031");
+    let aim = Aim { amount: 60_000.0, unit: "USD".into(), is_money: true };
+    assert_eq!((house.title.as_str(), house.aim.clone()), ("Buy a house", Some(aim)));
+    let channel = read("100 000 subscribers on YouTube by 2029");
+    assert_eq!(channel.title, "100 000 subscribers on YouTube");
+    assert_eq!(channel.measure().as_deref(), Some("subscribers"));
+    assert_eq!(read("Save $1500").aim.unwrap().amount, 1500.0);
+    assert_eq!(read("Reach 100k followers").aim.unwrap().amount, 100_000.0);
+    let mut plan = read("Speak Spanish freely");
+    assert_eq!(plan.aim, None);
+    plan.finish_line("I pass the B2 exam");
+    assert_eq!((plan.aim.clone(), plan.done_when.as_deref()), (None, Some("I pass the B2 exam")));
+    plan.finish_line("2000 words");
+    assert_eq!(plan.aim.unwrap().unit, "words");
+}
+
+#[test]
+fn a_year_is_its_last_day_and_is_told_as_a_year() {
+    for (typed, day, told) in [
+        ("2031", date(2031, 12, 31), "by 2031"),
+        ("by Sep 2028", date(2028, 9, 30), "by Sep 2028"),
+        ("2028-02", date(2028, 2, 29), "by Feb 2028"),
+        ("до сентября 2028", date(2028, 9, 30), "by Sep 2028"),
+        ("сентябрь 2028", date(2028, 9, 30), "by Sep 2028"),
+        ("may", date(2027, 5, 31), "by May 2027"),
+        ("2028-09-14", date(2028, 9, 14), "by 14 Sep 2028"),
+        ("14 Sep 2028", date(2028, 9, 14), "by 14 Sep 2028"),
+    ] {
+        let read = by_from_text(typed, TODAY);
+        assert_eq!(read, Some(day), "{typed}");
+        assert_eq!(by_told(day), told);
+    }
+    for wrong in ["", "2020", "soon", "Sep 2020", "march on"] {
+        assert_eq!(by_from_text(wrong, TODAY), None, "{wrong}");
+    }
+}
+
+fn savings(name: &str) -> [Change; 2] {
+    let account =
+        fields! { "name": name, "title": name, "type": "savings", "currency": "USD", "state": "open" };
+    let balance = fields! { "account": name, "day": date(2026, 12, 1), "amount": "14000" };
+    [Change::create("account", account), Change::create("balance", balance)]
+}
+
+#[test]
+fn one_savings_account_in_the_currency_is_taken_and_several_are_asked() {
+    let mut home = Home::with(savings("fund").to_vec());
+    home.type_in("big goal Buy a house 60000 usd by 2031");
+    let goal = home.goal_on("buy-a-house", TODAY);
+    assert_eq!((goal.way, goal.accounts.clone()), (Way::Money, vec!["fund".to_owned()]));
+    assert_eq!(goal.number_told().unwrap(), "14 000 of 60 000 USD");
+    assert_eq!(goal.private(), Some(Private::Money));
+    home.save(savings("other").to_vec());
+    home.type_in("big goal Buy a boat 9000 usd");
+    let boat = home.goal_on("buy-a-boat", TODAY);
+    assert_eq!((boat.way, boat.measure.as_deref()), (Way::Number, Some("buy-a-boat")));
+    assert_eq!(boat.private(), Some(Private::Money));
+    assert_ne!(boat.shape, goal.shape);
+    assert_ne!(boat.hue, goal.hue);
+}
+
+#[test]
+fn a_growing_number_counts_from_zero_and_a_debt_from_its_start() {
+    let more = fields! { "measure": "subscribers", "target": 60_000, "unit": "subscribers" };
+    let home = Home::with(vec![goal("tube", more), value(date(2026, 12, 1), 14_000.0)]);
+    let tube = home.goal_on("tube", TODAY);
+    assert!((tube.share.unwrap() - 0.2333).abs() < 0.001);
+    let debt = fields! { "measure": "debt", "start": 5000, "target": 0, "unit": "USD" };
+    let left = Change::create("measure", fields! { "name": "debt", "day": date(2026, 12, 1), "value": 4000 });
+    let home = Home::with(vec![goal("debt", debt), left]);
+    assert!((home.goal_on("debt", TODAY).share.unwrap() - 0.2).abs() < 0.001);
+}
+
+#[test]
+fn a_number_as_a_milestone_closes_by_itself() {
+    let more = fields! { "measure": "subscribers", "target": 100_000, "unit": "subscribers" };
+    let mut home = Home::with(vec![goal("japan", more)]);
+    home.save(milestones_from_text("1 000, 10,000, name and logo by Mar 2027", "japan", None, TODAY));
+    home.save(vec![value(date(2026, 12, 1), 900.0), value(date(2026, 12, 20), 1_240.0)]);
+    let goal = home.goal_on("japan", TODAY);
+    let told: Vec<(&str, bool)> =
+        goal.milestones.iter().map(|milestone| (milestone.title.as_str(), milestone.is_done)).collect();
+    assert_eq!(told, [("1 000", true), ("10 000", false), ("Name and logo", false)]);
+    assert_eq!(goal.milestones[0].done_on, Some(date(2026, 12, 20)));
+    assert_eq!(goal.milestones[2].by, Some(date(2027, 3, 31)));
+}
+
+#[test]
+fn a_far_number_shows_the_way_to_its_next_milestone() {
+    let more = fields! { "measure": "subscribers", "target": 100_000, "unit": "subscribers" };
+    let mut home = Home::with(vec![goal("japan", more), value(date(2026, 12, 20), 1_240.0)]);
+    assert_eq!(home.goal_on("japan", TODAY).near_hill(), None);
+    home.save(milestones_from_text("50 000, 10 000", "japan", None, TODAY));
+    let goal = home.goal_on("japan", TODAY);
+    let (near, share) = goal.near_hill().unwrap();
+    assert_eq!((near.title.as_str(), (share * 1000.0).round()), ("10 000", 124.0));
+    home.save(vec![value(date(2026, 12, 21), 40_000.0)]);
+    assert_eq!(home.goal_on("japan", TODAY).near_hill(), None, "the mountain itself is no longer bare");
+}
+
+#[test]
+fn a_finished_task_focus_a_milestone_and_more_money_are_moves() {
+    let base = || {
+        let mut home = Home::with(vec![goal("japan", fields! {}), list("trip")]);
+        home.save(vec![tie(Tied::List("trip"), "japan"), task("ferry", fields! { "list": "trip" })]);
+        home
+    };
+    let mut home = base();
+    let today = home.goal("japan").today;
+    let later = today.saturating_add(40.days());
+    assert!(home.goal_on("japan", later).last_move.is_none());
+    home.save(vec![Change::set("entry", "ferry", fields! { "state": "done", "day": today })]);
+    assert_eq!(home.goal_on("japan", later).last_move, Some(today));
+    let mut home = base();
+    home.save(vec![focus("one", today, fields! { "entry": "ferry" })]);
+    let goal = home.goal_on("japan", later);
+    assert_eq!((goal.last_move, goal.minutes_in_all), (Some(today), 60));
+    let mut home = base();
+    home.save(vec![milestone("licence", "open")]);
+    assert_eq!(home.goal_on("japan", later).last_move, None);
+    home.save(vec![finish_milestone(&home.goal_on("japan", later).milestones[0], true)]);
+    assert_eq!(home.goal_on("japan", later).last_move, Some(today));
+}
+
+#[test]
+fn less_money_and_edited_words_are_no_move() {
+    let mut home = Home::with(savings("fund").to_vec());
+    home.type_in("big goal Buy a house 60000 usd");
+    let balance = |day: Date, amount: &str| {
+        Change::create("balance", fields! { "account": "fund", "day": day, "amount": amount })
+    };
+    home.save(vec![balance(date(2026, 12, 10), "15000"), balance(date(2026, 12, 20), "9000")]);
+    let goal = home.goal_on("buy-a-house", TODAY);
+    assert_eq!(goal.last_move, Some(date(2026, 12, 10)));
+    home.save(vec![Change::set(BIG_GOAL, "buy-a-house", fields! { "why": "A garden" })]);
+    assert_eq!(home.goal_on("buy-a-house", TODAY).last_move, Some(date(2026, 12, 10)));
+}
+
+#[test]
+fn a_still_goal_tells_the_day_of_its_last_move_and_no_blame() {
+    let list_and_tie =
+        vec![goal("japan", fields! {}), list("trip"), task("ferry", fields! { "list": "trip" })];
+    let mut home = Home::with(list_and_tie);
+    home.save(vec![tie(Tied::List("trip"), "japan")]);
+    home.save(vec![focus("one", date(2026, 11, 24), fields! { "entry": "ferry" })]);
+    let still = home.goal_on("japan", TODAY);
+    assert!(still.is_still());
+    assert_eq!(still.told_state(), "still since 24 Nov");
+    home.save(vec![focus("two", TODAY, fields! { "entry": "ferry", "minutes": 5 })]);
+    let moved = home.goal_on("japan", TODAY);
+    assert_eq!((moved.is_still(), moved.told_state().as_str()), (false, "moved today"));
+}
+
+#[test]
+fn milestones_have_no_pace() {
+    let home = Home::with(vec![goal("japan", fields! {}), milestone("a", "done"), milestone("b", "open")]);
+    let goal = home.goal_on("japan", TODAY);
+    assert_eq!((goal.per_week, goal.reaches_on, goal.share), (None, None, Some(0.5)));
+    assert_eq!(goal.number_told().unwrap(), "1 of 2 milestones");
+}
+
+#[test]
+fn the_next_step_comes_from_active_projects_only() {
+    let mut home = Home::with(vec![goal("japan", fields! {}), list("trip"), list("bike"), list("other")]);
+    home.save(vec![tie(Tied::List("trip"), "japan"), tie(Tied::List("bike"), "japan")]);
+    home.save(vec![stage("trip", "idea"), stage("bike", "active")]);
+    home.save(vec![task("dream", fields! { "list": "trip" }), task("else", fields! { "list": "other" })]);
+    assert_eq!(home.goal_on("japan", TODAY).next, Next::Missing);
+    home.save(vec![task("service", fields! { "list": "bike" })]);
+    let step = Next::Step { entry: "service".into(), list: Some("bike".into()) };
+    assert_eq!(home.goal_on("japan", TODAY).next, step);
+    let waits = fields! { "state": "waiting", "waiting_for": "the bank", "ask_on": date(2027, 1, 8) };
+    home.save(vec![Change::set("project", "bike", waits)]);
+    let asked = Next::Waits {
+        list: "bike".into(),
+        waiting_for: Some("the bank".into()),
+        ask_on: Some(date(2027, 1, 8)),
+    };
+    assert_eq!(home.goal_on("japan", TODAY).next, asked);
+}
+
+#[test]
+fn a_task_with_its_own_goal_leads_where_that_goal_leads() {
+    let small = fields! {
+        "title": "Weight", "measure": "weight", "start": 84, "target": 78, "begin": date(2026, 12, 1),
+        "due": date(2027, 6, 1), "state": "active",
+    };
+    let mut home = Home::with(vec![goal("japan", fields! {}), goal("run", fields! {}), list("trip")]);
+    home.save(vec![Change::set("goal", "weight", small)]);
+    home.save(vec![tie(Tied::List("trip"), "japan"), tie(Tied::Goal("weight"), "run")]);
+    home.save(vec![task("jog", fields! { "list": "trip", "goal": "weight" })]);
+    let now = home.on(TODAY);
+    assert_eq!(now.big_goals.of_task(now.tasks.find("jog").unwrap()).unwrap().reference, "run");
+}
+
+#[test]
+fn a_project_leads_to_one_big_goal_on_two_devices() {
+    let folder = tempfile::tempdir().unwrap();
+    let mut desktop = Store::open(folder.path(), "desktop").unwrap();
+    let mut laptop = Store::open(folder.path(), "laptop").unwrap();
+    let first = vec![goal("japan", fields! {}), goal("run", fields! {}), list("trip")];
+    desktop.commit(Author::Me, first).unwrap();
+    desktop.commit(Author::Me, vec![tie(Tied::List("trip"), "japan")]).unwrap();
+    laptop.commit(Author::Me, vec![tie(Tied::List("trip"), "run")]).unwrap();
+    desktop.refresh().unwrap();
+    assert_eq!(desktop.records(TIE).count(), 1);
+    assert_eq!(Leads::of(&desktop).of_tied(Tied::List("trip")), Some("run"));
+}
+
+#[test]
+fn a_step_for_a_goal_without_a_project_makes_and_ties_a_list_in_one_undo() {
+    let mut home = Home::with(vec![goal("japan", fields! {})]);
+    let now = home.on(TODAY);
+    let (list, mut changes) = now.big_goals.all[0].place_for_a_step(&now.projects, &now.tasks).unwrap();
+    changes.push(task("ferry", fields! { "list": list }));
+    home.save(changes);
+    let step = Next::Step { entry: "ferry".into(), list: Some("japan".into()) };
+    assert_eq!(home.goal_on("japan", TODAY).next, step);
+    home.store.undo(Author::Me).unwrap();
+    let now = home.on(TODAY);
+    assert!(now.tasks.lists.is_empty() && now.tasks.open.is_empty() && now.big_goals.leads.is_empty());
+}
+
+#[test]
+fn a_dropped_list_takes_its_tie_along_and_undo_brings_both_back() {
+    let mut home = Home::with(vec![goal("japan", fields! {}), list("trip")]);
+    home.save(vec![tie(Tied::List("trip"), "japan")]);
+    home.save(drop_list(&home.store, "trip"));
+    assert_eq!(home.store.records(TIE).count(), 0);
+    home.store.undo(Author::Me).unwrap();
+    assert_eq!(home.goal_on("japan", TODAY).lists, ["trip"]);
+}
+
+#[test]
+fn letting_a_goal_go_keeps_its_projects_and_tasks() {
+    let mut home = Home::with(vec![goal("japan", fields! {}), list("trip"), milestone("a", "done")]);
+    home.save(vec![tie(Tied::List("trip"), "japan"), task("ferry", fields! { "list": "trip" })]);
+    home.save(vec![put_in_state(&home.goal_on("japan", TODAY), State::Dropped, TODAY)]);
+    let now = home.on(TODAY);
+    assert!(now.big_goals.all.is_empty() && now.big_goals.leads.is_empty());
+    assert_eq!((now.tasks.lists.len(), now.tasks.open.len()), (1, 1));
+    let undone = home.store.undo(Author::Me).unwrap().unwrap();
+    assert_eq!((undone.kind.as_str(), undone.text.as_str()), (BIG_GOAL, "japan"));
+    let back = home.goal_on("japan", TODAY);
+    assert_eq!((back.lists.len(), back.milestones.len()), (1, 1));
+}
+
+#[test]
+fn a_goal_that_waits_comes_back_with_the_next_quarter() {
+    assert_eq!(first_day_of_the_next_quarter(TODAY), date(2027, 1, 1));
+    assert_eq!(first_day_of_the_next_quarter(date(2027, 1, 1)), date(2027, 4, 1));
+    let mut home = Home::with(vec![goal("japan", fields! {})]);
+    let day = date(2027, 2, 3);
+    home.save(vec![put_in_state(&home.goal_on("japan", day), State::Waiting, day)]);
+    assert_eq!(home.goal_on("japan", day).told_state(), "waits until April");
+    home.save(vec![put_in_state(&home.goal_on("japan", day), State::Active, day)]);
+    assert_eq!(home.goal_on("japan", day).ask_on, None);
+}
+
+#[test]
+fn a_reached_goal_tells_its_days_hours_and_steps() {
+    let mut home = Home::with(vec![goal("japan", fields! {}), list("trip")]);
+    home.save(vec![tie(Tied::List("trip"), "japan")]);
+    let done = fields! { "list": "trip", "state": "done", "day": date(2026, 12, 1) };
+    home.save(vec![task("ferry", done), focus("one", date(2026, 12, 1), fields! { "entry": "ferry" })]);
+    home.save(vec![put_in_state(&home.goal_on("japan", TODAY), State::Reached, TODAY)]);
+    let now = home.on(date(2030, 1, 1));
+    let goal = now.big_goals.reached()[0].clone();
+    assert_eq!((goal.steps_done, goal.minutes_in_all, goal.share), (1, 60, Some(1.0)));
+    assert_eq!(goal.days_it_took(), days_between(goal.begin, goal.since.unwrap()));
+    assert!(now.big_goals.ahead().is_empty());
+}
+
+#[test]
+fn the_sign_comes_from_the_words_and_a_plain_flag_when_unsure() {
+    for (title, sign) in [
+        ("Buy a house", "house"),
+        ("Купить дом", "house"),
+        ("Проехать всю Японию на мотоцикле", "motorcycle"),
+        ("100 000 подписчиков на YouTube", "play"),
+        ("Speak Spanish freely", "speech"),
+        ("Run a half marathon", "race"),
+        ("Be calm", "flag"),
+        ("Brunch every month", "flag"),
+    ] {
+        assert_eq!(sign_for(title), sign, "{title}");
+    }
+}
+
+#[test]
+fn a_new_goal_gets_a_shape_and_a_colour_no_goal_in_front_has() {
+    let mut home = Home::new();
+    for title in ["One", "Two", "Three", "Four", "Five", "Six"] {
+        home.type_in(&format!("big goal {title}"));
+    }
+    let now = home.on(TODAY);
+    let looks: BTreeSet<(String, usize)> =
+        now.big_goals.all.iter().map(|goal| (goal.shape.clone(), goal.hue)).collect();
+    let shapes: BTreeSet<&str> = looks.iter().map(|(shape, _)| shape.as_str()).collect();
+    assert_eq!((looks.len(), shapes.len()), (6, 6));
+}
+
+#[test]
+fn a_goal_keeps_its_look_when_others_come_and_go() {
+    let mut home = Home::with(vec![goal("japan", fields! {}), goal("run", fields! {})]);
+    let look = |goal: BigGoal| (goal.shape, goal.hue, goal.sign);
+    let before = look(home.goal_on("run", TODAY));
+    home.save(vec![put_in_state(&home.goal_on("japan", TODAY), State::Dropped, TODAY)]);
+    home.type_in("big goal Another one");
+    assert_eq!(look(home.goal_on("run", TODAY)), before);
+}
+
+#[test]
+fn a_big_goal_with_an_unclear_measure_is_refused() {
+    let home = Home::with(vec![list("trip")]);
+    for wrong in [
+        goal("a", fields! { "measure": "km" }),
+        goal("a", fields! { "target": 10 }),
+        goal("a", fields! { "accounts": ["fund"], "target": 10 }),
+        goal("a", fields! { "by": date(2025, 1, 1) }),
+        goal("a", fields! { "sign": "rocket" }),
+        Change::create(TIE, fields! { "big_goal": "a", "list": "trip" }),
+    ] {
+        assert!(home.store.validate(std::slice::from_ref(&wrong)).is_err(), "{wrong:?}");
+    }
+}
+
+#[test]
+fn old_kinds_have_no_new_field_for_big_goals() {
+    for kind in ["entry", "list", "project", "goal", "habit", "focus", "review", "attachment"] {
+        for name in ["big_goal", "tie", "link", "links", "url"] {
+            assert!(!crate::schema::has_field(kind, name), "{kind}.{name}");
+        }
+    }
+}
+
+#[test]
+fn hours_in_a_project_that_leads_to_a_big_goal_count_as_goal_time() {
+    let mut home = Home::with(vec![goal("japan", fields! {}), list("trip"), list("other")]);
+    home.save(vec![task("ferry", fields! { "list": "trip" }), task("else", fields! { "list": "other" })]);
+    let one = focus("one", TODAY, fields! { "entry": "ferry" });
+    home.save(vec![one, focus("two", TODAY, fields! { "entry": "else", "minutes": 30 })]);
+    let effort = |home: &Home| home.on(TODAY).review_of(crate::review::monday_of(TODAY)).effort;
+    let without = effort(&home);
+    assert_eq!((without.total_on_goals(), without.total_rest()), (0, 90));
+    assert!(!serde_json::to_string(&without).unwrap().contains("by_big_goal"));
+    home.save(vec![tie(Tied::List("trip"), "japan")]);
+    let with = effort(&home);
+    assert_eq!((with.total_on_goals(), with.total_rest()), (60, 30));
+    assert_eq!(with.by_big_goal, [("japan".to_owned(), 60)]);
+}
+
+#[test]
+fn a_search_finds_a_big_goal_its_milestones_and_its_links() {
+    let mut home =
+        Home::with(vec![goal("japan", fields! { "why": "Since school" }), milestone("Sapporo", "open")]);
+    let link = crate::link::add(&home.store, Owner::BigGoal("japan"), "https://ferry.example/book").unwrap();
+    home.save(link);
+    let now = home.on(TODAY);
+    let index = crate::find::Index::of(&home.store, &now);
+    for (typed, sort) in
+        [("japan", "big goal"), ("school", "big goal"), ("sapporo", "milestone"), ("ferry", "big goal")]
+    {
+        let (_, matches) = index.find(typed, 5);
+        assert!(matches.best.iter().any(|(_, thing)| thing.sort == sort), "{typed}");
+    }
+}

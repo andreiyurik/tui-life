@@ -687,6 +687,7 @@ fn account_in(capture: &Capture) -> Option<KnownAccount> {
         title: text("title")?,
         currency: text("currency")?,
         is_for_spending: matches!(account_type, "bank" | "cash" | "card"),
+        is_savings: account_type == "savings",
         balance: plain(text("amount")?.parse::<Decimal>().ok()?),
     })
 }

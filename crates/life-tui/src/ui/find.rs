@@ -491,6 +491,17 @@ impl Ui {
                 self.go(Page::Projects);
                 self.show_projects_view(view);
             }
+            Doing::GoalsView(view) => {
+                self.go(Page::Goals);
+                self.show_goals_view(view);
+            }
+            Doing::Links => self.choose_link(),
+            Doing::TieToABigGoal => self.perform(Act::TakeBreak),
+            Doing::Calm(is_calm) => {
+                self.0.screen.update(|screen| screen.tasks.views.move_calmly(is_calm));
+                self.remember_views();
+                self.say(if is_calm { "Pictures stand still now" } else { "Animations play again" });
+            }
             Doing::CalendarView(view) => {
                 self.go(Page::Calendar);
                 self.show_view(view);
@@ -574,7 +585,7 @@ impl Ui {
                 self.open_day(*day);
                 true
             }
-            What::Goal(_) => self.show_on(Page::Goals, what),
+            What::Goal(_) | What::BigGoal(_) | What::Milestone { .. } => self.show_on(Page::Goals, what),
             What::Habit(reference) => {
                 self.show_on_goals(RowId::Habit(reference.clone()));
                 true
@@ -726,6 +737,8 @@ fn row_of(what: &What) -> Option<RowId> {
         What::Tasks(filter) => RowId::List(filter.clone()),
         What::Folder(name) => RowId::Folder(name.clone()),
         What::Goal(reference) => RowId::Goal(reference.clone()),
+        What::BigGoal(reference) => RowId::BigGoal(reference.clone()),
+        What::Milestone { reference, .. } => RowId::Milestone(reference.clone()),
         What::Habit(reference) => RowId::Habit(reference.clone()),
         What::Countdown(reference) => RowId::Countdown(reference.clone()),
         What::Measure(name) => RowId::Measure(name.clone()),

@@ -1,4 +1,7 @@
 use super::{LETTERS_OF_A_TITLE, Page, Question, days_left, number_of, pace_of, percent, rounded};
+use crate::big_goal::{BIG_GOAL, BigGoal};
+use crate::context::BigGoalNow;
+use crate::exchange::BIG_GOALS;
 use crate::goal::GoalNow;
 use crate::health::{Health, MeasureNow};
 use crate::library::{Item, ItemState, ItemType};
@@ -42,6 +45,29 @@ pub(super) fn goal_told(goal: &GoalNow, today: Date) -> String {
         told += &format!("\n  Plan: {}", shortened(plan, LETTERS_OF_A_REASON));
     }
     told
+}
+
+pub(super) fn big_goals(question: &Question<'_>) -> Page {
+    let goals = &question.snapshot.big_goals;
+    let mut page = question.page("Big goals");
+    let now =
+        |goal: &&BigGoal| BigGoalNow::of(goal, question.snapshot, question.may_tell(goal.private())).told();
+    let ahead = goals.ahead();
+    let in_front: Vec<String> = goals.in_front().map(|goal| now(&goal)).collect();
+    if ahead.is_empty() {
+        page.say("There is no big goal now.");
+    }
+    let later: Vec<String> = ahead.iter().skip(in_front.len()).map(now).collect();
+    page.some("In front", ["big goal", "big goals"], in_front, GOALS);
+    page.some("Later", ["later big goal", "later big goals"], later, GOALS);
+    let reached: Vec<String> = goals.reached().iter().rev().map(now).collect();
+    page.some("Reached", ["reached big goal", "reached big goals"], reached, GOALS);
+    let hidden = ahead.iter().filter_map(|goal| goal.private()).filter(|one| !question.may_tell(Some(*one)));
+    question.hide(&mut page, BIG_GOALS, "number", &hidden.collect::<Vec<_>>());
+    page.more = ahead
+        .first()
+        .map(|goal| format!("One in full: {}", question.caller.record(BIG_GOAL, &goal.reference)));
+    page
 }
 
 pub(super) fn goals(question: &Question<'_>) -> Page {

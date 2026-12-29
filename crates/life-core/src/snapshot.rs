@@ -1,3 +1,4 @@
+use crate::big_goal::{self, BigGoals};
 use crate::calendar::Calendar;
 use crate::capture::{Known, KnownHabit, KnownThing};
 use crate::countdown::Countdowns;
@@ -6,6 +7,7 @@ use crate::goal::private_ones;
 use crate::health::Health;
 use crate::journal::Journal;
 use crate::library::Library;
+use crate::link::Links;
 use crate::money::{Book, Money};
 use crate::need::{Need, needs};
 use crate::private::Private;
@@ -27,6 +29,8 @@ pub struct Snapshot {
     pub today: Today,
     pub tasks: Tasks,
     pub projects: Projects,
+    pub big_goals: BigGoals,
+    pub links: Links,
     pub journal: Journal,
     pub calendar: Calendar,
     pub health: Health,
@@ -79,6 +83,16 @@ impl Snapshot {
         let countdowns = Countdowns::of(store, day);
         let finishes = Finishes::of(store, &tasks, &TimeZone::system());
         let projects = Projects::of(store, &tasks, &entries, &focus, day);
+        let big_goals = BigGoals::of(&big_goal::Sources {
+            store,
+            entries: &entries,
+            tasks: &tasks,
+            projects: &projects,
+            focus: &focus,
+            measures: &measures,
+            book: &book,
+            today: day,
+        });
         let weeks = Weeks::of(&Sources {
             store,
             entries: &entries,
@@ -87,6 +101,7 @@ impl Snapshot {
             today: &today,
             library: &library,
             focus: &focus,
+            leads: &big_goals.leads,
         });
         let review = weeks.review_now(&today, &entries);
         let mut known = Known::of(&book, &measures, &today.goals, day);
@@ -98,12 +113,16 @@ impl Snapshot {
         known.things = things(&tasks, &today);
         known.habits = habits(&today);
         known.projects = Projects::recorded(store);
+        known.big_goals = BigGoals::known(store);
+        known.learn_the_numbers_of(&big_goals);
         Self {
             needs: needs(&today.goals, &projects, &health, &money, &review, day),
             private_goals: private_ones(store, &measures, &book),
             known,
             focus,
             projects,
+            big_goals,
+            links: Links::of(store),
             tasks,
             journal: Journal::with(&entries, journal_day, day),
             calendar: Calendar::of(&entries, &money.bills, &today.goals, &countdowns.active, day),

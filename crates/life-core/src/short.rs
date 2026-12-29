@@ -287,6 +287,7 @@ fn page_of(question: &Question<'_>, area: &str) -> Option<Page> {
         "habits" => days::habits(question)?,
         "review" => days::review(question)?,
         "money" => money::money(question)?,
+        exchange::BIG_GOALS => life::big_goals(question),
         "goals" => life::goals(question),
         "countdowns" => life::countdowns(question),
         "health" => life::health(question),

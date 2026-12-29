@@ -1,5 +1,6 @@
 mod typed;
 
+use crate::big_goal::{self, BIG_GOAL, MILESTONE};
 use crate::calendar::day_to_go;
 use crate::capture::TAPE_MEASURES;
 use crate::countdown::CountdownType;
@@ -7,6 +8,7 @@ use crate::event::Value;
 use crate::filter::Filter;
 use crate::habit::{DailyAmount, HabitState};
 use crate::health::{BODY_FAT, WEIGHT};
+use crate::link::{Link, Owner};
 use crate::money::{amount_text, capitalized};
 use crate::series::days_between;
 use crate::snapshot::Snapshot;
@@ -31,6 +33,8 @@ pub enum What {
     Section { list: String, section: String },
     Folder(String),
     Goal(String),
+    BigGoal(String),
+    Milestone { reference: String, big_goal: String },
     Habit(String),
     Countdown(String),
     Measure(String),
@@ -55,6 +59,8 @@ impl What {
             Self::Section { .. } => "section",
             Self::Folder(_) => "folder",
             Self::Goal(_) => "goal",
+            Self::BigGoal(_) => BIG_GOAL,
+            Self::Milestone { .. } => MILESTONE,
             Self::Habit(_) => "habit",
             Self::Countdown(_) => "countdown",
             Self::Measure(_) => "measure",
@@ -74,6 +80,8 @@ impl What {
             Self::Entry(reference)
             | Self::Folder(reference)
             | Self::Goal(reference)
+            | Self::BigGoal(reference)
+            | Self::Milestone { reference, .. }
             | Self::Habit(reference)
             | Self::Countdown(reference)
             | Self::Measure(reference)
@@ -292,6 +300,7 @@ fn places_of_tasks(snapshot: &Snapshot) -> Vec<Thing> {
         let place = folder.map(|folder| format!("in {folder}")).unwrap_or_default();
         things.push(
             filter(Filter::List(list.reference.clone()), "list")
+                .with_body([Some(links_told(snapshot.links.on(Owner::List(&list.reference))).as_str())])
                 .placed(place)
                 .closed_when(!list.is_active(), "archived"),
         );
@@ -312,6 +321,11 @@ fn places_of_tasks(snapshot: &Snapshot) -> Vec<Thing> {
     things
 }
 
+fn links_told(links: &[Link]) -> String {
+    let told = links.iter().map(|link| format!("{} {}", link.name.as_deref().unwrap_or_default(), link.url));
+    told.collect::<Vec<_>>().join("\n")
+}
+
 fn records_of(store: &Store, snapshot: &Snapshot) -> Vec<Thing> {
     let today = snapshot.today.day;
     let mut things = Vec::new();
@@ -324,6 +338,23 @@ fn records_of(store: &Store, snapshot: &Snapshot) -> Vec<Thing> {
                 .closed_when(state == "dropped", "dropped")
                 .on(day_of(record, "due"), today),
         );
+    }
+    for goal in &snapshot.big_goals.all {
+        let words = [&goal.done_when, &goal.obstacle, &goal.why].map(Option::as_deref);
+        let links = links_told(snapshot.links.on(Owner::BigGoal(&goal.reference)));
+        things.push(
+            Thing::new(What::BigGoal(goal.reference.clone()), "big goal", &goal.title)
+                .with_body(words.into_iter().chain([Some(links.as_str())]))
+                .closed_when(goal.state == big_goal::State::Reached, "reached")
+                .on(goal.by, today),
+        );
+        things.extend(goal.milestones.iter().map(|milestone| {
+            let what =
+                What::Milestone { reference: milestone.reference.clone(), big_goal: goal.reference.clone() };
+            Thing::new(what, "milestone", &milestone.title)
+                .placed(format!("in {}", goal.title))
+                .closed_when(milestone.is_done, "done")
+        }));
     }
     for habit in snapshot.today.habits.iter().chain(&snapshot.today.resting) {
         let daily = habit.daily.as_ref().map(DailyAmount::told).unwrap_or_default();

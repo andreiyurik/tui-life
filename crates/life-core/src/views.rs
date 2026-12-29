@@ -118,6 +118,28 @@ impl ProjectsView {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum GoalsView {
+    Mountains,
+    Goals,
+}
+
+impl GoalsView {
+    pub const ALL: [Self; 2] = [Self::Mountains, Self::Goals];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Mountains => "Mountains",
+            Self::Goals => "Goals and habits",
+        }
+    }
+
+    pub fn next(self) -> Self {
+        Self::ALL[(self as usize + 1) % Self::ALL.len()]
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct TimelineChoices {
@@ -233,6 +255,12 @@ struct Saved {
     manager: Option<String>,
     #[serde(default, skip_serializing_if = "ProjectsView::is_usual")]
     projects: ProjectsView,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    goals: Option<GoalsView>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    is_calm: bool,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    celebrated: BTreeSet<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -328,6 +356,30 @@ impl Views {
 
     pub fn show_projects(&mut self, view: ProjectsView) {
         self.saved.projects = view;
+    }
+
+    pub fn goals(&self) -> Option<GoalsView> {
+        self.saved.goals
+    }
+
+    pub fn show_goals(&mut self, view: GoalsView) {
+        self.saved.goals = Some(view);
+    }
+
+    pub fn is_calm(&self) -> bool {
+        self.saved.is_calm
+    }
+
+    pub fn move_calmly(&mut self, is_calm: bool) {
+        self.saved.is_calm = is_calm;
+    }
+
+    pub fn has_celebrated(&self, big_goal: &str) -> bool {
+        self.saved.celebrated.contains(big_goal)
+    }
+
+    pub fn celebrate(&mut self, big_goal: &str, is_celebrated: bool) {
+        turn(&mut self.saved.celebrated, big_goal, is_celebrated);
     }
 
     pub fn manager(&self) -> Option<&str> {

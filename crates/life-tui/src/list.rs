@@ -379,13 +379,13 @@ pub fn paint_entry(canvas: &mut Canvas<'_, '_>, line: Area, screen: &Screen, ent
     let mut x = line.x + INDENT;
     if let Some(time) = &entry.time {
         let ink = Ink::new(if done || entry.expected || is_over { palette.muted } else { palette.cool });
-        let end = entry.ends_at().filter(|_| !screen.is_on_goals() && !screen.is_on_cockpit());
+        let end = entry.ends_at().filter(|_| !screen.is_on_the_goals_page() && !screen.is_on_cockpit());
         x = canvas.text(x, line.y, &time_text(time, end), ink) + 2;
     }
     let mut end = line.right();
     let has_room = line.width >= ROOM_FOR_FACTS;
-    let notes = if has_room || !screen.is_on_goals() { notes(screen, entry) } else { String::new() };
-    if line.width >= ROOM_FOR_FACTS || screen.is_on_goals() {
+    let notes = if has_room || !screen.is_on_the_goals_page() { notes(screen, entry) } else { String::new() };
+    if line.width >= ROOM_FOR_FACTS || screen.is_on_the_goals_page() {
         let title = x + canvas.width_of(&entry.text);
         let wanted = title + canvas.width_of(&notes) + 4;
         let least = match screen.is_on_cockpit() {
@@ -398,7 +398,7 @@ pub fn paint_entry(canvas: &mut Canvas<'_, '_>, line: Area, screen: &Screen, ent
                 _ => line.width / 3,
             };
             let text = canvas.fit(&text, room);
-            let is_aside = at > 0 && (screen.is_on_goals() || screen.is_on_cockpit());
+            let is_aside = at > 0 && (screen.is_on_the_goals_page() || screen.is_on_cockpit());
             let least = if is_aside { wanted } else { least };
             if end - canvas.width_of(&text) < least {
                 break;
@@ -449,7 +449,7 @@ pub const REPEATS: &str = "↻";
 fn notes(screen: &Screen, entry: &Entry) -> String {
     let last = entry
         .last_day
-        .filter(|_| !screen.is_on_goals())
+        .filter(|_| !screen.is_on_the_goals_page())
         .map(|last| last.strftime("to %a %-d %b").to_string());
     last.into_iter().chain(every_note(screen, entry)).collect::<Vec<_>>().join("  ")
 }
@@ -512,7 +512,7 @@ pub fn goal_of(palette: Palette, screen: &Screen, entry: &Entry) -> Option<(Stri
 fn facts(palette: Palette, screen: &Screen, entry: &Entry, done: bool) -> Vec<(String, Ink)> {
     let muted = Ink::new(palette.muted);
     let mut facts = Vec::new();
-    if screen.is_on_goals() {
+    if screen.is_on_the_goals_page() {
         facts.push(day_of_step(palette, screen, entry));
         facts.extend(place(palette, screen, entry));
         return facts;

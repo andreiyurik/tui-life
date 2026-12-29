@@ -5,8 +5,11 @@ use crate::cockpit::{Closing, OnCockpit, reason_told};
 use crate::goals::{color_of, time_left_told};
 use crate::keys::Act;
 use crate::list::Item;
+use crate::mountains::OnBigGoal;
 use crate::panel::{big_number, wrapped};
+use crate::range::hue_of;
 use crate::screen::{Hit, RowId, Screen};
+use life_core::big_goal::BigGoal;
 use life_core::goal::GoalNow;
 use life_core::one_thing::{Candidate, Reason};
 use life_core::series::days_between;
@@ -131,6 +134,20 @@ impl Page<'_> {
         }
         let place = Area::new(self.area.x, self.y, self.area.width, 1);
         self.screen.mark(place, Hit::OnCockpit(OnCockpit::Goal(goal.reference.clone())));
+        self.y += 1;
+    }
+
+    fn big_goal(&mut self, canvas: &mut Canvas<'_, '_>, goal: &BigGoal) {
+        let palette = canvas.palette;
+        let (title, width) = (format!("▲ {}", goal.title), self.area.width);
+        let ink = Ink::new(hue_of(palette, goal.hue));
+        let end = canvas.text(self.area.x, self.y, &canvas.fit(&title, width), ink);
+        let told = goal.number_told().unwrap_or_default();
+        if end + 2 + canvas.width_of(&told) <= self.area.right() {
+            canvas.text(end + 2, self.y, &told, Ink::new(palette.muted));
+        }
+        let look = Hit::OnBigGoal(OnBigGoal::Look, goal.reference.clone());
+        self.screen.mark(Area::new(self.area.x, self.y, width, 1), look);
         self.y += 1;
     }
 
@@ -289,7 +306,9 @@ fn paint_main(canvas: &mut Canvas<'_, '_>, page: &mut Page<'_>, entry: &Entry) {
     let goal = entry.goal.as_deref().and_then(|goal| screen.goal(goal));
     let time = screen.progress_on(entry);
     let has_progress = time.planned.is_some() || time.done > 0 || !entry.subtasks.is_empty();
-    page.rows_below_the_title += i32::from(goal.is_some()) + if has_progress { 2 } else { 0 };
+    let big_goal = screen.data.big_goals.of_task(entry).filter(|_| goal.is_none() || page.is_large);
+    page.rows_below_the_title +=
+        i32::from(goal.is_some()) + i32::from(big_goal.is_some()) + if has_progress { 2 } else { 0 };
     if !is_done {
         page.stretch_for(&entry.text);
     }
@@ -297,6 +316,9 @@ fn paint_main(canvas: &mut Canvas<'_, '_>, page: &mut Page<'_>, entry: &Entry) {
     page.title(canvas, &entry.text, &id, is_done);
     if let Some(goal) = goal {
         page.goal(canvas, goal);
+    }
+    if let Some(goal) = big_goal {
+        page.big_goal(canvas, goal);
     }
     let is_chosen = screen.is_selected(&id);
     let key = |key: &'static str| if is_chosen { key } else { "" };

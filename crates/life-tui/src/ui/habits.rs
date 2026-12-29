@@ -10,6 +10,7 @@ use jiff::civil::Date;
 use life_core::countdown::{self, CountdownState};
 use life_core::habit::{self, HabitDay, HabitState, HabitToday, Logged, PartOfDay};
 use life_core::timer::Subject;
+use life_core::views::GoalsView;
 use life_core::{Change, fields};
 
 const HOW_TO_TYPE: &str = "3 adds, -1 takes back, =6 sets the day, all fills it";
@@ -375,6 +376,9 @@ impl Ui {
     pub(super) fn show_on_goals(&self, id: RowId) {
         let from = self.standing();
         self.go(Page::Goals);
+        if !matches!(id, RowId::BigGoal(_) | RowId::Milestone(_)) {
+            self.show_goals_view(GoalsView::Goals);
+        }
         self.0.screen.update(|screen| {
             let is_resting = match &id {
                 RowId::Habit(habit) => screen.habit(habit).is_some_and(|habit| !habit.is_active()),

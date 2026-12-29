@@ -114,6 +114,8 @@ impl Ui {
             MouseEventKind::ScrollRight if self.wheel_on_library(x, y, 1, true) => {}
             MouseEventKind::ScrollUp if self.wheel_on_list(x, y, -1) => {}
             MouseEventKind::ScrollDown if self.wheel_on_list(x, y, 1) => {}
+            MouseEventKind::ScrollUp if self.wheel_on_mountains(-1) => {}
+            MouseEventKind::ScrollDown if self.wheel_on_mountains(1) => {}
             MouseEventKind::ScrollUp if self.wheel_on_money(x, y, -1) => {}
             MouseEventKind::ScrollDown if self.wheel_on_money(x, y, 1) => {}
             MouseEventKind::ScrollUp => self.wheel(hit.as_ref(), -1),
@@ -282,6 +284,7 @@ impl Ui {
             Hit::TasksView(_) | Hit::Side(_) | Hit::AddTo(_) => {}
             Hit::AddHere | Hit::NewSection | Hit::Rules(_) | Hit::Nothing => {}
             Hit::OnHabit(..) | Hit::Habits | Hit::Library(_) | Hit::Ask(_) | Hit::OnGoal(..) => {}
+            Hit::OnBigGoal(..) | Hit::GoalsView(_) => {}
             Hit::OnCockpit(_) | Hit::OnReview(_) | Hit::OnMoney(_) | Hit::OnDesk(_) => {}
             Hit::OnBoard(_) => {}
             Hit::HabitMonth(by) => {
@@ -479,6 +482,8 @@ impl Ui {
             }
             Hit::ShowTask(task) => self.show_in_list_of(&task),
             Hit::OnGoal(what, goal) => self.do_on_goal(what, &goal),
+            Hit::OnBigGoal(what, goal) => self.do_on_big_goal(what, &goal),
+            Hit::GoalsView(view) => self.show_goals_view(view),
             Hit::OnCockpit(what) => self.do_on_cockpit(what),
             Hit::OnReview(what) => self.do_on_review(what),
             Hit::OnMoney(what) => self.do_on_money(what),

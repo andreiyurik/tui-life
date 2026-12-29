@@ -1,3 +1,4 @@
+use crate::big_goal::{BigGoal, MOST_IN_FRONT, Next, State};
 use crate::calendar::{Plan, PlanKind};
 use crate::caller::Caller;
 use crate::goal::GoalNow;
@@ -181,6 +182,58 @@ impl Aim {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct BigGoalNow {
+    #[serde(rename = "ref")]
+    pub reference: String,
+    pub title: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub number: Option<String>,
+    pub state: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub by: Option<Date>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next_step: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub waiting_for: Option<String>,
+    #[serde(skip)]
+    is_moving: bool,
+}
+
+impl BigGoalNow {
+    pub fn of(goal: &BigGoal, snapshot: &Snapshot, may_tell_its_number: bool) -> Self {
+        let brief = |text: &str| shortened(text, short::LETTERS_OF_A_TITLE);
+        let (next_step, waiting_for) = match &goal.next {
+            Next::Step { entry, .. } => (snapshot.tasks.find(entry).map(|step| brief(&step.text)), None),
+            Next::Waits { waiting_for, .. } => (None, waiting_for.as_deref().map(brief)),
+            Next::Missing => (None, None),
+        };
+        Self {
+            reference: goal.reference.clone(),
+            title: brief(&goal.title),
+            number: goal.number_told().filter(|_| may_tell_its_number),
+            state: goal.told_state(),
+            by: goal.by,
+            next_step,
+            waiting_for,
+            is_moving: goal.state == State::Active,
+        }
+    }
+
+    pub fn told(&self) -> String {
+        let next = match (&self.next_step, &self.waiting_for) {
+            _ if !self.is_moving => None,
+            (Some(step), _) => Some(format!("next {step}")),
+            (None, Some(reason)) => Some(format!("waits for {reason}")),
+            (None, None) => Some("no next step".to_owned()),
+        };
+        let by = self.by.map(|day| format!("by {day}"));
+        let facts = [self.number.clone(), Some(self.state.clone()), by, next];
+        let facts = facts.into_iter().flatten().collect::<Vec<_>>().join(", ");
+        format!("{}: {facts} (ref {})", self.title, self.reference)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct ProjectNow {
     #[serde(rename = "ref")]
     pub reference: String,
@@ -328,6 +381,7 @@ impl Hidden {
 pub struct LeftOut {
     pub today: usize,
     pub next_days: usize,
+    pub big_goals: usize,
     pub goals: usize,
     pub projects: usize,
     pub stuck: usize,
@@ -343,6 +397,7 @@ impl LeftOut {
         [
             (self.today, ["of today"; 2]),
             (self.next_days, ["of the next 6 days"; 2]),
+            (self.big_goals, ["big goal", "big goals"]),
             (self.goals, ["goal", "goals"]),
             (self.projects, ["project", "projects"]),
             (self.stuck, ["stuck"; 2]),
@@ -369,6 +424,7 @@ pub struct Context {
     pub free: Vec<FreeTime>,
     pub done_today: usize,
     pub next_days: Vec<Thing>,
+    pub big_goals: Vec<BigGoalNow>,
     pub goals: Vec<Aim>,
     pub projects: Vec<ProjectNow>,
     pub stuck: Vec<Stuck>,
@@ -439,6 +495,13 @@ impl Context {
         let (things, today_left) = cut(things, size.most(8, 30));
         let (next_days, next_days_left) = cut(next_days(snapshot), size.most(6, 30));
 
+        let big_goals = &snapshot.big_goals;
+        let may_tell = |private: Option<Private>| private.is_none_or(|private| asked.names(private));
+        let in_front =
+            big_goals.in_front().map(|goal| BigGoalNow::of(goal, snapshot, may_tell(goal.private())));
+        let (in_front, _) = cut(in_front.collect(), MOST_IN_FRONT);
+        let big_goals_left = big_goals.ahead().len() - in_front.len();
+
         let open_goals: Vec<&GoalNow> =
             today.goals.iter().filter(|goal| Private::of_goal(goal).is_none()).collect();
         let goals = open_goals.iter().map(|goal| Aim::of(goal, size)).collect();
@@ -494,6 +557,7 @@ impl Context {
             size,
             is_empty: snapshot.entries.is_empty()
                 && today.goals.is_empty()
+                && big_goals.all.is_empty()
                 && today.habits.is_empty()
                 && snapshot.tasks.lists.is_empty(),
             one_thing: main.map(|entry| Thing::of(entry, snapshot)),
@@ -501,6 +565,7 @@ impl Context {
             free: free_from(snapshot, now),
             done_today: entries().filter(|entry| entry.state == EntryState::Done).count(),
             next_days,
+            big_goals: in_front,
             goals,
             projects,
             stuck,
@@ -513,6 +578,7 @@ impl Context {
             left_out: LeftOut {
                 today: today_left,
                 next_days: next_days_left,
+                big_goals: big_goals_left,
                 goals: goals_left,
                 projects: projects_left,
                 stuck: stuck_left,
@@ -541,6 +607,7 @@ impl Context {
             self.projects.len(),
             self.stuck.len(),
             self.waits.len(),
+            self.big_goals.len(),
         ];
         let longest = lengths.iter().copied().max().filter(|length| *length > 0);
         let Some(part) = longest.and_then(|longest| lengths.iter().rposition(|length| *length == longest))
@@ -553,7 +620,8 @@ impl Context {
             2 => self.goals.pop().map(|_| &mut left.goals),
             3 => self.projects.pop().map(|_| &mut left.projects),
             4 => self.stuck.pop().map(|_| &mut left.stuck),
-            _ => self.waits.pop().map(|_| &mut left.waits),
+            5 => self.waits.pop().map(|_| &mut left.waits),
+            _ => self.big_goals.pop().map(|_| &mut left.big_goals),
         };
         count.is_some_and(|count| {
             *count += 1;
@@ -581,6 +649,7 @@ impl Context {
         lines.extend((self.done_today > 0).then(|| format!("Done already: {}", self.done_today)));
         page.part("Today", lines);
         page.part("Next 6 days", self.next_days.iter().map(Thing::told_with_its_day).collect());
+        page.part("Big goals", self.big_goals.iter().map(BigGoalNow::told).collect());
         page.part("Goals", self.goals.iter().map(Aim::told).collect());
         page.part("Projects", self.projects.iter().map(|project| project.told(self.day)).collect());
         page.part("Stuck", self.stuck.iter().map(Stuck::told).collect());
@@ -637,7 +706,7 @@ impl Context {
             lines.push(format!("Not told here: {elsewhere}"));
         }
         lines.push(format!(
-            "One area: {}, projects, goals, calendar, focus, review. By words: {}",
+            "One area: {}, projects, big-goals, goals, calendar, focus, review. By words: {}",
             self.caller.show("tasks", ""),
             self.caller.find()
         ));

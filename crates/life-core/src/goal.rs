@@ -77,7 +77,7 @@ pub struct Reached {
     pub on: Date,
 }
 
-fn is_health(store: &Store, measure: &str, unit: &str) -> bool {
+pub(crate) fn is_health(store: &Store, measure: &str, unit: &str) -> bool {
     is_about_the_body(measure, unit) || store.record(TRACKED, measure).is_some()
 }
 

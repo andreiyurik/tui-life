@@ -40,6 +40,7 @@ mod health;
 mod journal;
 mod library;
 mod money;
+mod mountains;
 mod obvious;
 mod projects;
 mod review;
@@ -500,27 +501,27 @@ fn every_hotkey_does_the_same_on_a_russian_layout() {
         (Page::Library, "j", "o", "щ"),
         (Page::Library, "", "w", "ц"),
         (Page::Library, "", "r4", "к4"),
-        (Page::Goals, "", "l", "д"),
-        (Page::Goals, "l", "h", "р"),
-        (Page::Goals, "lj", "!", "!"),
-        (Page::Goals, "lj", "t", "е"),
-        (Page::Goals, "", "ACall Anna\r", "ФCall Anna\r"),
-        (Page::Goals, "l", "oCall Anna\r", "щCall Anna\r"),
-        (Page::Goals, "", "gl", "пд"),
-        (Page::Goals, "l", "gl", "пд"),
-        (Page::Goals, "\t\tjjj", "X", "Ч"),
-        (Page::Goals, "\t\tjjj", "+", "+"),
-        (Page::Goals, "\t\tjjj", "-", "-"),
-        (Page::Goals, "\t\t", "J", "О"),
-        (Page::Goals, "\t\tj", "K", "Л"),
-        (Page::Goals, "\t\tl", "h", "р"),
-        (Page::Goals, "\t\tl", "k", "л"),
-        (Page::Goals, "\t\tl", "[", "х"),
-        (Page::Goals, "\t\tlk", "t", "е"),
-        (Page::Goals, "\t\tlk", "j", "о"),
-        (Page::Goals, "\t\tlk", "x", "ч"),
-        (Page::Goals, "\t\tl", "gg", "пп"),
-        (Page::Goals, "\t\t\t\t", "!", "!"),
+        (Page::Goals, "v", "l", "д"),
+        (Page::Goals, "vl", "h", "р"),
+        (Page::Goals, "vlj", "!", "!"),
+        (Page::Goals, "vlj", "t", "е"),
+        (Page::Goals, "v", "ACall Anna\r", "ФCall Anna\r"),
+        (Page::Goals, "vl", "oCall Anna\r", "щCall Anna\r"),
+        (Page::Goals, "v", "gl", "пд"),
+        (Page::Goals, "vl", "gl", "пд"),
+        (Page::Goals, "v\t\tjjj", "X", "Ч"),
+        (Page::Goals, "v\t\tjjj", "+", "+"),
+        (Page::Goals, "v\t\tjjj", "-", "-"),
+        (Page::Goals, "v\t\t", "J", "О"),
+        (Page::Goals, "v\t\tj", "K", "Л"),
+        (Page::Goals, "v\t\tl", "h", "р"),
+        (Page::Goals, "v\t\tl", "k", "л"),
+        (Page::Goals, "v\t\tl", "[", "х"),
+        (Page::Goals, "v\t\tlk", "t", "е"),
+        (Page::Goals, "v\t\tlk", "j", "о"),
+        (Page::Goals, "v\t\tlk", "x", "ч"),
+        (Page::Goals, "v\t\tl", "gg", "пп"),
+        (Page::Goals, "v\t\t\t\t", "!", "!"),
         (Page::Review, "", "v", "м"),
         (Page::Money, "", "[", "х"),
         (Page::Money, "[[", "]", "ъ"),
@@ -722,7 +723,7 @@ fn arrows_and_ctrl_keys_walk_through_the_suggestions_on_both_layouts() {
 
 #[test]
 fn tab_on_an_empty_line_shows_every_command() {
-    let stage = Stage::demo(Page::Cockpit);
+    let stage = Stage::new(130, 48, Page::Cockpit, true);
     stage.press(&["a", "tab"]);
     for recipe in RECIPES.iter().filter(|recipe| !recipe.word.is_empty()) {
         assert!(stage.shows(recipe.example), "no {:?} in\n{}", recipe.example, stage.app.text());
@@ -831,6 +832,7 @@ fn a_new_goal_can_be_filled_in_as_a_form() {
 #[test]
 fn a_form_changes_only_what_was_typed_and_can_clear_a_field() {
     let stage = Stage::demo(Page::Goals);
+    stage.press(&["v"]);
     assert_eq!(stage.selected_title(), "Launch the product");
     stage.press(&["i"]);
     stage.press(&["ctrl+u"]);

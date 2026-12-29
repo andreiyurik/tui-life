@@ -17,6 +17,7 @@ use life_core::store::Reverted;
 use life_core::text::days_told;
 use life_core::today::{Entry, EntryState, EntryType};
 use life_core::tracked::TRACKED;
+use life_core::views::GoalsView;
 use life_core::{Author, Change, fields};
 
 fn steps_closed(changes: &[Change]) -> usize {
@@ -84,6 +85,9 @@ impl Ui {
             self.open_questions();
             return;
         }
+        if self.act_on_ties_and_links(act) {
+            return;
+        }
         if self.is_on_tasks() && self.act_on_tasks(act) {
             return;
         }
@@ -96,7 +100,10 @@ impl Ui {
         if self.is_on_projects() && self.act_on_projects(act) {
             return;
         }
-        if self.act_on_goals(act) || self.act_on_cockpit(act) {
+        if self.act_on_mountains(act) || self.act_on_goals(act) {
+            return;
+        }
+        if self.act_on_cockpit(act) {
             return;
         }
         if self.act_on_review(act) || self.act_on_money(act) {
@@ -226,7 +233,7 @@ impl Ui {
         self.0.screen.with(|screen| screen.page)
     }
 
-    fn is_focused(&self) -> bool {
+    pub(super) fn is_focused(&self) -> bool {
         self.0.screen.with(|screen| screen.is_focused)
     }
 
@@ -331,6 +338,9 @@ impl Ui {
             RowId::Waiting => self.open_questions(),
             RowId::Need(need_type, about) => self.take_care(need_type, about),
             RowId::Goal(reference) => self.advance_goal(&reference),
+            RowId::BigGoal(_) | RowId::Milestone(_) => {
+                self.act_on_mountains(Act::Toggle);
+            }
             RowId::Measure(name) => self.measure(&name),
             RowId::MeasureDay(name, day) => self.correct(&name, Some(day)),
             RowId::Account(name) => self.ask_value(&format!("balance {name}")),
@@ -372,6 +382,7 @@ impl Ui {
     pub(super) fn show_goal(&self, id: RowId) {
         let from = self.standing();
         self.go(Page::Goals);
+        self.show_goals_view(GoalsView::Goals);
         self.select(Some(id));
         self.remember_where_from(from);
     }
@@ -419,7 +430,7 @@ impl Ui {
     fn finish(&self, id: RowId) {
         let day = self.today();
         let row = self.0.screen.with(|screen| match screen.day_row(&id)? {
-            DayRow::Entry(entry) if screen.is_on_goals() && is_left_over(entry, day) => {
+            DayRow::Entry(entry) if screen.is_on_the_goals_page() && is_left_over(entry, day) => {
                 Some((action::finish_leftover(entry, day), true, entry.clone()))
             }
             DayRow::Entry(entry) => {
@@ -519,7 +530,7 @@ impl Ui {
         match need_type {
             NeedType::Bill => show(Page::Money, RowId::Bill(about)),
             NeedType::Budget => show(Page::Money, RowId::Budget(about)),
-            NeedType::Deadline | NeedType::Behind => show(Page::Goals, RowId::Goal(about)),
+            NeedType::Deadline | NeedType::Behind => self.show_goal(RowId::Goal(about)),
             NeedType::Ask => self.show_on_board(about),
             NeedType::Review => {
                 let week = self.0.screen.with(|screen| screen.data.review.week);
@@ -635,6 +646,10 @@ impl Ui {
             RowId::Goal(reference) => {
                 (Change::set("goal", reference, fields! { "state": "dropped" }), "Dropped")
             }
+            RowId::Milestone(reference) => {
+                (Change::set("milestone", reference, fields! { "state": "dropped" }), "Dropped")
+            }
+            RowId::BigGoal(_) => return,
             RowId::Bill(reference) => {
                 (Change::set("bill", reference, fields! { "state": "stopped" }), "Stopped")
             }
@@ -839,6 +854,8 @@ impl Ui {
             }
             RowId::Countdown(reference) => self.open_form("countdown", Some(reference)),
             RowId::Goal(reference) => self.open_form("goal", Some(reference)),
+            RowId::BigGoal(reference) => self.open_form("big_goal", Some(reference)),
+            RowId::Milestone(reference) => self.open_form("milestone", Some(reference)),
             RowId::Bill(reference) => self.open_form("bill", Some(reference)),
             RowId::Transaction(reference) => self.open_form("transaction", Some(reference)),
             RowId::Session(reference) => self.open_form("focus", Some(reference)),

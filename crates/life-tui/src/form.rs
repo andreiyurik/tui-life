@@ -1,5 +1,6 @@
 use crate::theme::Palette;
 use jiff::civil::Date;
+use life_core::big_goal::{BIG_GOAL, MILESTONE, Plan, SIGNS, by_from_text, by_told};
 use life_core::capture::{Known, day_from_text, day_of_countdown, trimmed};
 use life_core::countdown::CountdownType;
 use life_core::event::json;
@@ -12,7 +13,7 @@ use life_core::remind::{Reminder, reminders_told};
 use life_core::repeat::Repeat;
 use life_core::schema::{self, Field, FieldType, STAGES, slug, value_from_text};
 use life_core::tasks::{INBOX, new_list};
-use life_core::text::short_length;
+use life_core::text::{short_length, value_text};
 use life_core::{Change, Fields, fields};
 use opentui::prelude::*;
 use std::cell::{Cell, RefCell};
@@ -22,6 +23,7 @@ const WIDTH: i32 = 84;
 const LABEL_WIDTH: u32 = 24;
 const KEYS: &str = "Tab next, Enter save, Esc cancel";
 const KEYS_TO_NEXT: &str = "Enter next, Esc cancel";
+const KEYS_TO_WHY: &str = "Enter save, Tab adds why, Esc cancel";
 const KEYS_AT_THE_END: &str = "Enter save, Esc cancel";
 const KEYS_FOR_A_SERIES: &str = "Tab next, Enter save every one";
 const ONLY_THIS_ONE: &str = "Ctrl+o saves only this one";
@@ -64,6 +66,9 @@ fn is_hidden(kind: &str, field: &str, is_new: bool, is_series: bool, is_one_of_m
     match (kind, field) {
         ("entry", "last_day") => is_series || is_one_of_many,
         ("entry", "repeat") => is_one_of_many,
+        (BIG_GOAL, "title" | "done_when" | "by" | "obstacle" | "why") => false,
+        (BIG_GOAL, "target" | "unit" | "start" | "accounts" | "sign") => is_new,
+        (BIG_GOAL, _) | (MILESTONE, "big_goal") => true,
         (_, "snooze" | "order") | ("project", "list") => true,
         ("project", "state") => false,
         (_, "state" | "begin" | "since" | "added" | "finished" | "week")
@@ -83,6 +88,17 @@ fn label(kind: &str, field: &str) -> String {
         ("review", "went_well") => "What went well?",
         ("review", "change") => "What will you change?",
         ("review", "focus") => "What matters next week?",
+        (BIG_GOAL, "title") => "What",
+        (BIG_GOAL, "done_when") => "Done when?",
+        (BIG_GOAL, "by") => "By when?",
+        (BIG_GOAL, "obstacle") => "What may stop you?",
+        (BIG_GOAL, "why") => "Why",
+        (BIG_GOAL, "target") => "The number to reach",
+        (BIG_GOAL, "start") => "It began at",
+        (BIG_GOAL, "unit") => "Counted in",
+        (BIG_GOAL, "accounts") => "Accounts that count",
+        (BIG_GOAL, "sign") => "Sign on the top",
+        (MILESTONE, "by") => "By when",
         ("goal", "due") => "By when",
         ("goal", "plan") => "If-then plan",
         ("goal", "why") => "Why it matters",
@@ -117,6 +133,17 @@ fn label(kind: &str, field: &str) -> String {
 
 pub fn help(kind: &str, field: &Field) -> String {
     match (kind, field.name) {
+        (BIG_GOAL, "title") => "Like: Buy a house, Ride across all Japan".to_owned(),
+        (BIG_GOAL, "done_when") => "60000 usd, 100000 subscribers, or in words. Empty: skip".to_owned(),
+        (BIG_GOAL, "by") => "2031, Sep 2028 or a day. Empty: no day".to_owned(),
+        (BIG_GOAL, "obstacle") => "The one thing most likely to stop you. Empty: skip".to_owned(),
+        (BIG_GOAL, "why") => "In your own words. You see it again on the top".to_owned(),
+        (BIG_GOAL, "start") => "Only for a number that has to fall, like a debt".to_owned(),
+        (BIG_GOAL, "unit") => "A currency, or what is counted: subscribers, km".to_owned(),
+        (BIG_GOAL, "accounts") => "Names with commas. Their sum is how far you are".to_owned(),
+        (BIG_GOAL, "sign") => SIGNS.join(", "),
+        (MILESTONE, "title") => "A number like 10 000 closes by itself".to_owned(),
+        (MILESTONE, "by") => "2031, Sep 2028 or a day. Empty: no day".to_owned(),
         ("goal", "plan") => "If it is 8:00, I open the editor before the mail".to_owned(),
         ("habit", "cue") => "Something that already happens, like: after coffee".to_owned(),
         ("habit", "amount") => "Like 8 glasses or 30 min. Empty: done or not".to_owned(),
@@ -228,15 +255,16 @@ impl Form {
         let own_type = values.get("type").and_then(|own_type| own_type.as_str()).filter(|_| kind == "entry");
         let text = |name: &str| values.get(name).and_then(|value| value.as_str());
         let measured = text("name").zip(text("day")).filter(|_| kind == "measure");
+        let named = kind.replace('_', " ");
         let name = match measured {
             Some((name, day)) => {
                 let day = day.parse::<Date>().map(|day| day.strftime("%-d %B %Y").to_string());
                 let title = capitalized(&name.replace('-', " "));
                 format!("{title} on {}", day.unwrap_or_default())
             }
-            None => capitalized(own_type.unwrap_or(kind)),
+            None => capitalized(own_type.unwrap_or(&named)),
         };
-        let title = Text::new(app, if is_new { format!("New {kind}") } else { name }).bold().grow(1.0);
+        let title = Text::new(app, if is_new { format!("New {named}") } else { name }).bold().grow(1.0);
         let is_series = values.contains_key("repeat") && reference.is_some();
         let is_one_of_many = reference.as_deref().is_some_and(|name| series_and_day(name).is_some());
         let aside = Text::new(
@@ -355,6 +383,10 @@ impl Form {
         completes
     }
 
+    pub fn is_a_new_big_goal(&self) -> bool {
+        self.makes_a_big_goal()
+    }
+
     pub fn is_series(&self) -> bool {
         self.is_series
     }
@@ -414,6 +446,7 @@ impl Form {
 
     fn keys(&self) -> &'static str {
         match () {
+            () if self.makes_a_big_goal() && self.at.get() + 2 == self.lines.len() => KEYS_TO_WHY,
             () if self.asks_in_turn() && self.at.get() + 1 < self.lines.len() => KEYS_TO_NEXT,
             () if self.asks_in_turn() => KEYS_AT_THE_END,
             () if self.is_series => KEYS_FOR_A_SERIES,
@@ -422,20 +455,75 @@ impl Form {
     }
 
     fn asks_in_turn(&self) -> bool {
-        self.kind == "review"
+        self.kind == "review" || self.makes_a_big_goal()
+    }
+
+    fn makes_a_big_goal(&self) -> bool {
+        self.kind == BIG_GOAL && self.reference.is_none()
+    }
+
+    fn typed(&self, name: &str) -> String {
+        let line = self.lines.iter().find(|line| line.field.name == name);
+        line.map(|line| line.input.value().trim().to_owned()).unwrap_or_default()
+    }
+
+    fn plan(&self, context: &Context<'_>) -> Plan {
+        let mut plan = Plan::read(&self.typed("title"), context.today);
+        let done_when = self.typed("done_when");
+        if !done_when.is_empty() {
+            plan.finish_line(&done_when);
+        }
+        plan.by = by_from_text(&self.typed("by"), context.today).or(plan.by);
+        plan.obstacle = Some(self.typed("obstacle")).filter(|text| !text.is_empty());
+        plan.why = Some(self.typed("why")).filter(|text| !text.is_empty());
+        plan.take_the_only_account(context.known);
+        plan
+    }
+
+    fn told_of_the_plan(&self, field: &str, context: &Context<'_>) -> Option<String> {
+        if self.kind != BIG_GOAL {
+            return None;
+        }
+        let by = || by_from_text(&self.typed("by"), context.today).map(by_told).map(|by| capitalized(&by));
+        match field {
+            "by" => by(),
+            "done_when" | "title" if self.makes_a_big_goal() => {
+                let plan = self.plan(context);
+                let aim = plan.told_aim()?;
+                let counted = match (plan.accounts.first(), plan.measure()) {
+                    (Some(account), _) => {
+                        let known = context.known.account(account)?;
+                        let now = value_text(known.balance, &known.currency);
+                        format!("counts the account {}, {now} now", known.title)
+                    }
+                    (None, Some(measure)) => format!("you type its number, {}", measure.replace('-', " ")),
+                    (None, None) => return None,
+                };
+                Some(format!("{aim}, {counted}"))
+            }
+            _ => None,
+        }
     }
 
     pub fn asks_the_next_after(&self, index: usize) -> bool {
-        let has_next = self.asks_in_turn() && index + 1 < self.lines.len();
+        let last = if self.makes_a_big_goal() { self.lines.len() - 1 } else { self.lines.len() };
+        let has_next = self.asks_in_turn() && index + 1 < last;
         if has_next {
             self.focus(index + 1);
         }
         has_next
     }
 
-    pub fn tell_in_words(&self, today: Date) {
+    pub fn tell_in_words(&self, context: &Context<'_>) {
         self.show_offers();
+        let today = context.today;
         let Some(line) = self.lines.get(self.at.get()) else { return };
+        if self.kind == BIG_GOAL {
+            let told = self.told_of_the_plan(line.field.name, context);
+            let told = told.unwrap_or_else(|| help(self.kind, line.field));
+            self.hint.set_text(format!("{told}. {}", self.keys()));
+            return;
+        }
         let text = line.input.value();
         let told = match line.field.field_type {
             FieldType::Repeat => Repeat::parse_on(&text, today).map(|repeat| repeat.told()),
@@ -475,6 +563,9 @@ impl Form {
     }
 
     pub fn changes(&self, context: &Context<'_>) -> Option<Vec<Change>> {
+        if self.makes_a_big_goal() {
+            return self.plan(context).change(context.known, context.today).map(|change| vec![change]);
+        }
         let mut changes = Vec::new();
         let mut fields = self.defaults.clone();
         for line in &self.lines {
@@ -490,6 +581,9 @@ impl Form {
                         fields.insert("section".to_owned(), list.clone());
                     }
                     list
+                }
+                FieldType::Day if line.field.name == "by" && !text.is_empty() => {
+                    by_from_text(&text, context.today).map_or_else(|| json!(text), |day| json!(day))
                 }
                 FieldType::Day if line.field.name == "last_day" => {
                     let today = self.day_typed(context);

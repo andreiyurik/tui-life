@@ -1,14 +1,18 @@
 use super::stacked;
 use crate::canvas::{Area, Canvas, Ink, Mosaic};
 use crate::details::wrap;
+use crate::keys::Act;
 use crate::list::{self, Item, ListPlace};
+use crate::mountains::OnBigGoal;
 use crate::page::Page;
+use crate::range::hue_of;
 use crate::screen::{Hit, RowId, Screen, counted};
 use crate::theme::{Palette, Rgb};
 use crate::weeks::{
     Life, LifeGrid, OnReview, Steps, WEEKS_A_YEAR, WeekOfLife, YearGrid, weeks_of_year, year_of,
 };
 use jiff::civil::Date;
+use life_core::big_goal::BigGoal;
 use life_core::focus::Period;
 use life_core::money::amount_text;
 use life_core::review::{CountedIn, Effort, Review};
@@ -442,6 +446,8 @@ fn paint_list(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen, items: &
     list::paint(canvas, area, screen, items);
 }
 
+const MOST_STILL_ASKED: usize = 2;
+
 type Measure<'a> = &'a dyn Fn(&str) -> i32;
 
 struct Pane<'a> {
@@ -513,7 +519,8 @@ fn pane_of<'a>(
         items.extend(told_in_lines(measure, text, area.width, Paper::Muted));
         return Pane { items, questions: [(0, 1); 3], bars: 0 };
     }
-    let effort = effort_items(measure, area.width, screen, review);
+    let mut effort = effort_items(measure, area.width, screen, review);
+    effort.extend(big_goal_items(screen, review));
     let questions = question_items(measure, area.width, screen, review);
     let below = if has_lists { ROWS_LEFT_FOR_THE_SUMMARY } else { 0 };
     let asked: i32 = questions.iter().map(|question| list::height(std::slice::from_ref(question))).sum();
@@ -683,6 +690,87 @@ fn effort_items<'a>(measure: Measure<'_>, width: i32, screen: &Screen, review: &
     let is_running = review.last_day >= screen.data.today.day;
     let without = without_told(effort, !review.goals.is_empty(), is_running).unwrap_or_default();
     items.extend(told_in_lines(measure, &without, width, Paper::Text));
+    items
+}
+
+fn asked_about<'a>(goal: &'a BigGoal, told: String, screen: &'a Screen) -> Item<'a> {
+    Item::block(2, move |canvas, line| {
+        let palette = canvas.palette;
+        let title = canvas.fit(&format!("▲ {}", goal.title), line.width);
+        canvas.text(line.x, line.y, &title, Ink::new(palette.text));
+        canvas.text(line.x + 2, line.y + 1, &canvas.fit(&told, line.width - 2), Ink::new(palette.muted));
+        screen.mark(line, Hit::OnBigGoal(OnBigGoal::Look, goal.reference.clone()));
+    })
+}
+
+fn big_goal_items<'a>(screen: &'a Screen, review: &'a Review) -> Vec<Item<'a>> {
+    let goals = &screen.data.big_goals;
+    let is_the_last = review.week >= screen.data.weeks.under_review;
+    let amount = |amount: u32| match review.effort.counted_in {
+        CountedIn::Minutes => short(amount),
+        CountedIn::Tasks => counted(amount as usize, "task"),
+    };
+    let look = |goal: &BigGoal| Hit::OnBigGoal(OnBigGoal::Look, goal.reference.clone());
+    let mut items = Vec::new();
+    let mut had_time: Vec<(&BigGoal, u32)> = review
+        .effort
+        .by_big_goal
+        .iter()
+        .filter_map(|(goal, spent)| Some((goals.get(goal)?, *spent)))
+        .collect();
+    had_time.sort_by_key(|(_, spent)| std::cmp::Reverse(*spent));
+    let most = had_time.first().map_or(1, |(_, spent)| *spent).max(1);
+    for (goal, spent) in had_time {
+        let told = amount(spent);
+        items.push(Item::block(1, move |canvas, line| {
+            let palette = canvas.palette;
+            let end = canvas.right(line.right(), line.y, &told, Ink::new(palette.text)) - 1;
+            let widest = line.width / 4;
+            let bar = ((spent * widest as u32).div_ceil(most) as i32).max(1);
+            let ink = Ink::new(hue_of(palette, goal.hue));
+            canvas.text(end - widest, line.y, &"▀".repeat(bar as usize), ink);
+            let title =
+                canvas.fit(&format!("▲ {}", goal.title), line.width - widest - (line.right() - end) - 2);
+            canvas.text(line.x, line.y, &title, Ink::new(palette.text));
+            screen.mark(line, look(goal));
+        }));
+    }
+    if !is_the_last {
+        return items;
+    }
+    let still: Vec<&BigGoal> = goals.still().into_iter().take(MOST_STILL_ASKED).collect();
+    for goal in still.iter().copied() {
+        items.push(asked_about(goal, goal.told_state(), screen));
+        let acts = [("a step", Act::AddList), ("wait", Act::PickUp), ("let go", Act::Drop)];
+        items.push(Item::block(1, move |canvas, line| {
+            let mut x = line.x + 2;
+            for (words, act) in acts {
+                if x + canvas.width_of(words) > line.right() {
+                    break;
+                }
+                let end = canvas.text(x, line.y, words, Ink::new(canvas.palette.accent));
+                let does = Hit::OnBigGoal(OnBigGoal::There(act), goal.reference.clone());
+                screen.mark(Area::new(x, line.y, end - x, 1), does);
+                x = end + 3;
+            }
+        }));
+    }
+    let is_told = |goal: &&BigGoal| still.iter().any(|still| still.reference == goal.reference);
+    for goal in goals.with_an_old_number().filter(|goal| !is_told(goal)).take(MOST_STILL_ASKED) {
+        let day = goal.points.last().map(|(day, _)| day.strftime("number from %-d %b").to_string());
+        items.push(asked_about(goal, day.unwrap_or("no number yet".into()), screen));
+    }
+    let is_new_quarter = (review.last_day.month() - 1) % 3 == 0 && review.last_day.day() <= 7;
+    if is_new_quarter && !goals.ahead().is_empty() {
+        let hit = visit(Page::Goals);
+        items.push(link_item(
+            "A new quarter".into(),
+            "which stand in front?".into(),
+            Paper::Text,
+            hit,
+            screen,
+        ));
+    }
     items
 }
 

@@ -308,6 +308,8 @@ struct Usual {
 const USUAL_WHEN_NEW: &[Usual] = &[
     Usual { kind: "entry", values: &[("state", "open"), ("type", "task")], today: &[] },
     Usual { kind: "goal", values: &[("state", "active")], today: &["begin"] },
+    Usual { kind: "big_goal", values: &[("state", "active")], today: &["begin"] },
+    Usual { kind: "milestone", values: &[("state", "open")], today: &[] },
     Usual { kind: "habit", values: &[("state", "active")], today: &["since"] },
     Usual { kind: "list", values: &[("state", "active")], today: &[] },
     Usual { kind: "countdown", values: &[("state", "active")], today: &[] },

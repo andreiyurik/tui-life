@@ -19,6 +19,7 @@ mod library;
 mod lists;
 mod matrix;
 mod money;
+mod mountains;
 mod pointer;
 mod projects;
 mod remind;
@@ -28,6 +29,7 @@ mod suggest;
 mod talk;
 mod tasks;
 mod timeline;
+mod victory;
 mod watch;
 mod window;
 mod writing;
@@ -76,6 +78,7 @@ use life_core::tracked::Thing;
 use life_core::views::Views;
 use life_core::{Author, Change, Fields, Snapshot, Store, fields};
 use lists::Naming;
+use mountains::{LinkFor, told_link};
 use opentui::keymap::{Binding, Disposer, Keymap, Layer, addons};
 use opentui::prelude::*;
 use projects::Files;
@@ -157,6 +160,9 @@ enum Typing {
     Value(Asked),
     Subtask(String),
     Step(String),
+    BigStep(String),
+    Milestones(String),
+    Link(LinkFor),
     Editing(String),
     Thought(String, Thought),
     GoToDay,
@@ -194,6 +200,7 @@ struct Inner {
     wheeled_at: Cell<Option<Instant>>,
     clicked: RefCell<Option<RowId>>,
     clicked_day: Cell<Option<pointer::DayClicked>>,
+    ties_next: RefCell<Option<crate::choices::Tied>>,
     rated: RefCell<Option<Rated>>,
     opened_from: RefCell<Option<(Page, RowId)>>,
     history: RefCell<History>,
@@ -295,6 +302,7 @@ impl Ui {
             wheeled_at: Cell::new(None),
             clicked: RefCell::default(),
             clicked_day: Cell::new(None),
+            ties_next: RefCell::default(),
             rated: RefCell::default(),
             opened_from: RefCell::default(),
             history: RefCell::default(),
@@ -397,6 +405,11 @@ impl Ui {
 
         let ui = self.clone();
         app.on_key_capture(move |cx, key| {
+            if ui.end_victory_with(&on_us_layout(key)) {
+                cx.stop_propagation();
+                cx.prevent_default();
+                return;
+            }
             ui.forget_problem();
             ui.note_place();
             ui.feel_enter(key);
@@ -412,6 +425,9 @@ impl Ui {
         let ui = self.clone();
         app.on_mouse(move |_, event| {
             ui.feel(event);
+            if matches!(event.kind, MouseEventKind::Down(_)) {
+                ui.end_victory();
+            }
             if let Some(turn) = turn_by(event) {
                 ui.turn(turn);
             }
@@ -464,6 +480,11 @@ impl Ui {
         let ui = self.clone();
         app.on_paste(move |cx, text| {
             if !ui.is_typing() && !ui.is_reminding() && !ui.is_asking() && !text.trim().is_empty() {
+                let is_an_address = life_core::link::read(text).is_some_and(|(_, name)| name.is_none());
+                if is_an_address && ui.add_a_link(text.trim()) {
+                    cx.prevent_default();
+                    return;
+                }
                 let line = in_one_line(text).unwrap_or_else(|| text.trim().to_owned());
                 ui.open_capture(Typing::New, &line);
                 cx.prevent_default();
@@ -573,6 +594,7 @@ impl Ui {
             });
             self.reveal();
             self.follow_files();
+            self.tell_what_was_reached_elsewhere();
             if page == Page::Health {
                 self.look_at_the_watch_again();
             }
@@ -713,7 +735,10 @@ impl Ui {
     }
 
     fn takes_several(&self) -> bool {
-        matches!(*self.0.typing.borrow(), Typing::New | Typing::Subtask(_) | Typing::Step(_))
+        matches!(
+            *self.0.typing.borrow(),
+            Typing::New | Typing::Subtask(_) | Typing::Step(_) | Typing::BigStep(_)
+        )
     }
 
     fn target_of_the_line(&self, screen: &Screen) -> Target {
@@ -748,6 +773,7 @@ impl Ui {
         };
         match &*self.0.typing.borrow() {
             Typing::Step(goal) => screen.target_of_a_step(goal),
+            Typing::BigStep(goal) => screen.target_of_a_big_step(goal),
             _ => target,
         }
     }
@@ -764,7 +790,7 @@ impl Ui {
                     capture::parse_subtasks(lines(), parent, today, known)
                 }
                 Typing::Subtask(parent) => capture::parse_subtask(text, parent, today, known),
-                Typing::New | Typing::Step(_) if text.contains(LINE_MARK) => {
+                Typing::New | Typing::Step(_) | Typing::BigStep(_) if text.contains(LINE_MARK) => {
                     let target = Target { time: None, minutes: None, order: None, ..target };
                     capture::parse_several(lines(), &target, today, known)
                 }
@@ -804,6 +830,8 @@ impl Ui {
             Typing::Value(asked) => self.told_value(text, asked),
             Typing::Waiting(_) => self.told_wait(text),
             Typing::Refusing => HOW_TO_SAY_WHY.to_owned(),
+            Typing::Milestones(goal) => self.told_milestones(text, goal),
+            Typing::Link(_) => told_link(text),
             _ => self.preview_of(text),
         };
         self.read_line(text, &preview);
@@ -893,6 +921,9 @@ impl Ui {
         if let Typing::Step(goal) = &*self.0.typing.borrow() {
             let title = self.title_of(&RowId::Goal(goal.clone()));
             return format!("The next step to {title}. {}", self.example());
+        }
+        if let Typing::BigStep(goal) = &*self.0.typing.borrow() {
+            return self.hint_for_a_big_step(goal);
         }
         let is_new = matches!(*self.0.typing.borrow(), Typing::New);
         if is_new && let Some(day) = self.0.screen.with(Screen::asks_for_the_one_on) {
@@ -1054,6 +1085,9 @@ impl Ui {
             Typing::Amount(habit, day) => self.log_amount(&text, habit, day),
             Typing::Naming(naming) => self.give_name(naming, &text),
             Typing::New | Typing::Step(_) => self.add(understood, &text),
+            Typing::BigStep(goal) => self.add_big_step(&goal, understood, &text),
+            Typing::Milestones(goal) => self.add_milestones(&goal, &text),
+            Typing::Link(owner) => self.save_link(&owner, &text),
             Typing::Waiting(wait) => self.save_wait(wait, &text),
             Typing::Refusing => self.refuse_question(&text),
             Typing::ProjectIn(stage) => self.add_project_in(stage, understood, &text),
@@ -1193,7 +1227,7 @@ impl Ui {
             let ui = self.clone();
             input.on_change(move |_, _| {
                 if let Some(form) = ui.0.form.borrow().clone() {
-                    form.tell_in_words(ui.today());
+                    ui.0.screen.with(|screen| form.tell_in_words(&form_context(screen)));
                 }
             });
         }
@@ -1234,6 +1268,7 @@ impl Ui {
     }
 
     fn close_form(&self) {
+        self.0.ties_next.take();
         let form = self.0.form.borrow_mut().take();
         self.cover_the_page();
         self.0.app.blur();
@@ -1257,14 +1292,30 @@ impl Ui {
             form.explain("Every one repeats in the same way, so save this for every one");
             return;
         }
+        let own_reference = match &change {
+            Change::Set { reference: Some(own), .. } => Some(own.clone()),
+            _ => None,
+        };
+        let changes = match own_reference.as_deref().filter(|_| form.is_a_new_big_goal()) {
+            Some(goal) => changes.into_iter().chain(self.tie_asked_for(goal)).collect(),
+            None => changes,
+        };
         match self.try_commit(changes) {
             Ok(references) => {
                 self.close_form();
-                let new = references.last().and_then(|reference| row_for(&change, reference));
+                let own = own_reference.as_ref().or(references.last());
+                let new = own.and_then(|reference| row_for(&change, reference));
                 self.select(new.filter(|id| self.shows(id)));
                 let saved = if is_only_this_one { "Saved only this one" } else { "Saved the" };
-                let name = if form.kind() == "focus" { "focus record" } else { form.kind() };
+                let name = if form.kind() == "focus" {
+                    "focus record".to_owned()
+                } else {
+                    form.kind().replace('_', " ")
+                };
                 self.say(&format!("{saved} {name}"));
+                if let Some(goal) = own_reference.filter(|_| form.is_a_new_big_goal()) {
+                    self.welcome_big_goal(&goal);
+                }
             }
             Err(problem) => form.complain(&problem),
         }
@@ -1451,6 +1502,8 @@ fn row_for(change: &Change, reference: &str) -> Option<RowId> {
         "countdown" => RowId::Countdown(reference),
         "focus" => RowId::Session(reference),
         "goal" => RowId::Goal(reference),
+        "big_goal" => RowId::BigGoal(reference),
+        "milestone" => RowId::Milestone(reference),
         "bill" => RowId::Bill(reference),
         "budget" => RowId::Budget(reference),
         "transaction" => RowId::Transaction(reference),

@@ -10,7 +10,7 @@ use life_core::find::Searched;
 use life_core::money::capitalized;
 use life_core::project::Project;
 use life_core::today::EntryType;
-use life_core::views::{CalendarView, ProjectsView, TasksView};
+use life_core::views::{CalendarView, GoalsView, ProjectsView, TasksView};
 
 const USEFUL: &[Act] = &[
     Act::Add,
@@ -31,6 +31,10 @@ pub enum Doing {
     Statistics,
     TasksView(TasksView),
     ProjectsView(ProjectsView),
+    GoalsView(GoalsView),
+    Links,
+    TieToABigGoal,
+    Calm(bool),
     CalendarView(CalendarView),
     Group(Grouping),
     Sort(Sorting),
@@ -326,6 +330,30 @@ pub fn commands(screen: &Screen, history: History) -> Vec<Command> {
         let command = Command::new(format!("{} of projects", view.name()), Doing::ProjectsView(view));
         command.also_found_by(words).about("view of Projects").with_key("v")
     });
+    let is_shown = |view: GoalsView| screen.is_on_the_goals_page() && screen.goals_view() == view;
+    let mountains = GoalsView::ALL.into_iter().filter(|view| !is_shown(*view)).map(|view| {
+        let words = match view {
+            GoalsView::Mountains => "view big goals years dreams",
+            GoalsView::Goals => "view small goals habits countdowns",
+        };
+        let command = Command::new(view.name(), Doing::GoalsView(view));
+        command.also_found_by(words).about("view of Goals").with_key("v")
+    });
+    let links = screen.owner_of_links().map(|_| {
+        Command::new("Links", Doing::Links)
+            .about("open, add or take away")
+            .also_found_by("web address url site")
+            .with_key("gx")
+    });
+    let ties = screen.list_under_the_cursor().map(|_| {
+        Command::new("Tie to a big goal", Doing::TieToABigGoal).about("what it leads to").with_key("b")
+    });
+    let is_calm = screen.tasks.views.is_calm();
+    let calm = match is_calm {
+        true => Command::new("Motion again", Doing::Calm(false)).about("animations play"),
+        false => Command::new("Calm motion", Doing::Calm(true)).about("no animation on this device"),
+    };
+    let calm = calm.also_found_by("animation still calm motion");
     let statistics = (!screen.is_on_statistics()).then(|| {
         Command::new("Statistics", Doing::Statistics)
             .about("tasks, habits and focus time")
@@ -372,6 +400,10 @@ pub fn commands(screen: &Screen, history: History) -> Vec<Command> {
         .chain(views)
         .chain(times)
         .chain(boards)
+        .chain(mountains)
+        .chain(links)
+        .chain(ties)
+        .chain([calm])
         .chain(statistics)
         .chain([list])
         .chain((!screen.is_on_health()).then_some(filter))

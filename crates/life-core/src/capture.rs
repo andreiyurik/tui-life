@@ -1,3 +1,4 @@
+use crate::big_goal::{BIG_GOAL, BigGoals, Plan, by_told};
 use crate::calendar::month_named;
 use crate::countdown::CountdownType;
 use crate::day_words;
@@ -53,6 +54,7 @@ pub enum CaptureKind {
     Film,
     Article,
     Goal,
+    BigGoal,
     Habit,
     Progress,
     Countdown,
@@ -81,6 +83,7 @@ impl CaptureKind {
             Self::Film => "film",
             Self::Article => "article",
             Self::Goal => "goal",
+            Self::BigGoal => "big goal",
             Self::Habit => "habit",
             Self::Progress => "progress",
             Self::Countdown => "countdown",
@@ -193,6 +196,7 @@ pub const RECIPES: &[Recipe] = &[
     recipe("weight", "weight 82.4", "measurement", None),
     recipe("target", "target weight 78", "target", None),
     recipe("goal", "goal Spanish 0..500 words @06-01", "goal", Some("goal")),
+    recipe("big goal", "big goal Buy a house 60000 usd by 2031", "big goal", Some("big_goal")),
     recipe("habit", "habit Train 3x, after work", "habit", Some("habit")),
     recipe("", "habit Water 8 glasses, in the morning", "habit", None),
     recipe("did", "did Water 3", "progress", None),
@@ -219,6 +223,7 @@ pub const RECIPES: &[Recipe] = &[
 
 pub const GOAL_WANTED: &str =
     "A goal needs what you want to reach and by when, like goal Spanish 0..500 words @06-01";
+pub const BIG_GOAL_WANTED: &str = "A big goal needs only a name, like big goal Buy a house";
 pub const BIRTH_DATE_WANTED: &str = "Write your birth date with its year, like born 1990-05-31";
 
 fn is_part_of_a_date(word: &str) -> bool {
@@ -257,7 +262,18 @@ fn refusal_for(input: &str, target: Option<&Target>, today: Date, known: &Known)
     }
     let line = Line::read(after_a_ready_word(&input, context), context);
     let is_goal_unfinished = is_goal(&line) && command(&line, context).is_none();
-    is_goal_unfinished.then(|| GOAL_WANTED.to_owned()).or_else(|| measured::refusal(&line, context))
+    if is_big_goal(&input) {
+        return title_of_a_big_goal(&input).filter(String::is_empty).map(|_| BIG_GOAL_WANTED.to_owned());
+    }
+    is_goal_unfinished.then(|| goal_wanted(&line)).or_else(|| measured::refusal(&line, context))
+}
+
+fn goal_wanted(line: &Line<'_>) -> String {
+    let has_a_range = line.words.iter().any(|word| word.contains(".."));
+    match line.words.get(1) {
+        Some(_) if !has_a_range => format!("{GOAL_WANTED}. Without a number: big {}", line.words.join(" ")),
+        _ => GOAL_WANTED.to_owned(),
+    }
 }
 
 fn is_goal(line: &Line<'_>) -> bool {
@@ -320,8 +336,40 @@ fn after_a_ready_word<'a>(input: &'a str, context: Context<'_>) -> &'a str {
 }
 
 pub fn recipe_for(input: &str) -> Option<&'static Recipe> {
-    let word = input.split_whitespace().next()?.to_lowercase();
+    let mut words = input.split_whitespace();
+    let word = words.next()?.to_lowercase();
+    if is_big_goal(input) {
+        return RECIPES.iter().find(|recipe| recipe.word == BIG);
+    }
     RECIPES.iter().find(|recipe| !recipe.word.is_empty() && recipe.word == word)
+}
+
+pub const BIG: &str = "big goal";
+
+fn is_big_goal(input: &str) -> bool {
+    let mut words = input.split_whitespace();
+    BIG.split(' ').all(|wanted| words.next().is_some_and(|word| word.eq_ignore_ascii_case(wanted)))
+}
+
+pub fn title_of_a_big_goal(input: &str) -> Option<String> {
+    is_big_goal(input).then(|| input.split_whitespace().skip(2).collect::<Vec<_>>().join(" "))
+}
+
+fn big_goal(input: &str, today: Date, known: &Known) -> Option<Capture> {
+    let mut plan = Plan::read(&title_of_a_big_goal(input)?, today);
+    plan.take_the_only_account(known);
+    let change = plan.change(known, today)?;
+    let counts = plan.told_aim().map(|aim| match plan.accounts.first() {
+        Some(account) => {
+            let title = known.account(account).map_or(account.as_str(), |account| account.title.as_str());
+            format!("{aim} on {title}")
+        }
+        None => format!("counts to {aim}"),
+    });
+    let by = plan.by.map(by_told);
+    let parts: Vec<String> = [Some(plan.title.clone()), counts, by].into_iter().flatten().collect();
+    let capture = Capture::one(CaptureKind::BigGoal, parts.join(", "), None, change);
+    Some(capture.with_parts(parts.into_iter().map(Part::new).collect()))
 }
 
 const COMMANDS: &[&str] = &[
@@ -445,7 +493,17 @@ pub struct KnownAccount {
     pub title: String,
     pub currency: String,
     pub is_for_spending: bool,
+    pub is_savings: bool,
     pub balance: f64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct KnownBigGoal {
+    pub reference: String,
+    pub title: String,
+    pub shape: String,
+    pub hue: usize,
+    pub is_ahead: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -485,6 +543,7 @@ pub struct Known {
     pub things: Vec<KnownThing>,
     pub habits: Vec<KnownHabit>,
     pub projects: BTreeSet<String>,
+    pub big_goals: Vec<KnownBigGoal>,
     pub now: Option<Time>,
     pub(crate) spending: BTreeMap<String, Used>,
     last_account: BTreeMap<String, String>,
@@ -504,6 +563,7 @@ impl Default for Known {
             things: Vec::new(),
             habits: Vec::new(),
             projects: BTreeSet::new(),
+            big_goals: Vec::new(),
             now: None,
             spending: BTreeMap::new(),
             last_account: BTreeMap::new(),
@@ -548,6 +608,7 @@ impl Known {
                 title: account.title.clone(),
                 currency: account.currency.clone(),
                 is_for_spending: account.account_type.is_for_spending(),
+                is_savings: account.account_type == AccountType::Savings,
                 balance: plain(account.balance_on(today)),
             })
             .collect();
@@ -582,9 +643,33 @@ impl Known {
                 PROJECT => {
                     self.projects.insert(reference);
                 }
+                BIG_GOAL => self.learn_big_goal(reference, fields),
                 _ => {}
             }
         }
+    }
+
+    pub(crate) fn learn_the_numbers_of(&mut self, big_goals: &BigGoals) {
+        for goal in &big_goals.all {
+            let Some(name) = goal.measure.as_ref().filter(|_| goal.accounts.is_empty()) else { continue };
+            let measure = self.measures.entry(name.clone()).or_default();
+            measure.has_goal = true;
+            let unit = Some(goal.unit.clone()).filter(|unit| !unit.is_empty());
+            measure.unit = measure.unit.take().or(unit);
+            measure.latest = measure.latest.or(goal.current);
+        }
+    }
+
+    fn learn_big_goal(&mut self, reference: String, fields: &Fields) {
+        let text = |name: &str| fields.get(name).and_then(Value::as_str).unwrap_or_default().to_owned();
+        let hue = fields.get("hue").and_then(Value::as_f64).unwrap_or_default() as usize;
+        let goal =
+            KnownBigGoal { reference, title: text("title"), shape: text("shape"), hue, is_ahead: true };
+        self.big_goals.push(goal);
+    }
+
+    pub fn savings_in<'a>(&'a self, currency: &'a str) -> impl Iterator<Item = &'a KnownAccount> {
+        self.accounts.iter().filter(move |account| account.is_savings && account.currency == currency)
     }
 
     fn learn_list(&mut self, reference: String, fields: &Fields) {
@@ -627,8 +712,11 @@ impl Known {
             return;
         }
         if let (Some(title), Some(currency)) = (text("title"), text("currency")) {
-            let is_for_spending = guessed_type(&name).is_for_spending();
-            self.accounts.push(KnownAccount { name, title, currency, is_for_spending, balance: 0.0 });
+            let guessed = guessed_type(&name);
+            let is_for_spending = guessed.is_for_spending();
+            let is_savings = guessed == AccountType::Savings;
+            let account = KnownAccount { name, title, currency, is_for_spending, is_savings, balance: 0.0 };
+            self.accounts.push(account);
         }
     }
 
@@ -926,6 +1014,9 @@ fn parse_in(input: &str, context: Context<'_>) -> Option<Capture> {
     }
     if is_unclear_birth_date(&input, today) {
         return None;
+    }
+    if is_big_goal(&input) {
+        return big_goal(&input, today, context.known);
     }
     let input = after_a_ready_word(&input, context);
     let line = Line::read(input, context);
@@ -1494,11 +1585,11 @@ fn month(word: &str) -> Option<String> {
     is_month.then(|| word.to_owned())
 }
 
-fn is_known_currency(code: &str) -> bool {
+pub(crate) fn is_known_currency(code: &str) -> bool {
     CURRENCIES.contains(&code.to_uppercase().as_str())
 }
 
-fn with_symbol(word: &str) -> Option<(Decimal, String)> {
+pub(crate) fn with_symbol(word: &str) -> Option<(Decimal, String)> {
     SYMBOLS.iter().find_map(|(symbol, code)| {
         let amount = word.strip_prefix(*symbol).or_else(|| word.strip_suffix(*symbol))?;
         Some((decimal(amount)?, (*code).to_owned()))
@@ -1577,6 +1668,7 @@ mod tests {
 
     fn known() -> Known {
         let account = |name: &str, currency: &str, is_for_spending| KnownAccount {
+            is_savings: false,
             name: name.to_owned(),
             title: capitalized(name),
             currency: currency.to_owned(),
@@ -2069,7 +2161,8 @@ mod tests {
     fn a_goal_without_a_day_is_never_a_task_and_what_is_known_is_kept_for_the_form() {
         let of = |input: &str| {
             assert_eq!(parse(input, SUNDAY, &known()), None, "{input}");
-            assert_eq!(refusal(input, SUNDAY, &known()).as_deref(), Some(GOAL_WANTED), "{input}");
+            let refused = refusal(input, SUNDAY, &known()).unwrap();
+            assert!(refused.starts_with(GOAL_WANTED), "{input}: {refused}");
             unfinished_goal(input, SUNDAY, &known()).unwrap()
         };
         let run = of("goal Run 0..10 km");

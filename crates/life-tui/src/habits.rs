@@ -1,8 +1,8 @@
-use crate::page::Page;
 use crate::screen::{Hit, RowId, Screen};
 use jiff::ToSpan;
 use jiff::civil::Date;
 use life_core::habit::{Beside, HabitDay, HabitToday, PartOfDay};
+use life_core::views::GoalsView;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OnHabit {
@@ -63,7 +63,7 @@ pub fn days_up_to(month: Date, today: Date) -> impl Iterator<Item = Date> {
 
 impl Screen {
     pub fn is_on_goals(&self) -> bool {
-        self.page == Page::Goals && !self.is_focused
+        self.is_on_the_goals_page() && self.goals_view() == GoalsView::Goals
     }
 
     pub fn habit_at(&self, id: &RowId) -> Option<(&HabitToday, Date)> {
@@ -90,6 +90,7 @@ impl Screen {
 
     pub fn first_words(&self) -> &'static str {
         match self.selected() {
+            _ if self.is_on_mountains() => "",
             _ if self.is_on_health() => self.chosen_place().first_words(),
             Some(RowId::Habit(_) | RowId::HabitDay(..) | RowId::Shelf(Shelf::Habits))
                 if self.is_on_goals() =>

@@ -269,14 +269,22 @@ impl Walk {
             let nearest = self.road.pieces.iter().filter_map(|(piece, _)| piece.nearest(cell));
             marks.are_near(cell) || nearest.map(|(away, _)| away).any(|away| away < HALF_ROAD + HALF_DIAGONAL)
         };
-        draw(self.road.size, self.palette.raised, self.is_plain, may_hold, line_at, |(y, near), x| {
-            self.mark_at((x, *y), &marks).or_else(|| {
-                let on_road = self.road_at((x, *y), near, &paints)?;
-                let is_on = |place: Point| (x - place.0).abs() < HALF_CELL && (y - place.1).abs() < HALF_CELL;
-                let stone = stones.iter().find(|(place, _)| is_on(*place)).map(|(_, color)| *color);
-                Some(stone.unwrap_or(on_road))
-            })
-        })
+        draw(
+            self.road.size,
+            |_, _| self.palette.raised,
+            self.is_plain,
+            may_hold,
+            line_at,
+            |(y, near), x| {
+                self.mark_at((x, *y), &marks).or_else(|| {
+                    let on_road = self.road_at((x, *y), near, &paints)?;
+                    let is_on =
+                        |place: Point| (x - place.0).abs() < HALF_CELL && (y - place.1).abs() < HALF_CELL;
+                    let stone = stones.iter().find(|(place, _)| is_on(*place)).map(|(_, color)| *color);
+                    Some(stone.unwrap_or(on_road))
+                })
+            },
+        )
     }
 
     pub fn shows_stone(&self, share: f32) -> bool {

@@ -19,6 +19,7 @@
 | `weight 82.4`, `weight 83.15, fat 19.7, muscle 36.7`, `target weight 78` | measurement, several of one scale at once, target |
 | `pressure 128/82`, `sleep 23:30-7:05`, `strength 40 min`, `cardio 30 min`, `fat 19.7%` | blood pressure, sleep, minutes of strength and of brisk movement, body fat. Without its unit such a word is a task or an expense |
 | `goal Spanish 0..500 words @2027-06-01`, `spanish 120` | goal, new value for it |
+| `big goal Buy a house 60000 usd by 2031`, `big goal Ride across all Japan` | big goal of years, with a sum, a number or nothing but its name. A year, a month or a day after `by` |
 | `habit Train 3x, after work` | habit with a cue, 3 times a week |
 | `habit Water 8 glasses, after waking up`, `habit Read 20 pages 5x`, `habit Stretch 10 min, in the morning` | habit with an amount for one day, and with a part of the day. `by 5` after the amount sets the usual portion |
 | `did Water 3`, `did Train`, `did Read 12 pages yesterday` | progress of a habit you have: some of its amount, or the whole day when no amount is given |

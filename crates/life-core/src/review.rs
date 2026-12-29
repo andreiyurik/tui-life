@@ -1,3 +1,4 @@
+use crate::big_goal::Leads;
 use crate::focus::{Focus, Sum};
 use crate::goal::GoalNow;
 use crate::library::{ItemState, Library};
@@ -57,6 +58,8 @@ pub struct Effort {
     pub on_goals: [u32; DAYS],
     pub rest: [u32; DAYS],
     pub goals_without: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub by_big_goal: Vec<(String, u32)>,
 }
 
 impl Effort {
@@ -102,6 +105,7 @@ pub struct Sources<'a> {
     pub today: &'a Today,
     pub library: &'a Library,
     pub focus: &'a Focus,
+    pub leads: &'a Leads,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -121,11 +125,15 @@ struct Split {
     on_goals: [u32; DAYS],
     rest: [u32; DAYS],
     goals: BTreeSet<String>,
+    big_goals: BTreeMap<String, u32>,
 }
 
 impl Split {
-    fn add(&mut self, day: usize, goal: Option<&str>, amount: u32) {
-        let side = if goal.is_some() { &mut self.on_goals } else { &mut self.rest };
+    fn add(&mut self, day: usize, goal: Option<&str>, big_goal: Option<&str>, amount: u32) {
+        if let Some(big_goal) = big_goal {
+            *self.big_goals.entry(big_goal.to_owned()).or_default() += amount;
+        }
+        let side = if goal.or(big_goal).is_some() { &mut self.on_goals } else { &mut self.rest };
         side[day] += amount;
         self.goals.extend(goal.map(str::to_owned));
     }
@@ -162,11 +170,12 @@ fn day_in_week(day: Date) -> usize {
 
 impl Weeks {
     pub fn of(sources: &Sources<'_>) -> Self {
-        let Sources { store, entries, measures, book, today, library, focus } = sources;
+        let Sources { store, entries, measures, book, today, library, focus, leads } = sources;
         let mut totals: BTreeMap<Date, Totals> = BTreeMap::new();
-        let goal_of: BTreeMap<&str, &str> = entries
+        let place_of: BTreeMap<&str, (Option<&str>, Option<&str>)> = entries
             .iter()
-            .filter_map(|entry| Some((entry.reference.as_str(), entry.goal.as_deref()?)))
+            .filter(|entry| entry.goal.is_some() || entry.list.is_some())
+            .map(|entry| (entry.reference.as_str(), (entry.list.as_deref(), entry.goal.as_deref())))
             .collect();
         for entry in entries.iter().filter(|entry| entry.state != EntryState::Dropped) {
             let is_done = entry.state == EntryState::Done;
@@ -177,14 +186,18 @@ impl Weeks {
             let at = day_in_week(day);
             week.tasks[at].1 += 1;
             if is_done {
-                let of_parent = || goal_of.get(entry.parent.as_deref()?).copied();
+                let parent = entry.parent.as_deref().and_then(|parent| place_of.get(parent));
+                let (list, goal) = parent.copied().unwrap_or_default();
+                let big_goal = leads.of_task(entry).or_else(|| leads.from(list, goal));
                 week.tasks[at].0 += 1;
-                week.finished.add(at, entry.goal.as_deref().or_else(of_parent), 1);
+                week.finished.add(at, entry.goal.as_deref().or(goal), big_goal, 1);
             }
         }
         for session in &focus.sessions {
             let week = totals.entry(monday_of(session.day)).or_default();
-            week.minutes.add(day_in_week(session.day), session.goal.as_deref(), session.minutes);
+            let goal = session.goal.as_deref();
+            let big_goal = leads.from(session.list_reference.as_deref(), goal);
+            week.minutes.add(day_in_week(session.day), goal, big_goal, session.minutes);
             week.focus.minutes += session.minutes;
             week.focus.rounds += u32::from(session.round);
         }
@@ -258,6 +271,7 @@ impl Weeks {
             on_goals: split.on_goals,
             rest: split.rest,
             goals_without: without.map(|goal| goal.title.clone()).collect(),
+            by_big_goal: split.big_goals.clone().into_iter().collect(),
         }
     }
 

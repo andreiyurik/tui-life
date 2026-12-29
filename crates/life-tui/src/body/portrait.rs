@@ -33,7 +33,7 @@ impl Portrait {
         let middle = self.size.columns as f32 / 2.0;
         draw(
             self.size,
-            page,
+            |_, _| page,
             self.is_plain,
             |_, _| true,
             |y| outline.slice(y / scale - room_above(scale)).with_even_hands(scale),

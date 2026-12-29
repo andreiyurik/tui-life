@@ -1,6 +1,7 @@
 use crate::clock::{Stamp, is_device_name};
 use crate::error::{Error, Result};
 use crate::event::{Action, Author, Change, Event, Fields, Origin};
+use crate::link::{LINK, MOST_LINKS, TOO_MANY};
 use crate::location::locked;
 use crate::matrix::Quarter;
 use crate::occurrence::{Spelled, series_and_day, spelled_out};
@@ -359,6 +360,7 @@ impl Store {
         }
         problems.extend(self.dangling_references(&pending));
         problems.extend(self.nesting_problems(&pending));
+        problems.extend(self.too_many_links(&pending));
         if !problems.is_empty() {
             return Err(Error::Invalid(problems));
         }
@@ -478,6 +480,14 @@ impl Store {
                 let written = || reference.split_once('/').map(|(_, path)| path);
                 path().or_else(written).unwrap_or(reference).to_owned()
             }
+            "tie" => {
+                let tied = reference.split_once('/').and_then(|(kind, own)| title(kind, own));
+                tied.unwrap_or_else(|| reference.to_owned())
+            }
+            "link" => {
+                let url = || self.once_known(kind, reference)?.fields.get("url")?.as_str();
+                title(kind, reference).or_else(|| url().map(str::to_owned)).unwrap_or(reference.to_owned())
+            }
             _ => title(kind, reference).unwrap_or_else(|| reference.to_owned()),
         };
         let state = self.record(kind, reference).map(|record| record.fields.get("state"));
@@ -538,6 +548,26 @@ impl Store {
             [] => "there is no list yet, add project <name> makes one".to_owned(),
             _ => format!("use one of {}", names.join(", ")),
         }
+    }
+
+    fn too_many_links(&self, pending: &BTreeMap<(String, String), Option<Fields>>) -> Option<String> {
+        let owner_of = |fields: &Fields| {
+            let owner = |name: &str| Some((name.to_owned(), fields.get(name)?.as_str()?.to_owned()));
+            owner("list").or_else(|| owner("big_goal"))
+        };
+        let of_links = || pending.iter().filter(|((kind, _), _)| kind == LINK);
+        let is_pending = |record: &&Record| of_links().any(|((_, name), _)| *name == record.reference);
+        let kept = self.records(LINK).filter(|record| !is_pending(record)).map(|record| &record.fields);
+        let written = || of_links().filter_map(|(_, fields)| fields.as_ref());
+        let is_new = |name: &str| self.record(LINK, name).is_none();
+        let added =
+            of_links().filter(|((_, name), _)| is_new(name)).filter_map(|(_, fields)| fields.as_ref());
+        let touched: BTreeSet<_> = added.filter_map(owner_of).collect();
+        let mut counts: BTreeMap<_, usize> = BTreeMap::new();
+        for owner in kept.chain(written()).filter_map(owner_of).filter(|owner| touched.contains(owner)) {
+            *counts.entry(owner).or_default() += 1;
+        }
+        counts.values().any(|count| *count > MOST_LINKS).then(|| TOO_MANY.to_owned())
     }
 
     fn nesting_problems(&self, pending: &BTreeMap<(String, String), Option<Fields>>) -> Vec<String> {

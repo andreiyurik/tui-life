@@ -1,5 +1,6 @@
 pub mod action;
 pub mod arrange;
+pub mod big_goal;
 pub mod brief;
 pub mod calendar;
 pub mod caller;
@@ -27,6 +28,7 @@ pub mod layout;
 pub mod ledger;
 pub mod library;
 pub mod lifetime;
+pub mod link;
 pub mod lists;
 pub mod location;
 pub mod matrix;

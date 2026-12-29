@@ -1,4 +1,6 @@
+use crate::big_goal::Tied;
 use crate::caller::Caller;
+use crate::link::{Link, Owner};
 use crate::need::counted;
 use crate::private::Private;
 use crate::project::{DECISION, FACT, PROJECT, Project, Stage, tasks_by_step};
@@ -127,6 +129,13 @@ pub struct LeftOut {
     pub files: usize,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct LeadsTo {
+    #[serde(rename = "ref")]
+    pub reference: String,
+    pub title: String,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Brief {
     pub form: &'static str,
@@ -143,6 +152,8 @@ pub struct Brief {
     pub next_step: Option<String>,
     pub quiet_days: i64,
     pub goals: Vec<Aim>,
+    pub big_goal: Option<LeadsTo>,
+    pub links: Vec<Link>,
     pub tasks_done: usize,
     pub tasks_open: usize,
     pub focus_minutes_this_week: u32,
@@ -418,6 +429,11 @@ impl Brief {
             next_step: project.next_step.clone(),
             quiet_days: project.quiet_days,
             goals: project.aims.clone(),
+            big_goal: snapshot.big_goals.of_tied(Tied::List(list)).map(|goal| LeadsTo {
+                reference: goal.reference.clone(),
+                title: shortened(&goal.title, LETTERS_OF_A_LINE),
+            }),
+            links: snapshot.links.on(Owner::List(list)).to_vec(),
             tasks_done: project.tasks_done,
             tasks_open,
             focus_minutes_this_week: project.focus_minutes_this_week,
@@ -701,6 +717,13 @@ impl Page<'_> {
         }
         if brief.is_quiet {
             self.say(Role::Item, 0, format!("Quiet for {} days", brief.quiet_days));
+        }
+        if let Some(goal) = &brief.big_goal {
+            let facts = self.reference(&goal.reference).into_iter().collect();
+            self.say(Role::Item, 0, format!("Big goal: {}", with_facts(&goal.title, facts)));
+        }
+        for link in &brief.links {
+            self.say(Role::Item, 0, format!("Link: {}", link.told()));
         }
         for goal in &brief.goals {
             let state = (goal.state != ACTIVE).then(|| goal.state.clone());

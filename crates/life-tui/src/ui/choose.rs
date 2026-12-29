@@ -166,6 +166,10 @@ impl Ui {
         self.place_chooser();
     }
 
+    pub(super) fn aim_the_chooser_at(&self, target: &str) {
+        *self.0.chooser.targets.borrow_mut() = vec![target.to_owned()];
+    }
+
     pub(super) fn hint_in_chooser(&self, hint: &str) {
         self.0.chooser.hint.set_text(hint);
         self.place_chooser();

@@ -1,3 +1,4 @@
+use life_core::big_goal::TIE;
 use life_core::event::{Fields, Value};
 use life_core::occurrence::origin;
 use life_core::project::PROJECT;
@@ -19,6 +20,7 @@ const FREE_TO_CREATE: &[&str] = &[
     "habit",
     "countdown",
     "focus",
+    TIE,
 ];
 const FREE_TO_CHANGE: &[(&str, &[&str])] = &[
     (
@@ -36,6 +38,7 @@ const FREE_TO_CHANGE: &[(&str, &[&str])] = &[
     ("habit", &["part_of_day", "order", "snooze"]),
     ("countdown", &["show", "pinned", "remind", "snooze"]),
     ("focus", &["entry", "habit"]),
+    (TIE, &["list", "goal", "big_goal"]),
 ];
 
 const ONLY_THE_WATCH: &str = "values that begin with watch- come only from the watch, nobody writes them. A value of the person has no watch-";
@@ -139,6 +142,29 @@ mod tests {
         ] {
             assert!(!needs_consent(std::slice::from_ref(&change), &home.store), "{change:?}");
         }
+    }
+
+    #[test]
+    fn a_tie_is_free_and_a_big_goal_waits_for_the_person() {
+        let mut home = home();
+        let goal = fields! { "title": "Buy a house", "state": "active", "begin": "2026-12-27" };
+        assert!(needs_consent(&[Change::set("big_goal", "house", goal.clone())], &home.store));
+        home.store.commit(Author::Me, vec![Change::set("big_goal", "house", goal)]).unwrap();
+        let tie = fields! { "list": "home", "big_goal": "house" };
+        assert!(!needs_consent(&[Change::set(TIE, "list/home", tie)], &home.store));
+        assert!(may_undo([TIE]));
+        let milestone = fields! { "big_goal": "house", "title": "Choose the town", "state": "open" };
+        let link = fields! { "big_goal": "house", "url": "https://example.com/key" };
+        for change in [
+            Change::set("big_goal", "house", fields! { "state": "reached" }),
+            Change::drop("big_goal", "house"),
+            Change::create("milestone", milestone),
+            Change::create("link", link.clone()),
+        ] {
+            assert!(needs_consent(std::slice::from_ref(&change), &home.store), "{change:?}");
+        }
+        let told = crate::describe::describe(&Change::create("link", link), &home.store);
+        assert!(told.contains("https://example.com/key"), "{told}");
     }
 
     #[test]

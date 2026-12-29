@@ -355,6 +355,9 @@ impl Ui {
                 }
             },
             Typing::Step(_) => "Next step".to_owned(),
+            Typing::BigStep(_) => "Next step".to_owned(),
+            Typing::Milestones(_) => "Milestones".to_owned(),
+            Typing::Link(_) => "Link".to_owned(),
             Typing::Subtask(_) => "Subtask".to_owned(),
             Typing::Editing(_) => "Edit".to_owned(),
             Typing::GoToDay => "Go to a day".to_owned(),

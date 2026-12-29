@@ -207,6 +207,9 @@ pub fn reason_told(screen: &Screen, candidate: &Candidate) -> String {
         Reason::Late(1) => Some("from yesterday".to_owned()),
         Reason::Late(days) => Some(format!("from {days} days ago")),
         Reason::StepOfALateGoal => Some("behind its pace".to_owned()),
+        Reason::StepOfAStillGoal => {
+            screen.data.big_goals.of_task(&candidate.task).map(|goal| format!("a step to {}", goal.title))
+        }
         Reason::Step => None,
         Reason::Waiting => Some("no day yet".to_owned()),
     };
@@ -273,7 +276,13 @@ impl Screen {
         let (open, goals) = (&self.data.tasks.open, &self.data.today.goals);
         let set_aside = self.cockpit.set_aside.as_ref().filter(|(day, _)| *day == self.data.today.day);
         let set_aside = set_aside.map(|(_, task)| task.as_str());
-        let mut found = one_thing::candidates(open, goals, self.day_to_choose_for(), set_aside);
+        let mut found = one_thing::candidates(
+            open,
+            goals,
+            &self.data.big_goals.still_steps(),
+            self.day_to_choose_for(),
+            set_aside,
+        );
         if self.is_replacing() {
             found.retain(|one| Some(one.task.reference.as_str()) != set_aside);
         }

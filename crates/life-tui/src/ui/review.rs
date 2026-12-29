@@ -1,6 +1,7 @@
 use super::{Typing, Ui};
 use crate::days::DaysPart;
 use crate::keys::Act;
+use crate::mountains::OnBigGoal;
 use crate::screen::{RowId, Screen};
 use crate::weeks::{Life, OnReview, QUESTIONS, Steps};
 use jiff::ToSpan;
@@ -40,11 +41,23 @@ impl Ui {
             Act::PreviousPane => self.step_question(-1),
             Act::TakeBreak => self.choose_days_value(DaysPart::Born),
             Act::AddList => self.plan_the_answer(),
+            Act::AddFilter => self.look_at_a_still_goal(),
             Act::MoveDown => self.scroll_the_week(LINES_A_STEP),
             Act::MoveUp => self.scroll_the_week(-LINES_A_STEP),
             _ => return false,
         }
         true
+    }
+
+    fn look_at_a_still_goal(&self) {
+        let still = self
+            .0
+            .screen
+            .with(|screen| screen.data.big_goals.still().first().map(|goal| goal.reference.clone()));
+        match still {
+            Some(goal) => self.do_on_big_goal(OnBigGoal::Look, &goal),
+            None => self.say("Every big goal moved lately"),
+        }
     }
 
     fn step_weeks(&self, act: Act) {

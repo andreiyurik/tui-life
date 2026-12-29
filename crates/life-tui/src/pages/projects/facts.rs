@@ -1,12 +1,16 @@
 use super::{changed_told, mark_of, moment, paint_shown};
 use crate::canvas::{Area, Canvas, Ink};
+use crate::mountains::OnBigGoal;
 use crate::pages::tasks::mark_of as mark_of_list;
 use crate::panel::wrapped;
 use crate::preview::{Preview, can_be_shown};
 use crate::projects::{Contents, PlaceNow, Version};
-use crate::screen::{RowId, Screen, counted};
+use crate::range::hue_of;
+use crate::screen::{Hit, RowId, Screen, counted};
+use life_core::big_goal::Tied;
 use life_core::files::{FileNow, FileType, size_told};
 use life_core::filter::Filter;
+use life_core::link::Owner;
 use life_core::project::{Attachment, Project};
 use life_core::today::Entry;
 use std::collections::BTreeMap;
@@ -42,13 +46,41 @@ pub(super) fn paint(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
         }
         _ => None,
     };
-    write(canvas, area, &lines.unwrap_or_else(|| about_project(screen)));
+    match lines {
+        Some(lines) => write(canvas, area, &lines),
+        None => {
+            let y = paint_what_it_leads_to(canvas, area, screen);
+            let rest = Area { y, height: area.bottom() - y, ..area };
+            write(canvas, rest, &about_project(screen));
+        }
+    }
     if let Some(RowId::File(path)) = screen.selected()
         && let Some(file) = screen.file(path).filter(|file| can_be_shown(&file.path))
         && let Some(place) = under_the_facts(area)
     {
         paint_shown(canvas, place, screen, file, (0, 0));
     }
+}
+
+fn paint_what_it_leads_to(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) -> i32 {
+    let Some(project) = screen.project() else { return area.y };
+    let palette = canvas.palette;
+    let goal = screen.data.big_goals.of_tied(Tied::List(&project.list));
+    let goal = goal.map(|goal| {
+        let look = Hit::OnBigGoal(OnBigGoal::Look, goal.reference.clone());
+        (format!("▲ {}", goal.title), Ink::new(hue_of(palette, goal.hue)), look)
+    });
+    let links = screen.data.links.on(Owner::List(&project.list)).iter().map(|link| {
+        let open = Hit::OnBigGoal(OnBigGoal::OpenLink(link.url.clone()), project.list.clone());
+        (format!("↗ {}", link.told()), Ink::new(palette.accent), open)
+    });
+    let mut y = area.y;
+    for (text, ink, hit) in goal.into_iter().chain(links).take(area.height.max(0) as usize) {
+        let end = canvas.text(area.x, y, &canvas.fit(&text, area.width), ink);
+        screen.mark(Area::new(area.x, y, end - area.x, 1), hit);
+        y += 1;
+    }
+    y
 }
 
 fn write(canvas: &mut Canvas<'_, '_>, area: Area, lines: &[(String, Tone)]) {

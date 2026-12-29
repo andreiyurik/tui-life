@@ -1,8 +1,11 @@
+use crate::big_goal::{BIG_GOAL, MILESTONE, State, Tied, first_day_of_the_next_quarter, tie};
 use crate::error::{Error, Result};
 use crate::event::{Author, Change, Fields};
 use crate::fields;
+use crate::link::LINK;
 use crate::occurrence::occurrence_ref;
 use crate::project::{DECISION, PROJECT, Stage, attach, put_to_wait};
+use crate::rank;
 use crate::schema::slug;
 use crate::store::Store;
 use jiff::ToSpan;
@@ -105,6 +108,7 @@ pub fn fill(store: &mut Store, today: Date) -> Result<()> {
     changes.push(Change::create("target", fields! { "name": "body-fat", "value": 16, "unit": "%" }));
     changes.extend(money(today));
     changes.extend(library(today));
+    changes.extend(big_goals(today, &goals));
     changes.extend([
         entry("task", "Cancel the old phone plan", ago(1), Fields::new()),
         entry("task", "Back up the photos", ago(3), Fields::new()),
@@ -224,6 +228,7 @@ pub fn fill(store: &mut Store, today: Date) -> Result<()> {
     Ok(())
 }
 
+const BIG_GOALS: [&str; 5] = ["own-product", "house", "youtube", "japan", "half-marathon"];
 const PRICING_PAGE: &str = "pricing-page";
 const OUTLINE: &str = "pricing-outline";
 const SIGNUP_FORM: &str = "signup-form";
@@ -637,6 +642,103 @@ fn health(today: Date) -> Vec<Change> {
     );
     let ldl = measure("ldl", "mmol/L", ago(80), 2.9);
     nights.chain(exercise).chain(pressure).chain([ldl]).collect()
+}
+
+fn big_goals(today: Date, small: &[String]) -> Vec<Change> {
+    let ago = |days: i64| today.saturating_sub(days.days());
+    let end_of = |years: i16| Date::constant(today.year() + years, 12, 31);
+    let orders = rank::several(None, None, BIG_GOALS);
+    let big_goal = |at: usize, title: &str, more: Fields| {
+        let mut fields = fields! { "title": title, "state": State::Active, "order": orders[at] };
+        fields.extend(more);
+        Change::set(BIG_GOAL, BIG_GOALS[at], fields)
+    };
+    let mut changes = vec![
+        big_goal(
+            0,
+            "Live from my own product",
+            fields! {
+                "begin": ago(200), "by": end_of(2), "done_when": "It pays the rent for a year",
+                "obstacle": "Client work fills every morning", "why": "I choose what I work on",
+                "sign": "flag", "shape": "twin", "hue": 3,
+            },
+        ),
+        big_goal(
+            1,
+            "Buy a house",
+            fields! {
+                "begin": ago(180), "by": end_of(4), "done_when": "60 000 USD saved", "target": 60000, "unit": "USD",
+                "accounts": ["savings", "index-fund"], "obstacle": "A slow month in the shop",
+                "why": "A garden for the children, no landlord", "sign": "house", "shape": "shoulders", "hue": 1,
+            },
+        ),
+        big_goal(
+            2,
+            "100 000 on YouTube",
+            fields! {
+                "begin": ago(120), "by": end_of(3), "done_when": "100 000 subscribers", "target": 100_000,
+                "unit": "subscribers", "measure": "subscribers", "obstacle": "Evenings go to clients",
+                "why": "Clients come to me by themselves", "sign": "play", "shape": "horn", "hue": 2,
+            },
+        ),
+        big_goal(
+            3,
+            "Ride across all Japan",
+            fields! {
+                "begin": ago(150), "by": end_of(2), "done_when": "47 prefectures", "target": 47,
+                "unit": "prefectures", "measure": "prefectures", "obstacle": "I never have a free summer",
+                "why": "The one trip I have wanted since school", "sign": "motorcycle", "shape": "fuji", "hue": 0,
+            },
+        ),
+        big_goal(
+            4,
+            "Run a half marathon",
+            fields! {
+                "state": State::Waiting, "ask_on": first_day_of_the_next_quarter(today), "begin": ago(60),
+                "by": end_of(1), "why": "Feel strong at 45", "sign": "race", "shape": "dome", "hue": 5,
+            },
+        ),
+        tie(Tied::List("work"), BIG_GOALS[0]),
+        tie(Tied::Goal(&small[1]), BIG_GOALS[0]),
+        tie(Tied::Goal(&small[2]), BIG_GOALS[1]),
+        tie(Tied::Goal(&small[0]), BIG_GOALS[4]),
+        Change::create(
+            LINK,
+            fields! {
+                "url": "https://studio.youtube.com", "name": "Studio", "big_goal": BIG_GOALS[2],
+            },
+        ),
+    ];
+    for (big_goal, titles, done) in [
+        (
+            0,
+            &[
+                "Name and logo",
+                "First paying customer",
+                "10 people pay",
+                "100 people pay",
+                "Rent paid from it",
+            ][..],
+            2,
+        ),
+        (2, &["1 000", "10 000", "50 000"][..], 0),
+    ] {
+        let orders = rank::several(None, None, titles.iter().copied());
+        for (at, (title, order)) in titles.iter().zip(orders).enumerate() {
+            let state = if at < done { "done" } else { "open" };
+            let fields =
+                fields! { "title": title, "big_goal": BIG_GOALS[big_goal], "order": order, "state": state };
+            changes.push(Change::create(MILESTONE, fields));
+        }
+    }
+    for (back, subscribers) in [(120, 410.0), (90, 620.0), (60, 890.0), (30, 1060.0), (3, 1240.0)] {
+        changes.push(measure("subscribers", "subscribers", ago(back), subscribers));
+    }
+    changes.extend(
+        [(140, 4.0), (88, 7.0), (35, 9.0)]
+            .map(|(back, count)| measure("prefectures", "prefectures", ago(back), count)),
+    );
+    changes
 }
 
 fn measure(name: &str, unit: &str, day: Date, value: f64) -> Change {

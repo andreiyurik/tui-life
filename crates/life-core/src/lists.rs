@@ -1,5 +1,7 @@
+use crate::big_goal::{Tied, untie};
 use crate::event::{Change, Value};
 use crate::fields;
+use crate::link::{self, Owner};
 use crate::money::capitalized;
 use crate::project::{detach_all, drop_record};
 use crate::rank;
@@ -55,7 +57,10 @@ pub fn drop_list(store: &Store, list: &str) -> Vec<Change> {
     let emptied = fields! { "sections": nothing, "folder": nothing, "color": nothing, "order": nothing };
     let last = [Change::set("list", list, emptied), Change::drop("list", list)];
     let project = drop_record(store, list);
-    inside.map(cleared).chain(detach_all(store, list)).chain(project).chain(last).collect()
+    let tie = untie(store, Tied::List(list));
+    let links = link::drop_all(store, Owner::List(list));
+    let own = detach_all(store, list).chain(tie).chain(links).chain(project);
+    inside.map(cleared).chain(own).chain(last).collect()
 }
 
 pub fn add_section(list: &List, title: &str) -> Option<Change> {

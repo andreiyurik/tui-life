@@ -24,7 +24,7 @@ An empty Life starts with a few questions: your main goal, a habit, your body, y
 | `2` | Tasks | Your lists, their tasks as a list, a Kanban board, a matrix or a timeline, and everything about the selected task |
 | `3` | Calendar | Your time in blocks: a day, 3 days, a week, a month, a year, or a list of what comes |
 | `4` | Journal | An open notebook: the day on the left page, a small month and what comes later on the right. `v` opens the day in the Calendar |
-| `5` | Goals | A path to every goal: where you are, where today is, the weeks that are left and the next steps. Below it your habits with a month to fill in, and the days that matter |
+| `5` | Goals | Your big goals as mountains, and with `v` a path to every small goal: where you are, where today is, the weeks that are left and the next steps. Below it your habits with a month to fill in, and the days that matter |
 | `6` | Health | What matters for your health on a figure that stands on a scale: where you are, the aim and one next step for each, by hand or from a Garmin watch |
 | `7` | Money | The month as a river: what comes in, where it goes from the biggest to the smallest, what stays. Below it accounts, payments and entries |
 | `8` | Library | A bookcase: what you read now stands with its cover to you, what waits and what you finished lies in piles |
@@ -340,9 +340,36 @@ A drag moves by the rows you see: 30 minutes in a usual window, 15 in a tall one
 
 "To plan" lists the tasks without a day and those left from earlier. Drag one onto a time or a day, or choose it and press `Enter`: it goes to the chosen time, and the next one goes right after it. Drag a block back there to take its day away. In a small window the list takes the place of the hours until you choose a task.
 
-## The Goals page
+## Big goals
 
-The chosen goal is a path to its flag. The mark is you, the post is today, and a dot is a week. When the weeks do not fit, the dots are months with their names. When you are behind, the way between you and today is dim. The line below says when you arrive at this pace. Green is on time, amber is more than 3 days late.
+A big goal is what the smaller ones are for: buy a house, ride across a country, live from your own work. It takes years, so it has no pace to keep and is never late. Each one is a mountain on the Goals page. The colored part is how far you are, the climber is you. When nothing moved for two weeks, the climber rests in a tent and the page says since when.
+
+Press `O`, or type `big goal Buy a house 60000 usd by 2031` on any page. Only the name is needed. How far it is comes from the accounts you choose, from a number you type, or from milestones.
+
+| Key | What it does |
+| --- | --- |
+| `h` `l`, the wheel | The goal beside |
+| `j`, `Enter` | Into the goal: milestones, next steps, projects. `Esc` goes back up |
+| `Space` | A new number, or a milestone done |
+| `o` | The next step. It goes to the project that leads there, or makes a list |
+| `A` | Milestones, several with commas |
+| `b` | Which projects, lists and small goals lead there. On Projects, Tasks and a small goal `b` chooses the big goal |
+| `w` | Lets it wait until the next quarter, or brings it back |
+| `D` | Reached |
+| `z` | The peaks you reached. `Enter` shows the day again |
+| `gx` | Opens its link, or adds one |
+| `J` `K`, `i`, `dd` | Order, edit, let it go |
+| `v` | Your small goals, habits and days that matter |
+
+Three to five in front are enough: with more, Life asks once whether one could wait. The Cockpit names the big goal of your main task, and the Review shows the time each one got and asks about two that stand still.
+
+A project or a big goal keeps up to 3 links, such as a channel or a sheet: choose it and paste the address. `gx` or a click opens it. Life never asks the internet about them, and an assistant sees only the name and the site, not the full address.
+
+"Calm motion" in `/` turns animations off on this computer.
+
+## Small goals
+
+`v` on the Goals page shows them. The chosen goal is a path to its flag. The mark is you, the post is today, and a dot is a week. When the weeks do not fit, the dots are months with their names. When you are behind, the way between you and today is dim. The line below says when you arrive at this pace. Green is on time, amber is more than 3 days late.
 
 `goal Spanish 0..500 words @06-01` adds a goal from any page. When the day is missing, `Enter` opens the form with what you typed.
 
@@ -355,6 +382,7 @@ Under it stand the next steps, the tasks linked to the goal, and the lists they 
 | `Space`, `t`, `!` on a step | Done, today, the main task today |
 | `gl` | The list of the step, or of the goal. `Esc` comes back |
 | `Space` on a goal, or a click on your mark | A new value. When the target is there, it calls the goal reached |
+| `b` | The big goal it leads to |
 | `z` | Shows the goals you reached, with their dates. `Space` opens one again |
 
 A click on Why, Plan or the date edits the goal, a click on Project opens the list.
@@ -557,7 +585,7 @@ Keys are kept in the password storage of the computer through `secret-tool`, nev
 `c` opens a chat with the assistant beside the page. It knows the page and the selected line, so `Move this to Friday` works.
 
 - Small things are saved at once and shown in the chat: tasks, notes, measurements, books, an amount of a habit, a new countdown, moving or finishing a task. `u` on the page undoes them.
-- Money, goals, a changed habit, deletions, rewritten text and any reminder for a habit wait for you: `Enter` saves, `Esc` refuses, and a typed answer such as `it was 13.50` asks for a better version.
+- Money, goals, big goals, links, a changed habit, deletions, rewritten text and any reminder for a habit wait for you: `Enter` saves, `Esc` refuses, and a typed answer such as `it was 13.50` asks for a better version.
 - The agent has only Life's own tools. It cannot run commands, open files or browse. Of a project it sees the attached paths, not the files in them.
 
 `Enter` sends, `Alt+Enter` starts a new line, `PageUp` and `PageDown` scroll, `Ctrl+C` stops the answer, `Esc` goes back to the page and a second `Esc` closes the chat.
@@ -660,6 +688,7 @@ life show timeline 2027-01
 life show calendar mon..fri
 life show focus "last week"
 life show statistics month
+life show big-goals
 life show projects
 life show project work
 life show pricing-page

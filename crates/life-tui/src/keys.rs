@@ -1,6 +1,6 @@
 use crate::page::Page;
 use life_core::layout::us_key;
-use life_core::views::{ProjectsView, TasksView};
+use life_core::views::{GoalsView, ProjectsView, TasksView};
 use opentui::input::{KeyCode, KeyEvent};
 use std::ops::Range;
 
@@ -143,6 +143,8 @@ pub enum Where {
     OnBoard,
     OnLibrary,
     OnGoals,
+    OnMountains,
+    OnGoalsPage,
     OnCockpit,
     Elsewhere,
     WithHabits,
@@ -151,7 +153,15 @@ pub enum Where {
 }
 
 impl Where {
-    pub fn holds(self, page: Page, is_focused: bool, view: TasksView, projects: ProjectsView) -> bool {
+    pub fn holds(
+        self,
+        page: Page,
+        is_focused: bool,
+        view: TasksView,
+        projects: ProjectsView,
+        goals: GoalsView,
+    ) -> bool {
+        let is_mountains = page == Page::Goals && goals == GoalsView::Mountains;
         let is_timeline = view == TasksView::Timeline;
         match self {
             Self::Everywhere => true,
@@ -175,12 +185,18 @@ impl Where {
             Self::OnDesk => page == Page::Projects && projects == ProjectsView::Desk,
             Self::OnBoard => page == Page::Projects && projects == ProjectsView::Board,
             Self::OnLibrary => page == Page::Library,
-            Self::OnGoals => page == Page::Goals,
+            Self::OnGoals => page == Page::Goals && !is_mountains,
+            Self::OnMountains => is_mountains,
+            Self::OnGoalsPage => page == Page::Goals,
             Self::OnCockpit => page == Page::Cockpit,
             Self::Elsewhere => {
-                !matches!(page, Page::Tasks | Page::Calendar | Page::Health | Page::Review | Page::Projects)
+                !is_mountains
+                    && !matches!(
+                        page,
+                        Page::Tasks | Page::Calendar | Page::Health | Page::Review | Page::Projects
+                    )
             }
-            Self::WithHabits => matches!(page, Page::Cockpit | Page::Journal | Page::Goals),
+            Self::WithHabits => !is_mountains && matches!(page, Page::Cockpit | Page::Journal | Page::Goals),
         }
     }
 }
@@ -247,6 +263,10 @@ const fn on_goals(act: Act, shown: &'static str, does: &'static str) -> Shortcut
     told(Where::OnGoals, shortcut(act, &[], shown, does))
 }
 
+const fn on_mountains(act: Act, shown: &'static str, does: &'static str) -> Shortcut {
+    told(Where::OnMountains, shortcut(act, &[], shown, does))
+}
+
 const fn on_health(act: Act, shown: &'static str, does: &'static str) -> Shortcut {
     told(Where::OnHealth, shortcut(act, &[], shown, does))
 }
@@ -304,6 +324,8 @@ pub const SHORTCUTS: &[Shortcut] = &[
     on_projects(Act::MoveDown, "J K", "scroll a closer look"),
     with_next(told(Where::OnProjects, shortcut(Act::OpenFolder, &["y"], "y", "its folder"))),
     on_projects(Act::AddList, "o", "Obsidian"),
+    on_projects(Act::TakeBreak, "b", "tie it to a big goal"),
+    on_projects(Act::OpenLink, "gx", "open or add a link"),
     with_next(on_projects(Act::ShowInList, "gl", "its tasks")),
     on_projects(Act::Arrange, "S", "file manager"),
     on_library(Act::Open, "Enter", "every field of it"),
@@ -317,11 +339,28 @@ pub const SHORTCUTS: &[Shortcut] = &[
     on_review(Act::Right, "hjkl", "another week"),
     on_review(Act::TakeBreak, "b", "birth date, for the grid"),
     on_review(Act::AddList, "o", "last answer as a task"),
+    on_review(Act::AddFilter, "O", "big goal that stands still"),
     on_review(Act::NextPane, "Tab", "next question"),
     on_review(Act::MoveDown, "J K", "scroll the week"),
     on_review(Act::Today, "t", "back to this week"),
     on_review(Act::GoToDay, "gd", "go to a week"),
     told(Where::OnCockpit, shortcut(Act::CloseDay, &["shift+e"], "E", "close the day")),
+    on_mountains(Act::Right, "h l", "the goal beside"),
+    on_mountains(Act::Open, "Enter", "into the goal, Esc back up"),
+    on_mountains(Act::Toggle, "Space", "new number, or done"),
+    on_mountains(Act::AddList, "o", "add the next step"),
+    on_mountains(Act::AddSubtask, "A", "add milestones"),
+    on_mountains(Act::AddFilter, "O", "new big goal"),
+    on_mountains(Act::TakeBreak, "b", "tie a project, or untie"),
+    on_mountains(Act::PickUp, "w", "let it wait, or go on"),
+    on_mountains(Act::Finish, "D", "reached"),
+    on_mountains(Act::Fold, "z", "the peaks you reached"),
+    on_mountains(Act::MoveDown, "J K", "order by hand"),
+    on_mountains(Act::ShowInList, "gl", "its project"),
+    on_mountains(Act::Drop, "dd", "let it go"),
+    told(Where::OnGoalsPage, shortcut(Act::NextView, &[], "v", "mountains, or small goals")),
+    on_goals(Act::AddFilter, "O", "a big goal"),
+    on_goals(Act::TakeBreak, "b", "tie it to a big goal"),
     on_goals(Act::Right, "h l", "back, its steps or days"),
     on_goals(Act::AddList, "o", "add the next step"),
     on_goals(Act::Fold, "z", "show or hide old ones"),
@@ -596,7 +635,9 @@ mod tests {
 
     #[test]
     fn two_keys_that_belong_together_are_told_in_one_line() {
-        let lines = help_lines(|told| told.holds(Page::Tasks, false, TasksView::List, ProjectsView::Desk));
+        let lines = help_lines(|told| {
+            told.holds(Page::Tasks, false, TasksView::List, ProjectsView::Desk, GoalsView::Goals)
+        });
         let line = |shown: &str| lines.iter().find(|line| line.shown == shown).map(|line| line.does.as_str());
         assert_eq!(line("> t"), Some("to tomorrow, to today"));
         assert_eq!(line("M #"), Some("another list, tags"));

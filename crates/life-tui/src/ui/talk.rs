@@ -755,6 +755,8 @@ fn noun(id: &RowId) -> &'static str {
         RowId::Waiting => "change that waits for the person",
         RowId::Need(..) => "what needs attention",
         RowId::Goal(_) => "goal",
+        RowId::BigGoal(_) => "big goal",
+        RowId::Milestone(_) => "milestone",
         RowId::Measure(_) | RowId::MeasureDay(..) => "measure",
         RowId::Account(_) => "account",
         RowId::Bill(_) => "bill",
@@ -794,6 +796,8 @@ fn reference(id: &RowId) -> String {
         | RowId::Habit(reference)
         | RowId::Countdown(reference)
         | RowId::Goal(reference)
+        | RowId::BigGoal(reference)
+        | RowId::Milestone(reference)
         | RowId::Measure(reference)
         | RowId::Account(reference)
         | RowId::Bill(reference)

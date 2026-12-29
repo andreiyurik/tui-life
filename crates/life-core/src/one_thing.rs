@@ -15,6 +15,7 @@ pub enum Reason {
     Due,
     Late(i64),
     StepOfALateGoal,
+    StepOfAStillGoal,
     Step,
     Waiting,
 }
@@ -23,7 +24,7 @@ impl Reason {
     fn group(self) -> u8 {
         match self {
             Self::Due | Self::Late(_) => 0,
-            Self::StepOfALateGoal => 1,
+            Self::StepOfALateGoal | Self::StepOfAStillGoal => 1,
             Self::Step => 2,
             Self::Waiting => 3,
         }
@@ -36,7 +37,13 @@ pub struct Candidate {
     pub reason: Reason,
 }
 
-pub fn candidates(open: &[Entry], goals: &[GoalNow], day: Date, set_aside: Option<&str>) -> Vec<Candidate> {
+pub fn candidates(
+    open: &[Entry],
+    goals: &[GoalNow],
+    still_steps: &[&str],
+    day: Date,
+    set_aside: Option<&str>,
+) -> Vec<Candidate> {
     let goal_of = |task: &Entry| {
         let goal = task.goal.as_deref()?;
         goals.iter().find(|known| known.reference == goal)
@@ -46,6 +53,7 @@ pub fn candidates(open: &[Entry], goals: &[GoalNow], day: Date, set_aside: Optio
         Some(last) if last < day => Reason::Late(days_between(last, day)),
         _ if task.is_on(day) => Reason::Due,
         _ if is_behind(task) => Reason::StepOfALateGoal,
+        _ if still_steps.contains(&task.reference.as_str()) => Reason::StepOfAStillGoal,
         _ if goal_of(task).is_some() => Reason::Step,
         _ => Reason::Waiting,
     };
@@ -125,7 +133,8 @@ mod tests {
 
     fn offered(store: &Store, day: Date, set_aside: Option<&str>) -> Vec<(String, Reason)> {
         let data = Snapshot::of(store, TODAY, TODAY);
-        let found = candidates(&data.tasks.open, &data.today.goals, day, set_aside);
+        let found =
+            candidates(&data.tasks.open, &data.today.goals, &data.big_goals.still_steps(), day, set_aside);
         found.into_iter().map(|one| (one.task.text, one.reason)).collect()
     }
 

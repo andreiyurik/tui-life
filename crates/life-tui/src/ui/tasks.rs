@@ -666,6 +666,15 @@ impl Ui {
             Pick::HabitState(state) => self.put_habit_in_state(state, targets),
             Pick::CountdownState(state) => self.put_countdown_in_state(state, targets),
             Pick::Remove(kind) => self.remove_with_history(kind, targets),
+            Pick::TieTo(goal) => self.tie_what_was_asked(targets, goal.as_deref()),
+            Pick::TieToANewOne => self.make_a_big_goal_for(targets),
+            Pick::TieHere(tied) => self.turn_a_tie(&tied, targets),
+            Pick::CountAccount(account) => self.turn_an_account(&account, targets),
+            Pick::OpenLink(address) => self.open_address(&address),
+            Pick::DropLink(link) => self.drop_link(&link),
+            Pick::AddLink => {
+                self.add_a_link("");
+            }
             Pick::Attach(path) => self.attach_or_take_off(targets, &path),
             Pick::Manager(program) => self.use_manager(program),
             Pick::Follow(name) => self.follow_measure(&name),
