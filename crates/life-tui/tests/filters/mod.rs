@@ -39,7 +39,10 @@ impl Stage {
     }
 
     fn footer(&self) -> String {
-        self.app.text().trim_end().lines().last().unwrap_or_default().trim().to_owned()
+        let text = self.app.text();
+        let mut lines = text.lines().rev().map(str::trim);
+        let last = lines.next().unwrap_or_default();
+        lines.next().filter(|told| !told.is_empty()).unwrap_or(last).to_owned()
     }
 
     fn pick(&self, label: &str) {

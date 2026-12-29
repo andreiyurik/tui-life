@@ -18,7 +18,7 @@ impl Stage {
         self.settle();
     }
 
-    fn with_tasks(size: (u16, u16), lines: &[&str]) -> Self {
+    pub fn with_tasks(size: (u16, u16), lines: &[&str]) -> Self {
         let folder = TempDir::new().unwrap();
         let store = Store::open(folder.path(), "desktop").unwrap().with_clock(long_ago);
         let first = Self::with(folder, store, size, Page::Journal, false);
@@ -132,15 +132,25 @@ fn the_buttons_of_the_one_thing_act_on_it_when_another_row_is_chosen() {
 fn another_one_offers_the_others_and_one_undo_keeps_the_old_one() {
     let stage = Stage::new(130, 40, Page::Cockpit, true);
     stage.press(&["!"]);
-    assert!(stage.shows("What is the one thing today?") && stage.mains_on(TODAY).is_empty());
+    assert!(stage.shows("What is the one thing today?") && stage.shows("Esc keep it"));
+    assert_eq!(stage.mains_on(TODAY), [PRICING], "it stays until another one is chosen");
     assert!(matches!(stage.selected(), RowId::Candidate(_)));
     assert_ne!(stage.selected_title(), PRICING);
-    stage.press(&["u"]);
-    assert_eq!(stage.mains_on(TODAY), [PRICING]);
+    stage.press(&["escape"]);
+    assert!(stage.shows("The one thing today") && stage.selected_title() == PRICING);
+    stage.press(&["!", "2", "1"]);
+    assert!(stage.shows("The one thing today"));
     stage.on_cockpit(OnCockpit::Another);
     stage.press(&["j", "!"]);
     let chosen = stage.mains_on(TODAY);
     assert!(chosen.len() == 1 && chosen[0] != PRICING, "{chosen:?}");
+    stage.press(&["u"]);
+    assert_eq!(stage.mains_on(TODAY), [PRICING]);
+    stage.on_cockpit(OnCockpit::Another);
+    stage.add("Call the bank");
+    assert_eq!(stage.mains_on(TODAY), ["Call the bank"]);
+    stage.press(&["u"]);
+    assert_eq!(stage.mains_on(TODAY), [PRICING]);
 }
 
 #[test]
@@ -257,11 +267,15 @@ fn nothing_is_painted_or_clickable_outside_the_cockpit_at_odd_sizes() {
                 let text = stage.app.text();
                 let told = format!("{width}x{height} {keys:?}\n{text}");
                 let lines: Vec<&str> = text.lines().collect();
-                assert!(lines[usize::from(height) - 2].trim().is_empty(), "{told}");
+                let has_a_message = stage.ui.screen().with(|screen| screen.message.is_some());
+                assert_eq!(!lines[usize::from(height) - 2].trim().is_empty(), has_a_message, "{told}");
                 for y in [0, height - 2] {
                     for x in 0..width {
                         let hit = stage.ui.screen().with(|screen| screen.hit(i32::from(x), i32::from(y)));
-                        assert_eq!(hit, None, "{x} {y} {told}");
+                        assert!(
+                            matches!(hit, None | Some(Hit::Nothing | Hit::Key(Act::Undo))),
+                            "{x} {y} {told}"
+                        );
                     }
                 }
             }
@@ -545,4 +559,47 @@ fn a_finished_task_is_never_made_the_main_one_and_a_title_is_told_as_typed() {
     stage.press(&["!"]);
     assert!(stage.shows("It is done already"), "{}", stage.app.text());
     assert!(!stage.found("Check the up-to-date list").top);
+}
+
+#[test]
+fn close_the_day_is_always_in_sight_and_clickable() {
+    for size in [(130, 40), (80, 24), (200, 55)] {
+        let stage = Stage::new(size.0, size.1, Page::Cockpit, true);
+        for hour in [9, 14, 19] {
+            stage.at_time(hour, 0);
+            assert!(stage.shows("lose the day"), "{size:?} {hour}\n{}", stage.app.text());
+            stage.click(&Hit::Key(Act::CloseDay));
+            assert!(stage.shows("5 left"), "{size:?} {hour}\n{}", stage.app.text());
+            stage.press(&["escape"]);
+        }
+    }
+}
+
+#[test]
+fn an_example_opens_the_line_with_it_filled_in_and_nothing_yet_goes_after_the_first_entry() {
+    for size in [(130, 40), (80, 24)] {
+        let stage = Stage::with_tasks(size, &[]);
+        assert!(stage.shows("Nothing yet"), "{size:?}\n{}", stage.app.text());
+        stage.click(&Hit::OnCockpit(OnCockpit::Try("balance bank 900 usd")));
+        assert_eq!(stage.ui.capture_text(), "balance bank 900 usd");
+        assert!(!stage.ui.capture_preview().contains("one thing"), "{}", stage.ui.capture_preview());
+        stage.press(&["enter"]);
+        assert_eq!(stage.saved().money.accounts.len(), 1);
+        stage.add("Pay the rent tomorrow");
+        assert!(!stage.shows("Nothing yet"), "{size:?}\n{}", stage.app.text());
+    }
+}
+
+#[test]
+fn a_new_goal_is_asked_for_its_first_step() {
+    for size in [(130, 40), (80, 24)] {
+        let stage = Stage::with_tasks(size, &["goal Spanish 0..500 words @06-01"]);
+        let goal = stage.saved().today.goals[0].reference.clone();
+        assert!(stage.shows("irst step to Spanish"), "{size:?}\n{}", stage.app.text());
+        stage.click(&Hit::OnCockpit(OnCockpit::StepTo(goal.clone())));
+        stage.enter("Find a teacher");
+        let step = stage.found("Find a teacher");
+        assert_eq!(step.goal, Some(goal));
+        assert!(!stage.shows("irst step to Spanish"), "{}", stage.app.text());
+    }
 }

@@ -163,6 +163,7 @@ pub struct FocusPage {
     pub guest: Option<Entry>,
     pub chosen: Option<RowId>,
     pub is_without_a_task: bool,
+    pub is_offered: bool,
     pub record: Option<RowId>,
     pub period: Period,
     pub day: Date,
@@ -182,6 +183,7 @@ impl FocusPage {
             guest: None,
             chosen: None,
             is_without_a_task: false,
+            is_offered: false,
             record: None,
             period: Period::Week,
             day,
@@ -327,6 +329,7 @@ impl Screen {
             FocusView::Timer if self.focus.stage().holds_its_task() => {}
             FocusView::Timer => {
                 self.focus.is_without_a_task = false;
+                self.focus.is_offered = false;
                 self.focus.chosen = id;
             }
         }
@@ -423,6 +426,7 @@ impl Screen {
     pub fn put_in_focus(&mut self, subject: Option<&Subject>, guest: Option<Entry>) {
         self.invite(guest);
         self.focus.is_without_a_task = subject.is_none();
+        self.focus.is_offered = false;
         self.focus.chosen = subject.and_then(|subject| self.row_of(subject));
     }
 
@@ -433,6 +437,7 @@ impl Screen {
         if self.focus.stage().holds_its_task() {
             let subject = self.focus.subject().cloned();
             self.focus.chosen = subject.and_then(|subject| self.row_of(&subject));
+            self.focus.is_offered = false;
             return;
         }
         let rows = self.rows();
@@ -440,6 +445,24 @@ impl Screen {
             self.focus.chosen = None;
         } else if self.focus.chosen.as_ref().is_none_or(|id| !rows.contains(id)) {
             self.focus.chosen = self.first_open();
+        }
+    }
+
+    pub fn is_only_offered(&self) -> bool {
+        self.is_on_timer() && self.focus.is_offered
+    }
+
+    pub fn holds_a_finished_one(&self) -> bool {
+        self.is_on_timer()
+            && !self.focus.stage().holds_its_task()
+            && self.focus.chosen.as_ref().is_some_and(|id| self.is_finished(id))
+    }
+
+    pub fn offer_the_next(&mut self) {
+        self.sweep = None;
+        self.focus.is_offered = true;
+        if let Some(next) = self.first_open() {
+            self.focus.chosen = Some(next);
         }
     }
 

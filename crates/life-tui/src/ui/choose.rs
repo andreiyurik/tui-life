@@ -169,6 +169,10 @@ impl Ui {
         self.place_chooser();
     }
 
+    pub(super) fn say_when_nothing_fits(&self, says: &'static str) {
+        self.0.chooser.list.update(|list| list.say_when_empty(says));
+    }
+
     pub(super) fn stand_first_in_chooser(&self) {
         self.0.chooser.list.update(ChoiceList::stand_first);
     }

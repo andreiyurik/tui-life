@@ -216,9 +216,14 @@ impl<'a> Parts<'a> {
         let before = time_at(0);
         let start = usize::from(before.is_some());
         let last = self.words.last().copied();
-        let DayInWords { day, used } =
+        let DayInWords { day, used, may_be_a_word } =
             day_words::read(last.filter(|_| start == 0), words.get(start..)?, setting.today)?;
         let end = start + used;
+        let is_at = words.get(end).is_some_and(|word| is_before_a_time(word));
+        let has_a_time = before.is_some() || time_at(end + usize::from(is_at)).is_some();
+        if may_be_a_word && !has_a_time {
+            return None;
+        }
         let after = time_at(end).filter(|_| before.is_none());
         let used = end + usize::from(after.is_some());
         Self::has_no_words(&words[used..], setting).then_some(DayTyped { day, time: before.or(after), used })
@@ -275,7 +280,7 @@ impl<'a> Parts<'a> {
         }
         if self.time.is_none()
             && !is_led_by_time
-            && matches!(word.to_lowercase().as_str(), "at" | "в")
+            && is_before_a_time(word)
             && let Some((time, minutes)) = words.get(1).and_then(|word| span(word))
         {
             self.time = Some(time);
@@ -285,6 +290,10 @@ impl<'a> Parts<'a> {
         self.words.push(word);
         1
     }
+}
+
+fn is_before_a_time(word: &str) -> bool {
+    matches!(word.to_lowercase().as_str(), "at" | "в" | "во")
 }
 
 pub(super) fn carries_a_plan(line: &Line<'_>, context: Context<'_>, is_a_price: bool) -> bool {
@@ -1078,5 +1087,45 @@ mod tests {
         }
         let bank = parse("9:30-10 Bank", date(2026, 12, 27), &Known::default()).unwrap();
         assert_eq!((bank.kind, bank.summary.as_str()), (CaptureKind::Event, "09:30 Bank, 30 min"));
+    }
+
+    #[test]
+    fn a_day_in_words_takes_the_time_beside_it_and_leaves_ordinary_titles_whole() {
+        for (input, title, day, time) in [
+            ("Позвонить маме завтра в 9:30", "Позвонить маме", "2026-12-28", "09:30"),
+            ("Встреча в пятницу в 15:00", "Встреча", "2027-01-01", "15:00"),
+            ("Встреча 8 января в 15:00", "Встреча", "2027-01-08", "15:00"),
+            ("Встреча в 15:00 в пятницу", "Встреча", "2027-01-01", "15:00"),
+            ("Встреча во вторник во 15:00", "Встреча", "2026-12-29", "15:00"),
+            ("Отчёт в эту пятницу", "Отчёт", "2027-01-01", ""),
+            ("Call Anna day after tomorrow", "Call Anna", "2026-12-29", ""),
+            ("Dinner sat 19:00", "Dinner", "2027-01-02", "19:00"),
+            ("Dinner on sat", "Dinner", "2027-01-02", ""),
+            ("Write the letter next week", "Write the letter", "2026-12-28", ""),
+            ("Send the photos friday", "Send the photos", "2027-01-01", ""),
+        ] {
+            let fields = fields_of(input);
+            let read = |name: &str| fields.get(name).and_then(|value| value.as_str()).unwrap_or_default();
+            assert_eq!((read("text"), read("day"), read("time")), (title, day, time), "{input}");
+        }
+        for title in [
+            "План на завтра",
+            "Сделать отчёт за сегодня",
+            "Plan for tomorrow",
+            "Collect the news of today",
+            "Sort photos last friday",
+            "Отчёт за прошлую пятницу",
+            "в пятницу",
+            "Watch Black Friday",
+            "Чёрная пятница",
+            "Learn how cats sat",
+            "Buy sun",
+            "Изучить среда",
+            "Read 1 may 1945",
+            "Plan next week",
+        ] {
+            let fields = fields_of(title);
+            assert_eq!((&fields["text"], &fields["day"]), (&title.into(), &"2026-12-27".into()), "{title}");
+        }
     }
 }

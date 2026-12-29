@@ -2,8 +2,8 @@ use super::*;
 use life_core::need::NeedType;
 use life_core::today::Entry;
 
-const PRICING: &str = "Finish the pricing page";
-const DENTIST: &str = "Book the dentist";
+pub const PRICING: &str = "Finish the pricing page";
+pub const DENTIST: &str = "Book the dentist";
 const INVOICE: &str = "Send the invoice to Acme";
 
 const PAGES: [Page; 10] = [
@@ -27,11 +27,11 @@ impl Stage {
         all.find(|entry| entry.text == title).cloned().unwrap_or_else(|| panic!("no {title}"))
     }
 
-    fn row_called(&self, title: &str) -> RowId {
+    pub fn row_called(&self, title: &str) -> RowId {
         RowId::Entry(self.task(title).reference)
     }
 
-    fn is_done(&self, title: &str) -> bool {
+    pub fn is_done(&self, title: &str) -> bool {
         self.task(title).state == life_core::today::EntryState::Done
     }
 
@@ -229,7 +229,7 @@ fn the_way_back_stays_visible_after_a_long_title() {
         "Write a very long letter to the building management about the broken lift and the cold stairs";
     let stage = Stage::new(80, 24, Page::Cockpit, true);
     stage.add(title);
-    let last_line = || stage.app.text().lines().last().unwrap().to_owned();
+    let last_line = || stage.footer();
     stage.select(stage.row_called(title));
     stage.press(&["!"]);
     assert!(
@@ -387,4 +387,88 @@ fn the_new_keys_of_the_cockpit_work_on_a_russian_layout() {
     stage.app.type_text("г");
     stage.settle();
     assert!(!stage.task(INVOICE).top);
+}
+
+#[test]
+fn a_click_in_the_window_of_keys_runs_its_line_or_does_nothing() {
+    for (size, page) in [((130, 40), Page::Cockpit), ((80, 24), Page::Cockpit), ((130, 40), Page::Calendar)] {
+        let stage = Stage::new(size.0, size.1, page, true);
+        let before = stage.saved();
+        for y in (0..size.1).step_by(3) {
+            for x in (0..size.0).step_by(7) {
+                if !stage.ui.screen().with(|screen| screen.help) {
+                    stage.press(&["?"]);
+                }
+                let hit = stage.ui.screen().with(|screen| screen.hit(i32::from(x), i32::from(y)));
+                assert!(matches!(hit, None | Some(Hit::Nothing | Hit::Key(_))), "{hit:?} at {x} {y}");
+                if !matches!(hit, Some(Hit::Key(_))) {
+                    stage.app.click(x, y);
+                    assert_eq!(stage.page(), page, "{size:?} {x} {y}");
+                }
+            }
+        }
+        assert_eq!(stage.saved(), before);
+    }
+    let stage = Stage::demo(Page::Cockpit);
+    stage.press(&["?"]);
+    stage.click_text("next page");
+    assert_eq!(stage.page(), Page::Tasks);
+    assert!(!stage.shows("Press a and type"));
+}
+
+#[test]
+fn a_click_beside_the_finder_or_a_list_of_choices_only_closes_it() {
+    for keys in [&["/"][..], &["shift+m"], &["p"]] {
+        let stage = Stage::demo(Page::Cockpit);
+        stage.select(stage.row_called(DENTIST));
+        let before = (stage.saved(), stage.selected());
+        let money = stage.place_of(&Hit::Page(Page::Money));
+        let row = stage.place_of(&Hit::Row(stage.row_called(PRICING)));
+        for (x, y) in [money, (0, row.1), (129, 43)] {
+            stage.press(keys);
+            assert!(stage.ui.is_typing(), "{keys:?}");
+            stage.app.click(x, y);
+            stage.settle();
+            assert!(!stage.ui.is_typing(), "{keys:?}");
+            assert_eq!(
+                (stage.page(), &(stage.saved(), stage.selected())),
+                (Page::Cockpit, &before),
+                "{keys:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_message_stands_above_the_buttons_and_they_go_on_working() {
+    for size in [(130, 40), (80, 24)] {
+        let stage = Stage::new(size.0, size.1, Page::Cockpit, true);
+        stage.select(stage.row_called(DENTIST));
+        stage.press(&["space"]);
+        let frame = stage.app.text();
+        let rows: Vec<&str> = frame.lines().collect();
+        let last = usize::from(size.1) - 1;
+        assert!(rows[last - 1].contains("Done: Book the dentist, u to undo"), "{frame}");
+        assert!(rows[last].contains("? all keys") && rows[last].contains("a add"), "{frame}");
+        let x = rows[last][..rows[last].find("a add").unwrap()].chars().count() + 3;
+        stage.app.click(x as u16, last as u16);
+        stage.settle();
+        assert!(stage.ui.is_typing(), "{}", stage.app.text());
+        stage.enter("lunch 12 yesterday");
+        assert!(
+            stage.is_done(DENTIST) && stage.saved().money.transactions.iter().any(|one| one.text == "lunch")
+        );
+    }
+}
+
+#[test]
+fn the_number_of_a_page_is_three_cells_wide_for_the_mouse() {
+    let stage = Stage::new(80, 24, Page::Cockpit, true);
+    for page in [Page::Tasks, Page::Money, Page::Projects] {
+        let (x, y) = stage.place_of(&Hit::Page(page));
+        for step in 0..3 {
+            let hit = stage.ui.screen().with(|screen| screen.hit(i32::from(x) + step, i32::from(y)));
+            assert_eq!(hit, Some(Hit::Page(page)), "{step}");
+        }
+    }
 }

@@ -29,7 +29,10 @@ const RUSSIAN_MONTHS: [&[&str]; 12] = [
     &["дек", "декабря"],
 ];
 const BEFORE_A_DAY: [&str; 3] = ["on", "в", "во"];
-const NEXT: [&str; 6] = ["next", "this", "следующий", "следующую", "следующее", "следующая"];
+const NEXT: [&str; 10] =
+    ["next", "this", "следующий", "следующую", "следующее", "следующая", "этот", "эту", "это", "эта"];
+const DAYS_THAT_ARE_ALSO_WORDS: [&str; 4] = ["sat", "sun", "wed", "среда"];
+const NEVER_BEFORE_A_WEEK: [&str; 3] = ["plan", "review", "next"];
 const NEVER_BEFORE_A_DAY: &[&str] = &[
     "the",
     "a",
@@ -65,7 +68,29 @@ const NEVER_BEFORE_A_DAY: &[&str] = &[
     "каждый",
     "каждую",
     "каждое",
+    "за",
+    "on",
+    "в",
+    "во",
+    "last",
+    "past",
+    "previous",
+    "прошлый",
+    "прошлую",
+    "прошлое",
+    "прошлая",
+    "прошлой",
+    "black",
+    "good",
+    "чёрная",
+    "чёрную",
+    "черная",
+    "черную",
 ];
+
+pub(crate) fn is_never_before_a_day(word: &str) -> bool {
+    NEVER_BEFORE_A_DAY.contains(&word.to_lowercase().as_str())
+}
 
 pub(crate) fn russian_day(word: &str, today: Date) -> Option<Date> {
     match word {
@@ -119,6 +144,34 @@ fn date_in_words(words: &[String], today: Date) -> Option<(Date, usize)> {
 pub(crate) struct DayInWords {
     pub day: Date,
     pub used: usize,
+    pub may_be_a_word: bool,
+}
+
+impl DayInWords {
+    fn clear(day: Date, used: usize) -> Self {
+        Self { day, used, may_be_a_word: false }
+    }
+}
+
+pub(crate) fn alone(text: &str, today: Date) -> Option<Date> {
+    let words: Vec<&str> = text.split_whitespace().collect();
+    let lower: Vec<String> = words.iter().map(|word| word.to_lowercase()).collect();
+    let dated = date_in_words(&lower, today).filter(|(_, used)| *used == words.len());
+    let read = || read(None, &words, today).filter(|read| read.used == words.len()).map(|read| read.day);
+    dated.map(|(day, _)| day).or_else(read)
+}
+
+fn next_week(words: &[String], before: Option<&str>, today: Date) -> Option<(Date, usize)> {
+    let word = |at: usize| words.get(at).map(String::as_str);
+    let used = match (word(0)?, word(1)?, word(2)) {
+        ("next", "week", _) => 2,
+        ("на", "следующей", Some("неделе")) => 3,
+        _ => return None,
+    };
+    let is_the_week_itself =
+        before.is_some_and(|word| NEVER_BEFORE_A_WEEK.contains(&word.to_lowercase().as_str()));
+    let monday = next_weekday(Weekday::Monday, today)?;
+    (!is_the_week_itself && !before.is_some_and(is_never_before_a_day)).then_some((monday, used))
 }
 
 fn days_from_now(words: &[String], today: Date) -> Option<(Date, usize)> {
@@ -142,8 +195,16 @@ pub(crate) fn read(before: Option<&str>, words: &[&str], today: Date) -> Option<
     let lower: Vec<String> = words.iter().take(5).map(|word| word.to_lowercase()).collect();
     let is = |at: usize, wanted: &[&str]| lower.get(at).is_some_and(|word| wanted.contains(&word.as_str()));
     if let Some((day, used)) = days_from_now(&lower, today) {
-        return Some(DayInWords { day, used });
+        return Some(DayInWords::clear(day, used));
     }
+    if let Some((day, used)) = next_week(&lower, before, today) {
+        return Some(DayInWords::clear(day, used));
+    }
+    let skipped = usize::from(is(0, &["the"]));
+    if is(skipped, &["day"]) && is(skipped + 1, &["after"]) && is(skipped + 2, &["tomorrow"]) {
+        return Some(DayInWords::clear(today.checked_add(2.days()).ok()?, skipped + 3));
+    }
+    let is_part_of_a_phrase = before.is_some_and(is_never_before_a_day);
     let is_led = is(0, &BEFORE_A_DAY);
     let mut at = usize::from(is_led);
     let named = match lower.get(at)?.as_str() {
@@ -153,19 +214,20 @@ pub(crate) fn read(before: Option<&str>, words: &[&str], today: Date) -> Option<
         _ => None,
     };
     if let Some(day) = named {
-        return (!is_led).then_some(DayInWords { day, used: at + 1 });
+        return (!is_led && !is_part_of_a_phrase).then_some(DayInWords::clear(day, at + 1));
     }
-    let is_part_of_a_phrase =
-        before.is_some_and(|word| NEVER_BEFORE_A_DAY.contains(&word.to_lowercase().as_str()));
     if is_part_of_a_phrase && !is_led {
         return None;
     }
     if let Some((day, used)) = date_in_words(&lower[at..], today) {
-        return Some(DayInWords { day, used: at + used });
+        let has_passed = used == 3 && day.year() < today.year();
+        return (!has_passed).then_some(DayInWords::clear(day, at + used));
     }
-    at += usize::from(is(at, &NEXT));
+    let is_named_next = is(at, &NEXT);
+    at += usize::from(is_named_next);
     let day = next_weekday(weekday(lower.get(at)?)?, today)?;
-    Some(DayInWords { day, used: at + 1 })
+    let may_be_a_word = !is_led && !is_named_next && is(at, &DAYS_THAT_ARE_ALSO_WORDS);
+    Some(DayInWords { day, used: at + 1, may_be_a_word })
 }
 
 #[cfg(test)]
@@ -194,6 +256,10 @@ mod tests {
             ("in a week", date(2027, 1, 3), 3),
             ("через 2 недели", date(2027, 1, 10), 3),
             ("через неделю", date(2027, 1, 3), 2),
+            ("next week", date(2026, 12, 28), 2),
+            ("на следующей неделе", date(2026, 12, 28), 3),
+            ("day after tomorrow", date(2026, 12, 29), 3),
+            ("в эту пятницу", date(2027, 1, 1), 3),
         ] {
             let words: Vec<&str> = typed.split(' ').collect();
             let read = read(Some("Olga"), &words, SUNDAY).unwrap_or_else(|| panic!("{typed}"));
@@ -203,6 +269,14 @@ mod tests {
             ("the", "sun"),
             ("every", "friday"),
             ("until", "friday"),
+            ("last", "friday"),
+            ("Black", "Friday"),
+            ("Чёрная", "пятница"),
+            ("прошлую", "пятницу"),
+            ("на", "завтра"),
+            ("в", "пятницу"),
+            ("Plan", "next week"),
+            ("Read", "1 may 1945"),
             ("Buy", "15 apples"),
             ("Buy", "mar"),
             ("Book", "31 feb"),

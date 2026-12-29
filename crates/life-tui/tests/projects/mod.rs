@@ -56,7 +56,12 @@ fn a_project_lies_on_the_desk_with_its_tasks_and_its_files_the_newest_first() {
     let stage = Stage::on_projects(130, 44);
     assert_eq!(stage.selected(), RowId::Project("work".to_owned()));
     stage.must_show(&["0 Projects", "To do in Work", "Website", "8 files", "Tables", "Photos"]);
-    stage.must_show(&["4 tables, 3 photos, 2 documents", "9 files, newest first", "+ Attach", "y tfm"]);
+    stage.must_show(&[
+        "4 tables, 3 photos, 2 documents",
+        "9 files, newest first",
+        "+ Attach",
+        "y files in tfm",
+    ]);
     assert_eq!(stage.line_with("Send the invoice").matches("Work").count(), 0);
     let frame = stage.app.text();
     let at = |text: &str| frame.find(text).unwrap_or_else(|| panic!("no {text} in\n{frame}"));
@@ -243,7 +248,7 @@ fn another_file_manager_is_chosen_once_and_remembered() {
     stage.press(&["shift+s"]);
     assert_eq!(stage.ui.offered(), ["As the system does: tfm", "tfm", "Yazi", "Dolphin"]);
     stage.press(&["3"]);
-    stage.must_show(&["y Yazi"]);
+    stage.must_show(&["y files in Yazi"]);
     let table = stage.home().join("Work/Website/Visitors.csv");
     stage.select(RowId::File(table.clone()));
     stage.press(&["y"]);

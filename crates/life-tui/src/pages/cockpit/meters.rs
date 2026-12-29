@@ -134,7 +134,7 @@ fn weight(screen: &Screen) -> Meter {
 }
 
 fn money(screen: &Screen) -> Meter {
-    let empty = Meter::empty(Page::Money, "Money", "add money");
+    let empty = Meter::empty(Page::Money, "Money", "add balance");
     let money = &screen.data.money;
     let budgeted = || money.categories.iter().filter_map(|one| one.budget.map(|budget| (budget, one.spent)));
     let budget: Decimal = budgeted().map(|(budget, _)| budget).sum();

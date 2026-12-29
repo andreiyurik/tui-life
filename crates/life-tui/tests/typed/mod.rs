@@ -77,16 +77,16 @@ fn a_message_about_a_typed_title_has_only_its_own_keys() {
     let stage = Stage::new(130, 40, Page::Cockpit, false);
     stage.add("Press dd to drop it");
     stage.typed_words_are_no_buttons("added");
-    let last = stage.app.size().1 - 1;
+    let told = stage.app.size().1 - 2;
     let key_at = |text: &str| {
-        let line = stage.app.text().lines().last().unwrap().to_owned();
+        let line = stage.app.text().lines().nth(usize::from(told)).unwrap().to_owned();
         let x = line[..line.find(text).unwrap_or_else(|| panic!("{text} {line}"))].chars().count();
-        stage.ui.screen().with(|screen| screen.hit(x as i32, i32::from(last)))
+        stage.ui.screen().with(|screen| screen.hit(x as i32, i32::from(told)))
     };
     stage.press(&["space"]);
-    assert_eq!(key_at("dd to drop"), None);
+    assert_eq!(key_at("dd to drop"), Some(Hit::Nothing));
     assert_eq!(key_at("u to undo"), Some(Hit::Key(Act::Undo)));
     stage.press(&["space"]);
     assert!(stage.shows("Open again: Press dd to drop it"));
-    assert_eq!(key_at("Press dd"), None);
+    assert_eq!(key_at("Press dd"), Some(Hit::Nothing));
 }

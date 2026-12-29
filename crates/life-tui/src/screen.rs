@@ -8,7 +8,7 @@ use crate::details::{self, Detail, Room};
 use crate::focus::{FocusPage, Stage};
 use crate::goals::{GoalsPage, OnGoal};
 use crate::habits::{HabitsPart, OnHabit, Shelf};
-use crate::keys::{Act, Where, act_of_words, help_lines, keys_shown};
+use crate::keys::{Act, HelpLine, Where, act_of_words, help_lines, keys_shown};
 use crate::list::{ListPlace, Scrolled, nested};
 use crate::page::Page;
 use crate::pages;
@@ -22,9 +22,11 @@ use crate::tasks::{Carried, Column, Scroll, Spot, TasksPage};
 use crate::theme::Palette;
 use crate::timegrid::Place;
 use crate::weeks::{OnReview, ReviewPage};
+use jiff::ToSpan;
 use jiff::civil::{Date, DateTime};
 use life_core::Snapshot;
 use life_core::arrange::GroupKey;
+use life_core::calendar::day_to_go;
 use life_core::capture::RECIPES;
 use life_core::countdown::Countdown;
 use life_core::files::{FileType, name_of};
@@ -165,6 +167,7 @@ pub enum Hit {
     OnMoney(OnMoney),
     OnDesk(OnDesk),
     Ask(Typed),
+    Nothing,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -173,6 +176,21 @@ pub struct Picker {
     pub title: String,
     pub day: Date,
     pub repeats: bool,
+    pub typed: String,
+    pub earlier: Option<(char, Date)>,
+    pub is_refused: bool,
+}
+
+impl Picker {
+    pub fn day_typed(&self, today: Date) -> Option<Date> {
+        let day = day_to_go(&self.typed, today, today)?;
+        let is_a_number = self.typed.trim().parse::<u8>().is_ok();
+        Some(if is_a_number && day < today { day.saturating_add(1.month()) } else { day })
+    }
+
+    pub fn is_understood(&self, today: Date) -> bool {
+        self.typed.trim().is_empty() || self.day_typed(today).is_some()
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -191,6 +209,7 @@ pub struct Screen {
     pub sweep: Option<(RowId, f32)>,
     pub help: bool,
     pub message: Option<Message>,
+    pub is_line_open: bool,
     pub pending_keys: String,
     pub is_demo: bool,
     pub issue_count: usize,
@@ -252,6 +271,7 @@ impl Screen {
             sweep: None,
             help: false,
             message: None,
+            is_line_open: false,
             pending_keys: String::new(),
             is_demo,
             issue_count: 0,
@@ -1082,7 +1102,7 @@ impl Screen {
             if is_here {
                 canvas.text(start, area.y + 1, &"▔".repeat((x - start) as usize), Ink::new(palette.accent));
             }
-            self.mark(Area::new(start, area.y, x - start, 1), Hit::Page(page));
+            self.mark(Area::new(start - 1, area.y, x - start + 2, 1), Hit::Page(page));
             x += 2;
         }
         let clock = self.now.strftime("%H:%M").to_string();
@@ -1356,6 +1376,7 @@ impl Screen {
                     ("Enter", "open"),
                     ("Tab", "next panel"),
                 ]);
+                hints.extend(self.is_replacing().then_some(("Esc", "keep the first")));
                 hints.push(("u", "undo"));
             }
             Some(RowId::Entry(_) | RowId::Leftover(_)) => {
@@ -1568,19 +1589,15 @@ impl Screen {
             canvas.text(area.x, area.y, &canvas.fit(&text, room), Ink::new(palette.accent));
             return;
         }
-        if let Some(reminding) = reminding.filter(|_| !is_measuring) {
-            let text = format!("♪ {}: {}", reminding.title, reminding.when);
-            canvas.text(area.x, area.y, &canvas.fit(&text, room), Ink::new(palette.accent).bold());
-            return;
-        }
-        if let Some(message) = self.message.as_ref().filter(|_| !is_measuring) {
-            let color = if message.is_problem { palette.warn } else { palette.good };
-            let (said, keys) = message.text.split_at(said::before_keys(&message.text));
-            let keys = canvas.fit(keys, room - canvas.width_of(said).min(SHORTEST_SAID));
-            let said = canvas.fit(said, room - canvas.width_of(&keys));
-            let x = canvas.text(area.x, area.y, &said, Ink::new(color));
-            canvas.hint(x, area.y, &keys, Ink::new(color));
-            return;
+        let line = if self.is_line_open { area } else { Area { y: area.y - 1, ..area } };
+        let is_told = reminding.is_some() || self.message.is_some();
+        if is_told && !is_measuring {
+            canvas.fill(line, palette.base);
+            self.hits.borrow_mut().insert(0, (line, Hit::Nothing));
+            self.paint_told(canvas, line, if self.is_line_open { room } else { area.width });
+            if self.is_line_open {
+                return;
+            }
         }
         if self.issue_count > 0 {
             let sign = format!("{}: life check", counted(self.issue_count, "problem"));
@@ -1613,6 +1630,30 @@ impl Screen {
         }
     }
 
+    fn paint_told(&self, canvas: &mut Canvas<'_, '_>, line: Area, room: i32) {
+        let palette = canvas.palette;
+        canvas.legible_on(Some(palette.base));
+        self.paint_told_on_base(canvas, line, room);
+        canvas.legible_on(None);
+    }
+
+    fn paint_told_on_base(&self, canvas: &mut Canvas<'_, '_>, line: Area, room: i32) {
+        let palette = canvas.palette;
+        if let Some(reminding) = self.reminding.as_ref().filter(|reminding| !reminding.is_open) {
+            let text = format!("♪ {}: {}", reminding.title, reminding.when);
+            canvas.text(line.x, line.y, &canvas.fit(&text, room), Ink::new(palette.accent).bold());
+            return;
+        }
+        if let Some(message) = &self.message {
+            let color = if message.is_problem { palette.warn } else { palette.good };
+            let (said, keys) = message.text.split_at(said::before_keys(&message.text));
+            let keys = canvas.fit(keys, room - canvas.width_of(said).min(SHORTEST_SAID));
+            let said = canvas.fit(said, room - canvas.width_of(&keys));
+            let x = canvas.text(line.x, line.y, &said, Ink::new(color));
+            canvas.hint(x, line.y, &keys, Ink::new(color));
+        }
+    }
+
     pub fn is_told(&self, told: Where) -> bool {
         told.holds(self.page, self.is_focused, self.tasks.view())
     }
@@ -1631,6 +1672,7 @@ impl Screen {
         let width = if fits_beside { KEYS_WIDTH + RECIPES_WIDTH } else { columns * KEYS_WIDTH } + 6;
         let (width, height) = (width.min(area.width), (rows + 6).min(area.height));
         let window = Area::new((area.width - width) / 2, (area.height - height) / 2, width, height);
+        self.forget_hits();
         canvas.fill(window, palette.base);
         card(canvas, window);
         let top = window.y + 1;
@@ -1641,10 +1683,15 @@ impl Screen {
                 canvas.text(x + gap, y, text, Ink::new(palette.muted));
             }
         };
-        for (index, (shown, does)) in keys.iter().enumerate() {
+        for (index, HelpLine { shown, does, act }) in keys.iter().enumerate() {
             let (column, row) = (index as i32 / rows, index as i32 % rows);
-            line(canvas, window.x + 3 + column * KEYS_WIDTH, top + 2 + row, shown, does, 8);
+            let (x, y) = (window.x + 3 + column * KEYS_WIDTH, top + 2 + row);
+            line(canvas, x, y, shown, does, 8);
+            if let Some(act) = act.filter(|_| y < window.bottom() - 1) {
+                self.mark(Area::new(x, y, KEYS_WIDTH - 1, 1), Hit::Key(act));
+            }
         }
+        self.mark(window, Hit::Nothing);
         if fits_beside {
             let x = window.x + 3 + KEYS_WIDTH;
             canvas.text(x, top, "Press a and type", Ink::new(palette.accent).bold());

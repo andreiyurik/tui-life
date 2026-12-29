@@ -1,7 +1,7 @@
 use crate::canvas::{Area, Canvas, Ink};
 use crate::keys::Act;
 use crate::panel::card;
-use crate::screen::{Hit, RowId, Screen};
+use crate::screen::{Hit, Picker, RowId, Screen};
 use crate::theme::Rgb;
 use jiff::ToSpan;
 use jiff::civil::Date;
@@ -275,6 +275,28 @@ pub fn paint_strip(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
     screen.mark(area, Hit::Calendar);
 }
 
+fn paint_typed(canvas: &mut Canvas<'_, '_>, line: Area, picker: &Picker, today: Date) {
+    let palette = canvas.palette;
+    if picker.is_refused {
+        let told = |typed: &str| format!("\"{typed}\" is not a day. Try sat, 5 jan");
+        let room = line.width - canvas.width_of(&told(""));
+        let text = told(&canvas.fit(picker.typed.trim(), room));
+        canvas.text(line.x, line.y, &text, Ink::new(palette.warn));
+        return;
+    }
+    if picker.typed.is_empty() {
+        canvas.text(line.x, line.y, "Type a day: sat, 5 jan, tomorrow", Ink::new(palette.muted));
+        return;
+    }
+    let x = canvas.text(line.x, line.y, "› ", Ink::new(palette.accent));
+    let x = canvas.text(x, line.y, &canvas.fit(&picker.typed, line.width / 2), Ink::new(palette.bright));
+    let x = canvas.text(x, line.y, "▏", Ink::new(palette.accent)) + 1;
+    if let Some(day) = picker.day_typed(today) {
+        let named = day.strftime(if line.width > 40 { "%A, %-d %B" } else { "%a, %-d %b" }).to_string();
+        canvas.text(x, line.y, &canvas.fit(&named, line.right() - x), Ink::new(palette.text));
+    }
+}
+
 pub fn paint_picker(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
     let Some(picker) = &screen.picker else { return };
     screen.forget_hits();
@@ -282,13 +304,15 @@ pub fn paint_picker(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
     let shown = Shown { month: screen.shown_month(), chosen: picker.day };
     let rows = if area.height >= PICKER_FRAME + 2 * WEEKS { 2 } else { 1 };
     let width = (PICKER_CELL * DAYS + 6).min(area.width);
-    let height = (PICKER_FRAME + rows * WEEKS).min(area.height);
+    let has_legend = rows == 2 && area.height > PICKER_FRAME + rows * WEEKS;
+    let height = (PICKER_FRAME + rows * WEEKS + i32::from(has_legend)).min(area.height);
     let window = Area::new((area.width - width) / 2, (area.height - height) / 2, width, height);
     canvas.fill(window, palette.base);
     card(canvas, window);
     let inner = Area::new(window.x + 3, window.y + 1, window.width - 6, window.height - 2);
     let heading = canvas.fit(&format!("Move: {}", picker.title), inner.width);
     canvas.text(inner.x, inner.y, &heading, Ink::new(palette.accent).bold());
+    paint_typed(canvas, Area::new(inner.x, inner.y + 1, inner.width, 1), picker, screen.data.today.day);
     canvas.text(inner.x, inner.y + 2, &title(shown.month), Ink::new(palette.bright).bold());
     paint_controls(canvas, inner.right(), inner.y + 2, screen, shown);
     let grid = Area::new(inner.x - 1, inner.y + 3, inner.width + 1, 1 + rows * WEEKS);
@@ -298,6 +322,9 @@ pub fn paint_picker(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
     if below < inner.bottom() {
         let plans: Vec<&Plan> = screen.data.calendar.on(told).iter().collect();
         paint_day_in_words(canvas, Area::new(inner.x, below, inner.width, 1), told, &plans);
+    }
+    if has_legend {
+        paint_legend(canvas, Area::new(inner.x, below + 2, inner.width, 1), screen);
     }
     if below + 2 < inner.bottom() + 1 {
         let far = screen.distance_in_words(told);

@@ -9,6 +9,7 @@ use life_core::remind::{Snooze, Told};
 use life_core::timer::Keeper;
 use life_core::views::Views;
 use life_core::{Author, Change, Snapshot, Store, demo, fields};
+use life_tui::cockpit::OnCockpit;
 use life_tui::keys::{Act, SHORTCUTS};
 use life_tui::managers::{KNOWN, Managers};
 use life_tui::obsidian::Vault;
@@ -45,6 +46,7 @@ mod saving;
 mod statistics;
 mod typed;
 
+use obvious::{DENTIST, PRICING};
 const TODAY: Date = date(2026, 12, 27);
 
 thread_local! {
@@ -327,6 +329,8 @@ fn typing_every_first_step_sets_up_the_control_panel() {
         stage.add(&if step.starts_with("goal") { format!("{step} @06-01") } else { step.to_owned() });
         assert!(!is_offered(&stage), "{step}\n{}", stage.app.text());
     }
+    stage.click(&Hit::OnCockpit(OnCockpit::StepTo(stage.saved().today.goals[0].reference.clone())));
+    stage.enter("Find a teacher");
     assert!(!stage.shows("Start here") && stage.shows("Everything is under control"));
 }
 
@@ -380,7 +384,9 @@ fn focus_moves_on_to_the_next_task_and_ends_with_all_done() {
     stage.press(&["home", "space"]);
     assert_eq!(stage.selected_title(), "Second");
     stage.press(&["space"]);
-    assert!(stage.shows("Nothing is waiting for you"));
+    assert!(stage.shows("Enter starts it") && !stage.is_done("Second"));
+    stage.press(&["enter", "space"]);
+    assert!(stage.is_done("Second") && stage.shows("All done"), "{}", stage.app.text());
     stage.press(&["escape", "escape"]);
     assert!(stage.shows("1 Cockpit"));
 }
@@ -1822,5 +1828,106 @@ fn undo_after_space_chooses_the_task_that_came_back() {
         assert!(!stage.saved().tasks.open.iter().any(|open| RowId::Entry(open.reference.clone()) == task));
         stage.press(&["u"]);
         assert_eq!(stage.selected(), task, "{page:?}");
+    }
+}
+
+#[test]
+fn a_day_is_typed_in_the_move_window_with_the_words_of_the_add_line() {
+    for (typed, day) in [
+        ("saturday", date(2027, 1, 2)),
+        ("sat", date(2027, 1, 2)),
+        ("5 jan", date(2027, 1, 5)),
+        ("5", date(2027, 1, 5)),
+        ("tuesday", date(2026, 12, 29)),
+        ("tomorrow", TODAY.tomorrow().unwrap()),
+        ("july 4", date(2027, 7, 4)),
+        ("monday", date(2026, 12, 28)),
+        ("next week", date(2026, 12, 28)),
+        ("завтра", TODAY.tomorrow().unwrap()),
+        ("пятница", date(2027, 1, 1)),
+        ("четверг", date(2026, 12, 31)),
+        ("2027-02-03", date(2027, 2, 3)),
+    ] {
+        let stage = Stage::demo(Page::Cockpit);
+        stage.select(stage.row_called(DENTIST));
+        stage.press(&["m"]);
+        stage.app.type_text(typed);
+        stage.settle();
+        let shown = stage.ui.screen().with(|screen| screen.picker.clone()).unwrap();
+        assert_eq!((shown.typed.as_str(), shown.day), (typed, day));
+        stage.press(&["enter"]);
+        let moved = stage.saved().tasks.open.into_iter().find(|task| task.text == DENTIST).unwrap();
+        assert_eq!(moved.day, Some(day), "{typed}");
+    }
+}
+
+#[test]
+fn a_day_that_is_not_understood_is_told_and_moves_nothing() {
+    for size in [(130, 40), (80, 24)] {
+        let stage = Stage::new(size.0, size.1, Page::Cockpit, true);
+        stage.select(stage.row_called(DENTIST));
+        stage.press(&["m"]);
+        assert!(
+            stage.shows("Type a day: sat, 5 jan, tomorrow") && stage.shows("• task"),
+            "{}",
+            stage.app.text()
+        );
+        stage.app.type_text("satu");
+        stage.press(&["enter"]);
+        assert!(stage.shows("\"satu\" is not a day. Try sat, 5 jan"), "{}", stage.app.text());
+        let day = || stage.saved().tasks.open.into_iter().find(|task| task.text == DENTIST).unwrap().day;
+        assert_eq!(day(), Some(TODAY));
+        stage.press(&["backspace", "enter"]);
+        assert_eq!(day(), Some(date(2027, 1, 2)));
+        stage.select(stage.row_called(PRICING));
+        stage.press(&["m"]);
+        stage.app.type_text("sat");
+        stage.press(&["escape"]);
+        assert!(stage.ui.screen().with(|screen| screen.picker.is_some()));
+        stage.press(&["t", "l", "l", "enter"]);
+        let moved = stage.saved().tasks.open.into_iter().find(|task| task.text == PRICING).unwrap();
+        assert_eq!(moved.day, Some(date(2026, 12, 29)));
+    }
+}
+
+#[test]
+fn a_click_chooses_a_field_of_the_form_and_a_category_is_offered_while_typing() {
+    for size in [(130, 40), (80, 24)] {
+        let stage = Stage::new(size.0, size.1, Page::Money, true);
+        let spent = stage.saved().money.transactions[0].clone();
+        stage.select(RowId::Transaction(spent.reference.clone()));
+        stage.press(&["e"]);
+        let place = |text: &str| {
+            let frame = stage.app.text();
+            let found = frame.lines().enumerate().find(|(_, line)| line.contains(text));
+            let (y, line) = found.unwrap_or_else(|| panic!("no {text}\n{frame}"));
+            (line[..line.find(text).unwrap()].chars().count() as u16, y as u16)
+        };
+        for beside in [0, 30] {
+            stage.press(&["tab"]);
+            let (x, y) = place("   Category");
+            stage.app.click(x + 4 + beside, y);
+            stage.settle();
+            assert!(stage.shows("eating-out"), "{}", stage.app.text());
+        }
+        stage.press(&["end", "ctrl+u"]);
+        stage.app.type_text("ca");
+        stage.settle();
+        stage.press(&["tab"]);
+        stage.press(&["enter"]);
+        let named = |reference: &str| {
+            let all = stage.saved().money.transactions;
+            all.into_iter().find(|one| one.reference == reference).unwrap().category
+        };
+        assert_eq!(named(&spent.reference).as_deref(), Some("car"), "{}", stage.app.text());
+        stage.press(&["e"]);
+        let (x, y) = place("   Category");
+        stage.app.click(x + 4, y);
+        stage.settle();
+        let (x, y) = place("eating-out");
+        stage.app.click(x + 1, y);
+        stage.settle();
+        stage.press(&["enter"]);
+        assert_eq!(named(&spent.reference).as_deref(), Some("eating-out"), "{}", stage.app.text());
     }
 }

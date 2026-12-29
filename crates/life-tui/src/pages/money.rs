@@ -223,10 +223,12 @@ fn paint_header(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen, is_wid
     }
     if is_wide {
         x = area.x + 24;
+        let mut year = this_month.year();
         for one in
             Some(screen.months_beside(MONTHS_NAMED)).filter(|months| months.len() > 1).into_iter().flatten()
         {
-            let name = one.strftime("%b").to_string();
+            let has_a_year = std::mem::replace(&mut year, one.year()) != one.year();
+            let name = one.strftime(if has_a_year { "%b %Y" } else { "%b" }).to_string();
             let place = Area::new(x - 1, y, canvas.width_of(&name) + 2, 1);
             let is_shown = one == month;
             if is_shown {

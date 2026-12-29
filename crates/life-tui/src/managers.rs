@@ -62,6 +62,20 @@ impl Shown {
 }
 
 impl Manager {
+    pub fn opens(&self) -> &'static str {
+        match self.program {
+            "tfm" => "files in tfm",
+            "yazi" => "files in Yazi",
+            "lf" => "files in lf",
+            "ranger" => "files in ranger",
+            "nnn" => "files in nnn",
+            "vifm" => "files in vifm",
+            "dolphin" => "files in Dolphin",
+            "thunar" => "files in Thunar",
+            _ => "file manager",
+        }
+    }
+
     pub fn arguments(&self, shown: &Shown) -> Vec<OsString> {
         let Some(file) = &shown.file else { return vec![shown.folder.clone().into()] };
         match self.reveal {

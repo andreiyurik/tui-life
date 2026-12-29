@@ -149,7 +149,9 @@ impl Thing {
 
     fn searched_with(self, also: &str) -> Self {
         let place = format!("{} {also}", self.place);
-        Self { searched: Searched::new(&self.title, place.trim(), &self.body), ..self }
+        let day = self.day.map(|day| day.strftime("%B %Y").to_string());
+        let body = day.into_iter().fold(self.body.clone(), |body, day| format!("{body}\n{day}"));
+        Self { searched: Searched::new(&self.title, place.trim(), &body), ..self }
     }
 
     pub fn is_open(&self) -> bool {
@@ -628,6 +630,19 @@ mod tests {
         let (line, marks) = matches.best[0].1.line_found(&typed).unwrap();
         assert_eq!((line.as_str(), marks), ("the blue passport", vec![Range { start: 9, end: 17 }]));
         assert_eq!(index.find("lisbon", 1).1.best[0].1.line_found(&Typed::of("lisbon")), None);
+    }
+
+    #[test]
+    fn a_month_and_a_year_narrow_what_is_found_and_every_word_must_fit() {
+        let index = index_of(vec![
+            entry("old", "Cinema", fields! { "day": "2025-12-13", "state": "done" }),
+            entry("new", "Cinema", fields! { "day": "2026-12-13", "state": "done" }),
+            entry("other", "Bakery", fields! { "day": "2025-12-13", "state": "done" }),
+        ]);
+        assert_eq!(found(&index, "cinema december 2025"), ["entry old"]);
+        assert_eq!(found(&index, "cinema dec 2026"), ["entry new"]);
+        assert_eq!(found(&index, "december bakery"), ["entry other"]);
+        assert!(found(&index, "cinema march 2025").is_empty());
     }
 
     #[test]

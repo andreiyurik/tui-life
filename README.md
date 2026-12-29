@@ -35,9 +35,9 @@ An empty Life starts with a few questions: your main goal, a habit, your body, y
 
 A click selects. A second click, or `Enter`, opens the details, and `Esc` comes back to where you were. Only the box in front of a thing, or `Space`, finishes it, and the line below says so: `Done: Call Anna, u to undo`. Bills are paid and books are moved on with `Space` too, never with a click on their name.
 
-`!` chooses the main task of the day. There is one a day, so the star moves, and one `u` brings it back. On a subtask it chooses the whole task. The keys in the last line, and words such as "Press a to add", are buttons. The wheel scrolls any list with an arrow, and a click on the arrow turns a page of it. In "Needs you" every line names what happens next, and when a line is chosen the button stands above the list.
+`!` chooses the main task of the day. There is one a day, so the star moves, and one `u` brings it back. On a subtask it chooses the whole task. The keys in the last line, and words such as "Press a to add", are buttons. The wheel scrolls any list with an arrow, and a click on the arrow turns a page of it. What happened is told on the line above the keys, so the keys stay where they are. `?` lists every key, and a click on a line there runs it. In "Needs you" every line names what happens next, and when a line is chosen the button stands above the list.
 
-Money needs no currency when it is clear: `coffee 4.50`, or `coffee 4` when you paid for coffee before, is an expense in your usual currency. With a currency the number may come first: `50 usd food`. On the Money page `lunch 12` is one too. A line with a time, `!`, a day, a repeat, a list or a goal is a plan, so without a currency it stays a task or an event. Only today and past days with cents or a currency are still an expense: `coffee 4.50 today`, `taxi 12.30 yesterday`, `taxi 12.30 @27-12`. `salary 500 usd` is income, because it starts with the word. The line under the field says what it will be before you press `Enter`. A value that is not a number, such as `neck 6j`, is not saved: it stays in the field with the reason. `life add` saves the other lines and names the one it left out.
+Money needs no currency when it is clear: `coffee 4.50`, or `coffee 4` when you paid for coffee before, is an expense in your usual currency. So is a line with a number and a day that has passed, `lunch 12 yesterday` or `обед 12 вчера`, and one that begins with `-12`, `spent 12` or `потратил 12`. Food goes to your food or eating-out budget when you have one; without a category the line says "no category". `Read 20 pages` and `Buy 2 lamps tomorrow` stay tasks. With a currency the number may come first: `50 usd food`. On the Money page `lunch 12` is one too. A line with a time, `!`, a day, a repeat, a list or a goal is a plan, so without a currency it stays a task or an event. Today and past days can still be an expense: `coffee 4.50 today`, `taxi 12.30 @27-12`. `salary 500 usd` is income, because it starts with the word. The line under the field says what it will be before you press `Enter`. A value that is not a number, such as `neck 6j`, is not saved: it stays in the field with the reason. `life add` saves the other lines and names the one it left out.
 
 On the Money page income flows in green and spending leaves in amber, each stream to its budget. What stays goes to your accounts. A month that spends more than it earns takes the rest from them, and says so. A click on a stream, or `j k` on the budgets, shows only its entries, `Esc` shows all again. A click on an income selects its newest entry. `[ ]` go to another month, drawn with the budgets you have now, and `t` comes back; accounts, net worth and payments are always those of today. When there is no room for every category, the last ones stand together under "more"; go down to open them. Money in a currency without a rate is told beside the river, not counted in it: a click asks for the rate. "130 USD left without an entry" is what your new balances show as gone, but no entry explains. `w` shows your net worth over the last 12 months. `weight 180 lb` is saved in the unit of the weights you already have.
 
@@ -45,11 +45,11 @@ On the Money page income flows in green and spending leaves in amber, each strea
 
 The dial is your day from 6 to 24. What has gone is dark, what is left is lit, events are pieces of it. In the middle stands what is left of today and how much of it is free, and below it the event that is on and the next one, also at night. A click on an event chooses it, a click anywhere else on the dial opens the Calendar.
 
-Beside it stands the one thing today, with its goal, its time and its buttons. They act on it, also when another line is chosen. When nothing is chosen yet, the Cockpit asks "What is the one thing today?" and offers up to three tasks: planned for today or late first, then steps of a goal that is behind. One click chooses, or `j` `k` and `!`. `a` types your own answer, and it becomes the main task. A step planned for a later day shows its date and moves to today when you choose it. `!` on the main task offers others.
+Beside it stands the one thing today, with its goal, its time and its buttons. They act on it, also when another line is chosen. When nothing is chosen yet, the Cockpit asks "What is the one thing today?" and offers up to three tasks: planned for today or late first, then steps of a goal that is behind. One click chooses, or `j` `k` and `!`. `a` types your own answer, and it becomes the main task. A step planned for a later day shows its date and moves to today when you choose it. `!` on the main task offers others, and it stays the main one until you choose; `Esc` keeps it. On new data the examples under "Start here" open the line with the text filled in, and a goal without a step asks for its first one.
 
 A small dial opens its page, and Habits opens your first habit. Money shows how much of this month's budgets is left, amber when less is left than the month still has, or your net worth when there are no budgets. Tasks name their goal with `→`. Subtasks are inside their task: `Enter` opens it.
 
-`E` closes the day. From 18:00, or when nothing is left to do, a button offers it too. The things that are left come one by one: `Space` done, `>` tomorrow, `m` another day, `dd` drop, or `n` to skip a repeating task once. Then you choose or type the one thing of tomorrow. `Esc` leaves at any time, and `u` takes back every step. When nothing is left, the day stays closed until midnight or until you plan something new for today.
+`E` closes the day, and so does a click on "close the day" above the list of today. From 18:00, or when nothing is left to do, a larger button offers it. The things that are left come one by one: `Space` done, `>` tomorrow, `m` another day, `dd` drop, or `n` to skip a repeating task once. Then you choose or type the one thing of tomorrow. `Esc` leaves at any time, and `u` takes back every step. When nothing is left, the day stays closed until midnight or until you plan something new for today.
 
 ## Find anything
 
@@ -58,7 +58,7 @@ A small dial opens its page, and Habits opens your first habit. Money shows how 
 - **Things**: tasks open and done, subtasks, details, notes, events, lists, sections, folders, filters, tags, goals, habits, countdowns, books, accounts, bills, payments, reviews. `Enter` goes to the thing itself, wherever it is, also when it is folded, done or archived.
 - **Commands**: everything that works at this moment, with its key at the right, and every page, view and setting.
 - **Files** of your projects, by name. `Enter` shows the file in its project, where `Space` looks closer and `Enter` opens it.
-- **Days**: `12 jan`, `tomorrow` or `next friday` opens that day in the Calendar or the Journal.
+- **Days**: `12 jan`, `tomorrow` or `next friday` opens that day in the Calendar or the Journal. A month and a year narrow the search: `cinema december 2025`.
 
 Words may come in any order and in parts. Typing mistakes are forgiven when nothing fits better, and so is the wrong keyboard layout: `цщкл` finds Work. `Tab` or a right click shows what else you can do with a thing, `Ctrl+D` finishes a task and `Ctrl+T` plans it for today without leaving the window. An empty field shows what you opened lately. `Esc` brings you back to where you were.
 
@@ -74,7 +74,7 @@ One line sets everything about a task: `Write the report ~work/website #writing 
 | `for 45m`, `for 1h30m` | How long it takes |
 | `at 15:00`, `at 15:00-16:30` | When you plan to do it. A time at the very start makes an event: `9:30 Dentist`, `9:30-10 Bank` |
 | `@fri`, `@01-15`, `@2027-03`, `@someday` | Day, month or no date |
-| `friday`, `on friday`, `next friday`, `15 jan`, `in 3 days`, `завтра`, `в пятницу` | The day in words, at the end of the line. The line under the field shows it. In the middle, as in `Plan friday with Anna`, it stays in the title |
+| `friday`, `on friday`, `next friday`, `next week`, `day after tomorrow`, `15 jan`, `in 3 days`, `завтра`, `в пятницу` | The day in words, at the end of the line. The line under the field shows it. In the middle, as in `Plan friday with Anna`, it stays in the title. `next week` is its Monday, and `sat`, `sun` and `wed` alone need `on` or a time |
 | `@mon..fri`, `@01-05..01-09` | The first and the last day of something longer |
 
 `A` adds subtasks to the selected task, one after another, until `Esc`. Finishing a task finishes its subtasks, and the message says how many were open. `e` shows every field, with details of several lines. `list Work: To do, Waiting` makes a list with sections. Tasks without a date wait under "Later" in the Journal; `t` brings one to today.
@@ -96,6 +96,10 @@ The left column has Today, Tomorrow, Next 7 days, Inbox, All and Done, then your
 | `{` `}` | Previous and next group |
 | `w` | Carries the task: `j` `k` choose the place, `Enter` puts it there, `Esc` cancels |
 | `v` | The next view of the list |
+
+`m` opens a small calendar. Type a day there with the words of the add line, `sat`, `5 jan`, `завтра`, or choose it with the arrows, `h j k l` or a click. What Life does not understand it says, and nothing moves.
+
+In a form a click chooses the field. Category shows the ones you have while you type: `Tab` or a click takes one.
 
 `Space`, `m`, `t`, `>`, `n`, `!`, `A`, `e` and `dd` work as on the other pages. `M`, `p` and `#` work there too, and `gl` opens a task from another page in its list.
 
@@ -377,7 +381,7 @@ They stand under your habits on the Goals page, the nearest first. The Cockpit s
 | Key | What it does |
 | --- | --- |
 | `Enter` | Starts, pauses and goes on. At the end of a round it takes the break, at the end of a break it starts the next round |
-| `Space` | Finishes the task and saves the time so far. `u` brings back the task and its round |
+| `Space` | Finishes the task and saves the time so far. The next task is only offered: `Enter` starts it, a second `Space` does nothing. `u` brings back the task and its round |
 | `+` `-` | 5 minutes more or less, for this round |
 | `0` | Stops and saves the time |
 | `b` `n` | Takes a break now, skips the break |

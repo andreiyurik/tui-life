@@ -946,3 +946,99 @@ impl Stage {
         }
     }
 }
+
+#[test]
+fn a_second_space_never_finishes_the_task_that_is_only_offered() {
+    for before in [&[][..], &["enter"]] {
+        let stage = Stage::new();
+        stage.focus_on(REPORT);
+        stage.press(before);
+        if !before.is_empty() {
+            stage.pass(5);
+        }
+        stage.app.press("space");
+        stage.app.press("space");
+        stage.settle();
+        stage.press(&["space"]);
+        assert_eq!(
+            (stage.state_of(REPORT), stage.state_of(LETTER)),
+            (EntryState::Done, EntryState::Open),
+            "{}",
+            stage.app.text()
+        );
+        stage.must_show(&["Enter starts it", "Answer the letter"]);
+        stage.press(&["u"]);
+        assert_eq!(stage.state_of(REPORT), EntryState::Open);
+        stage.must_show(&["★ Write the report"]);
+        stage.press(&["space"]);
+        assert_eq!(stage.state_of(REPORT), EntryState::Done);
+        stage.press(&["enter"]);
+        assert_eq!(stage.moment(), Moment::Work);
+        stage.must_show(&["Answer the letter"]);
+        stage.press(&["space"]);
+        assert_eq!(stage.state_of(LETTER), EntryState::Done);
+    }
+}
+
+#[test]
+fn redo_after_undo_offers_the_next_task_and_not_the_finished_one() {
+    let stage = Stage::new();
+    stage.work(REPORT);
+    stage.pass(5);
+    stage.press(&["space", "u"]);
+    stage.pass(1);
+    stage.press(&["ctrl+r"]);
+    assert_eq!(stage.state_of(REPORT), EntryState::Done);
+    stage.must_show(&["Answer the letter"]);
+    stage.press(&["enter"]);
+    stage.pass(3);
+    stage.press(&["0"]);
+    assert!(stage.told().last().unwrap().contains("Answer the letter"), "{:?}", stage.told());
+}
+
+#[test]
+fn the_buttons_of_focus_keep_their_places() {
+    for size in [USUAL, SMALL, (118, 30), (60, 20)] {
+        let stage = Stage::with(with_steps(), size);
+        stage.focus_on(REPORT);
+        let place = |act: Act| {
+            let places = (0..size.1).flat_map(|y| (0..size.0).map(move |x| (x, y)));
+            let is_there = |(x, y): &(u16, u16)| {
+                let hit = stage.ui.screen().with(|screen| screen.hit(i32::from(*x), i32::from(*y)));
+                hit == Some(Hit::Act(act))
+            };
+            places.filter(|(_, y)| *y > 1).find(is_there)
+        };
+        let shown = |acts: &[Act]| acts.iter().map(|act| place(*act)).collect::<Vec<_>>();
+        let first = [Act::Open, Act::Toggle, Act::Longer, Act::Shorter];
+        let at_rest = shown(&first);
+        assert!(at_rest.iter().all(Option::is_some), "{size:?}\n{}", stage.app.text());
+        stage.press(&["enter"]);
+        let stop = shown(&[Act::StopTimer]);
+        for keys in [&["enter"][..], &["enter"], &["b"], &["n"], &["space"], &["space"]] {
+            stage.press(keys);
+            assert_eq!(shown(&first), at_rest, "{size:?} {keys:?}\n{}", stage.app.text());
+            assert_eq!(shown(&[Act::StopTimer]), stop, "{size:?} {keys:?}");
+        }
+        let (x, y) = at_rest[1].unwrap();
+        stage.app.click(x, y);
+        stage.settle();
+        assert_eq!(stage.state_of(LETTER), EntryState::Open, "{size:?}");
+    }
+}
+
+#[test]
+fn a_refusal_goes_away_with_the_next_task_and_a_length_out_of_range_is_explained() {
+    let mut things = three_things();
+    things.push(Change::set("entry", LETTER, fields! { "state": "done" }));
+    let stage = Stage::with(things, USUAL);
+    stage.press(&["4"]);
+    stage.focus_on(LETTER);
+    stage.must_show(&["This one is done"]);
+    stage.focus_on(REPORT);
+    assert!(stage.is_focused() && !stage.shows("This one is done"));
+    stage.press(&["s", "enter"]);
+    stage.app.type_text("9999");
+    stage.settle();
+    stage.must_show(&["A length is 1 minute to 24 hours"]);
+}

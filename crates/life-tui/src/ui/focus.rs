@@ -17,6 +17,8 @@ use std::collections::BTreeSet;
 const TOO_SHORT: &str = "Less than 2 minutes, so it is not saved";
 const HINT_FOR_A_LENGTH: &str = "Enter picks, or type minutes like 40, or 1h30m";
 
+const LENGTHS_THAT_FIT: &str = "A length is 1 minute to 24 hours";
+
 fn is_a_number(typed: &str) -> bool {
     typed.parse::<u32>().is_ok()
 }
@@ -230,6 +232,9 @@ impl Ui {
             self.put_in_focus(Some(subject));
             self.settle_focus();
         }
+        if forward {
+            self.leave_the_finished_one();
+        }
     }
 
     pub(super) fn say_done(&self, text: &str) {
@@ -347,6 +352,7 @@ impl Ui {
             Some(maker),
         );
         self.hint_in_chooser(HINT_FOR_A_LENGTH);
+        self.say_when_nothing_fits(LENGTHS_THAT_FIT);
     }
 
     pub(super) fn keep_time(&self, kept: Kept) {
@@ -359,12 +365,16 @@ impl Ui {
     pub(super) fn show_timer(&self) {
         let is_new = !self.0.screen.with(Screen::is_on_timer);
         self.0.screen.update(|screen| {
+            if is_new {
+                screen.message = None;
+            }
             screen.is_focused = true;
             screen.focus.view = FocusView::Timer;
             screen.focus.is_from_timer = true;
         });
         self.settle_focus();
         if is_new {
+            self.leave_the_finished_one();
             self.reveal();
         }
         if self.stage() == Stage::Unsure {
@@ -471,6 +481,12 @@ impl Ui {
         }
     }
 
+    fn leave_the_finished_one(&self) {
+        if self.0.screen.with(Screen::holds_a_finished_one) {
+            self.0.screen.update(Screen::offer_the_next);
+        }
+    }
+
     fn subject_here(&self) -> Option<Subject> {
         self.0.screen.with(|screen| {
             let id = screen.focus.chosen.as_ref().filter(|id| !screen.is_finished(id))?;
@@ -495,6 +511,9 @@ impl Ui {
 
     fn act_on_timer(&self, act: Act) -> bool {
         let stage = self.stage();
+        if act == Act::Open {
+            self.leave_the_finished_one();
+        }
         match act {
             Act::Open | Act::StopTimer | Act::TakeBreak if stage == Stage::Unsure => self.ask_how_long(),
             Act::Open => self.step_timer(match stage {
@@ -528,6 +547,10 @@ impl Ui {
                 if stage.holds_its_task() =>
             {
                 self.say("The timer runs. f changes what you work on");
+            }
+            Act::Toggle if self.0.screen.with(Screen::is_only_offered) => {
+                let has_next = self.0.screen.with(|screen| screen.first_open().is_some());
+                self.say(if has_next { "Enter starts it" } else { "Everything here is done already" });
             }
             Act::Toggle if self.selected().is_none() => {
                 self.say("There is no task here. f chooses one");
@@ -662,6 +685,10 @@ impl Ui {
             value.map(own).map(|choice| choice.exact(is_a_number(typed))).into_iter().collect()
         });
         self.choose(part.title(), Vec::new(), choices.collect(), Some(maker));
+        self.say_when_nothing_fits(match part {
+            RhythmPart::Rounds => "Type a whole number",
+            _ => LENGTHS_THAT_FIT,
+        });
         self.hint_in_chooser(match part {
             RhythmPart::Rounds => "Enter picks, or type a number",
             _ => HINT_FOR_A_LENGTH,

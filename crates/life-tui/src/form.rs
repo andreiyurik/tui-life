@@ -14,7 +14,8 @@ use life_core::tasks::{INBOX, new_list};
 use life_core::text::short_length;
 use life_core::{Change, Fields, fields};
 use opentui::prelude::*;
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
+use std::cmp::Reverse;
 
 const WIDTH: i32 = 84;
 const LABEL_WIDTH: u32 = 24;
@@ -23,11 +24,13 @@ const KEYS_TO_NEXT: &str = "Enter next, Esc cancel";
 const KEYS_AT_THE_END: &str = "Enter save, Esc cancel";
 const KEYS_FOR_A_SERIES: &str = "Tab next, Enter save every one";
 const ONLY_THIS_ONE: &str = "Ctrl+o saves only this one";
+const MOST_OFFERS: usize = 6;
 const NEEDED: &str = "needed";
 const NEW_LINE: &str = " ⏎ ";
 
 struct Line {
     field: &'static Field,
+    row: View,
     label: Text,
     input: Input,
     before: String,
@@ -44,6 +47,9 @@ pub struct Form {
     reference: Option<String>,
     defaults: Fields,
     at: Cell<usize>,
+    categories: Vec<String>,
+    offers: Vec<Text>,
+    offered: RefCell<Vec<String>>,
 }
 
 pub struct Context<'a> {
@@ -244,14 +250,36 @@ impl Form {
                 if is_new && field.required {
                     input.placeholder(NEEDED);
                 }
-                panel.add(&View::new(app).row().height(1).child(&label).child(&input));
-                Line { field, label, input, before }
+                let row = View::new(app).row().height(1).child(&label).child(&input);
+                panel.add(&row);
+                Line { field, row, label, input, before }
             })
             .collect();
         let hint = Text::new(app, KEYS).truncate(true);
-        panel.add(&Text::new(app, " ")).add(&hint);
-        let form =
-            Self { panel, title, aside, is_series, hint, lines, kind, reference, defaults, at: Cell::new(0) };
+        let offers: Vec<Text> = (0..MOST_OFFERS).map(|_| Text::new(app, "")).collect();
+        let below = View::new(app).row().height(1);
+        for offer in &offers {
+            below.add(offer);
+        }
+        panel.add(&below).add(&hint);
+        let mut categories: Vec<(&String, &usize)> = context.known.categories.iter().collect();
+        categories.sort_by_key(|(_, times)| Reverse(**times));
+        let categories = categories.into_iter().map(|(name, _)| name.clone()).collect();
+        let form = Self {
+            panel,
+            title,
+            aside,
+            is_series,
+            hint,
+            lines,
+            kind,
+            reference,
+            defaults,
+            at: Cell::new(0),
+            categories,
+            offers,
+            offered: RefCell::default(),
+        };
         form.apply_palette(palette);
         Some(form)
     }
@@ -262,6 +290,51 @@ impl Form {
 
     pub fn inputs(&self) -> impl Iterator<Item = &Input> {
         self.lines.iter().map(|line| &line.input)
+    }
+
+    pub fn rows(&self) -> impl Iterator<Item = &View> {
+        self.lines.iter().map(|line| &line.row)
+    }
+
+    pub fn offers(&self) -> impl Iterator<Item = &Text> {
+        self.offers.iter()
+    }
+
+    fn show_offers(&self) {
+        let line = self.lines.get(self.at.get()).filter(|line| line.field.name == "category");
+        let offered: Vec<String> = line.map_or_else(Vec::new, |line| {
+            let typed = line.input.value().trim().to_lowercase();
+            let typed = if typed == line.before { "" } else { typed.as_str() };
+            let starts = self.categories.iter().filter(|name| name.starts_with(typed));
+            let holds =
+                self.categories.iter().filter(|name| !name.starts_with(typed) && name.contains(typed));
+            starts.chain(holds).take(MOST_OFFERS).cloned().collect()
+        });
+        for (index, offer) in self.offers.iter().enumerate() {
+            let name = offered.get(index).map(|name| format!("{name}   ")).unwrap_or_default();
+            offer.set_text(name);
+        }
+        *self.offered.borrow_mut() = offered;
+    }
+
+    pub fn take_offer(&self, index: usize) {
+        let name = self.offered.borrow().get(index).cloned();
+        if let (Some(name), Some(line)) = (name, self.lines.get(self.at.get())) {
+            line.input.set_value(&name);
+            line.input.focus();
+        }
+    }
+
+    pub fn take_what_is_offered(&self) -> bool {
+        let Some(line) = self.lines.get(self.at.get()) else { return false };
+        let typed = line.input.value().trim().to_lowercase();
+        let first = self.offered.borrow().first().cloned();
+        let is_begun = !typed.is_empty() && typed != line.before;
+        let completes = first.is_some_and(|first| is_begun && first != typed && first.starts_with(&typed));
+        if completes {
+            self.take_offer(0);
+        }
+        completes
     }
 
     pub fn is_series(&self) -> bool {
@@ -281,6 +354,9 @@ impl Form {
         self.title.fg(palette.accent.color());
         self.aside.fg(palette.muted.color());
         self.hint.fg(palette.muted.color());
+        for offer in &self.offers {
+            offer.fg(palette.accent.color());
+        }
         for line in &self.lines {
             line.label.fg(palette.muted.color());
             line.input
@@ -315,6 +391,7 @@ impl Form {
             line.input.focus();
             self.hint.set_text(format!("{}. {}", help(self.kind, line.field), self.keys()));
         }
+        self.show_offers();
     }
 
     fn keys(&self) -> &'static str {
@@ -339,6 +416,7 @@ impl Form {
     }
 
     pub fn tell_in_words(&self, today: Date) {
+        self.show_offers();
         let Some(line) = self.lines.get(self.at.get()) else { return };
         let text = line.input.value();
         let told = match line.field.field_type {

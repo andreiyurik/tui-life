@@ -184,6 +184,10 @@ impl ChoiceList {
         self.says_when_empty = says_when_empty;
     }
 
+    pub fn say_when_empty(&mut self, says: &'static str) {
+        self.says_when_empty = says;
+    }
+
     pub fn is_searching(&self) -> bool {
         self.search.is_some()
     }

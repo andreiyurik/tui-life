@@ -4,6 +4,7 @@ mod meters;
 
 use super::TWO_COLUMNS_FROM;
 use crate::canvas::{Area, Canvas, Ink};
+use crate::cockpit::OnCockpit;
 use crate::goals::{color_of, time_left_told};
 use crate::habits::Shelf;
 use crate::keys::Act;
@@ -12,7 +13,9 @@ use crate::screen::{Hit, RowId, Screen, action_of_need, counted};
 use life_core::countdown::Countdown;
 use life_core::goal::GoalNow;
 
-const NOTHING_PLANNED: &str = "Nothing yet. Press a to add the first thing";
+const NOTHING_YET: &str = "Nothing yet. Press a to add the first thing";
+const NOTHING_PLANNED: &str = "Nothing planned for today. Press a to add";
+const CLOSE_THE_DAY: &str = "E close the day";
 const GAP_BETWEEN_COUNTDOWNS: i32 = 3;
 const ROOM_FOR_MORE: i32 = 4;
 const WIDTH_FOR_METERS: i32 = 116;
@@ -187,7 +190,8 @@ fn is_of_the_day(id: &RowId) -> bool {
 }
 
 fn day_items(screen: &Screen) -> Vec<Item<'_>> {
-    let mut items = list::entry_items(screen, &screen.data.today.entries, NOTHING_PLANNED);
+    let when_empty = if screen.is_almost_new() { NOTHING_YET } else { NOTHING_PLANNED };
+    let mut items = list::entry_items(screen, &screen.data.today.entries, when_empty);
     items.extend(list::leftover_items(screen));
     items
 }
@@ -197,14 +201,29 @@ fn done_text(screen: &Screen) -> String {
     if total == 0 { String::new() } else { format!("{done} of {total} done") }
 }
 
+fn day_section(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) -> Area {
+    let done = done_text(screen);
+    let title = hero::title_of_the_list(screen);
+    let is_active = screen.is_pane_active(is_of_the_day);
+    if !screen.is_day_open() || screen.can_close_the_day() {
+        return section(canvas, area, &title, &done, is_active);
+    }
+    let beside = Area { width: area.width - canvas.width_of(CLOSE_THE_DAY) - 3, ..area };
+    if canvas.width_of(&title) + 2 > beside.width {
+        return section(canvas, area, &title, &done, is_active);
+    }
+    let inner = section(canvas, beside, &title, &done, is_active);
+    if inner.y > area.y {
+        let x = area.right() - canvas.width_of(CLOSE_THE_DAY);
+        let after = canvas.text(x, area.y, "E", Ink::new(canvas.palette.text));
+        canvas.text(after, area.y, &CLOSE_THE_DAY[1..], Ink::new(canvas.palette.muted));
+        screen.mark(Area::new(x, area.y, area.right() - x, 1), Hit::Key(Act::CloseDay));
+    }
+    Area { width: area.width, ..inner }
+}
+
 fn paint_day(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
-    let inner = section(
-        canvas,
-        area,
-        &hero::title_of_the_list(screen),
-        &done_text(screen),
-        screen.is_pane_active(is_of_the_day),
-    );
+    let inner = day_section(canvas, area, screen);
     let mut items = hero::items(screen);
     items.extend(day_items(screen));
     list::paint(canvas, inner, screen, &items);
@@ -230,12 +249,12 @@ fn paint_everything_in_one_list<'s>(
     if !has_line_of_days {
         section_of("Days that matter", countdown_items(screen));
     }
-    let is_active = screen.is_pane_active(is_of_the_day);
-    let mut inner = section(canvas, area, &hero::title_of_the_list(screen), &done_text(screen), is_active);
-    let steps = screen.data.first_steps().len() as i32;
+    let mut inner = day_section(canvas, area, screen);
+    let steps = starts(screen).len() as i32;
     let used = list::height(&items) + 1;
-    if screen.data.needs.is_empty() && steps > 0 && inner.height > used + steps {
-        let below = Area::new(inner.x, inner.y + used, inner.width, steps + 1);
+    let shown = (inner.height - used - 1).min(steps);
+    if screen.data.needs.is_empty() && shown > 0 {
+        let below = Area::new(inner.x, inner.y + used, inner.width, shown + 1);
         inner.height = used;
         paint_first_steps(canvas, below, screen);
     }
@@ -314,8 +333,17 @@ fn paint_action_above(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) 
     }
 }
 
+fn starts(screen: &Screen) -> Vec<(String, OnCockpit)> {
+    let step = screen
+        .goal_without_a_step()
+        .map(|goal| (format!("The first step to {}", goal.title), OnCockpit::StepTo(goal.reference.clone())));
+    let examples = screen.data.first_steps().into_iter();
+    let examples = examples.map(|example| (example.to_owned(), OnCockpit::Try(example)));
+    step.into_iter().chain(examples).collect()
+}
+
 fn paint_first_steps(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
-    let steps = screen.data.first_steps();
+    let steps = starts(screen);
     if steps.is_empty() {
         let inner = section(canvas, area, "Needs you", "", false);
         let texts = ["Nothing. Everything is under control.", "Nothing. All is well.", "Nothing."];
@@ -324,10 +352,10 @@ fn paint_first_steps(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
         return;
     }
     let inner = section(canvas, area, "Start here", "press a and type", false);
-    for (example, y) in steps.iter().zip(inner.y..inner.bottom()) {
+    for ((example, does), y) in steps.into_iter().zip(inner.y..inner.bottom()) {
         canvas.text(inner.x, y, "›", Ink::new(canvas.palette.accent));
-        canvas.text(inner.x + 3, y, &canvas.fit(example, inner.width - 3), Ink::new(canvas.palette.text));
-        canvas.press(Area::new(inner.x, y, inner.width, 1), Act::Add);
+        canvas.text(inner.x + 3, y, &canvas.fit(&example, inner.width - 3), Ink::new(canvas.palette.text));
+        screen.mark(Area::new(inner.x, y, inner.width, 1), Hit::OnCockpit(does));
     }
 }
 
@@ -403,7 +431,7 @@ fn paint_habits(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen, holds_
 fn paint_the_rest(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
     let is_active = screen.is_pane_active(|id| matches!(id, RowId::Need(..)) || is_of_habits(id));
     if screen.data.needs.is_empty() {
-        let steps = screen.data.first_steps().len() as i32;
+        let steps = starts(screen).len() as i32;
         let height = (steps.max(1) + 3).min(area.height);
         paint_first_steps(canvas, Area::new(area.x, area.y, area.width, height), screen);
         let rest = Area::new(area.x, area.y + height, area.width, area.height - height);

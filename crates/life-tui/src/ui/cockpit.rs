@@ -1,4 +1,4 @@
-use super::Ui;
+use super::{Typing, Ui};
 use crate::cockpit::OnCockpit;
 use crate::keys::Act;
 use crate::page::Page;
@@ -6,6 +6,7 @@ use crate::screen::{RowId, Screen};
 use jiff::civil::Date;
 use life_core::one_thing;
 use life_core::today::{Entry, EntryState};
+use life_core::{Change, fields};
 
 pub(super) fn told_choice(entry: &Entry, day: Date, today: Date) -> String {
     let named = if day == today { "today" } else { "tomorrow" };
@@ -34,8 +35,16 @@ impl Ui {
                 if !is_main || closing.is_some() {
                     return false;
                 }
-                self.turn_star(&task);
                 self.offer_others_than(task);
+            }
+            (Act::Close, _) if self.0.screen.with(Screen::is_replacing) => {
+                self.0.screen.update(|screen| {
+                    screen.keep_the_main_one();
+                    let main = screen.main_thing().map(|main| RowId::Entry(main.reference.clone()));
+                    if let Some(main) = main {
+                        screen.select(main);
+                    }
+                });
             }
             (Act::Close, _) if self.0.screen.with(Screen::is_closing) => self.stop_closing(),
             _ => return false,
@@ -45,6 +54,7 @@ impl Ui {
 
     fn offer_others_than(&self, task: String) {
         self.0.screen.update(|screen| {
+            screen.message = None;
             screen.cockpit.set_aside = Some((screen.data.today.day, task));
             if let Some(first) = screen.candidates().first().filter(|_| screen.is_offering()) {
                 screen.select(RowId::Candidate(first.task.reference.clone()));
@@ -74,7 +84,10 @@ impl Ui {
         let Some(entry) = self.entry_now(task) else { return };
         let today = self.today();
         let day = self.0.screen.with(Screen::day_to_choose_for);
-        if self.commit(one_thing::choose(&entry, day, today)).is_none() {
+        let earlier = self.0.screen.with(Screen::replaced);
+        let mut changes = one_thing::choose(&entry, day, today);
+        changes.extend(earlier.map(|main| Change::set("entry", main, fields! { "top": false })));
+        if self.commit(changes).is_none() {
             return;
         }
         self.0.screen.update(|screen| screen.cockpit.set_aside = None);
@@ -89,6 +102,8 @@ impl Ui {
             (OnCockpit::Calendar, _) => self.open_calendar(self.today()),
             (OnCockpit::Goal(goal), _) => self.show_goal(RowId::Goal(goal)),
             (OnCockpit::Choose(task), _) => self.choose_the_one(&task),
+            (OnCockpit::Try(example), _) => self.open_capture(Typing::New, example),
+            (OnCockpit::StepTo(goal), _) => self.open_capture(Typing::Step(goal), ""),
             (_, None) => {}
             (OnCockpit::Done, Some(main)) => self.finish_in_its_list(&main),
             (OnCockpit::Focus, Some(main)) => {
@@ -97,13 +112,7 @@ impl Ui {
             }
             (OnCockpit::Another, Some(main)) => {
                 self.select(Some(RowId::Entry(main.clone())));
-                let is_open = self.entry_now(&main).is_some_and(|entry| entry.state == EntryState::Open);
-                if is_open {
-                    self.perform(Act::Star);
-                } else {
-                    self.turn_star(&main);
-                    self.offer_others_than(main);
-                }
+                self.offer_others_than(main);
             }
         }
     }

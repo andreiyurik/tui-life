@@ -387,20 +387,38 @@ pub const SHORTCUTS: &[Shortcut] = &[
     shortcut(Act::Quit, &["q"], "q", "quit"),
 ];
 
-pub fn help_lines(is_told: impl Fn(Where) -> bool) -> Vec<(String, String)> {
-    let mut lines: Vec<(String, String)> = Vec::new();
+pub struct HelpLine {
+    pub shown: String,
+    pub does: String,
+    pub act: Option<Act>,
+}
+
+fn act_of_a_line(shortcut: &Shortcut) -> Option<Act> {
+    match shortcut.act {
+        Act::Go(_) => None,
+        Act::PreviousPeriod => Some(Act::NextPeriod),
+        act => Some(act),
+    }
+}
+
+pub fn help_lines(is_told: impl Fn(Where) -> bool) -> Vec<HelpLine> {
+    let mut lines: Vec<HelpLine> = Vec::new();
     let mut joins = false;
     for shortcut in SHORTCUTS.iter().filter(|shortcut| !shortcut.shown.is_empty() && is_told(shortcut.told)) {
-        if lines.iter().any(|(shown, _)| shown == shortcut.shown) {
+        if lines.iter().any(|line| line.shown == shortcut.shown) {
             joins = false;
             continue;
         }
         match lines.last_mut().filter(|_| joins) {
-            Some((shown, does)) => {
-                *shown = format!("{shown} {}", shortcut.shown);
-                *does = format!("{does}, {}", shortcut.does);
+            Some(line) => {
+                line.shown = format!("{} {}", line.shown, shortcut.shown);
+                line.does = format!("{}, {}", line.does, shortcut.does);
             }
-            None => lines.push((shortcut.shown.to_owned(), shortcut.does.to_owned())),
+            None => lines.push(HelpLine {
+                shown: shortcut.shown.to_owned(),
+                does: shortcut.does.to_owned(),
+                act: act_of_a_line(shortcut),
+            }),
         }
         joins = shortcut.is_told_with_next;
     }
@@ -530,7 +548,7 @@ mod tests {
     #[test]
     fn two_keys_that_belong_together_are_told_in_one_line() {
         let lines = help_lines(|told| told.holds(Page::Tasks, false, TasksView::List));
-        let line = |shown: &str| lines.iter().find(|(keys, _)| keys == shown).map(|(_, does)| does.as_str());
+        let line = |shown: &str| lines.iter().find(|line| line.shown == shown).map(|line| line.does.as_str());
         assert_eq!(line("> t"), Some("to tomorrow, to today"));
         assert_eq!(line("M #"), Some("another list, tags"));
         assert_eq!(line("/ ^k"), Some("find anything, any command"));

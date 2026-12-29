@@ -2,9 +2,9 @@ use super::carry::LINES_A_WHEEL_STEP;
 use super::tasks::told;
 use super::{Typing, Ui};
 use crate::focus::FocusView;
-use crate::keys::Act;
+use crate::keys::{Act, on_us_layout};
 use crate::page::Page;
-use crate::screen::{Drag, Hit, Picker, RowId};
+use crate::screen::{Drag, Hit, Picker, RowId, Screen};
 use crate::tasks::Column;
 use crate::timegrid::{Place, later};
 use jiff::ToSpan;
@@ -12,6 +12,7 @@ use jiff::civil::Date;
 use life_core::Change;
 use life_core::action::move_every_one;
 use life_core::event::Value;
+use life_core::layout::us_key;
 use life_core::repeat::Repeat;
 use opentui::prelude::*;
 use std::time::{Duration, Instant};
@@ -51,10 +52,35 @@ fn day_of(hit: &Hit) -> Option<Date> {
     }
 }
 
+const KEYS_OF_THE_PICKER: &str = "hjkltegGq[]>? ";
+const DAYS_BEGUN_WITH_A_KEY: [&str; 13] = [
+    "today",
+    "tomorrow",
+    "thursday",
+    "tuesday",
+    "january",
+    "june",
+    "july",
+    "понедельник",
+    "пн",
+    "послезавтра",
+    "пятница",
+    "пятницу",
+    "пт",
+];
+
+fn begins_a_day(typed: &str) -> bool {
+    DAYS_BEGUN_WITH_A_KEY.iter().any(|day| day.starts_with(typed))
+}
+
 impl Ui {
     pub(super) fn point(&self, event: &MouseEvent) {
         let (x, y) = (i32::from(event.x), i32::from(event.y));
         let hit = self.0.screen.with(|screen| screen.hit(x, y));
+        if self.0.screen.with(|screen| screen.help) {
+            self.point_at_help(event.kind, x, y, hit);
+            return;
+        }
         let hit = match event.kind {
             MouseEventKind::Down(MouseButton::Left) => self.day_clicked_again(x, y, hit),
             MouseEventKind::Up(MouseButton::Left) => self.day_still_pressed(x, y, hit),
@@ -83,6 +109,25 @@ impl Ui {
             MouseEventKind::ScrollDown if self.wheel_on_list(x, y, 1) => {}
             MouseEventKind::ScrollUp => self.wheel(hit.as_ref(), -1),
             MouseEventKind::ScrollDown => self.wheel(hit.as_ref(), 1),
+            _ => {}
+        }
+    }
+
+    fn point_at_help(&self, kind: MouseEventKind, x: i32, y: i32, hit: Option<Hit>) {
+        match (kind, hit) {
+            (MouseEventKind::Down(MouseButton::Left), Some(hit)) => {
+                *self.0.press.borrow_mut() = Some(Press { x, y, hit, place: None, was_chosen: false });
+            }
+            (MouseEventKind::Down(MouseButton::Left), None) => {
+                self.0.press.take();
+                self.0.screen.update(|screen| screen.help = false);
+            }
+            (MouseEventKind::Up(MouseButton::Left), hit) => {
+                let press = self.0.press.take().filter(|press| hit.as_ref() == Some(&press.hit));
+                if let Some(Press { hit: Hit::Key(act), .. }) = press {
+                    self.perform(act);
+                }
+            }
             _ => {}
         }
     }
@@ -222,7 +267,7 @@ impl Ui {
                 self.select(Some(RowId::Entry(task.clone())));
             }
             Hit::TasksView(_) | Hit::Side(_) | Hit::AddTo(_) => {}
-            Hit::AddHere | Hit::NewSection | Hit::Rules(_) => {}
+            Hit::AddHere | Hit::NewSection | Hit::Rules(_) | Hit::Nothing => {}
             Hit::OnHabit(..) | Hit::Habits | Hit::Library(_) | Hit::Ask(_) | Hit::OnGoal(..) => {}
             Hit::OnCockpit(_) | Hit::OnReview(_) | Hit::OnMoney(_) | Hit::OnDesk(_) => {}
             Hit::HabitMonth(by) => self.browse_habit(*by),
@@ -472,7 +517,15 @@ impl Ui {
 
     fn show_picker(&self, references: Vec<String>, title: String, day: Option<Date>, repeats: bool) {
         let today = self.today();
-        let picker = Picker { references, repeats, title, day: day.unwrap_or(today).max(today) };
+        let picker = Picker {
+            references,
+            repeats,
+            title,
+            day: day.unwrap_or(today).max(today),
+            typed: String::new(),
+            earlier: None,
+            is_refused: false,
+        };
         self.0.screen.update(|screen| {
             screen.browsed_month = None;
             screen.hovered_day = None;
@@ -498,11 +551,86 @@ impl Ui {
             screen.browsed_month = None;
             if let Some(picker) = &mut screen.picker {
                 picker.day = day;
+                picker.typed.clear();
+                picker.is_refused = false;
             }
         });
     }
 
+    pub(super) fn type_in_picker(&self, key: &KeyEvent) -> bool {
+        let Some(picker) = self.0.screen.with(|screen| screen.picker.clone()) else { return false };
+        let is_typing = !picker.typed.is_empty();
+        let mut typed = picker.typed.clone();
+        match key.code {
+            _ if key.modifiers.contains(Modifiers::CTRL) || key.modifiers.contains(Modifiers::ALT) => {
+                return false;
+            }
+            KeyCode::Backspace if is_typing => {
+                typed.pop();
+            }
+            KeyCode::Escape if is_typing => typed.clear(),
+            KeyCode::Char(letter) if is_typing => typed.push(letter),
+            KeyCode::Char(letter) => {
+                let KeyCode::Char(us) = on_us_layout(key).code else { return false };
+                let small = letter.to_lowercase().next().unwrap_or(letter);
+                let begun = picker.earlier.map(|(first, day)| (format!("{first}{small}"), day));
+                if let Some((begun, day)) = begun.filter(|(begun, _)| begins_a_day(begun)) {
+                    self.pick(day);
+                    typed = begun;
+                } else if us == 'g' {
+                    let is_second =
+                        picker.earlier.is_some_and(|(first, _)| us_key(first).unwrap_or(first) == 'g');
+                    if is_second {
+                        self.pick(picker.day.first_of_month());
+                    }
+                    let earlier = (!is_second).then_some((small, picker.day));
+                    self.change_picker(|picker| picker.earlier = earlier);
+                    return true;
+                } else if KEYS_OF_THE_PICKER.contains(us) {
+                    self.change_picker(|picker| picker.earlier = Some((small, picker.day)));
+                    return false;
+                } else if letter.is_alphanumeric() || letter == '+' {
+                    typed.push(letter);
+                } else {
+                    return false;
+                }
+            }
+            _ => return false,
+        }
+        let today = self.today();
+        self.0.screen.update(|screen| {
+            if let Some(picker) = &mut screen.picker {
+                picker.typed = typed;
+                picker.earlier = None;
+                picker.is_refused = false;
+                if let Some(day) = picker.day_typed(today) {
+                    picker.day = day;
+                    screen.browsed_month = None;
+                }
+            }
+        });
+        true
+    }
+
+    fn change_picker(&self, change: impl FnOnce(&mut Picker)) {
+        self.0.screen.update(|screen| screen.picker.as_mut().map(change));
+    }
+
+    fn refuses_what_was_typed(&self) -> bool {
+        let today = self.today();
+        let is_understood =
+            |screen: &Screen| screen.picker.as_ref().is_none_or(|picker| picker.is_understood(today));
+        if self.0.screen.with(is_understood) {
+            return false;
+        }
+        self.change_picker(|picker| picker.is_refused = true);
+        true
+    }
+
     fn confirm_picker(&self) {
+        if self.refuses_what_was_typed() {
+            return;
+        }
         let picker = self.0.screen.with(|screen| screen.picker.clone());
         self.close_picker();
         match picker {
@@ -517,6 +645,9 @@ impl Ui {
     }
 
     fn move_the_series(&self) {
+        if self.refuses_what_was_typed() {
+            return;
+        }
         let picker = self.0.screen.with(|screen| screen.picker.clone().filter(|picker| picker.repeats));
         let Some(Picker { references, day, title, .. }) = picker else { return };
         self.close_picker();

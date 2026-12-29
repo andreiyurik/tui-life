@@ -610,7 +610,7 @@ impl Screen {
     }
 
     pub fn hints_on_projects(&self) -> Vec<(&'static str, &'static str)> {
-        let manager = self.projects.manager.map_or("its folder", |manager| manager.name);
+        let manager = self.projects.manager.map_or("its folder", |manager| manager.opens());
         if self.shows_a_large_preview() {
             let mut hints = vec![("j k", "next file")];
             match self.selected_preview() {

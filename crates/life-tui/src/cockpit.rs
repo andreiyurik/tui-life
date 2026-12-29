@@ -4,6 +4,7 @@ use crate::raster::Gallery;
 use crate::screen::{RowId, Screen};
 use jiff::ToSpan;
 use jiff::civil::{Date, Time};
+use life_core::goal::GoalNow;
 use life_core::one_thing::{self, Candidate, Reason};
 use life_core::text::short_length;
 use life_core::today::{Entry, EntryState, EntryType};
@@ -24,6 +25,8 @@ pub enum OnCockpit {
     Focus,
     Done,
     Another,
+    Try(&'static str),
+    StepTo(String),
 }
 
 #[derive(Default)]
@@ -270,13 +273,58 @@ impl Screen {
         let (open, goals) = (&self.data.tasks.open, &self.data.today.goals);
         let set_aside = self.cockpit.set_aside.as_ref().filter(|(day, _)| *day == self.data.today.day);
         let set_aside = set_aside.map(|(_, task)| task.as_str());
-        one_thing::candidates(open, goals, self.day_to_choose_for(), set_aside)
+        let mut found = one_thing::candidates(open, goals, self.day_to_choose_for(), set_aside);
+        if self.is_replacing() {
+            found.retain(|one| Some(one.task.reference.as_str()) != set_aside);
+        }
+        found
+    }
+
+    pub fn is_replacing(&self) -> bool {
+        let set_aside = self.cockpit.set_aside.as_ref().filter(|(day, _)| *day == self.data.today.day);
+        let main = self.main_thing().map(|main| &main.reference);
+        !self.is_closing() && set_aside.is_some_and(|(_, task)| Some(task) == main)
+    }
+
+    pub fn replaced(&self) -> Option<String> {
+        let main = self.main_thing().filter(|main| self.is_replacing() && main.is_open_task())?;
+        Some(main.reference.clone())
+    }
+
+    pub fn keep_the_main_one(&mut self) {
+        if self.is_replacing() {
+            self.cockpit.set_aside = None;
+        }
+    }
+
+    pub fn is_day_open(&self) -> bool {
+        let has_something = !self.data.tasks.open.is_empty() || !self.data.today.entries.is_empty();
+        has_something && !self.is_closing() && !self.is_day_closed()
+    }
+
+    pub fn goal_without_a_step(&self) -> Option<&GoalNow> {
+        let has_a_step = |goal: &GoalNow| {
+            let is_a_step = |task: &Entry| task.goal.as_deref() == Some(goal.reference.as_str());
+            self.data.tasks.open.iter().any(is_a_step) || !self.lists_of(&goal.reference).is_empty()
+        };
+        self.data.today.goals.iter().find(|goal| !has_a_step(goal) && self.reached(&goal.reference).is_none())
+    }
+
+    pub fn is_almost_new(&self) -> bool {
+        let data = &self.data;
+        data.entries.is_empty()
+            && data.today.goals.is_empty()
+            && data.today.habits.is_empty()
+            && data.money.accounts.is_empty()
+            && data.health.weight.is_none()
+            && data.money.transactions.is_empty()
+            && data.library.items.is_empty()
     }
 
     pub fn is_offering(&self) -> bool {
         match self.closing() {
             Some(closing) => closing == Closing::Choosing,
-            None => self.main_thing().is_none() && !self.is_day_closed(),
+            None => (self.main_thing().is_none() || self.is_replacing()) && !self.is_day_closed(),
         }
     }
 

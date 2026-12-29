@@ -384,7 +384,7 @@ fn more_told(screen: &Screen, file_type: FileType) -> (String, String) {
 }
 
 fn paint_tools(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
-    let manager = screen.projects.manager.map_or("Folder", |manager| manager.name);
+    let manager = screen.projects.manager.map_or("Folder", |manager| manager.opens());
     let mut x = area.x;
     for (key, name, act) in [("y", manager, Act::OpenFolder), ("o", "Obsidian", Act::AddList)] {
         let button = Area::new(x, area.y, canvas.width_of(key) + canvas.width_of(name) + 3, 1);

@@ -24,6 +24,7 @@ mod countdown;
 mod focus;
 mod habit;
 mod project;
+mod spent;
 mod task;
 
 pub use countdown::day_of_countdown;
@@ -329,8 +330,54 @@ const INCOMES: &[&str] = &[
 ];
 const TAXES: &[&str] = &["tax", "taxes", "налог"];
 
-const NUMBERED_PARTS: &[&str] =
-    &["chapter", "section", "part", "paragraph", "version", "release", "v", "at", "to", "from", "until"];
+const NUMBERED_PARTS: &[&str] = &[
+    "chapter",
+    "section",
+    "part",
+    "paragraph",
+    "version",
+    "release",
+    "v",
+    "at",
+    "to",
+    "from",
+    "until",
+    "room",
+    "bus",
+    "flight",
+    "platform",
+    "gate",
+    "page",
+    "pages",
+    "lesson",
+    "unit",
+    "day",
+    "week",
+    "level",
+    "step",
+    "task",
+    "episode",
+    "season",
+    "exercise",
+    "apartment",
+    "number",
+    "глава",
+    "главу",
+    "урок",
+    "страница",
+    "страницу",
+    "комната",
+    "автобус",
+    "рейс",
+    "день",
+    "шаг",
+    "серия",
+    "серию",
+    "часть",
+    "в",
+    "до",
+    "к",
+];
 
 const UNITS: &[&str] = &["kg", "lb", "lbs", "g", "cm", "mm", "m", "in", "inch", "inches", "ft", "%"];
 const RUSSIAN_UNITS: &[(&str, &str)] = &[("кг", "kg"), ("г", "g"), ("см", "cm"), ("мм", "mm"), ("м", "m")];
@@ -660,6 +707,7 @@ impl<'a> Line<'a> {
                 line.accounts.push(account);
             } else if is_last
                 && line.day.is_none()
+                && !day_words::is_never_before_a_day(words[index - 1])
                 && matches!(word.to_lowercase().as_str(), "today" | "tomorrow" | "сегодня" | "завтра")
             {
                 line.day = named_day(&word.to_lowercase(), context.today);
@@ -777,7 +825,10 @@ fn parse_in(input: &str, context: Context<'_>) -> Option<Capture> {
         .or_else(|| library(input, context))
         .or_else(|| {
             let line = Line::read_as_spent(input, context);
-            income(&line, context).or_else(|| expense(&line, context))
+            income(&line, context).or_else(|| expense(&line, context)).or_else(|| {
+                let spent = spent::without_a_currency(&line, context)?;
+                Some(flow(CaptureKind::Expense, spent.text, spent.amount, spent.currency, &line, context))
+            })
         })
         .or_else(|| task_or_event(&line, context))
 }
@@ -1139,7 +1190,11 @@ fn flow(
         .or_else(|| named.map(|account| account.currency.clone()))
         .unwrap_or_else(|| known.currency.clone());
     let account = named.or_else(|| known.usual_account(&text, &currency));
+    let is_expense = kind == CaptureKind::Expense;
     let category = line.category().or_else(|| known.usual_category(&text));
+    let same_name = Some(slug(&text)).filter(|name| known.categories.contains_key(name));
+    let category = category.or(same_name);
+    let category = category.or_else(|| spent::usual_budget(&text, known).filter(|_| is_expense));
     let day = line.day.unwrap_or(context.happened());
     let mut fields = fields! {
         "type": kind.name(), "text": text, "amount": amount.to_string(), "currency": currency, "day": day,
@@ -1148,6 +1203,8 @@ fn flow(
     if let Some(category) = category {
         summary = format!("{summary}, {category}");
         fields.extend(fields! { "category": category });
+    } else if is_expense {
+        summary = format!("{summary}, no category");
     }
     if let Some(account) = account {
         let way = if kind == CaptureKind::Income { "to" } else { "from" };
@@ -1326,7 +1383,8 @@ fn rate(rest: &[&str], line: &Line<'_>, context: Context<'_>) -> Option<Capture>
 
 pub fn day_from_text(text: &str, today: Date) -> Option<Date> {
     let text = text.trim().to_lowercase();
-    named_day(text.strip_prefix('@').unwrap_or(&text), today)
+    let text = text.strip_prefix('@').unwrap_or(&text);
+    named_day(text, today).or_else(|| day_words::alone(text, today))
 }
 
 pub fn several_days(text: &str, today: Date) -> Option<(Date, Date)> {
@@ -1666,6 +1724,94 @@ mod tests {
         assert_eq!(captured_with("Anna 5 usd", &known).0, CaptureKind::Expense);
         known.spending.get_mut("anna").unwrap().was_spent = true;
         assert_eq!(captured_with("Anna 5", &known).0, CaptureKind::Expense);
+    }
+
+    #[test]
+    fn an_expense_without_a_currency_is_in_the_main_one() {
+        let mut known = known();
+        known.categories = ["food", "eating-out", "car"].map(|name| (name.to_owned(), 0)).into();
+        for (input, text_wanted, amount, category, day) in [
+            ("lunch 12 yesterday", "lunch", "12", "eating-out", "2026-12-26"),
+            ("обед 12 вчера", "обед", "12", "eating-out", "2026-12-26"),
+            ("lunch 12 today", "lunch", "12", "eating-out", "2026-12-27"),
+            ("coffee 4", "coffee", "4", "food", "2026-12-27"),
+            ("coffee 4 today", "coffee", "4", "food", "2026-12-27"),
+            ("groceries 60 @26-12", "groceries", "60", "food", "2026-12-26"),
+            ("такси 300 сегодня", "такси", "300", "", "2026-12-27"),
+            ("gift 30 yesterday", "gift", "30", "", "2026-12-26"),
+            ("gift 30 today", "gift", "30", "", "2026-12-27"),
+            ("-12", "Expense", "12", "", "2026-12-27"),
+            ("-12 lunch yesterday", "lunch", "12", "eating-out", "2026-12-26"),
+            ("spent 12", "Expense", "12", "", "2026-12-27"),
+            ("Spent 12 on lunch yesterday", "lunch", "12", "eating-out", "2026-12-26"),
+            ("spent 12 lunch", "lunch", "12", "eating-out", "2026-12-27"),
+            ("потратил 12 на обед", "обед", "12", "eating-out", "2026-12-27"),
+            ("потратила 12,50 на подарок вчера", "подарок", "12.50", "", "2026-12-26"),
+            ("spent 12 eur on a book", "a book", "12", "", "2026-12-27"),
+            ("car 40", "car", "40", "car", "2026-12-27"),
+            ("eating out 25", "eating out", "25", "eating-out", "2026-12-27"),
+        ] {
+            let (kind, fields) = captured_with(input, &known);
+            let read = (text(&fields, "text"), text(&fields, "amount"), text(&fields, "day"));
+            assert_eq!((kind, read), (CaptureKind::Expense, (text_wanted, amount, day)), "{input}");
+            assert_eq!(text(&fields, "category"), category, "{input}");
+        }
+        let told = |input: &str| parse(input, SUNDAY, &known).unwrap().summary;
+        assert_eq!(told("gift 30 yesterday"), "gift, 30 USD, no category, from Card");
+        assert_eq!(told("lunch 12 yesterday"), "lunch, 12 USD, eating-out, from Card");
+        assert_eq!(captured("lunch 12 yesterday").1.get("category"), None);
+    }
+
+    #[test]
+    fn ordinary_tasks_with_a_number_stay_tasks() {
+        let mut known = known();
+        known.categories = ["food", "eating-out", "car", "home"].map(|name| (name.to_owned(), 0)).into();
+        for input in [
+            "Read 20 pages",
+            "Buy 2 lamps tomorrow",
+            "Call 3 clients today",
+            "Run 5 km",
+            "Run 5 km today",
+            "Run 5 today",
+            "Ran 5 yesterday",
+            "Read 12 pages yesterday",
+            "Read 20 today",
+            "Read chapter 4 today",
+            "Lesson 4 today",
+            "Room 101 today",
+            "Bus 42 today",
+            "Flight 815 yesterday",
+            "Dentist 4 today",
+            "Meeting 15 today",
+            "Call Anna 12 yesterday",
+            "Pay 12 tomorrow",
+            "Lunch 12 tomorrow",
+            "lunch 12",
+            "Lunch with 3 friends today",
+            "Swim 40 yesterday",
+            "Write 500 words today",
+            "Buy 6 eggs",
+            "Buy 6 eggs today",
+            "Learn 30 today",
+            "Finish task 14 today",
+            "Spent 3 hours on the report",
+            "Spent 2 days in Rome",
+            "Paid 3 bills",
+            "Prepare 2 slides for monday",
+            "Order 4 chairs today",
+            "50 people for dinner today",
+            "Windows 11 update today",
+            "Прочитать 20 страниц",
+            "Прочитать 20 сегодня",
+            "Позвонить 3 клиентам сегодня",
+            "Купить 2 лампы завтра",
+            "Пробежал 5 вчера",
+            "Урок 4 сегодня",
+            "! Lunch 12 today",
+            "Lunch 12 today at 13:00",
+        ] {
+            assert_eq!(captured_with(input, &known).0, CaptureKind::Task, "{input}");
+        }
     }
 
     #[test]

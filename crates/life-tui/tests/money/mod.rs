@@ -386,3 +386,14 @@ fn a_day_soon_to_come_is_this_year_for_an_expense() {
     let days: Vec<String> = stage.saved().money.transactions.iter().map(|one| one.day.to_string()).collect();
     assert_eq!(days, ["2026-12-31"]);
 }
+
+#[test]
+fn the_months_of_another_year_show_their_year() {
+    let stage = Stage::with_tasks((130, 40), &["balance bank 900 usd", "Old coffee 4 usd @2025-11-20"]);
+    stage.press(&["7"]);
+    assert!(!stage.shows("Dec 2026"), "{}", stage.app.text());
+    for _ in 0..11 {
+        stage.press(&["["]);
+    }
+    assert!(stage.shows("Nov 2025  Dec  Jan 2026  Feb"), "{}", stage.app.text());
+}

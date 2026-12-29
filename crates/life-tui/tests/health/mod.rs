@@ -437,7 +437,8 @@ fn nothing_is_painted_or_clickable_outside_the_page_at_odd_sizes() {
                     let told = format!("{width}x{height} {place:?} {keys:?}\n{text}");
                     assert_eq!(lines.len(), usize::from(height), "{told}");
                     let above_footer = lines[usize::from(height) - 2];
-                    assert!(above_footer.trim().is_empty(), "{told}");
+                    let has_a_message = stage.ui.screen().with(|screen| screen.message.is_some());
+                    assert_eq!(!above_footer.trim().is_empty(), has_a_message, "{told}");
                     for y in [0, height - 2, height - 1] {
                         for x in 0..width {
                             let hit = stage.ui.screen().with(|screen| screen.hit(i32::from(x), i32::from(y)));

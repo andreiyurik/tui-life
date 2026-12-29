@@ -192,7 +192,8 @@ fn a_whole_setup_is_answered_from_the_keyboard() {
     let stage = Stage::first_start();
     stage.press(&["enter"]);
     stage.write(&["Learn Spanish", "words", "", "500"]);
-    stage.press(&["enter"]);
+    stage.press(&["ctrl+u"]);
+    stage.write(&["1 june"]);
     assert_eq!(stage.step(), HABIT, "{}", stage.app.text());
     stage.app.type_text("Learn 20 words");
     stage.press(&["tab", "tab"]);
@@ -231,6 +232,7 @@ fn a_whole_setup_is_answered_from_the_keyboard() {
     assert!(stage.ui.sheet().is_none());
     let saved = stage.saved();
     assert_eq!((saved.today.goals[0].title.as_str(), saved.today.goals[0].target), ("Learn Spanish", 500.0));
+    assert_eq!(saved.today.goals[0].due.to_string().get(4..), Some("-06-01"));
     assert_eq!(saved.today.habits[0].title, "Learn 20 words");
     assert_eq!((saved.money.accounts.len(), saved.money.bills.len()), (2, 1));
     assert_eq!(saved.money.currency, "EUR");

@@ -267,7 +267,7 @@ pub fn paint(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen, is_large:
         Some(Closing::Choosing) => paint_question(canvas, &mut page),
         Some(Closing::Closed) => paint_closed(canvas, &mut page),
         None if screen.is_day_closed() => paint_closed(canvas, &mut page),
-        None => match screen.main_thing() {
+        None => match screen.main_thing().filter(|_| !screen.is_offering()) {
             Some(entry) => paint_main(canvas, &mut page, entry),
             None => paint_question(canvas, &mut page),
         },
@@ -276,6 +276,10 @@ pub fn paint(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen, is_large:
 
 fn close_chip(screen: &Screen) -> Option<Chip> {
     screen.can_close_the_day().then(|| chip("E", "Close the day", Hit::Key(Act::CloseDay)))
+}
+
+fn keep_chip(screen: &Screen) -> Option<Chip> {
+    screen.is_replacing().then(|| chip("Esc", "keep it", Hit::Key(Act::Close)))
 }
 
 fn paint_main(canvas: &mut Canvas<'_, '_>, page: &mut Page<'_>, entry: &Entry) {
@@ -339,7 +343,14 @@ fn paint_question(canvas: &mut Canvas<'_, '_>, page: &mut Page<'_>) {
         let mut chips = vec![chip("a", "type it", Hit::Key(Act::Add)).first()];
         if is_closing {
             chips.push(chip("Esc", "back", Hit::Key(Act::Close)));
+        } else if let Some(goal) = screen.goal_without_a_step() {
+            let does = Hit::OnCockpit(OnCockpit::StepTo(goal.reference.clone()));
+            let named = chip("", format!("first step to {}", goal.title), does.clone());
+            let room = page.area.width - chips[0].width(canvas) - 2;
+            let is_short = named.width(canvas) <= room;
+            chips.push(if is_short { named } else { chip("", "first step to a goal", does) });
         }
+        chips.extend(keep_chip(screen));
         chips.extend(close_chip(screen));
         page.chips(canvas, chips);
         return;
@@ -353,6 +364,7 @@ fn paint_question(canvas: &mut Canvas<'_, '_>, page: &mut Page<'_>) {
     if is_on_one {
         chips.push(chip("!", "choose", Hit::Key(Act::Star)).first());
     }
+    chips.extend(keep_chip(screen));
     if is_closing {
         chips.push(chip("Esc", "not now", Hit::Key(Act::Close)));
     } else {

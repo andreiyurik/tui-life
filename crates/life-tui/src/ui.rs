@@ -341,7 +341,10 @@ impl Ui {
                 ui.answer_with(key);
                 cx.stop_propagation();
                 cx.prevent_default();
-            } else if ui.rate_with(&on_us_layout(key)) || keymap.handle_key(&on_us_layout(key)).handled {
+            } else if ui.type_in_picker(key)
+                || ui.rate_with(&on_us_layout(key))
+                || keymap.handle_key(&on_us_layout(key)).handled
+            {
                 cx.stop_propagation();
                 cx.prevent_default();
             }
@@ -382,8 +385,13 @@ impl Ui {
             if event.kind == MouseEventKind::Down(MouseButton::Left) {
                 ui.forget_problem();
                 ui.leave_chat_for(&ui.0.screen);
+                let closes_a_window = ui.is_finding() || ui.is_choosing();
                 ui.close_finder();
                 ui.close_chooser();
+                if closes_a_window {
+                    ui.0.press.take();
+                    return;
+                }
                 ui.finish_writing();
                 ui.finish_answer();
                 if ui.is_measuring() && ui.click_while_measuring(event) {
@@ -452,6 +460,7 @@ impl Ui {
             self.0.screen.update(|screen| {
                 screen.projects.grow_stale();
                 screen.projects.look_closer(false);
+                screen.keep_the_main_one();
                 screen.open(page);
             });
             self.reveal();
@@ -601,6 +610,7 @@ impl Ui {
     fn open_capture(&self, typing: Typing, text: &str) {
         *self.0.typing.borrow_mut() = typing;
         self.0.capture.panel.visible(true);
+        self.0.screen.update(|screen| screen.is_line_open = true);
         self.0.capture.input.set_value("");
         self.0.capture.input.set_value(text);
         self.0.capture.input.focus();
@@ -612,6 +622,7 @@ impl Ui {
         *self.0.typing.borrow_mut() = Typing::Nothing;
         self.0.app.blur();
         self.0.capture.panel.visible(false);
+        self.0.screen.update(|screen| screen.is_line_open = false);
     }
 
     fn takes_several(&self) -> bool {
@@ -935,7 +946,13 @@ impl Ui {
             self.complain(&format!("Not saved. {reason}"));
             return;
         }
-        let Some(capture) = understood else { return };
+        let Some(mut capture) = understood else { return };
+        if is_the_one_thing(&capture) {
+            let earlier = self.0.screen.with(Screen::replaced);
+            capture
+                .changes
+                .splice(0..0, earlier.map(|task| Change::set("entry", task, fields! { "top": false })));
+        }
         let said = self.told(&capture);
         let Some(references) = self.commit(capture.changes.clone()) else { return };
         let mut new =
@@ -1010,6 +1027,7 @@ impl Ui {
                 match () {
                     () if form.is_series() && on_us_layout(key).matches("ctrl+o") => ui.save_form(true),
                     () if key.matches("escape") || key.matches("ctrl+c") => ui.close_form(),
+                    () if key.matches("tab") && form.take_what_is_offered() => {}
                     () if key.matches("tab") || key.matches("down") => form.step(1),
                     () if key.matches("shift+tab") || key.matches("up") => form.step(-1),
                     () => return,
@@ -1029,6 +1047,26 @@ impl Ui {
             input.on_change(move |_, _| {
                 if let Some(form) = ui.0.form.borrow().clone() {
                     form.tell_in_words(ui.today());
+                }
+            });
+        }
+        for (index, row) in form.rows().enumerate() {
+            let ui = self.clone();
+            row.on_mouse(move |cx, event| {
+                let form = ui.0.form.borrow().clone();
+                if let Some(form) = form.filter(|_| event.kind == MouseEventKind::Down(MouseButton::Left)) {
+                    form.focus(index);
+                    cx.stop_propagation();
+                }
+            });
+        }
+        for (index, offer) in form.offers().enumerate() {
+            let ui = self.clone();
+            offer.on_mouse(move |cx, event| {
+                let form = ui.0.form.borrow().clone();
+                if let Some(form) = form.filter(|_| event.kind == MouseEventKind::Down(MouseButton::Left)) {
+                    form.take_offer(index);
+                    cx.stop_propagation();
                 }
             });
         }
@@ -1157,7 +1195,10 @@ impl Ui {
     }
 
     fn sweep(&self, id: RowId) {
-        self.0.screen.update(|screen| screen.sweep = Some((id.clone(), 0.0)));
+        self.0.screen.update(|screen| {
+            screen.sweep = Some((id.clone(), 0.0));
+            screen.focus.is_offered |= screen.is_on_timer();
+        });
         let ui = self.clone();
         let mut passed = Duration::ZERO;
         self.0.app.animate(move |_, step| {
@@ -1174,6 +1215,7 @@ impl Ui {
                     && let Some(next) = screen.first_open()
                 {
                     screen.select(next);
+                    screen.focus.is_offered = true;
                 }
                 progress < 1.0
             })

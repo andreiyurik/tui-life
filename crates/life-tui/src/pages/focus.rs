@@ -22,8 +22,11 @@ const LEAST_ROWS_ABOVE_THE_WORDS: i32 = 20;
 const LEAST_WORDS_BESIDE: i32 = 26;
 const MOST_WORDS_BESIDE: i32 = 50;
 const BESIDE: i32 = 4;
-const USUAL_WORDS: i32 = 7;
+const USUAL_WORDS: i32 = 6;
+const MOST_WORDS_BELOW: i32 = 9;
 const COLUMN_HEIGHT: i32 = 14;
+const HEIGHT_FOR_AIRY_CHIPS: i32 = 14;
+const LAST_CHIP: i32 = 9;
 const MOST_TITLE_LINES: usize = 3;
 const MOST_ASIDE_LINES: usize = 4;
 const SOON: i64 = 180;
@@ -90,8 +93,8 @@ fn even(rows: i32) -> i32 {
     rows.min(sun::MOST_ROWS) / 2 * 2
 }
 
-fn place_of_sun(width: i32, room: i32, words: i32) -> Place {
-    let above = even((room - words.max(USUAL_WORDS) - 2).min(width / 2));
+fn place_of_sun(width: i32, room: i32, rows_of_chips: i32) -> Place {
+    let above = even((room - USUAL_WORDS - rows_of_chips - 2).min(width / 2));
     let beside = even(room.min((width - BESIDE - LEAST_WORDS_BESIDE) / 2));
     match () {
         () if above >= LEAST_ROWS_ABOVE_THE_WORDS => Place::Above(above),
@@ -133,14 +136,14 @@ impl Words {
             false => asides.iter().flat_map(|aside| wrapped(canvas, aside, width)).collect(),
         };
         aside.truncate(MOST_ASIDE_LINES);
-        let chips = chips::placed(canvas, chips_of(screen, stage), width);
+        let chips = chips::placed(canvas, chips_of(screen, stage, is_centered), width);
         let event = next_event(screen).filter(|event| canvas.width_of(event) <= width);
         let steps = steps_shown(canvas, screen, stage, width, is_centered);
         Self { title, aside, steps, event, chips, chip_step: 1, is_centered }
     }
 
     fn blocks(&self, time: i32) -> Vec<Block> {
-        let chips = (self.chips.len() as i32 - 1) * self.chip_step + 1;
+        let chips = self.rows_of_chips();
         let event = i32::from(self.event.is_some() && !self.is_centered);
         vec![
             block(Part::Time, time, 0, 10),
@@ -153,9 +156,8 @@ impl Words {
         ]
     }
 
-    fn height(&self) -> i32 {
-        let blocks: Vec<Block> = self.blocks(0).into_iter().filter(|block| block.height > 0).collect();
-        height_of(&blocks)
+    fn rows_of_chips(&self) -> i32 {
+        (self.chips.len() as i32 - 1) * self.chip_step + 1
     }
 
     fn write(&self, canvas: &mut Canvas<'_, '_>, area: Area, y: i32, text: &str, ink: Ink) -> i32 {
@@ -212,6 +214,7 @@ impl Words {
                     }
                 }
                 Part::Chips => {
+                    let y = area.bottom() - height;
                     for (row, line) in self.chips.iter().enumerate() {
                         let free = area.width - chips::width_of(canvas, line);
                         let start = area.x + if self.is_centered { free / 2 } else { 0 };
@@ -239,12 +242,14 @@ pub fn paint(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
     let sun = sun_of(screen, stage, &time);
     let room = area.bottom() - TOP;
     let words = Words::within(canvas, screen, page.width, true);
-    match place_of_sun(width, room, words.height()) {
+    let chips = words.rows_of_chips();
+    match place_of_sun(width, room, chips) {
         Place::Above(rows) => {
             paint_top(canvas, page, screen);
-            let y = TOP + ((room - rows - 1 - words.height().max(USUAL_WORDS)) / 2).max(0);
+            let height = (room - rows - 1).min(MOST_WORDS_BELOW + chips - 1);
+            let y = TOP + (room - rows - 1 - height) / 2;
             paint_sun(canvas, (area.width / 2 - rows, y), rows, &sun, screen);
-            let below = Area::new(page.x, y + rows + 1, page.width, words.height());
+            let below = Area::new(page.x, y + rows + 1, page.width, height);
             words.paint(canvas, below, screen, &fitting(&words.blocks(0), below.height));
         }
         Place::Beside(rows) => {
@@ -255,14 +260,10 @@ pub fn paint(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
             let y = TOP + (room - rows) / 2;
             paint_sun(canvas, (x, y), rows, &sun, screen);
             let down = ((rows - COLUMN_HEIGHT) / 2).max(0);
-            let column = Area::new(x + 2 * rows + BESIDE, y + down, beside, area.bottom() - y - down);
+            let height = (area.bottom() - y - down).min(COLUMN_HEIGHT + 1);
+            let column = Area::new(x + 2 * rows + BESIDE, y + down, beside, height);
             let mut words = Words::within(canvas, screen, beside, false);
-            words.chip_step = 2;
-            let steps = std::mem::take(&mut words.steps);
-            if words.height() > column.height {
-                words.chip_step = 1;
-            }
-            words.steps = steps;
+            words.chip_step = if height >= HEIGHT_FOR_AIRY_CHIPS { 2 } else { 1 };
             words.paint(canvas, column, screen, &fitting(&words.blocks(0), column.height));
         }
         Place::Nowhere => {
@@ -274,7 +275,7 @@ pub fn paint(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
             let blocks = fitting(&words.blocks(time), area.bottom() - top);
             let height = height_of(&blocks);
             let y = top + (area.bottom() - top - height) / 2;
-            words.paint(canvas, Area::new(page.x, y, page.width, height), screen, &blocks);
+            words.paint(canvas, Area::new(page.x, y, page.width, area.bottom() - y), screen, &blocks);
         }
     }
 }
@@ -382,7 +383,10 @@ fn told_beside_marks(screen: &Screen, stage: Stage) -> String {
     let (rhythm, timer, at) = (screen.rhythm(), &screen.focus.timer, screen.focus.at);
     match (stage, screen.focus.run()) {
         (Stage::Paused | Stage::BreakPaused, _) => "paused".to_owned(),
-        (Stage::RoundOver | Stage::BreakOver | Stage::Unsure, _) => String::new(),
+        (Stage::RoundOver, _) => {
+            format!("then a break of {} min", timer.next_break(rhythm, at).1)
+        }
+        (Stage::BreakOver | Stage::Unsure, _) => String::new(),
         _ if screen.focus.is_stopwatch() => "stopwatch, counts up".to_owned(),
         (_, None) => format!("{} round", length_text(timer.next_round(rhythm))),
         (_, Some(run)) => run.ends_at(at).map_or_else(String::new, |end| {
@@ -421,50 +425,42 @@ fn paint_marks(canvas: &mut Canvas<'_, '_>, place: Area, screen: &Screen, words:
     }
 }
 
-fn chips_of(screen: &Screen, stage: Stage) -> Vec<Chip> {
+fn chips_of(screen: &Screen, stage: Stage, is_centered: bool) -> Vec<Chip> {
     let act = |key: &str, name: &str, act: Act| chip(key, name, Hit::Act(act));
-    let (_, minutes) = screen.focus.timer.next_break(screen.rhythm(), screen.focus.at);
-    let a_break = format!("break of {minutes} min");
-    let mut chips = vec![act(
+    let enter = act(
         "Enter",
         match stage {
             Stage::Rest => "start",
             Stage::Work | Stage::Break => "pause",
             Stage::Paused | Stage::BreakPaused | Stage::Waiting => "go on",
-            Stage::RoundOver => &a_break,
-            Stage::BreakOver => "next round",
+            Stage::RoundOver => "break",
+            Stage::BreakOver => "begin",
             Stage::Unsure => "say how long",
         },
         Act::Open,
-    )];
+    );
     if stage == Stage::Unsure {
-        return chips;
+        return vec![enter];
     }
-    if stage != Stage::Rest {
-        chips.push(act("0", "stop", Act::StopTimer));
-    }
-    if stage == Stage::RoundOver {
-        chips.push(act("n", "go on", Act::Skip));
-    }
-    if matches!(stage, Stage::Break | Stage::BreakPaused) {
-        chips.push(act("n", "skip it", Act::Skip));
-    }
-    if matches!(stage, Stage::Work | Stage::Paused | Stage::Waiting) {
-        chips.push(act("b", "break", Act::TakeBreak));
-    }
-    if !screen.focus.is_stopwatch() {
-        chips.push(act("+", "5m", Act::Longer));
-        if !stage.is_over() {
-            chips.push(act("-", "5m", Act::Shorter));
-        }
-    }
-    chips.push(act("f", if stage == Stage::Rest { "another task" } else { "switch" }, Act::Focus));
-    let can_be_finished =
+    let runs = stage != Stage::Rest;
+    let is_open =
         screen.focus.chosen.as_ref().is_some_and(|id| screen.day_row(id).is_some_and(DayRow::is_open));
-    if can_be_finished {
-        chips.push(act("Space", "done", Act::Toggle));
+    let stop = act("0", "stop", Act::StopTimer).absent_unless(runs);
+    let done = act("Space", "done", Act::Toggle).quiet_unless(is_open && !screen.is_only_offered());
+    let another = act("f", "another task", Act::Focus);
+    let rest = match stage {
+        Stage::RoundOver => act("n", "go on", Act::Skip),
+        Stage::Break | Stage::BreakPaused => act("n", "skip", Act::Skip),
+        _ => act("b", "break", Act::TakeBreak).absent_unless(runs && stage != Stage::BreakOver),
+    };
+    let rest = rest.at_least(LAST_CHIP);
+    let lengths = [act("+", "5m", Act::Longer), act("-", "5m", Act::Shorter).quiet_unless(!stage.is_over())];
+    let lengths = lengths.into_iter().filter(|_| !screen.focus.is_stopwatch());
+    if is_centered {
+        [stop, enter].into_iter().chain(lengths).chain([another, done, rest]).collect()
+    } else {
+        [enter, done, another].into_iter().chain(lengths).chain([stop, rest]).collect()
     }
-    chips
 }
 
 fn steps_shown(
@@ -529,6 +525,7 @@ fn title(screen: &Screen, stage: Stage) -> String {
         Stage::Break | Stage::BreakPaused => "Break".to_owned(),
         Stage::BreakOver => "The break is over".to_owned(),
         Stage::RoundOver => "The round is over".to_owned(),
+        Stage::Waiting if all_done(screen) => "All done".to_owned(),
         Stage::Waiting => "Done, what is next?".to_owned(),
         Stage::Unsure => "How long was it?".to_owned(),
         Stage::Work | Stage::Paused => {
@@ -634,7 +631,7 @@ mod tests {
 
     #[test]
     fn the_sun_stands_above_the_words_in_a_large_window_and_beside_them_in_a_small_one() {
-        let place = |width: i32, height: i32| place_of_sun(width - 2 * MARGIN, height - 2 - TOP, 6);
+        let place = |width: i32, height: i32| place_of_sun(width - 2 * MARGIN, height - 2 - TOP, 1);
         assert_eq!(place(130, 40), Place::Above(26));
         assert_eq!(place(200, 55), Place::Above(40));
         assert_eq!(place(300, 80), Place::Above(44));
