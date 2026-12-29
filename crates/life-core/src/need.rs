@@ -1,6 +1,7 @@
 use crate::goal::GoalNow;
 use crate::health::Health;
 use crate::money::{Every, Money, amount_text, capitalized};
+use crate::project::{Projects, Stage};
 use crate::review::Review;
 use crate::series::days_between;
 use jiff::civil::Date;
@@ -14,6 +15,7 @@ const DEADLINE_NOTICE_DAYS: i64 = 7;
 pub enum NeedType {
     Bill,
     Deadline,
+    Ask,
     Review,
     Tape,
     Weigh,
@@ -39,12 +41,24 @@ impl Need {
     pub fn deserves_notification(&self) -> bool {
         matches!(
             self.need_type,
-            NeedType::Bill | NeedType::Deadline | NeedType::Review | NeedType::Tape | NeedType::Balances
+            NeedType::Bill
+                | NeedType::Deadline
+                | NeedType::Ask
+                | NeedType::Review
+                | NeedType::Tape
+                | NeedType::Balances
         )
     }
 }
 
-pub fn needs(goals: &[GoalNow], health: &Health, money: &Money, review: &Review, today: Date) -> Vec<Need> {
+pub fn needs(
+    goals: &[GoalNow],
+    projects: &Projects,
+    health: &Health,
+    money: &Money,
+    review: &Review,
+    today: Date,
+) -> Vec<Need> {
     let mut needs = Vec::new();
     for bill in &money.bills {
         let days = days_between(today, bill.next);
@@ -66,6 +80,15 @@ pub fn needs(goals: &[GoalNow], health: &Health, money: &Money, review: &Review,
             _ => format!("{} ended {} ago", goal.title, counted(-goal.days_left, "day")),
         };
         needs.push(Need::new(NeedType::Deadline, &goal.reference, text));
+    }
+    for project in projects.in_stage(Some(Stage::Waiting)) {
+        let is_time = project.ask_on.is_some_and(|ask_on| ask_on <= today);
+        if let (true, Some(waiting_for), Some(ask)) =
+            (is_time, &project.waiting_for, project.asks_again(today))
+        {
+            let text = format!("{} waits for {waiting_for}, {ask}", project.title);
+            needs.push(Need::new(NeedType::Ask, &project.list, text));
+        }
     }
     if review.is_due {
         let text = "Look back at the week, 5 minutes".to_owned();

@@ -1,7 +1,7 @@
 use super::{Capture, CaptureKind, Context, Line};
 use crate::files::is_a_path;
 use crate::money::capitalized;
-use crate::project::attach;
+use crate::project::{Stage, attach, first_stage, put_in_stage};
 use crate::schema::slug;
 use crate::tasks::{ListState, new_list};
 use crate::{Change, fields};
@@ -26,9 +26,19 @@ fn made(title: &str, path: Option<&str>, context: Context<'_>) -> Option<Capture
         Some(list) => Change::set("list", &list.reference, fields! { "state": ListState::Active }),
         None => new_list(&title, &[]),
     };
+    let stage = context.target.and_then(|target| target.stage);
+    let is_new = !context.known.projects.contains(&reference);
+    let stage = stage.or(is_new.then_some(Stage::Active));
     let summary = path.map_or(title.clone(), |path| format!("{title}, files in {path}"));
     let mut capture = Capture::one(CaptureKind::Project, summary, None, list);
     capture.changes.extend(path.map(|path| attach(&reference, path)));
+    capture.changes.extend(
+        stage.map(
+            |stage| {
+                if is_new { first_stage(&reference, stage) } else { put_in_stage(&reference, stage) }
+            },
+        ),
+    );
     Some(capture)
 }
 
@@ -78,10 +88,13 @@ mod tests {
 
     #[test]
     fn a_project_is_a_list_with_its_folder() {
-        assert_eq!(written("project Zeekr ~/Documents/Zeekr"), ["zeekr", "zeekr/~/Documents/Zeekr"]);
-        assert_eq!(written("Project New site /data/New  site/"), ["new-site", "new-site//data/New  site"]);
-        assert_eq!(written("project Garden"), ["garden"]);
-        assert_eq!(written("project blog ~/Blog"), ["blog", "blog/~/Blog"], "the list that is there");
+        assert_eq!(written("project Zeekr ~/Documents/Zeekr"), ["zeekr", "zeekr/~/Documents/Zeekr", "zeekr"]);
+        assert_eq!(
+            written("Project New site /data/New  site/"),
+            ["new-site", "new-site//data/New  site", "new-site"]
+        );
+        assert_eq!(written("project Garden"), ["garden", "garden"]);
+        assert_eq!(written("project blog ~/Blog"), ["blog", "blog/~/Blog", "blog"], "the list that is there");
         assert_eq!(typed("project blog ~/Blog").summary, "My blog, files in ~/Blog");
     }
 

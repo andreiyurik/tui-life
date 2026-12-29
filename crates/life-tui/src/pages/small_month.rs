@@ -310,7 +310,10 @@ pub fn paint_picker(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
     canvas.fill(window, palette.base);
     card(canvas, window);
     let inner = Area::new(window.x + 3, window.y + 1, window.width - 6, window.height - 2);
-    let heading = canvas.fit(&format!("Move: {}", picker.title), inner.width);
+    let heading = canvas.fit(
+        &format!("{}: {}", if picker.is_about_a_project { "Ask again" } else { "Move" }, picker.title),
+        inner.width,
+    );
     canvas.text(inner.x, inner.y, &heading, Ink::new(palette.accent).bold());
     paint_typed(canvas, Area::new(inner.x, inner.y + 1, inner.width, 1), picker, screen.data.today.day);
     canvas.text(inner.x, inner.y + 2, &title(shown.month), Ink::new(palette.bright).bold());
@@ -332,7 +335,10 @@ pub fn paint_picker(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
         let ways: &[(&str, Act)] = if picker.repeats {
             &[("Enter this one", Act::Toggle), ("e every one", Act::EditAll)]
         } else {
-            &[("Enter move", Act::Toggle), ("Esc cancel", Act::Close)]
+            &[
+                (if picker.is_about_a_project { "Enter choose" } else { "Enter move" }, Act::Toggle),
+                ("Esc cancel", Act::Close),
+            ]
         };
         let mut end = inner.right();
         for (text, act) in ways.iter().rev() {

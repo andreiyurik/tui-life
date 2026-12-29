@@ -7,6 +7,7 @@ use crate::lifetime;
 use crate::matrix::{LEVELS, Near, QUARTERS};
 use crate::money::parse_amount;
 use crate::own_filter::{Conditions, TAGS_MATCH, When};
+use crate::project::{PROJECT, unclear_wait};
 use crate::rank::is_rank;
 use crate::remind::{Reminder, moment_from_text, moment_text};
 use crate::repeat::Repeat;
@@ -74,6 +75,7 @@ pub const ACCOUNT_TYPES: &[&str] = &["bank", "cash", "card", "savings", "investm
 
 pub const LIST_COLORS: &[&str] = &["red", "orange", "yellow", "green", "teal", "blue", "purple", "pink"];
 pub const PRIORITIES: &[&str] = &["high", "medium", "low"];
+pub const STAGES: &[&str] = &["idea", "active", "waiting", "done"];
 pub const SETTINGS: &[&str] = &[
     "currency",
     "sex",
@@ -136,6 +138,17 @@ pub const KINDS: &[Kind] = &[
         name: "attachment",
         about: "A folder or a file on the computer that belongs to a list, which makes that list a project. Only the path is kept: the files stay where they are and nothing in Life moves, changes or removes them. Its ref is list/path, like blog/~/Documents/blog",
         fields: &[must("list", FieldType::RefTo("list")), must("path", FieldType::Path)],
+    },
+    Kind {
+        name: "project",
+        about: "What a list is as a project: its stage in state, what it is for and when it is finished in purpose. Its ref is the ref of the list. waiting needs waiting_for, what or whom it waits for, and ask_on, the day to ask again; any other state clears both. Everything else about a project is worked out from the tasks, notes, focus time and attachments of its list. A decision is a note in the list with the tag decision, a fact worth keeping is one with the tag fact",
+        fields: &[
+            must("list", FieldType::RefTo("list")),
+            must("state", FieldType::OneOf(STAGES)),
+            may("purpose", FieldType::LongText),
+            may("waiting_for", FieldType::Text),
+            may("ask_on", FieldType::Day),
+        ],
     },
     Kind {
         name: "filter",
@@ -377,6 +390,26 @@ pub fn kind_names() -> String {
     KINDS.iter().map(|kind| kind.name).collect::<Vec<_>>().join(", ")
 }
 
+pub fn has_field(kind_name: &str, name: &str) -> bool {
+    kind(kind_name).is_some_and(|kind| kind.fields.iter().any(|field| field.name == name))
+}
+
+pub fn newer_parts(kind_name: &str, fields: &Fields) -> Vec<String> {
+    fields.keys().filter(|name| !has_field(kind_name, name)).cloned().collect()
+}
+
+pub fn meant_as_a_stage(kind: &str, reference: &str, fields: &Fields) -> Option<String> {
+    let state = fields.get("state").and_then(Value::as_str);
+    let stage = fields.get("stage").and_then(Value::as_str);
+    let is_known = |stage: &&str| STAGES.contains(stage);
+    let asked = state.filter(|state| is_known(state) && *state != "active").or(stage.filter(is_known));
+    let is_meant = kind == "list" && (asked.is_some() || fields.contains_key("stage"));
+    let example = asked.unwrap_or("active");
+    is_meant.then(|| {
+        format!("the stage is in the project record, like life set project {reference} state={example}")
+    })
+}
+
 pub fn fixed_reference(kind: &str, fields: &Fields) -> Option<String> {
     let text = |name: &str| fields.get(name).and_then(Value::as_str);
     match kind {
@@ -387,6 +420,7 @@ pub fn fixed_reference(kind: &str, fields: &Fields) -> Option<String> {
         "target" | "account" | "setting" => text("name").map(str::to_owned),
         "budget" => text("category").map(str::to_owned),
         "attachment" => Some(format!("{}/{}", text("list")?, text("path")?)),
+        "project" => text("list").map(str::to_owned),
         "matrix" => text("place").map(str::to_owned),
         "review" => text("week").map(str::to_owned),
         _ => None,
@@ -539,6 +573,9 @@ pub fn unclear_parts(kind: &str, fields: &Fields) -> Vec<String> {
             .zip(value)
             .and_then(|(name, value)| unbelievable(name, value, text("unit").or_else(|| usual_unit(name))?));
         return told.into_iter().collect();
+    }
+    if kind == PROJECT {
+        return unclear_wait(fields);
     }
     if kind != "entry" {
         return Vec::new();

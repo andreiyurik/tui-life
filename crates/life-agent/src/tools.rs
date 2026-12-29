@@ -41,14 +41,14 @@ pub const TOOLS: &[Tool] = &[
     },
     Tool {
         name: "show",
-        about: "One area in full, with the numbers Life already worked out: progress, pace, trends, budgets, balances, and in statistics what was finished, on time or late, and which habits were kept.",
+        about: "One area in full, with the numbers Life already worked out: progress, pace, trends, budgets, balances, and in statistics what was finished, on time or late, and which habits were kept. Area project is one project on one page, as text.",
         only_reads: true,
         takes: || {
             object(
                 json!({
                     "area": { "type": "string", "enum": exchange::AREAS },
                     "day": { "type": "string", "description": "Only for journal: the day, like 2026-12-27" },
-                    "which": { "type": "string", "description": "For tasks, to read less: today, tomorrow, next (7 days), inbox, all, done, a list like ~work or a tag like #calls. Tasks come in their groups and in their order. For matrix, one of these lists, to see what is important and what is urgent in it. For board, one of these lists, if needed with its columns: ~work by priority (section, date, priority, list or tag). For timeline, some days. For calendar, some days with their things, how long they take and the free time between them: 2026-12-28..2027-01-03, mon..fri, tomorrow or next (7 days). For focus, how much time went into focused work and into what: today, week, month, year, last week, or week 2026-12-20. For habits and statistics, the same periods as for focus" },
+                    "which": { "type": "string", "description": "For tasks, to read less: today, tomorrow, next (7 days), inbox, all, done, a list like ~work or a tag like #calls. Tasks come in their groups and in their order. A list leaves out its done tasks and counts them: ask for ~work done or ~work all. For project, its name, and all after it for everything: website, website all. For matrix, one of these lists, to see what is important and what is urgent in it. For board, one of these lists, if needed with its columns: ~work by priority (section, date, priority, list or tag). For timeline, some days. For calendar, some days with their things, how long they take and the free time between them: 2026-12-28..2027-01-03, mon..fri, tomorrow or next (7 days). For focus, how much time went into focused work and into what: today, week, month, year, last week, or week 2026-12-20. For habits and statistics, the same periods as for focus" },
                 }),
                 &["area"],
             )
@@ -173,9 +173,9 @@ impl Tools {
                 let shown_day = date(given, "day")?.unwrap_or(day);
                 let snapshot = Snapshot::of(&store, day, shown_day);
                 let which = text(given, "which").filter(|which| !which.trim().is_empty());
-                let shown = exchange::show(&snapshot, area, which)?;
+                let shown = exchange::told(&snapshot, area, which)?;
                 self.tell(Note::Looked(area.to_owned()));
-                Ok(shown.to_string())
+                Ok(shown)
             }
             "find" => {
                 let words = text(given, "words").ok_or("find needs words")?;

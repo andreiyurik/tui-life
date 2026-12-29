@@ -483,6 +483,7 @@ impl Ui {
             NeedType::Bill => show(Page::Money, RowId::Bill(about)),
             NeedType::Budget => show(Page::Money, RowId::Budget(about)),
             NeedType::Deadline | NeedType::Behind => show(Page::Goals, RowId::Goal(about)),
+            NeedType::Ask => self.show_on_board(about),
             NeedType::Review => {
                 let week = self.0.screen.with(|screen| screen.data.review.week);
                 show(Page::Review, RowId::Review(week));
@@ -709,7 +710,8 @@ impl Ui {
     }
 
     fn select_what_came_back(&self, reverted: &Reverted, forward: bool) {
-        let is_back = reverted.was_gone || (!forward && reverted.kind == "entry");
+        let is_back =
+            reverted.was_gone || (!forward && matches!(reverted.kind.as_str(), "entry" | "project"));
         if !is_back {
             return;
         }

@@ -15,6 +15,7 @@ use life_core::lifetime;
 use life_core::location::Location;
 use life_core::money::Book;
 use life_core::need::counted;
+use life_core::project::PROJECT;
 use life_core::remind::notify_desktop;
 use life_core::store::SetAside;
 use life_core::{Author, Change, Snapshot, Store, schema};
@@ -149,7 +150,12 @@ fn run(command: Command, author: Author, wants_json: bool) -> Result<ExitCode, B
             }
         }
         Command::Show { area, which } => {
-            print_json(&exchange::show(&Snapshot::of(&store, day, day), &area, which.as_deref())?)?;
+            let snapshot = Snapshot::of(&store, day, day);
+            if area == PROJECT && !wants_json {
+                print!("{}", exchange::told(&snapshot, &area, which.as_deref())?);
+            } else {
+                print_json(&exchange::show(&snapshot, &area, which.as_deref())?)?;
+            }
         }
         Command::Find(words) => {
             let snapshot = Snapshot::of(&store, day, day);

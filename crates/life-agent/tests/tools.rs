@@ -1,8 +1,9 @@
+use jiff::ToSpan;
 use life_agent::desk::{Answer, Desk, Note};
 use life_agent::server::serve;
 use life_agent::tools::{TOOLS, Tools};
 use life_core::location::Location;
-use life_core::{Author, Store, demo};
+use life_core::{Author, Change, Snapshot, Store, brief, demo, fields};
 use serde_json::{Value, json};
 use std::io::{self, Write};
 use std::sync::{Arc, Mutex, mpsc};
@@ -277,4 +278,47 @@ fn a_filter_is_made_at_once_shown_by_name_and_changed_only_with_consent() {
     assert!(changed.is_err(), "nobody was there to agree");
     let kept = home.store().record("filter", "late-work").cloned().unwrap();
     assert_eq!(kept.fields["dates"], json!(["late", "today"]));
+}
+
+#[test]
+fn the_assistant_reads_the_same_brief_as_the_command() {
+    let home = home();
+    let show = |which: &str| home.tools.call("show", &json!({ "area": "project", "which": which }));
+    let today = jiff::Zoned::now().date();
+    let seen = Snapshot::of(&home.store(), today, today);
+    for which in ["work", "Work all"] {
+        assert_eq!(show(which).unwrap(), brief::read(&seen, Some(which)).unwrap().markdown());
+    }
+    assert!(show("wrok").unwrap_err().contains("use one of Work, Home"));
+}
+
+#[test]
+fn a_brief_of_a_large_project_stays_under_five_thousand_characters() {
+    let home = home();
+    let mut store = home.store();
+    let task = |at: usize, state: &str| {
+        let day = jiff::civil::date(2026, 1, 1).saturating_add((at as i64 % 300).days());
+        Change::create(
+            "entry",
+            fields! {
+                "type": "task", "text": format!("Prepare the page about prices, part {at}"), "state": state,
+                "list": "work", "section": "Website", "day": day, "priority": "medium",
+                "details": "Ask Olga for the numbers of the last month and compare them.\n".repeat(4),
+            },
+        )
+    };
+    let note = |at: usize| {
+        let tags = [["decision"], ["fact"], ["idea"]][at % 3];
+        let text = format!("What we agreed about the prices and the text, number {at}");
+        let day = "2026-11-02";
+        let fields = fields! { "type": "note", "text": text, "state": "open", "day": day, "list": "work", "tags": tags };
+        Change::create("entry", fields)
+    };
+    let open = (0..54).map(|at| task(at, "open"));
+    let changes = open.chain((0..1100).map(|at| task(at, "done"))).chain((0..30).map(note)).collect();
+    store.commit(Author::Me, changes).unwrap();
+    let told = home.tools.call("show", &json!({ "area": "project", "which": "work" })).unwrap();
+    assert!((2000..5000).contains(&told.chars().count()), "{} characters\n{told}", told.chars().count());
+    let tasks = home.tools.call("show", &json!({ "area": "tasks", "which": "~work" })).unwrap();
+    assert!(!tasks.contains("\"state\":\"done\"") || tasks.len() < 60_000, "{}", tasks.len());
 }

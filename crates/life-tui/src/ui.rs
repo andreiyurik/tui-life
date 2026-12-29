@@ -1,5 +1,6 @@
 mod act;
 mod answers;
+mod board;
 mod calendar;
 mod carry;
 mod choose;
@@ -40,6 +41,7 @@ use crate::suggestions::SuggestionList;
 use crate::theme::Palette;
 use crate::typing_window::{self, PADDING, TypingWindow};
 use answers::Answerer;
+use board::Wait;
 use choose::Chooser;
 use filters::{Draft, FilterStep};
 use find::Finder;
@@ -52,6 +54,7 @@ use life_core::calendar::day_to_go;
 use life_core::capture::{self, Capture, CaptureKind, Target, recipe_for, trimmed};
 use life_core::filter::Filter;
 use life_core::focus::Period;
+use life_core::project::Stage;
 use life_core::remind::{Alert, Told};
 use life_core::repeat::weekday_named;
 use life_core::series::days_between;
@@ -145,6 +148,8 @@ enum Typing {
     GoToDay,
     Amount(String, Date),
     Naming(Naming),
+    Waiting(Wait),
+    ProjectIn(Stage),
     Choosing,
     Writing,
     Measuring,
@@ -638,7 +643,16 @@ impl Ui {
             } else if screen.is_on_calendar() {
                 screen.target_on_calendar()
             } else if let Some(project) = screen.project().filter(|_| screen.is_on_projects()) {
-                Target { list: Some(project.list.clone()), ..Target::default() }
+                let stage = match &*self.0.typing.borrow() {
+                    Typing::ProjectIn(stage) => Some(*stage),
+                    _ => None,
+                };
+                Target {
+                    list: Some(project.list.clone()),
+                    is_about_projects: true,
+                    stage,
+                    ..Target::default()
+                }
             } else {
                 let is_about_money = screen.page == Page::Money && !screen.is_focused;
                 Target {
@@ -695,6 +709,7 @@ impl Ui {
             Typing::Subtask(parent) => self.told_subtask(text, parent),
             Typing::Naming(naming) => self.told_name(naming),
             Typing::Value(asked) => self.told_value(text, asked),
+            Typing::Waiting(_) => self.told_wait(text),
             _ => self.preview_of(text),
         };
         self.read_line(text, &preview);
@@ -863,6 +878,9 @@ impl Ui {
         let typing = self.0.typing.borrow().clone();
         self.0.is_unsaved.set(false);
         self.0.is_saved.set(false);
+        if self.lacks_a_reason(text) {
+            return;
+        }
         self.save_line(text);
         if self.0.is_unsaved.take() {
             self.open_capture(typing, text);
@@ -912,6 +930,8 @@ impl Ui {
             Typing::Amount(habit, day) => self.log_amount(&text, habit, day),
             Typing::Naming(naming) => self.give_name(naming, &text),
             Typing::New | Typing::Step(_) => self.add(understood, &text),
+            Typing::Waiting(wait) => self.save_wait(wait, &text),
+            Typing::ProjectIn(stage) => self.add_project_in(stage, understood, &text),
             Typing::Value(asked) if asked.value_in(&text).is_empty() => {}
             Typing::Value(asked) if understood.is_none() => {
                 self.0.is_unsaved.set(true);
@@ -1103,7 +1123,7 @@ impl Ui {
             self.say("Nothing changed");
             return;
         };
-        let changes = self.for_a_series(changes, is_only_this_one);
+        let changes = self.with_its_stage(self.for_a_series(changes, is_only_this_one));
         if changes.is_empty() {
             form.explain("Every one repeats in the same way, so save this for every one");
             return;
@@ -1308,6 +1328,7 @@ fn row_for(change: &Change, reference: &str) -> Option<RowId> {
         "item" => RowId::Item(reference),
         "list" => RowId::List(Filter::List(reference)),
         "attachment" if fields.is_empty() => RowId::Attachment(reference),
+        "project" if fields.is_empty() => RowId::Project(reference),
         "attachment" => RowId::Project(fields.get("list")?.as_str()?.to_owned()),
         "filter" => RowId::List(Filter::Own(reference)),
         "account" | "target" => RowId::Account(reference),

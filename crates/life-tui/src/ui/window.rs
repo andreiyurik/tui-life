@@ -124,6 +124,10 @@ impl Typing {
     }
 }
 
+pub(super) fn chip(text: impl Into<String>, tone: Tone) -> Understood {
+    Understood { text: text.into(), tone }
+}
+
 impl Ui {
     pub(super) fn open_capture(&self, typing: Typing, text: &str) {
         let title = self.title_of_line(&typing, text);
@@ -313,6 +317,8 @@ impl Ui {
             Typing::Thought(_, Thought::Takeaway) => "Takeaway".to_owned(),
             Typing::Value(asked) => with_capital(&asked.words),
             Typing::Naming(naming) => naming.title().to_owned(),
+            Typing::Waiting(_) => "What or whom do you wait for?".to_owned(),
+            Typing::ProjectIn(stage) => format!("New project in {}", stage.title()),
             _ => String::new(),
         }
     }
@@ -324,6 +330,7 @@ impl Ui {
         let example = if is_empty && is_adding { self.example() } else { String::new() };
         let understood = match () {
             () if !self.0.capture.window.with(|window| window.is_framed) => None,
+            () if matches!(*self.0.typing.borrow(), Typing::Waiting(_)) => Some(self.read_wait(text)),
             () if is_empty && is_adding => self.understand(A_WORD).map(|capture| {
                 let mut chips = self.chips_of(&capture, "");
                 if !matches!(capture.kind, CaptureKind::Task | CaptureKind::Event) {

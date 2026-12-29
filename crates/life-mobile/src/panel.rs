@@ -369,6 +369,7 @@ fn care_for(need_type: NeedType, about: &str, data: &Snapshot) -> Care {
             let bill = data.money.bills.iter().find(|bill| bill.reference == about);
             bill.map_or(Care::Money, |bill| Care::Pay { bill: about.to_owned(), due: bill.next })
         }
+        NeedType::Ask => words(format!("- ~{about} ")),
         NeedType::Tape => Care::Measure,
         NeedType::Review => Care::Review,
         NeedType::Budget => Care::Money,

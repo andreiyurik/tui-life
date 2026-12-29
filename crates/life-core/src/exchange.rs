@@ -1,4 +1,5 @@
 use crate::arrange::{Arrangement, Group, GroupKey, Grouping, columns, groups};
+use crate::brief;
 use crate::calendar::{Plan, day_to_go, period_from_text};
 use crate::event::Fields;
 use crate::filter::Filter;
@@ -7,10 +8,12 @@ use crate::focus::{Period, Share};
 use crate::habit::{HabitState, HabitToday};
 use crate::hours::{EVENING, LEAST_FREE, MORNING, UNKNOWN_LENGTH, clock, free_on};
 use crate::matrix::Quarter;
+use crate::project::PROJECT;
 use crate::series::days_between;
 use crate::snapshot::Snapshot;
 use crate::statistics::Statistics;
 use crate::store::{Record, Store};
+use crate::tasks::Tasks;
 use crate::text::length_text;
 use crate::today::Entry;
 use crate::views::TasksView;
@@ -22,6 +25,7 @@ use serde_json::{Value, json};
 pub const AREAS: &[&str] = &[
     "tasks",
     "projects",
+    PROJECT,
     "board",
     "matrix",
     "timeline",
@@ -39,7 +43,7 @@ pub const AREAS: &[&str] = &[
     "needs",
 ];
 pub const AREAS_WITH_A_CHOICE: &[&str] =
-    &["tasks", "board", "matrix", "timeline", "calendar", "focus", "habits", "statistics"];
+    &["tasks", PROJECT, "board", "matrix", "timeline", "calendar", "focus", "habits", "statistics"];
 pub const PERIODS: &str =
     "days like 2026-12-28..2027-01-03, mon..fri, tomorrow, next or 2027-01, at most 3 months";
 pub const FOCUS_PERIODS: &str = "today, week, month, year, last week, or week 2026-12-20";
@@ -48,7 +52,17 @@ const DAYS_ON_THE_TIMELINE: i64 = 14;
 pub const LINES_GUIDE: &str = include_str!("guide/lines.md");
 pub const HELP_GUIDE: &str = include_str!("guide/help.md");
 
+pub fn told(snapshot: &Snapshot, name: &str, which: Option<&str>) -> Result<String, String> {
+    match name {
+        PROJECT => Ok(brief::read(snapshot, which)?.markdown()),
+        _ => Ok(show(snapshot, name, which)?.to_string()),
+    }
+}
+
 pub fn show(snapshot: &Snapshot, name: &str, which: Option<&str>) -> Result<Value, String> {
+    if name == PROJECT {
+        return brief::read(snapshot, which).map(|brief| as_json(&brief));
+    }
     let Some(which) = which.map(str::trim).filter(|_| AREAS_WITH_A_CHOICE.contains(&name)) else {
         return area(snapshot, name)
             .ok_or_else(|| format!("unknown area \"{name}\": use one of {}", AREAS.join(", ")));
@@ -103,10 +117,39 @@ fn area(snapshot: &Snapshot, name: &str) -> Option<Value> {
     })
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Part {
+    All,
+    Done,
+}
+
+fn filter_and_part(which: &str, tasks: &Tasks) -> Option<(Filter, Option<Part>)> {
+    if let Some(filter) = Filter::read(which, tasks) {
+        return Some((filter, None));
+    }
+    let (list, part) = which.trim().rsplit_once(char::is_whitespace)?;
+    let part = match part.to_lowercase().as_str() {
+        "all" => Part::All,
+        "done" => Part::Done,
+        _ => return None,
+    };
+    let filter = Filter::read(list, tasks).filter(|filter| matches!(filter, Filter::List(_)))?;
+    Some((filter, Some(part)))
+}
+
 pub fn tasks(snapshot: &Snapshot, which: &str) -> Option<Value> {
     let (tasks, day) = (&snapshot.tasks, snapshot.today.day);
-    let filter = Filter::read(which, tasks)?;
-    let groups: Vec<Value> = groups(tasks, &filter, Arrangement::usual(&filter, tasks), day)
+    let (filter, asked) = filter_and_part(which, tasks)?;
+    let mut groups = groups(tasks, &filter, Arrangement::usual(&filter, tasks), day);
+    let is_done = |group: &Group<'_>| group.key == GroupKey::Finished;
+    let done = groups.iter().filter(|group| is_done(group)).map(|group| group.tasks.len()).sum::<usize>();
+    let leaves_out_done = asked.is_none() && matches!(filter, Filter::List(_)) && done > 0;
+    match asked {
+        Some(Part::Done) => groups.retain(is_done),
+        _ if leaves_out_done => groups.retain(|group| !is_done(group)),
+        _ => {}
+    }
+    let groups: Vec<Value> = groups
         .into_iter()
         .map(|group| match group.title.as_str() {
             "" => json!({ "tasks": group.tasks }),
@@ -114,6 +157,10 @@ pub fn tasks(snapshot: &Snapshot, which: &str) -> Option<Value> {
         })
         .collect();
     let mut shown = json!({ "which": filter.name(), "title": filter.title(tasks), "groups": groups });
+    if leaves_out_done {
+        shown["left_out"] =
+            json!({ "done": done, "more": format!("life show tasks {} done", filter.name()) });
+    }
     if let Some(own) = filter.own(tasks) {
         shown["asks_for"] = json!(own.asks.told(tasks));
     }

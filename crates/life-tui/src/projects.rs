@@ -7,8 +7,8 @@ use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use life_core::files::{FileNow, FileType, Found, look_into, path_from_text, text_of_path};
 use life_core::goal::GoalNow;
-use life_core::project::{Attachment, Project};
-use life_core::today::{Entry, EntryType};
+use life_core::project::{Attachment, Project, tasks_by_step};
+use life_core::today::Entry;
 use life_core::versions::{Family, families};
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
@@ -380,15 +380,7 @@ impl Screen {
     }
 
     pub fn tasks_of(&self, list: &str) -> Vec<&Entry> {
-        let is_own = |entry: &&Entry| {
-            entry.list.as_deref() == Some(list) && entry.entry_type == EntryType::Task && entry.is_open_task()
-        };
-        let mut tasks: Vec<&Entry> = self.data.tasks.open.iter().filter(is_own).collect();
-        tasks.sort_by_key(|task| {
-            let priority = task.priority.map_or(u8::MAX, |priority| priority as u8);
-            (task.day.is_none(), task.day, priority, task.order.clone())
-        });
-        tasks
+        tasks_by_step(&self.data.tasks, list, self.data.today.day)
     }
 
     fn kinds_by_count(&self) -> Vec<FileType> {
@@ -478,16 +470,8 @@ impl Screen {
 
     pub fn goals_of_project(&self) -> Vec<&GoalNow> {
         let Some(project) = self.project() else { return Vec::new() };
-        let tasks = self.tasks_of(&project.list);
-        let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
-        for goal in tasks.iter().filter_map(|task| task.goal.as_deref()) {
-            *counts.entry(goal).or_default() += 1;
-        }
-        let open = self.data.today.goals.iter();
-        let mut goals: Vec<&GoalNow> =
-            open.filter(|goal| counts.contains_key(goal.reference.as_str())).collect();
-        goals.sort_by_key(|goal| Reverse(counts[goal.reference.as_str()]));
-        goals
+        let open = |goal: &String| self.data.today.goals.iter().find(|open| open.reference == *goal);
+        project.goals.iter().filter_map(open).collect()
     }
 
     pub fn note_rows(&self) -> Vec<RowId> {
@@ -599,6 +583,7 @@ impl Screen {
 
     pub fn space_does_on_projects(&self, id: &RowId) -> Option<&'static str> {
         Some(match id {
+            RowId::Project(_) if self.is_on_board() => "look closer",
             RowId::Project(_) | RowId::Collection(_) => "go in",
             RowId::File(_) if self.projects.is_large => "close",
             RowId::File(_) => "look closer",
@@ -669,6 +654,7 @@ impl Screen {
         }
         match chosen {
             Some(RowId::Project(_)) => {
+                hints.push(("v", "kanban"));
                 hints.extend([("i", "rename"), ("p", "color"), ("dd", "archive or delete")]);
             }
             Some(RowId::Attachment(_)) => hints.extend([("dd", "take off"), ("Esc", "folders")]),

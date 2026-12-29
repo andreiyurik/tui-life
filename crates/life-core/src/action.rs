@@ -5,6 +5,7 @@ use crate::hours::{clock_time, minute_in};
 use crate::library::{Item, ItemState};
 use crate::money::Bill;
 use crate::occurrence::{following_ref, occurrence_ref, same_distance, series_and_day};
+use crate::project::as_a_whole_move;
 use crate::repeat::Repeat;
 use crate::series::days_between;
 use crate::store::{Record, Store};
@@ -290,6 +291,7 @@ pub fn let_go(store: &Store, entry: &Entry) -> Vec<Change> {
 }
 
 pub fn as_meant(store: &Store, changes: Vec<Change>, today: Date) -> Vec<Change> {
+    let changes: Vec<Change> = changes.into_iter().map(|change| as_a_whole_move(store, change)).collect();
     let is_about_an_entry =
         |change: &Change| matches!(change, Change::Set { kind, reference: Some(_), .. } if kind == "entry");
     if !changes.iter().any(is_about_an_entry) {

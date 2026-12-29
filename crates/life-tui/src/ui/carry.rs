@@ -1,5 +1,6 @@
 use super::Ui;
 use super::tasks::told;
+use crate::board::OnBoard;
 use crate::canvas::Area;
 use crate::choices::{Choice, Pick};
 use crate::details::Detail;
@@ -11,11 +12,17 @@ use crate::tasks::{ARCHIVED, Carried, Carrying, Column, Spot, TaskRow};
 use crate::timegrid::Place;
 use life_core::arrange::GroupKey;
 use life_core::filter::Filter;
+use life_core::money::capitalized;
+use life_core::project::Stage;
 use life_core::views::TasksView;
 use opentui::input::Modifiers;
 use std::cmp::Ordering;
 
 pub(super) const LINES_A_WHEEL_STEP: i32 = 3;
+
+fn act(label: &str, key: &str, act: Act) -> Choice {
+    Choice::new(label, Pick::Act(act)).aside(key)
+}
 
 impl Ui {
     pub(super) fn is_over_columns(&self) -> bool {
@@ -249,6 +256,7 @@ impl Ui {
             Some(Hit::Box(task)) => self.row_of_task(&task),
             Some(Hit::FirstDay(task) | Hit::LastDay(task)) => RowId::Entry(task),
             Some(Hit::AddTo(key) | Hit::Rules(key)) => RowId::Group(key),
+            Some(Hit::OnBoard(OnBoard::AskOn(list))) => RowId::Project(list),
             _ => return,
         };
         if self.is_picking() {
@@ -260,7 +268,6 @@ impl Ui {
         if !is_marked && self.selected().as_ref() != Some(&id) {
             self.select(Some(id.clone()));
         }
-        let act = |label: &str, key: &str, act: Act| Choice::new(label, Pick::Act(act)).aside(key);
         let is_on_board = self.is_on_tasks() && self.0.screen.with(|screen| screen.tasks.has_lanes());
         let [earlier, later] =
             if is_on_board { ["Move left", "Move right"] } else { ["Move up", "Move down"] };
@@ -277,6 +284,29 @@ impl Ui {
                 act("Focus on it", "f", Act::Focus),
                 act("Drop", "dd", Act::Drop),
             ],
+            RowId::Project(list) if self.is_on_board() => {
+                let stage = self.0.screen.with(|screen| screen.stage_of(list));
+                let moves = self.0.screen.with(|screen| {
+                    [(Act::Tomorrow, ">"), (Act::NoDay, "<")].map(|(act, key)| {
+                        screen.move_on_board(act).map(|does| self::act(&capitalized(does), key, act))
+                    })
+                });
+                let mut choices: Vec<Choice> = moves.into_iter().flatten().collect();
+                if stage == Some(Stage::Waiting) {
+                    choices.push(act("Another day to ask again", "m", Act::Move));
+                }
+                choices.extend([
+                    act("Its tasks", "Enter", Act::Open),
+                    act("Look closer", "Space", Act::Toggle),
+                    act("Add a step", "a", Act::Add),
+                    act("Focus on its next step", "f", Act::Focus),
+                    act("Stage, purpose, waiting for", "e", Act::EditAll),
+                    act("Rename", "i", Act::Edit),
+                    act("Color", "p", Act::Priority),
+                    act("Archive or delete", "dd", Act::Drop),
+                ]);
+                choices
+            }
             RowId::Session(_) => vec![act("Correct", "i", Act::Edit), act("Drop", "dd", Act::Drop)],
             RowId::List(Filter::List(_)) => vec![
                 act("Rename", "i", Act::Edit),

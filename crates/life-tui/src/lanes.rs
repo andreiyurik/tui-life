@@ -21,15 +21,25 @@ pub struct Lane {
     pub tasks: Range<usize>,
 }
 
-#[derive(Default)]
-pub struct Shelves {
+pub struct Shelves<Key = GroupKey> {
     pub first_lane: Cell<usize>,
-    pub shown: RefCell<Vec<(GroupKey, Area)>>,
+    pub shown: RefCell<Vec<(Key, Area)>>,
     is_free: Cell<bool>,
-    starts: RefCell<BTreeMap<GroupKey, usize>>,
+    starts: RefCell<BTreeMap<Key, usize>>,
 }
 
-impl Shelves {
+impl<Key> Default for Shelves<Key> {
+    fn default() -> Self {
+        Self {
+            first_lane: Cell::default(),
+            shown: RefCell::new(Vec::new()),
+            is_free: Cell::default(),
+            starts: RefCell::new(BTreeMap::new()),
+        }
+    }
+}
+
+impl<Key: Clone + Ord> Shelves<Key> {
     pub fn follow(&self) {
         self.is_free.set(false);
     }
@@ -43,11 +53,11 @@ impl Shelves {
         self.first_lane.set(self.first_lane.get().saturating_add_signed(by).min(lanes.saturating_sub(1)));
     }
 
-    pub fn first_of(&self, key: &GroupKey) -> usize {
+    pub fn first_of(&self, key: &Key) -> usize {
         self.starts.borrow().get(key).copied().unwrap_or(0)
     }
 
-    fn lane_at(&self, x: i32, y: i32) -> Option<GroupKey> {
+    fn lane_at(&self, x: i32, y: i32) -> Option<Key> {
         let shown = self.shown.borrow();
         shown.iter().find(|(_, area)| area.contains(x, y)).map(|(key, _)| key.clone())
     }
@@ -72,7 +82,7 @@ impl Shelves {
 
     pub fn settled(
         &self,
-        key: &GroupKey,
+        key: &Key,
         count: usize,
         chosen: Option<usize>,
         room: i32,

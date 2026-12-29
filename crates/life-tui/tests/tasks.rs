@@ -301,6 +301,7 @@ fn three_columns_show_lists_tasks_and_details_at_once() {
         "v House 5",
         "  Home 3",
         "  Groceries 2",
+        "Shop sign 0",
         "[Tags]",
         "#calls 2",
         "#writing 1",
@@ -773,7 +774,7 @@ fn subtasks_are_ticked_added_renamed_and_ordered_in_the_details() {
 fn a_task_is_moved_to_a_list_or_a_new_one_with_a_few_letters() {
     let stage = Stage::demo();
     stage.press(&["shift+m"]);
-    let offered = ["Inbox", "Work", "Website", "Clients", "Home", "Groceries"];
+    let offered = ["Inbox", "Work", "Website", "Clients", "Home", "Groceries", "Shop sign"];
     assert_eq!(stage.ui.offered(), offered);
     stage.app.type_text("gro");
     stage.press(&["enter"]);

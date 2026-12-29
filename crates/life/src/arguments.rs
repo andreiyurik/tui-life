@@ -8,7 +8,10 @@ life                              open the app (add --demo to try it with sample
 life add \"text\" [\"text\" ...]      add tasks, events, notes, weight, books, expenses
 life today [--json]               show today and what needs you
 life show <area>                  goals, countdowns, health, money, library, review, journal or needs, as JSON
-life show tasks [which]           every task, or today, tomorrow, next, inbox, all, done, \"~list\", \"#tag\"
+life show tasks [which]           every task, or today, tomorrow, next, inbox, all, done, \"~list\", \"#tag\";
+                                  \"~list\" leaves out done tasks, \"~list all\" and \"~list done\" show them
+life show projects                every project with its stage, next step and numbers, as JSON
+life show project <name> [all]    one project on one page, with all everything in it; also as --json
 life show board <list> [by date]  the columns of a board: a list as for tasks, by section, date, priority,
                                   list or tag
 life show matrix [which]          open tasks in the four fields of what is important and what is urgent

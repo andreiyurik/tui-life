@@ -190,6 +190,50 @@ fn a_damaged_line_is_reported_and_the_rest_still_loads() {
     assert!(store.issues()[0].place.ends_with(":2"), "{:?}", store.issues());
 }
 
+fn write_line(root: &Path, line: &str) {
+    let mut log = OpenOptions::new().append(true).open(log_of(root, "desktop")).unwrap();
+    log.write_all(format!("{line}\n").as_bytes()).unwrap();
+}
+
+#[test]
+fn a_record_of_a_newer_life_is_kept_and_told_as_newer() {
+    let folder = TempDir::new().unwrap();
+    let mut store = open(folder.path(), "desktop");
+    let work = fields! { "title": "Work", "state": "active" };
+    let mut inside = task("Draft");
+    if let Change::Set { fields, .. } = &mut inside {
+        fields.extend(fields! { "list": "work" });
+    }
+    store.commit(Author::Me, vec![Change::set("list", "work", work), inside]).unwrap();
+    for (count, more) in [
+        (0, r#""kind":"list","ref":"work","fields":{"mood":"calm"}"#),
+        (1, r#""kind":"dream","ref":"one","fields":{"text":"Sail"}"#),
+    ] {
+        let id = format!("2026-01-01T00:00:00.000Z/{count}/desktop");
+        write_line(folder.path(), &format!(r#"{{"id":"{id}","by":"me","do":"set",{more}}}"#));
+    }
+    store.refresh().unwrap();
+    assert_eq!((store.damaged_lines(), store.lines_of_a_newer_life(), store.issues().len()), (0, 2, 2));
+    assert!(store.issues().iter().all(|issue| issue.problem.contains("newer Life")), "{:?}", store.issues());
+    assert_eq!(store.record("list", "work").unwrap().fields["mood"], "calm");
+    assert_eq!(Today::of(&store, TODAY).entries[0].list.as_deref(), Some("work"));
+}
+
+#[test]
+fn a_list_with_an_unknown_field_can_still_be_changed() {
+    let folder = TempDir::new().unwrap();
+    let mut store = open(folder.path(), "desktop");
+    let set = |fields| Change::set("list", "work", fields);
+    store.commit(Author::Me, vec![set(fields! { "title": "Work", "state": "active" })]).unwrap();
+    let line = r#"{"id":"2026-01-01T00:00:00.000Z/0/desktop","by":"me","do":"set","kind":"list","ref":"work","fields":{"mood":"calm"}}"#;
+    write_line(folder.path(), line);
+    store.commit(Author::Me, vec![set(fields! { "color": "red" })]).unwrap();
+    let kept = &store.record("list", "work").unwrap().fields;
+    assert_eq!((&kept["color"], &kept["mood"]), (&"red".into(), &"calm".into()));
+    let refused = store.commit(Author::Me, vec![set(fields! { "mood": "loud" })]).unwrap_err().to_string();
+    assert!(refused.contains("list has no field \"mood\""), "{refused}");
+}
+
 #[test]
 fn a_folder_that_disappears_is_told_and_never_made_anew() {
     let folder = TempDir::new().unwrap();

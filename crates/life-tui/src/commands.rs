@@ -10,7 +10,7 @@ use life_core::find::Searched;
 use life_core::money::capitalized;
 use life_core::project::Project;
 use life_core::today::EntryType;
-use life_core::views::{CalendarView, TasksView};
+use life_core::views::{CalendarView, ProjectsView, TasksView};
 
 const USEFUL: &[Act] = &[
     Act::Add,
@@ -30,6 +30,7 @@ pub enum Doing {
     Page(Page),
     Statistics,
     TasksView(TasksView),
+    ProjectsView(ProjectsView),
     CalendarView(CalendarView),
     Group(Grouping),
     Sort(Sorting),
@@ -178,6 +179,9 @@ pub fn works_here(screen: &Screen, act: Act, history: History) -> bool {
     };
     let has_amount = screen.selected_habit().is_some_and(|(habit, _)| habit.daily.is_some());
     let is_countdown = matches!(chosen, Some(RowId::Countdown(_)));
+    if let Some(works) = screen.works_on_board(act) {
+        return works;
+    }
     if let Some(works) = screen.works_on_the_path(act) {
         return works;
     }
@@ -301,6 +305,16 @@ pub fn commands(screen: &Screen, history: History) -> Vec<Command> {
         let command = Command::new(view.name(), Doing::CalendarView(view)).also_found_by("view calendar");
         command.about("view of the Calendar").with_key("v")
     });
+    let is_shown = |view: ProjectsView| screen.is_on_projects() && screen.tasks.views.projects() == view;
+    let has_projects = !screen.data.projects.all.is_empty();
+    let boards = ProjectsView::ALL.into_iter().filter(|view| has_projects && !is_shown(*view)).map(|view| {
+        let words = match view {
+            ProjectsView::Desk => "view projects folders files",
+            ProjectsView::Board => "view projects board stages cards",
+        };
+        let command = Command::new(format!("{} of projects", view.name()), Doing::ProjectsView(view));
+        command.also_found_by(words).about("view of Projects").with_key("v")
+    });
     let statistics = (!screen.is_on_statistics()).then(|| {
         Command::new("Statistics", Doing::Statistics)
             .about("tasks, habits and focus time")
@@ -339,6 +353,7 @@ pub fn commands(screen: &Screen, history: History) -> Vec<Command> {
         .chain(pages)
         .chain(views)
         .chain(times)
+        .chain(boards)
         .chain(statistics)
         .chain([list, filter])
         .chain(change)

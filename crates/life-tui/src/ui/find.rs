@@ -476,6 +476,10 @@ impl Ui {
                 self.go(Page::Tasks);
                 self.show_tasks_view(view);
             }
+            Doing::ProjectsView(view) => {
+                self.go(Page::Projects);
+                self.show_projects_view(view);
+            }
             Doing::CalendarView(view) => {
                 self.go(Page::Calendar);
                 self.show_view(view);

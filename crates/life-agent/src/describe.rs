@@ -309,6 +309,20 @@ mod tests {
     }
 
     #[test]
+    fn a_move_of_a_project_is_told_with_its_name_and_reason() {
+        let (_folder, mut store) = store();
+        let project = fields! { "list": "home", "state": "active" };
+        store.commit(Author::Me, vec![Change::set("project", "home", project)]).unwrap();
+        let wait = fields! {
+            "state": "waiting", "waiting_for": "the photos from Olga", "ask_on": "2027-01-08",
+        };
+        assert_eq!(
+            describe(&Change::set("project", "home", wait), &store),
+            "Project Home: state active → waiting, waiting for the photos from Olga, ask on Fri 8 Jan 2027"
+        );
+    }
+
+    #[test]
     fn a_new_record_is_told_with_everything_that_will_be_saved() {
         let (_folder, store) = store();
         let coffee = Change::create(

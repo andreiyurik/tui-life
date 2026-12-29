@@ -1,4 +1,5 @@
 pub mod bigtext;
+pub mod board;
 pub mod body;
 pub mod bookcase;
 pub mod calendar;

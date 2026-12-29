@@ -1,3 +1,4 @@
+mod board;
 mod facts;
 mod pieces;
 
@@ -53,6 +54,13 @@ pub fn paint(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
         paint_large(canvas, area, screen, file);
         return;
     }
+    if screen.is_on_board() {
+        match screen.project().filter(|_| screen.board.is_reading) {
+            Some(project) => board::paint_brief(canvas, area, screen, project),
+            None => board::paint(canvas, area, screen),
+        }
+        return;
+    }
     if !Desk::fits(area) {
         if screen.data.projects.all.is_empty() {
             let inner = panel(canvas, area, "Projects", "", false);
@@ -102,6 +110,7 @@ fn paint_start(canvas: &mut Canvas<'_, '_>, area: Area, materials: Materials, sc
 }
 
 fn paint_desk(canvas: &mut Canvas<'_, '_>, desk: &Desk, materials: Materials, screen: &Screen) {
+    board::paint_names(canvas, desk.names, screen);
     paint_folders(canvas, desk, materials, screen);
     paint_piles(canvas, desk, materials, screen);
     paint_heading(canvas, desk, screen);

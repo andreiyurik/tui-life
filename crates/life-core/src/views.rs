@@ -92,6 +92,33 @@ impl TasksView {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ProjectsView {
+    #[default]
+    Desk,
+    Board,
+}
+
+impl ProjectsView {
+    pub const ALL: [Self; 2] = [Self::Desk, Self::Board];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Desk => "Desk",
+            Self::Board => "Kanban",
+        }
+    }
+
+    pub fn next(self) -> Self {
+        Self::ALL[(self as usize + 1) % Self::ALL.len()]
+    }
+
+    fn is_usual(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct TimelineChoices {
     pub scale: Scale,
@@ -204,6 +231,8 @@ struct Saved {
     recent: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     manager: Option<String>,
+    #[serde(default, skip_serializing_if = "ProjectsView::is_usual")]
+    projects: ProjectsView,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -291,6 +320,14 @@ impl Views {
 
     pub fn hides_some(&self) -> bool {
         !self.saved.beside.is_empty()
+    }
+
+    pub fn projects(&self) -> ProjectsView {
+        self.saved.projects
+    }
+
+    pub fn show_projects(&mut self, view: ProjectsView) {
+        self.saved.projects = view;
     }
 
     pub fn manager(&self) -> Option<&str> {
@@ -452,6 +489,19 @@ mod tests {
         assert_eq!(views.saved.shown.len(), 2);
         let names: Vec<&str> = TasksView::ALL.map(|view| view.next().name()).to_vec();
         assert_eq!(names, ["Kanban", "Matrix", "Timeline", "List"]);
+    }
+
+    #[test]
+    fn the_projects_remember_the_desk_or_the_board() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut views = Views::in_folder(folder.path());
+        assert_eq!(views.projects(), ProjectsView::Desk);
+        views.show_projects(views.projects().next());
+        views.save().unwrap();
+        let mut views = Views::in_folder(folder.path());
+        assert_eq!((views.projects(), views.projects().name()), (ProjectsView::Board, "Kanban"));
+        views.show_projects(views.projects().next());
+        assert_eq!(views.saved, Saved::default());
     }
 
     #[test]

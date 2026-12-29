@@ -4,6 +4,7 @@ use crate::event::{Action, Author, Change, Event, Fields};
 use crate::location::locked;
 use crate::matrix::Quarter;
 use crate::occurrence::{Spelled, series_and_day, spelled_out};
+use crate::project::PROJECT;
 use crate::schema;
 use jiff::Timestamp;
 use jiff::civil::Date;
@@ -96,6 +97,7 @@ pub struct Store {
     undone: BTreeSet<Stamp>,
     kept_from_undo: Option<Stamp>,
     records: Records,
+    records_of_a_newer_life: usize,
     issues: Vec<Issue>,
 }
 
@@ -113,6 +115,7 @@ impl Store {
             undone: BTreeSet::new(),
             kept_from_undo: None,
             records: Records::new(),
+            records_of_a_newer_life: 0,
             issues: Vec::new(),
         };
         store.refresh()?;
@@ -166,7 +169,7 @@ impl Store {
     }
 
     pub fn lines_of_a_newer_life(&self) -> usize {
-        self.files.values().map(|file| file.from_newer).sum()
+        self.files.values().map(|file| file.from_newer).sum::<usize>() + self.records_of_a_newer_life
     }
 
     fn check_it_is_still_there(&self) -> Result<()> {
@@ -281,8 +284,16 @@ impl Store {
                             .unwrap_or_default(),
                     };
                     merge(&mut merged, &fields);
-                    problems.extend(schema::problems(&kind, &merged));
-                    problems.extend(schema::unclear_parts(&kind, &merged));
+                    let mut checked = merged.clone();
+                    checked.retain(|name, _| fields.contains_key(name) || schema::has_field(&kind, name));
+                    let mut found = schema::problems(&kind, &checked);
+                    if let (Some(last), Some(hint)) =
+                        (found.last_mut(), schema::meant_as_a_stage(&kind, &reference, &fields))
+                    {
+                        *last = format!("{last}: {hint}");
+                    }
+                    problems.extend(found);
+                    problems.extend(schema::unclear_parts(&kind, &checked));
                     if schema::fixed_reference(&kind, &merged).is_some_and(|fixed| fixed != reference) {
                         problems
                             .push(format!("{kind} \"{reference}\" cannot take the values of another {kind}"));
@@ -409,6 +420,7 @@ impl Store {
                 let usual = || Quarter::named(reference).map(|quarter| quarter.usual_title().to_owned());
                 title(kind, reference).or_else(usual).unwrap_or_else(|| reference.to_owned())
             }
+            "project" => title("list", reference).unwrap_or_else(|| reference.to_owned()),
             "attachment" => {
                 let path = || self.once_known(kind, reference)?.fields.get("path")?.as_str();
                 let written = || reference.split_once('/').map(|(_, path)| path);
@@ -452,13 +464,28 @@ impl Store {
                     None if kind_name == "focus" => self.once_known(target, reference).is_some(),
                     None => self.record(target, reference).is_some(),
                 };
-                if !exists {
-                    problems
-                        .push(format!("{kind_name}.{}: there is no {target} \"{reference}\"", field.name));
+                if exists {
+                    continue;
                 }
+                problems.push(match kind_name.as_str() {
+                    PROJECT => {
+                        format!("there is no project \"{reference}\": {}", self.lists_to_choose_from())
+                    }
+                    _ => format!("{kind_name}.{}: there is no {target} \"{reference}\"", field.name),
+                });
             }
         }
         problems
+    }
+
+    fn lists_to_choose_from(&self) -> String {
+        let is_active = |record: &&Record| record.fields.get("state").is_some_and(|state| state == "active");
+        let names: Vec<&str> =
+            self.records("list").filter(is_active).map(|record| record.reference.as_str()).collect();
+        match names.as_slice() {
+            [] => "there is no list yet, add project <name> makes one".to_owned(),
+            _ => format!("use one of {}", names.join(", ")),
+        }
     }
 
     fn nesting_problems(&self, pending: &BTreeMap<(String, String), Option<Fields>>) -> Vec<String> {
@@ -514,15 +541,32 @@ impl Store {
         }
         self.undone = undone_targets(&self.events);
         self.records = fold(&self.events, &self.undone);
+        self.records_of_a_newer_life = 0;
         for (kind, records) in &mut self.records {
             records.retain(|reference, record| {
-                let problems = schema::problems(kind, &record.fields);
-                let valid = problems.is_empty();
-                if !valid && !record.dropped {
-                    self.issues
-                        .push(Issue { place: format!("{kind} {reference}"), problem: problems.join("; ") });
+                let newer = schema::newer_parts(kind, &record.fields);
+                let is_kind_known = schema::kind(kind).is_some();
+                let problems = match () {
+                    () if !is_kind_known => Vec::new(),
+                    () if newer.is_empty() => schema::problems(kind, &record.fields),
+                    () => {
+                        let mut known = record.fields.clone();
+                        known.retain(|name, _| schema::has_field(kind, name));
+                        schema::problems(kind, &known)
+                    }
+                };
+                let problem = match () {
+                    () if !problems.is_empty() => Some(problems.join("; ")),
+                    () if !is_kind_known => Some(from_newer(kind)),
+                    () if !newer.is_empty() => Some(from_newer(&newer.join(", "))),
+                    () => None,
+                };
+                let is_valid = problems.is_empty();
+                if let Some(problem) = problem.filter(|_| !record.dropped) {
+                    self.records_of_a_newer_life += usize::from(is_valid);
+                    self.issues.push(Issue { place: format!("{kind} {reference}"), problem });
                 }
-                valid
+                is_valid
             });
         }
     }
@@ -601,6 +645,10 @@ fn device_of(log: &Path) -> String {
     folder.map(|name| name.to_string_lossy().into_owned()).unwrap_or_default()
 }
 
+fn from_newer(words: &str) -> String {
+    format!("\"{words}\" was written by a newer Life, update this one")
+}
+
 enum LogLine {
     Empty,
     Holds(Event),
@@ -646,9 +694,7 @@ impl LogLine {
         let envelope = serde_json::from_str::<Envelope>(line).ok();
         match envelope.as_ref().and_then(|envelope| Some((envelope, envelope.unknown_word()?))) {
             Some((envelope, _)) if envelope.id.device != device => of_another(&envelope.id),
-            Some((_, word)) => {
-                Self::FromNewerLife(format!("\"{word}\" was written by a newer Life, update this one"))
-            }
+            Some((_, word)) => Self::FromNewerLife(from_newer(word)),
             None => Self::Damaged(format!("this line is not a valid event: {error}")),
         }
     }

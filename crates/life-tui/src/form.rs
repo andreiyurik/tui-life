@@ -63,7 +63,8 @@ fn is_hidden(kind: &str, field: &str, is_new: bool, is_series: bool, is_one_of_m
     match (kind, field) {
         ("entry", "last_day") => is_series || is_one_of_many,
         ("entry", "repeat") => is_one_of_many,
-        (_, "snooze" | "order") => true,
+        (_, "snooze" | "order") | ("project", "list") => true,
+        ("project", "state") => false,
         (_, "state" | "begin" | "since" | "added" | "finished" | "week")
         | ("measure", "name" | "day" | "unit") => true,
         ("goal", "measure") | ("account", "name") | ("entry", "parent") => true,
@@ -74,6 +75,10 @@ fn is_hidden(kind: &str, field: &str, is_new: bool, is_series: bool, is_one_of_m
 
 fn label(kind: &str, field: &str) -> String {
     match (kind, field) {
+        ("project", "state") => "Stage",
+        ("project", "purpose") => "What it is for",
+        ("project", "waiting_for") => "Waits for",
+        ("project", "ask_on") => "Ask again on",
         ("review", "went_well") => "What went well?",
         ("review", "change") => "What will you change?",
         ("review", "focus") => "What matters next week?",
@@ -129,6 +134,10 @@ pub fn help(kind: &str, field: &Field) -> String {
         ("entry", "last_day") => "The last day of something longer: fri or 01-09".to_owned(),
         ("entry", "section") => "A part of the list, like Website".to_owned(),
         ("focus", "note") => "What it was about, mostly when there is no task".to_owned(),
+        ("project", "state") => "idea, active, waiting or done".to_owned(),
+        ("project", "purpose") => "And when it is finished. ⏎ starts a new line".to_owned(),
+        ("project", "waiting_for") => "What or whom, only while it waits".to_owned(),
+        ("project", "ask_on") => "The day to ask again, only while it waits".to_owned(),
         ("list", "folder") => "Lists with the same folder stay together".to_owned(),
         (_, _) => match field.field_type {
             FieldType::Day => "A day: 2027-06-01, 06-01, fri or tomorrow".to_owned(),

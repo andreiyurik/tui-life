@@ -390,6 +390,10 @@ impl Screen {
     }
 
     pub fn thing_to_focus(&self) -> Option<Subject> {
+        if self.is_on_board() {
+            let step = self.project()?.next_step.clone()?;
+            return self.subject_of(&RowId::Entry(step));
+        }
         let id = self.selected()?;
         self.day_row(id).filter(|row| row.is_open())?;
         self.subject_of(id)

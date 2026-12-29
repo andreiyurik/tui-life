@@ -13,6 +13,7 @@ use life_core::Change;
 use life_core::action::move_every_one;
 use life_core::event::Value;
 use life_core::layout::us_key;
+use life_core::project::Project;
 use life_core::repeat::Repeat;
 use opentui::prelude::*;
 use std::time::{Duration, Instant};
@@ -99,6 +100,8 @@ impl Ui {
             MouseEventKind::ScrollDown if self.is_over_columns() => self.wheel_column(x, y, 1),
             MouseEventKind::ScrollLeft if self.is_over_columns() => self.wheel_sideways(-1),
             MouseEventKind::ScrollRight if self.is_over_columns() => self.wheel_sideways(1),
+            MouseEventKind::ScrollUp if self.is_over_board() => self.wheel_on_board(x, y, -1),
+            MouseEventKind::ScrollDown if self.is_over_board() => self.wheel_on_board(x, y, 1),
             MouseEventKind::ScrollUp if self.is_over_calendar() => self.wheel_over_calendar(x, y, -1),
             MouseEventKind::ScrollDown if self.is_over_calendar() => self.wheel_over_calendar(x, y, 1),
             MouseEventKind::ScrollUp if self.wheel_on_library(x, y, -1, false) => {}
@@ -230,6 +233,10 @@ impl Ui {
         }
     }
 
+    fn is_over_board(&self) -> bool {
+        self.is_on_board() && !self.is_picking()
+    }
+
     fn is_over_calendar(&self) -> bool {
         self.is_on_calendar() && !self.is_picking()
     }
@@ -270,6 +277,7 @@ impl Ui {
             Hit::AddHere | Hit::NewSection | Hit::Rules(_) | Hit::Nothing => {}
             Hit::OnHabit(..) | Hit::Habits | Hit::Library(_) | Hit::Ask(_) | Hit::OnGoal(..) => {}
             Hit::OnCockpit(_) | Hit::OnReview(_) | Hit::OnMoney(_) | Hit::OnDesk(_) => {}
+            Hit::OnBoard(_) => {}
             Hit::HabitMonth(by) => self.browse_habit(*by),
             Hit::Today if is_on_timeline => {}
             Hit::Timer => self.show_timer(),
@@ -311,6 +319,13 @@ impl Ui {
             self.drag_on_timeline(&press, x, y, hit);
             return;
         }
+        if self.is_over_board() {
+            let is_carrying = self.0.screen.with(|screen| screen.board.carried.is_some());
+            if hit != Some(&press.hit) && (press.x, press.y) != (x, y) || is_carrying {
+                self.carry_project(&press.hit, hit);
+            }
+            return;
+        }
         if self.is_on_tasks() {
             let has_moved = hit != Some(&press.hit) && (press.x, press.y) != (x, y);
             let is_carrying = self.0.screen.with(|screen| screen.tasks.carrying.is_some());
@@ -342,6 +357,9 @@ impl Ui {
     fn release_on(&self, hit: Option<&Hit>) {
         let Some(press) = self.0.press.borrow_mut().take() else { return };
         if (self.is_over_calendar() || self.is_on_timeline()) && self.release_on_calendar() {
+            return;
+        }
+        if self.is_over_board() && self.put_down_project() {
             return;
         }
         if self.drop_habit() {
@@ -441,6 +459,7 @@ impl Ui {
             Hit::OnReview(what) => self.do_on_review(what),
             Hit::OnMoney(what) => self.do_on_money(what),
             Hit::OnDesk(what) => self.do_on_desk(what),
+            Hit::OnBoard(what) => self.do_on_board(what),
             Hit::Ask(typed) => self.ask_in_place(typed),
             Hit::OnHabit(what, id) => self.do_on_habit(&id, what),
             Hit::Row(RowId::Shelf(shelf)) => self.turn_shelf(shelf),
@@ -455,6 +474,7 @@ impl Ui {
                 }
             }
             Hit::Row(id @ RowId::File(_)) if is_second_click => self.open_on_projects(&id),
+            Hit::Row(RowId::Project(_)) if is_second_click && self.is_on_board() => self.perform(Act::Open),
             Hit::Row(_) if is_second_click => self.open_with_a_click(),
             Hit::Day(_) if press.was_chosen => self.open_capture(Typing::New, ""),
             _ => {}
@@ -515,11 +535,17 @@ impl Ui {
         self.show_picker(vec![reference.to_owned()], entry.text, entry.day, repeats);
     }
 
+    pub(super) fn show_picker_for_a_project(&self, project: &Project) {
+        self.show_picker(vec![project.list.clone()], project.title.clone(), project.ask_on, false);
+        self.change_picker(|picker| picker.is_about_a_project = true);
+    }
+
     fn show_picker(&self, references: Vec<String>, title: String, day: Option<Date>, repeats: bool) {
         let today = self.today();
         let picker = Picker {
             references,
             repeats,
+            is_about_a_project: false,
             title,
             day: day.unwrap_or(today).max(today),
             typed: String::new(),
@@ -634,6 +660,9 @@ impl Ui {
         let picker = self.0.screen.with(|screen| screen.picker.clone());
         self.close_picker();
         match picker {
+            Some(Picker { references, day, is_about_a_project: true, .. }) => {
+                references.first().inspect(|list| self.ask_again_on(list, day));
+            }
             Some(Picker { references, day, .. }) if references.len() > 1 => {
                 self.plan_tasks(&references, day, &format!("Moved to {}", self.day_told(day)));
             }

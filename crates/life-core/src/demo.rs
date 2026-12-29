@@ -2,7 +2,7 @@ use crate::error::{Error, Result};
 use crate::event::{Author, Change, Fields};
 use crate::fields;
 use crate::occurrence::occurrence_ref;
-use crate::project::attach;
+use crate::project::{DECISION, PROJECT, Stage, attach, put_to_wait};
 use crate::schema::slug;
 use crate::store::Store;
 use jiff::ToSpan;
@@ -61,7 +61,7 @@ pub fn fill(store: &mut Store, today: Date) -> Result<()> {
             ),
         ],
     )?;
-    let mut changes = lists();
+    let mut changes = lists(today);
     for back in 0..70_i64 {
         let day = ago(back);
         let train = matches!(back % 7, 1 | 3 | 6) && back % 23 != 3;
@@ -138,6 +138,7 @@ pub fn fill(store: &mut Store, today: Date) -> Result<()> {
         Change::set("entry", occurrence_ref(PLANTS, ago(8)), plants(ago(7), fields! { "state": "done" })),
         Change::set("entry", PLANTS, plants(ahead(4), fields! { "repeat": "every 4 days" })),
         entry("note", "The onboarding text is too long, cut it in half", today, Fields::new()),
+        entry("note", "One price for a team, whatever its size", today - 2.days(), fields! { "list": "work", "tags": [DECISION] }),
         entry("task", "Send the draft to Olga", ago(5), fields! { "state": "done", "goal": goals[1] }),
         Change::set(
             "entry",
@@ -342,10 +343,10 @@ fn plants(day: Date, more: Fields) -> Fields {
     fields
 }
 
-fn lists() -> Vec<Change> {
+fn lists(today: Date) -> Vec<Change> {
     let list = |reference: &str, title: &str, color: &str, sections: &[&str]| {
         let mut fields = fields! { "title": title, "state": "active", "color": color, "sections": sections };
-        if reference != "work" {
+        if ["home", "groceries"].contains(&reference) {
             fields.extend(fields! { "folder": "House" });
         }
         Change::set("list", reference, fields)
@@ -354,6 +355,17 @@ fn lists() -> Vec<Change> {
         list("work", "Work", "blue", &["Website", "Clients"]),
         list("home", "Home", "green", &[]),
         list("groceries", "Groceries", "orange", &[]),
+        list("shop-sign", "Shop sign", "purple", &[]),
+        put_to_wait("shop-sign", "the permit from the city", today + 4.days()),
+        Change::set(
+            PROJECT,
+            "work",
+            fields! {
+                "list": "work",
+                "state": Stage::Active,
+                "purpose": "A small product that pays the rent. Finished when 100 people pay.",
+            },
+        ),
         filter(
             "Work this week",
             fields! { "lists": ["work"], "dates": ["late", "next 7 days"], "color": "purple" },

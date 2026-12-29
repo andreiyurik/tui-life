@@ -74,6 +74,7 @@ impl Snapshot {
         let focus = Focus::of(store, &entries, &tasks);
         let countdowns = Countdowns::of(store, day);
         let finishes = Finishes::of(store, &tasks, &TimeZone::system());
+        let projects = Projects::of(store, &tasks, &entries, &focus, day);
         let weeks = Weeks::of(&Sources {
             store,
             entries: &entries,
@@ -92,11 +93,12 @@ impl Snapshot {
         known.tags.clone_from(&tasks.tags);
         known.things = things(&tasks, &today);
         known.habits = habits(&today);
+        known.projects = Projects::recorded(store);
         Self {
-            needs: needs(&today.goals, &health, &money, &review, day),
+            needs: needs(&today.goals, &projects, &health, &money, &review, day),
             known,
             focus,
-            projects: Projects::of(store, &tasks),
+            projects,
             tasks,
             journal: Journal::with(&entries, journal_day, day),
             calendar: Calendar::of(&entries, &money.bills, &today.goals, &countdowns.active, day),

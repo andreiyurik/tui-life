@@ -37,7 +37,7 @@ impl Ui {
 
     fn is_completing(&self, text: &str) -> bool {
         match &*self.0.typing.borrow() {
-            Typing::New | Typing::Value(_) => true,
+            Typing::New | Typing::Value(_) | Typing::ProjectIn(_) => true,
             Typing::Subtask(_) => {
                 let last = text.rsplit(' ').next().filter(|last| last.len() < text.len()).unwrap_or_default();
                 on_us_layout(last).starts_with(['@', '#', '!'])

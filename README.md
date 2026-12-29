@@ -224,6 +224,30 @@ The file manager is the one your system uses for folders, until you choose anoth
 
 The page reads the names, sizes and dates of the files when you open it and when you come back to the window. Hidden files, `node_modules`, `target` and similar folders are left out.
 
+### Kanban of projects
+
+`v`, or a click on Kanban at the top right, shows every project as a card in one of four columns: Idea, Active, Waiting, Done. Life remembers which of the two you use.
+
+A card says what to do next, when, how much is done, the focused time of this week and the goal it leads to. A project without a next step says so, and so does one that nobody touched for a week. A waiting project says what or whom it waits for and when to ask again. On that day it also stands under Needs you in the Cockpit.
+
+| Key | What it does |
+| --- | --- |
+| `>` `<` | Moves the project to the next stage or the one before. `u` takes it back |
+| `w`, or a drag | Carries it to any column: `h` `l` choose, `Enter` puts it there, `Esc` leaves it |
+| `h` `j` `k` `l` | The card beside, below or above |
+| `Tab` | From the cards to the other lists and back |
+| `Enter` | Its tasks. A second click does the same |
+| `Space` | Everything about it on one page, the same text an LLM reads. `J` and `K` scroll, `j` and `k` go to another project |
+| `a`, or `+` beside a column | Adds a step to the project, or a project to the column |
+| `f` | Starts to focus on its next step |
+| `m`, or a click on the date | Another day to ask again |
+| `e` | Its stage, what it is for, what it waits for |
+| `z` | Shows and hides older finished projects |
+
+Waiting asks one question: `photos from Olga 8 jan`. Without a day Life asks again in a week.
+
+A list with files stands under Active when it has tasks and under Idea when it has none, until you move it. A plain list such as Groceries stays in the line Other lists below, and `>` puts it on the board. In a small window one column is shown, and the names of the others with their counts stand above it.
+
 ## Repeating
 
 `every` in the line makes a task or an event come back: `Water the plants every 3 days`.
@@ -577,6 +601,7 @@ life show calendar mon..fri
 life show focus "last week"
 life show statistics month
 life show projects
+life show project work
 life show habits
 life show countdowns
 life status
@@ -587,7 +612,7 @@ life ledger > life.journal
 life guide
 ```
 
-`life show tasks` prints the tasks of one list: `today`, `tomorrow`, `next`, `inbox`, `all`, `done`, `~work`, `#calls` or the name of a filter. `life find` looks for words in everything and prints each match with its kind and ref. `life show board ~work by priority` prints the columns of a board, `life show matrix` the four fields with their rules, and `life show timeline` the tasks from their first to their last day, for the days you name. `life show calendar` prints some days with their things, how long they take and the free time between 7:00 and 21:00: `2026-12-28..2027-01-03`, `mon..fri`, `tomorrow`, `next` or `2027-01`. `life show focus` prints the focused time of `today`, `week`, `month`, `year` or `"last week"` by list, tag and task. `life show statistics` prints what the statistics show for the same periods, `life show habits` the amounts of every day, and `life show projects` each project with its open tasks and attached paths. `life due --notify` sends a desktop notification only when something is due: a bill, a deadline, the weekly review, a tape measurement or old account balances. `life remind` waits for reminders and sends each one on time; `life remind --once` sends what is due now and ends. `life status` counts the days of your life and the free ones among them. `life ledger` exports the money as an hledger journal. `--help` or `-h` after any command only prints the help, and a word such as `--halp` that a command does not know is refused: nothing is saved then. `life guide` prints the instructions for an LLM assistant, and `life apply` lets it write many changes at once, all or nothing.
+`life show tasks` prints the tasks of one list: `today`, `tomorrow`, `next`, `inbox`, `all`, `done`, `~work`, `#calls` or the name of a filter. For a list it counts the finished tasks and prints them only when asked, as in `"~work done"` or `"~work all"`. `life find` looks for words in everything and prints each match with its kind and ref. `life show board ~work by priority` prints the columns of a board, `life show matrix` the four fields with their rules, and `life show timeline` the tasks from their first to their last day, for the days you name. `life show calendar` prints some days with their things, how long they take and the free time between 7:00 and 21:00: `2026-12-28..2027-01-03`, `mon..fri`, `tomorrow`, `next` or `2027-01`. `life show focus` prints the focused time of `today`, `week`, `month`, `year` or `"last week"` by list, tag and task. `life show statistics` prints what the statistics show for the same periods, `life show habits` the amounts of every day, and `life show projects` each project with its stage, its next step, its open tasks and attached paths. `life show project work` prints everything about one project as Markdown for a person or an LLM, and `--json` gives the same facts to a program. `all` after it leaves nothing out but old finished tasks. `life due --notify` sends a desktop notification only when something is due: a bill, a deadline, the weekly review, a tape measurement or old account balances. `life remind` waits for reminders and sends each one on time; `life remind --once` sends what is due now and ends. `life status` counts the days of your life and the free ones among them. `life ledger` exports the money as an hledger journal. `--help` or `-h` after any command only prints the help, and a word such as `--halp` that a command does not know is refused: nothing is saved then. `life guide` prints the instructions for an LLM assistant, and `life apply` lets it write many changes at once, all or nothing.
 
 ## Parts
 

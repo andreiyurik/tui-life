@@ -47,6 +47,10 @@ fn planned_until(text: &str) -> Option<Date> {
 }
 
 impl FinishedTask {
+    pub fn is_in(&self, list: &str) -> bool {
+        self.list.as_ref().is_some_and(|(_, reference)| reference == list)
+    }
+
     fn read(record: &Record, tasks: &Tasks, zone: &TimeZone) -> Option<Self> {
         let finished = record.finished.as_ref()?;
         let text = |name: &str| record.fields.get(name).and_then(Value::as_str);

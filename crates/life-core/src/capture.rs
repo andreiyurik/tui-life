@@ -10,6 +10,7 @@ use crate::lifetime::{BORN, birth_date};
 use crate::money::{
     AccountType, Book, NET_WORTH, Transaction, TransactionType, amount_text, capitalized, parse_amount, plain,
 };
+use crate::project::{PROJECT, Stage};
 use crate::repeat::weekday_named;
 use crate::schema::{self, MOST_DAYS_LONG, slug};
 use crate::series::{Series, days_between};
@@ -17,7 +18,7 @@ use crate::tasks::List;
 use crate::today::Priority;
 use jiff::civil::Date;
 use rust_decimal::Decimal;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use task::{list, task_or_event};
 
 mod countdown;
@@ -455,6 +456,7 @@ pub struct Known {
     pub tags: BTreeMap<String, usize>,
     pub things: Vec<KnownThing>,
     pub habits: Vec<KnownHabit>,
+    pub projects: BTreeSet<String>,
     pub(crate) spending: BTreeMap<String, Used>,
     last_account: BTreeMap<String, String>,
 }
@@ -471,6 +473,7 @@ impl Default for Known {
             tags: BTreeMap::new(),
             things: Vec::new(),
             habits: Vec::new(),
+            projects: BTreeSet::new(),
             spending: BTreeMap::new(),
             last_account: BTreeMap::new(),
         }
@@ -536,6 +539,9 @@ impl Known {
             match kind.as_str() {
                 "list" => self.learn_list(reference, fields),
                 "account" => self.learn_account(reference, fields),
+                PROJECT => {
+                    self.projects.insert(reference);
+                }
                 _ => {}
             }
         }
@@ -650,6 +656,8 @@ pub struct Target {
     pub is_about_money: bool,
     pub is_about_library: bool,
     pub goal: Option<String>,
+    pub is_about_projects: bool,
+    pub stage: Option<Stage>,
 }
 
 #[derive(Clone, Copy)]
@@ -818,7 +826,7 @@ pub fn parse_several<'a>(
 }
 
 fn parse_in(input: &str, context: Context<'_>) -> Option<Capture> {
-    let Context { today, planned, .. } = context;
+    let today = context.today;
     if let Some(project) = project::with_a_place(input, context) {
         return Some(project);
     }
@@ -826,7 +834,7 @@ fn parse_in(input: &str, context: Context<'_>) -> Option<Capture> {
     if input.is_empty() {
         return None;
     }
-    if let Some(note) = note(&input, planned) {
+    if let Some(note) = note(&input, context) {
         return Some(note);
     }
     if is_unclear_birth_date(&input, today) {
@@ -1134,11 +1142,49 @@ fn library(input: &str, context: Context<'_>) -> Option<Capture> {
     Some(made.with_parts(vec![Part::new("to the library")]))
 }
 
-fn note(input: &str, today: Date) -> Option<Capture> {
-    let text = ["- ", "– ", "note "].iter().find_map(|prefix| strip_prefix_ignoring_case(input, prefix))?;
-    let change =
-        Change::create("entry", fields! { "type": "note", "text": text, "state": "open", "day": today });
-    Some(Capture::one(CaptureKind::Note, text.to_owned(), Some(today), change).with_parts(Vec::new()))
+fn note(input: &str, context: Context<'_>) -> Option<Capture> {
+    let typed = ["- ", "– ", "note "].iter().find_map(|prefix| strip_prefix_ignoring_case(input, prefix))?;
+    let known = &context.known.lists;
+    let words: Vec<&str> = typed.split(' ').collect();
+    let list_in = |word: &str| {
+        let name = word.strip_prefix('~')?;
+        let mut named = known.iter().filter(|list| list.is_named(name));
+        named.clone().find(|list| list.is_active()).or_else(|| named.next())
+    };
+    let named = words.iter().enumerate().find_map(|(at, word)| Some((at, list_in(word)?)));
+    let of_target = || {
+        let target = context.target.filter(|target| target.is_about_projects)?;
+        known.iter().find(|list| Some(&list.reference) == target.list.as_ref())
+    };
+    let list = named.map(|(_, list)| list).or_else(of_target);
+    let is_tag = |word: &str| word.starts_with('#') && !slug(word).is_empty();
+    let is_read = |at: usize| named.is_some_and(|(place, _)| place == at) || is_tag(words[at]);
+    let is_empty = (0..words.len()).all(is_read);
+    let day = context.planned;
+    let mut fields = fields! { "type": "note", "state": "open", "day": day };
+    let mut parts = Vec::new();
+    let mut text = typed.to_owned();
+    if let Some(list) = list.filter(|_| !is_empty) {
+        let mut tags: Vec<String> = Vec::new();
+        for tag in words.iter().filter(|word| is_tag(word)).map(|word| slug(word)) {
+            if !tags.contains(&tag) {
+                tags.push(tag);
+            }
+        }
+        let kept: Vec<&str> = (0..words.len()).filter(|at| !is_read(*at)).map(|at| words[at]).collect();
+        text = kept.join(" ");
+        fields.extend(fields! { "list": list.reference });
+        parts.push(Part::new(format!("in {}", list.title)));
+        if !tags.is_empty() {
+            parts.push(Part::new(tags.iter().map(|tag| format!("#{tag}")).collect::<Vec<_>>().join(" ")));
+            fields.extend(fields! { "tags": tags });
+        }
+    }
+    let told = std::iter::once(text.as_str()).chain(parts.iter().map(|part| part.text.as_str()));
+    let summary = told.collect::<Vec<_>>().join(", ");
+    fields.extend(fields! { "text": text });
+    let change = Change::create("entry", fields);
+    Some(Capture::one(CaptureKind::Note, summary, Some(day), change).with_parts(parts))
 }
 
 fn income(line: &Line<'_>, context: Context<'_>) -> Option<Capture> {
@@ -2034,10 +2080,11 @@ mod tests {
             ("project goal Spanish 0..500 words @2027-06-01", CaptureKind::Goal, "Spanish"),
             ("book goal setting for teams", CaptureKind::Book, "goal setting for teams"),
             ("countdown countdown Trip @05-12", CaptureKind::Countdown, "Trip"),
-            ("project project Blog", CaptureKind::Project, "Blog"),
         ] {
             assert_eq!(title(input), (kind, wanted.to_owned()), "{input}");
         }
+        let project = parse("project project Blog", SUNDAY, &known()).unwrap();
+        assert_eq!((project.kind, project.summary.as_str()), (CaptureKind::Project, "Blog"));
         for input in ["weight weight 82", "waist weight 82"] {
             let (kind, fields) = captured(input);
             assert_eq!((kind, text(&fields, "name")), (CaptureKind::Measure, "weight"), "{input}");

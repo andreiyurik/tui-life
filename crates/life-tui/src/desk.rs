@@ -9,6 +9,7 @@ const WIDE_FROM: (i32, i32) = (104, 30);
 const WIDTH_OF_A_PILE: i32 = 11;
 const WIDTH_OF_A_NAMED_PILE: i32 = 17;
 const WIDTH_BESIDE: i32 = 13;
+const WIDTH_OF_VIEW_NAMES: i32 = 14;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Way {
@@ -83,6 +84,7 @@ pub struct Desk {
     pub sizes: Sizes,
     pub folders: Folders,
     pub piles: Vec<(FileType, Area)>,
+    pub names: Area,
     pub heading: Area,
     pub grid: Area,
     pub things: Vec<Thing>,
@@ -177,7 +179,11 @@ impl Desk {
             (body.width * 26 / 100).clamp(if is_wide { 32 } else { 25 }, if is_wide { 60 } else { 36 });
         let right = Area::new(body.right() - aside, top, aside, body.bottom() - top);
         let width = right.x - body.x - 3;
-        let heading = Area::new(body.x, top, width, 1);
+        let beside_names = if is_wide { width } else { width - WIDTH_OF_VIEW_NAMES - 1 };
+        let heading = Area::new(body.x, top, beside_names, 1);
+        let names_end = if is_wide { body.right() } else { body.x + width };
+        let names_line = if is_wide { body.y } else { top };
+        let names = Area::new(names_end - WIDTH_OF_VIEW_NAMES, names_line, WIDTH_OF_VIEW_NAMES, 1);
         let under = top + if is_wide { 2 } else { 1 };
         let grid = Area::new(body.x, under, width, body.bottom() - under);
         let notes = screen.lines_of_the_note();
@@ -193,6 +199,7 @@ impl Desk {
             sizes,
             folders,
             piles,
+            names,
             heading,
             grid,
             things: laid.things,

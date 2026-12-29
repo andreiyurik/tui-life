@@ -1,6 +1,6 @@
 use crate::page::Page;
 use life_core::layout::us_key;
-use life_core::views::TasksView;
+use life_core::views::{ProjectsView, TasksView};
 use opentui::input::{KeyCode, KeyEvent};
 use std::ops::Range;
 
@@ -133,6 +133,8 @@ pub enum Where {
     OnReview,
     OnMoney,
     OnProjects,
+    OnDesk,
+    OnBoard,
     OnLibrary,
     OnGoals,
     OnCockpit,
@@ -143,7 +145,7 @@ pub enum Where {
 }
 
 impl Where {
-    pub fn holds(self, page: Page, is_focused: bool, view: TasksView) -> bool {
+    pub fn holds(self, page: Page, is_focused: bool, view: TasksView, projects: ProjectsView) -> bool {
         let is_timeline = view == TasksView::Timeline;
         match self {
             Self::Everywhere => true,
@@ -164,6 +166,8 @@ impl Where {
             Self::OnReview => page == Page::Review,
             Self::OnMoney => page == Page::Money,
             Self::OnProjects => page == Page::Projects,
+            Self::OnDesk => page == Page::Projects && projects == ProjectsView::Desk,
+            Self::OnBoard => page == Page::Projects && projects == ProjectsView::Board,
             Self::OnLibrary => page == Page::Library,
             Self::OnGoals => page == Page::Goals,
             Self::OnCockpit => page == Page::Cockpit,
@@ -221,6 +225,14 @@ const fn on_projects(act: Act, shown: &'static str, does: &'static str) -> Short
     told(Where::OnProjects, shortcut(act, &[], shown, does))
 }
 
+const fn on_desk(act: Act, shown: &'static str, does: &'static str) -> Shortcut {
+    told(Where::OnDesk, shortcut(act, &[], shown, does))
+}
+
+const fn on_board(act: Act, shown: &'static str, does: &'static str) -> Shortcut {
+    told(Where::OnBoard, shortcut(act, &[], shown, does))
+}
+
 const fn on_library(act: Act, shown: &'static str, does: &'static str) -> Shortcut {
     told(Where::OnLibrary, shortcut(act, &[], shown, does))
 }
@@ -269,10 +281,18 @@ pub const SHORTCUTS: &[Shortcut] = &[
     hidden(Act::Go(Page::Money), &["7"]),
     hidden(Act::Go(Page::Library), &["8"]),
     hidden(Act::Go(Page::Review), &["9"]),
-    on_projects(Act::Open, "Enter", "open, or into the project"),
+    on_desk(Act::Open, "Enter", "open, or into the project"),
+    on_board(Act::Open, "Enter", "its tasks"),
+    on_board(Act::Tomorrow, ">", "to the next stage"),
+    on_board(Act::NoDay, "<", "to the stage before"),
+    on_board(Act::PickUp, "w", "carry it to another column"),
+    on_board(Act::Move, "m", "another day to ask again"),
+    on_board(Act::EditAll, "e", "stage, purpose, waiting for"),
+    on_board(Act::Focus, "f", "focus on its next step"),
     on_projects(Act::Longer, "+", "attach a folder or a file"),
     with_next(on_projects(Act::Toggle, "Space", "look closer")),
-    on_projects(Act::Fold, "z", "older versions"),
+    on_desk(Act::Fold, "z", "older versions"),
+    on_board(Act::Fold, "z", "finished ones from before"),
     on_projects(Act::MoveDown, "J K", "scroll a closer look"),
     with_next(told(Where::OnProjects, shortcut(Act::OpenFolder, &["y"], "y", "its folder"))),
     on_projects(Act::AddList, "o", "Obsidian"),
@@ -310,7 +330,8 @@ pub const SHORTCUTS: &[Shortcut] = &[
     hidden(Act::PreviousGroup, &["{"]),
     told(Where::BesidePanes, shortcut(Act::Right, &["l", "right"], "h l", "column, panel or day")),
     on_library(Act::Right, "h l", "the thing beside"),
-    on_projects(Act::Right, "h l", "the folder or file beside"),
+    on_desk(Act::Right, "h l", "the folder or file beside"),
+    on_board(Act::Right, "h l", "the column beside"),
     hidden(Act::Left, &["h", "left"]),
     outside(shortcut(Act::NextPane, &["tab"], "Tab", "next panel")),
     hidden(Act::PreviousPane, &["shift+tab"]),
@@ -319,6 +340,8 @@ pub const SHORTCUTS: &[Shortcut] = &[
     told(Where::Elsewhere, shortcut(Act::NextView, &["v"], "v", "this day in the Calendar")),
     told(Where::OnReview, shortcut(Act::NextView, &[], "v", "statistics of this week")),
     on_calendar(Act::NextView, "v", "next view: week, month"),
+    on_desk(Act::NextView, "v", "kanban of projects"),
+    on_board(Act::NextView, "v", "desk with files"),
     told(Where::OnTasks, shortcut(Act::NextView, &[], "v", "next view: kanban, matrix")),
     told(Where::Elsewhere, shortcut(Act::PreviousPeriod, &["["], "[ ]", "previous and next month")),
     on_calendar(Act::PreviousPeriod, "[ ]", "previous and next period"),
@@ -547,7 +570,7 @@ mod tests {
 
     #[test]
     fn two_keys_that_belong_together_are_told_in_one_line() {
-        let lines = help_lines(|told| told.holds(Page::Tasks, false, TasksView::List));
+        let lines = help_lines(|told| told.holds(Page::Tasks, false, TasksView::List, ProjectsView::Desk));
         let line = |shown: &str| lines.iter().find(|line| line.shown == shown).map(|line| line.does.as_str());
         assert_eq!(line("> t"), Some("to tomorrow, to today"));
         assert_eq!(line("M #"), Some("another list, tags"));

@@ -1,5 +1,6 @@
 use life_core::event::{Fields, Value};
 use life_core::occurrence::origin;
+use life_core::project::PROJECT;
 use life_core::{Change, Store};
 
 const MOST_SAVED_AT_ONCE: usize = 12;
@@ -7,6 +8,7 @@ const FREE_TO_CREATE: &[&str] = &[
     "entry",
     "list",
     "attachment",
+    "project",
     "filter",
     "item",
     "measure",
@@ -26,6 +28,7 @@ const FREE_TO_CHANGE: &[(&str, &[&str])] = &[
         ],
     ),
     ("list", &["sections", "folder", "color", "order"]),
+    ("project", &["list", "state", "waiting_for", "ask_on"]),
     ("filter", &["color", "order"]),
     ("item", &["state", "rating", "finished"]),
     ("check", &["habit", "day", "done"]),
@@ -35,7 +38,7 @@ const FREE_TO_CHANGE: &[(&str, &[&str])] = &[
 ];
 
 const NEVER_FREE: &[(&str, &str)] = &[("habit", "remind")];
-const FREE_WHILE_EMPTY: &[(&str, &str)] = &[("entry", "details"), ("focus", "note")];
+const FREE_WHILE_EMPTY: &[(&str, &str)] = &[("entry", "details"), ("focus", "note"), ("project", "purpose")];
 
 pub fn needs_consent(changes: &[Change], store: &Store) -> bool {
     changes.len() > MOST_SAVED_AT_ONCE || changes.iter().any(|change| !is_small(change, store))
@@ -53,8 +56,11 @@ fn is_small(change: &Change, store: &Store) -> bool {
     });
     let asks_always =
         fields.iter().any(|(name, value)| !value.is_null() && NEVER_FREE.contains(&(kind, name.as_str())));
+    let state_before = known.and_then(|known| known.fields.get("state"));
+    let finishes_a_project = kind == PROJECT
+        && fields.get("state").is_some_and(|state| state == "done" && Some(state) != state_before);
     match known {
-        _ if removes || asks_always => false,
+        _ if removes || asks_always || finishes_a_project => false,
         None => FREE_TO_CREATE.contains(&kind.as_str()),
         Some(known) => FREE_TO_CHANGE.iter().find(|(name, _)| name == kind).is_some_and(|(_, free)| {
             let fills = |name| !known.fields.contains_key(name) && FREE_WHILE_EMPTY.contains(&(kind, name));
@@ -192,6 +198,42 @@ mod tests {
             assert_eq!(needs_consent(std::slice::from_ref(&change), &home.store), waits, "{change:?}");
         }
         assert!(may_undo(["countdown"]));
+    }
+
+    fn home_with_a_project() -> Home {
+        let mut home = home();
+        let project = fields! { "list": "home", "state": "active" };
+        assert!(!needs_consent(&[Change::set("project", "home", project.clone())], &home.store));
+        home.store.commit(Author::Me, vec![Change::set("project", "home", project)]).unwrap();
+        home
+    }
+
+    #[test]
+    fn moving_a_stage_is_free_and_done_waits_for_the_person() {
+        let home = home_with_a_project();
+        let wait = fields! { "state": "waiting", "waiting_for": "the plumber", "ask_on": "2027-01-08" };
+        for (fields, waits) in [
+            (wait, false),
+            (fields! { "state": "idea" }, false),
+            (fields! { "state": "active" }, false),
+            (fields! { "state": "done" }, true),
+        ] {
+            let change = Change::set("project", "home", fields);
+            assert_eq!(needs_consent(std::slice::from_ref(&change), &home.store), waits, "{change:?}");
+        }
+        let made_done = Change::set("project", "work", fields! { "list": "work", "state": "done" });
+        assert!(needs_consent(&[made_done], &home.store));
+        assert!(needs_consent(&[Change::drop("project", "home")], &home.store));
+        assert!(may_undo(["project"]));
+    }
+
+    #[test]
+    fn an_empty_purpose_is_free_and_a_written_one_is_not() {
+        let mut home = home_with_a_project();
+        let purpose = |text: &str| Change::set("project", "home", fields! { "purpose": text });
+        assert!(!needs_consent(&[purpose("A calm place to live")], &home.store));
+        home.store.commit(Author::Me, vec![purpose("A calm place to live")]).unwrap();
+        assert!(needs_consent(&[purpose("Something else")], &home.store));
     }
 
     #[test]

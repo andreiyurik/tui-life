@@ -1,3 +1,4 @@
+use crate::board::{BoardPage, OnBoard};
 use crate::body::{Asks, HealthPage, Place as BodyPlace, Typed};
 use crate::bookcase::{LibraryPage, OnLibrary, Thought};
 use crate::calendar::{CalendarPage, Draft, Way};
@@ -173,6 +174,7 @@ pub enum Hit {
     OnReview(OnReview),
     OnMoney(OnMoney),
     OnDesk(OnDesk),
+    OnBoard(OnBoard),
     Ask(Typed),
     Nothing,
 }
@@ -183,6 +185,7 @@ pub struct Picker {
     pub title: String,
     pub day: Date,
     pub repeats: bool,
+    pub is_about_a_project: bool,
     pub typed: String,
     pub earlier: Option<(char, Date)>,
     pub is_refused: bool,
@@ -235,6 +238,7 @@ pub struct Screen {
     pub goals: GoalsPage,
     pub cockpit: CockpitPage,
     pub projects: ProjectsPage,
+    pub board: BoardPage,
     pub review: ReviewPage,
     pub money: MoneyPage,
     pub library: LibraryPage,
@@ -266,6 +270,7 @@ impl Screen {
             goals: GoalsPage::default(),
             cockpit: CockpitPage::default(),
             projects: ProjectsPage::default(),
+            board: BoardPage::default(),
             review: ReviewPage::default(),
             money: MoneyPage::default(),
             library: LibraryPage::default(),
@@ -485,6 +490,7 @@ impl Screen {
                 }
                 vec![weeks.into_iter().map(RowId::Review).collect()]
             }
+            Page::Projects if self.is_on_board() => self.panes_on_board(),
             Page::Projects => vec![self.project_rows(), self.rows_of_project()],
         };
         panes.retain(|pane| !pane.is_empty());
@@ -543,7 +549,10 @@ impl Screen {
                     self.scrolled.borrow_mut().clear();
                 }
                 match &id {
-                    RowId::Project(list) => self.projects.choose(list),
+                    RowId::Project(list) => {
+                        self.projects.choose(list);
+                        self.learn_shown_stage(list);
+                    }
                     RowId::Collection(file_type) => self.projects.choose_all(*file_type),
                     _ => {}
                 }
@@ -683,7 +692,11 @@ impl Screen {
     pub fn stand_near(&mut self, place: Option<usize>) {
         let rows = self.rows();
         if self.selected().is_none_or(|id| !rows.contains(id)) {
-            if let Some(near) = self.near_on_the_desk(place) {
+            let near = match self.is_on_board() {
+                true => self.near_on_board(place),
+                false => self.near_on_the_desk(place),
+            };
+            if let Some(near) = near {
                 self.select(near);
                 return;
             }
@@ -698,6 +711,9 @@ impl Screen {
         let rows = self.rows();
         if self.is_on_statistics() {
             return rows.first().cloned();
+        }
+        if self.is_on_board() {
+            return self.first_on_board();
         }
         if self.is_on_health() {
             return Some(RowId::Measure(BodyPlace::Weight.name().to_owned()));
@@ -931,6 +947,8 @@ impl Screen {
             }
             Act::Star if matches!(selected, Some(RowId::Candidate(_))) => Some("make it the main task"),
             Act::Shorter if is_habit => Some("take one back"),
+            Act::Tomorrow | Act::NoDay if self.is_on_board() => self.move_on_board(act),
+            Act::PickUp if self.is_on_board() => Some("carry it to another column"),
             Act::NoDay => self.one_step_back(),
             Act::Target if self.is_on_health() => Some("set a target"),
             Act::Edit if matches!(selected, Some(RowId::Measure(_))) => Some("correct the last value"),
@@ -1304,6 +1322,9 @@ impl Screen {
         if self.is_on_calendar() {
             return self.hints_on_calendar();
         }
+        if self.is_on_board() {
+            return self.hints_on_board();
+        }
         if self.is_on_projects() {
             return self.hints_on_projects();
         }
@@ -1517,6 +1538,9 @@ impl Screen {
     }
 
     fn carrying_told(&self) -> Option<String> {
+        if self.is_on_board() {
+            return self.carried_project_told();
+        }
         let page = &self.tasks;
         let carrying = page.carrying.as_ref()?;
         let title = &carrying.title;
@@ -1666,7 +1690,7 @@ impl Screen {
     }
 
     pub fn is_told(&self, told: Where) -> bool {
-        told.holds(self.page, self.is_focused, self.tasks.view())
+        told.holds(self.page, self.is_focused, self.tasks.view(), self.tasks.views.projects())
     }
 
     fn paint_help(&self, canvas: &mut Canvas<'_, '_>, area: Area) {
@@ -1778,6 +1802,7 @@ pub const fn action_of_need(need_type: NeedType) -> &'static str {
         NeedType::Bill => "open bill",
         NeedType::Budget => "open budget",
         NeedType::Deadline | NeedType::Behind => "open goal",
+        NeedType::Ask => "ask again",
         NeedType::Review => "write",
         NeedType::Tape => "measure",
         NeedType::Weigh => "weigh in",

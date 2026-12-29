@@ -160,7 +160,7 @@ impl Ui {
         self.0.screen.with(Screen::is_on_projects)
     }
 
-    fn project(&self) -> Option<Project> {
+    pub(super) fn project(&self) -> Option<Project> {
         self.0.screen.with(|screen| screen.project().cloned())
     }
 
@@ -374,6 +374,14 @@ impl Ui {
         if self.0.screen.with(Screen::shows_a_large_preview) && self.act_on_large_preview(act) {
             return true;
         }
+        if act == Act::NextView {
+            self.show_next_projects_view();
+            return true;
+        }
+        if self.is_on_board() && self.act_on_board(act) {
+            return true;
+        }
+        let is_on_board = self.is_on_board();
         let selected = self.selected();
         let is_on_a_task = matches!(selected, Some(RowId::Entry(_)));
         match act {
@@ -387,6 +395,7 @@ impl Ui {
                     _ => Way::Right,
                 })
             }
+            Act::Close | Act::Down | Act::Up | Act::Left | Act::Right if is_on_board => return false,
             Act::NextPane if self.has_a_desk() => self.go_to_zone(1),
             Act::PreviousPane if self.has_a_desk() => self.go_to_zone(2),
             Act::Down => self.step_within(1),
@@ -566,7 +575,7 @@ impl Ui {
         }
     }
 
-    fn show_tasks_of_project(&self) {
+    pub(super) fn show_tasks_of_project(&self) {
         if let Some(project) = self.project() {
             self.show_filter(&Filter::List(project.list));
         }

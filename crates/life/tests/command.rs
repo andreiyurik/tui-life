@@ -705,3 +705,59 @@ fn adding_tells_the_day_and_a_refused_flag_is_told_last() {
     let told = String::from_utf8_lossy(&refused.stderr).into_owned();
     assert!(told.trim_end().ends_with("\"-help\" is not known here, nothing was done"), "{told}");
 }
+
+#[test]
+fn show_project_prints_markdown_and_json() {
+    let folder = TempDir::new().unwrap();
+    let run = |arguments: &[&str]| life(folder.path(), arguments);
+    run(&["add", "project Website ~/Work/Website", "Send the mock-ups ~website"]);
+    run(&["add", "--llm", "- One page first ~website #decision"]);
+    assert!(run(&["set", "project", "website", "purpose=Sell more"]).status.success());
+    let told = text(&run(&["show", "project", "website"]));
+    for part in
+        ["# Website\n", "> Sell more", "- [ ] Send the mock-ups (ref ", "## Decisions", "- ~/Work/Website"]
+    {
+        assert!(told.contains(part), "{part} is missing in {told}");
+    }
+    let shown: Value =
+        serde_json::from_slice(&run(&["show", "project", "WEBSITE", "--json"]).stdout).unwrap();
+    assert_eq!((&shown["form"], &shown["state"]), (&json!("life.project/1"), &json!("active")));
+    assert_eq!(shown["decisions"][0]["text"], "One page first");
+    let all: Value = serde_json::from_slice(&run(&["show", "projects"]).stdout).unwrap();
+    assert_eq!((&all[0]["list"], &all[0]["open_tasks"]), (&json!("website"), &json!(1)));
+    assert_eq!(all[0]["next_step"], shown["next_step"]);
+    let wait =
+        ["set", "project", "website", "state=waiting", "waiting_for=their answer", "ask_on=2099-01-08"];
+    assert!(run(&wait).status.success());
+    assert!(
+        text(&run(&["show", "project", "website"])).contains("for their answer, ask again on 2099-01-08")
+    );
+    assert!(text(&run(&["undo"])).contains("undo: Website (project)"));
+}
+
+#[test]
+fn an_unknown_project_is_refused_with_the_names_there_are() {
+    let folder = TempDir::new().unwrap();
+    let run = |arguments: &[&str]| life(folder.path(), arguments);
+    let refused = |arguments: &[&str]| {
+        let output = run(arguments);
+        assert!(!output.status.success(), "{arguments:?}");
+        String::from_utf8_lossy(&output.stderr).into_owned()
+    };
+    run(&["add", "project Website", "project Bank loan"]);
+    let told = refused(&["show", "project", "webiste"]);
+    assert!(told.contains("there is no project \"webiste\": use one of Website, Bank loan"), "{told}");
+    let told = refused(&["show", "project"]);
+    assert!(told.contains("show project needs a name: one of Website, Bank loan"), "{told}");
+    let told = refused(&["set", "project", "website", "state=waiting"]);
+    assert!(told.contains("waiting needs \"waiting_for\" and \"ask_on\""), "{told}");
+}
+
+#[test]
+fn a_project_named_all_is_found() {
+    let folder = TempDir::new().unwrap();
+    let run = |arguments: &[&str]| text(&life(folder.path(), arguments));
+    run(&["add", "project One for all", "project One for"]);
+    assert!(run(&["show", "project", "one", "for", "all"]).starts_with("# One for all\n"));
+    assert!(run(&["show", "project", "one", "for"]).starts_with("# One for\n"));
+}

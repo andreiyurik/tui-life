@@ -194,6 +194,8 @@ impl Ui {
         self.close_capture();
         if let Typing::Thought(reference, thought) = left {
             self.offer_to_rate(&reference, thought);
+        } else if let Typing::Waiting(wait) = left {
+            self.leave_wait(&wait);
         }
     }
 
