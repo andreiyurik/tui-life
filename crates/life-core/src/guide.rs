@@ -2,6 +2,7 @@ use crate::caller::Caller;
 
 const APP: &str = include_str!("guide/app.md");
 const LINES: &str = include_str!("guide/lines.md");
+const HEALTH: &str = include_str!("guide/health.md");
 const ADVICE: &str = include_str!("guide/advice.md");
 
 type Topic = (&'static str, &'static str, &'static str);
@@ -16,6 +17,7 @@ const TOPICS: &[Topic] = &[
     ("filters", include_str!("guide/command/filters.md"), include_str!("guide/tool/filters.md")),
     ("matrix", include_str!("guide/command/matrix.md"), include_str!("guide/tool/matrix.md")),
     ("money", include_str!("guide/command/money.md"), include_str!("guide/tool/money.md")),
+    ("health", HEALTH, HEALTH),
     ("review", include_str!("guide/command/review.md"), include_str!("guide/tool/review.md")),
     ("advice", ADVICE, ADVICE),
 ];
@@ -52,6 +54,7 @@ pub fn topic_of_kind(kind: &str) -> Option<&'static str> {
         "matrix" => "matrix",
         "focus" => "time",
         "review" => "review",
+        "measure" | "target" | "tracked" => "health",
         "transaction" | "account" | "balance" | "budget" | "bill" | "rate" => "money",
         _ => return None,
     })

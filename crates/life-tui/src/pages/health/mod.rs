@@ -1,7 +1,7 @@
 mod history;
 mod labels;
 
-use crate::body::{Asks, Figure, Layout, Place, Tape, Typed};
+use crate::body::{Asks, Button, Figure, Layout, Place, Tape, Typed, Wanted};
 use crate::canvas::{Area, Canvas, Ink};
 use crate::keys::Act;
 use crate::pixels::Squares;
@@ -13,7 +13,28 @@ use life_core::series::days_between;
 
 impl Screen {
     pub fn health_layout(&self) -> Layout {
-        Layout::of(self.health.area.get(), self.chosen_place())
+        let chosen = self.chosen_place();
+        let wanted = Wanted { chosen, is_shape: self.health.is_shape, places: self.places_shown() };
+        Layout::of(self.health.area.get(), &wanted)
+    }
+
+    pub fn place_named(&self, name: &str) -> Option<Place> {
+        let own = || self.data.health.wellbeing.tracked.own();
+        Place::named(name).or_else(|| own().iter().find(|own| own.name == name).map(Place::own))
+    }
+
+    pub fn places_shown(&self) -> Vec<Place> {
+        let health = &self.data.health;
+        let tracked = &health.wellbeing.tracked;
+        let chosen = self.chosen_place();
+        let is_shown = |place: &Place| match place {
+            place if *place == chosen => true,
+            Place::Garmin => !tracked.is_hidden(place.name()),
+            place if self.health.is_shape && place.is_on_the_tape() => !tracked.is_hidden(place.name()),
+            place => health.is_shown(place.name()),
+        };
+        let own = tracked.own().iter().map(Place::own).collect::<Vec<_>>();
+        Place::ALL.into_iter().chain(own).filter(is_shown).collect()
     }
 
     pub fn chosen_place(&self) -> Place {
@@ -21,7 +42,8 @@ impl Screen {
             Some(RowId::Measure(name) | RowId::MeasureDay(name, _)) => Some(name.as_str()),
             _ => None,
         };
-        name.and_then(Place::named).unwrap_or(Place::Weight)
+        let usual = || if self.data.health.weight.is_some() { Place::Weight } else { Place::Waist };
+        name.and_then(|name| self.place_named(name)).unwrap_or_else(usual)
     }
 
     pub fn measured(&self, place: Place) -> Option<&MeasureNow> {
@@ -66,7 +88,12 @@ impl Screen {
 
     pub fn unit_typed(&self, typed: Typed) -> String {
         match typed.asks {
-            Asks::Value | Asks::Correct(_) | Asks::Target => self.unit_of(typed.place),
+            Asks::Value | Asks::Correct(_) | Asks::Target => match typed.place {
+                Place::Sleep | Place::Pressure => String::new(),
+                Place::Strength => "min".to_owned(),
+                Place::Endurance if typed.asks == Asks::Value => "min".to_owned(),
+                place => self.unit_of(place),
+            },
             Asks::Height => "cm".to_owned(),
             Asks::Sex => String::new(),
         }
@@ -106,10 +133,13 @@ pub fn paint(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
     if let Some(figure) = layout.figure {
         paint_figure(canvas, figure, &layout, screen);
     }
+    for (area, button) in &layout.buttons {
+        paint_button(canvas, *area, *button, screen);
+    }
     for label in &layout.labels {
         let typed = screen.health.typed.filter(|typed| typed.place == label.place);
         let typed = typed.filter(|typed| screen.field_in_history(*typed, &layout).is_none());
-        labels::paint(canvas, *label, typed, layout.figure.is_some(), screen);
+        labels::paint(canvas, *label, typed, screen);
     }
     paint_note(canvas, layout.note, screen);
     screen.health.shown_days.borrow_mut().clear();
@@ -128,12 +158,12 @@ fn paint_figure(canvas: &mut Canvas<'_, '_>, figure: Figure, layout: &Layout, sc
     let palette = canvas.palette;
     let chosen = screen.chosen_place();
     let color = screen.measured(chosen).map_or(palette.cool, |measure| tone(palette, measure));
-    let tape = chosen.is_on_the_tape().then_some(Tape { place: chosen, color });
+    let tape = chosen.height_on_body().is_some().then_some(Tape { place: chosen, color });
     let is_plain = screen.squares == Squares::Joined;
     let drawing = screen.health.portraits.get(figure.size(), palette, tape, is_plain);
     drawing.paint(canvas, figure.area);
-    for label in layout.labels.iter().filter(|label| label.place.is_on_the_tape()) {
-        let Some(edge) = figure.edge_of(label.place) else { continue };
+    for label in layout.labels.iter().filter(|label| label.area.height > 1) {
+        let Some(edge) = figure.edge_of(label.place, label.side) else { continue };
         let line = if label.place == chosen { palette.accent } else { palette.faint };
         let (from, to) =
             if edge < figure.center() { (label.paper().right(), edge) } else { (edge + 1, label.paper().x) };
@@ -143,7 +173,9 @@ fn paint_figure(canvas: &mut Canvas<'_, '_>, figure: Figure, layout: &Layout, sc
                 canvas.text(x, label.area.y, "─", Ink::new(line));
             }
         }
-        let is_behind_an_arm = label.place != chosen && !matches!(label.place, Place::Neck | Place::Arm);
+        let has_the_arm_before_it =
+            !matches!(label.place, Place::Neck | Place::Sleep | Place::Arm | Place::Strength);
+        let is_behind_an_arm = label.place != chosen && has_the_arm_before_it;
         let over = if edge < figure.center() { edge + 1..edge + 3 } else { edge - 2..edge };
         for x in over.filter(|_| is_behind_an_arm) {
             let paper = drawing.paper_at(x - figure.area.x, row).unwrap_or(palette.base);
@@ -151,15 +183,39 @@ fn paint_figure(canvas: &mut Canvas<'_, '_>, figure: Figure, layout: &Layout, sc
         }
     }
     let half = figure.floor.width / 2;
-    let light = if chosen.is_on_the_tape() { palette.muted } else { palette.accent };
+    let light = if chosen.height_on_body().is_some() { palette.muted } else { palette.accent };
     for (index, x) in (figure.floor.x..figure.floor.right()).enumerate() {
         let from_center = (index as i32 - half) as f32 / half as f32;
         let ink = Ink::new(palette.base.mix(light, 1.0 - from_center * from_center * 0.75));
         canvas.text(x, figure.floor.y, "▔", ink);
     }
-    for (area, place) in figure.spots() {
-        screen.mark_row(area, RowId::Measure(place.name().to_owned()));
+    let is_shape = layout.label(Place::Endurance).is_none() && screen.health.is_shape;
+    for (area, place) in figure.spots(is_shape) {
+        if layout.label(place).is_some() {
+            screen.mark_row(area, RowId::Measure(place.name().to_owned()));
+        }
     }
+}
+
+fn paint_button(canvas: &mut Canvas<'_, '_>, area: Area, button: Button, screen: &Screen) {
+    let palette = canvas.palette;
+    let (key, does, act) = match button {
+        Button::Shape if screen.health.is_shape => ("S", "back".to_owned(), Act::Arrange),
+        Button::Shape => ("S", "shape".to_owned(), Act::Arrange),
+        Button::Add => ("O", "+ add".to_owned(), Act::AddFilter),
+        Button::More(count, place) => {
+            let end =
+                canvas.text(area.x, area.y, &format!("▾ {count} more"), clear(palette.muted, palette.base));
+            screen.mark_row(
+                Area::new(area.x, area.y, end - area.x, 1),
+                RowId::Measure(place.name().to_owned()),
+            );
+            return;
+        }
+    };
+    let x = canvas.text(area.x, area.y, key, clear(palette.bright, palette.base).bold());
+    let end = canvas.text(x + 2, area.y, &does, clear(palette.muted, palette.base));
+    canvas.press(Area::new(area.x, area.y, end - area.x, 1), act);
 }
 
 fn paint_note(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {

@@ -7,6 +7,7 @@ use std::sync::{Mutex, PoisonError};
 
 const KEEPER: &str = "secret-tool";
 const STORAGE_SERVICE: &str = "org.freedesktop.secrets";
+const LABELS: &[(&str, &str)] = &[("personal.connectapi.garmin.com", "Life key for Garmin Connect")];
 const VARIABLES: &[(&str, &str)] = &[
     ("api.anthropic.com", "ANTHROPIC_API_KEY"),
     ("api.openai.com", "OPENAI_API_KEY"),
@@ -99,11 +100,16 @@ impl Keys {
     }
 }
 
+fn label_for(place: &str) -> String {
+    let known = LABELS.iter().find(|(known, _)| *known == place);
+    known.map_or_else(|| format!("Life assistant key for {place}"), |(_, label)| (*label).to_owned())
+}
+
 fn keeper(action: &str, place: &str) -> Command {
     let mut command = Command::new(KEEPER);
     command.arg(action);
     if action == "store" {
-        command.arg(format!("--label=Life assistant key for {place}"));
+        command.arg(format!("--label={}", label_for(place)));
     }
     command.args(["application", "life", "place", place]);
     command
@@ -158,6 +164,12 @@ mod tests {
         assert_eq!(format!("{key:?}"), "Secret");
         assert_eq!(Secret::new("short").unwrap().hint(), "••••••••");
         assert_eq!(Secret::new("  "), None);
+    }
+
+    #[test]
+    fn the_password_storage_names_what_a_key_is_for() {
+        assert_eq!(label_for(crate::garmin::PLACE), "Life key for Garmin Connect");
+        assert_eq!(label_for("api.openai.com"), "Life assistant key for api.openai.com");
     }
 
     #[test]

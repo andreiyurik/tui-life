@@ -13,6 +13,7 @@ use crate::snapshot::Snapshot;
 use crate::store::{Record, Store};
 use crate::text::value_text;
 use crate::today::{Entry, EntryState, EntryType};
+use crate::tracked::THINGS;
 use jiff::ToSpan;
 use jiff::civil::Date;
 use std::cell::OnceCell;
@@ -359,6 +360,13 @@ fn records_of(store: &Store, snapshot: &Snapshot) -> Vec<Thing> {
     things.extend(places.filter(|name| health.measure(name).is_none()).map(|name| {
         Thing::new(What::Measure(name.to_owned()), "measurement", capitalized(name))
             .placed("not measured yet")
+    }));
+    let others = THINGS.iter().map(|thing| (thing.name.to_owned(), thing.title.to_owned()));
+    let others = others.chain(health.wellbeing.tracked.own().into_iter().map(|own| (own.name, own.title)));
+    let is_new = |name: &str| ![WEIGHT, BODY_FAT].contains(&name) && !TAPE_MEASURES.contains(&name);
+    things.extend(others.filter(|(name, _)| is_new(name) && health.is_shown(name)).map(|(name, title)| {
+        let state = if health.has_values(&name) { "on the page Health" } else { "not measured yet" };
+        Thing::new(What::Measure(name), "measurement", title).placed(state)
     }));
     things.extend(snapshot.library.items.iter().map(|item| {
         let by = item.by.as_ref().map(|by| format!("by {by}")).unwrap_or_default();

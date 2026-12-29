@@ -7,6 +7,8 @@ use crate::money::plain;
 use crate::schema::{is_currency, slug};
 use crate::store::{Record, Store};
 use crate::text::with_capital;
+use crate::tracked::{ENDURANCE, shown};
+use crate::vital::{HBA1C, LDL, PRESSURE, SLEEP, STRENGTH, WAIST};
 use crate::{Change, Fields, Snapshot};
 use jiff::ToSpan;
 use jiff::civil::Date;
@@ -58,6 +60,7 @@ const EURO_COUNTRIES: &[&str] = &[
 pub enum Topic {
     Goal,
     Habit,
+    Follow,
     Health,
     BirthDate,
     Currency,
@@ -97,7 +100,41 @@ pub struct Blank {
 pub enum Shape {
     Blanks(&'static [Blank]),
     Lines { example: &'static str },
+    Ticks,
 }
+
+#[derive(Clone, Copy, Debug)]
+pub struct Tick {
+    pub name: &'static str,
+    pub about: &'static str,
+    things: &'static [&'static str],
+    is_usual: bool,
+}
+
+const fn tick(
+    name: &'static str,
+    about: &'static str,
+    things: &'static [&'static str],
+    is_usual: bool,
+) -> Tick {
+    Tick { name, about, things, is_usual }
+}
+
+const WAIST_TICK: usize = 0;
+const WEIGHT_TICK: usize = 5;
+const TAPE_FAT_TICK: usize = 8;
+
+pub const TICKS: &[Tick] = &[
+    tick("Waist and height", "Tells more about the risk than weight alone", &[WAIST], true),
+    tick("Endurance", "People with better endurance live longer", &[ENDURANCE], true),
+    tick("Strength", "Two days a week add to brisk minutes", &[STRENGTH], true),
+    tick("Sleep", "The same hours matter, not only how long", &[SLEEP], true),
+    tick("Blood pressure", "High pressure mostly has no signs", &[PRESSURE], true),
+    tick("Weight", "One day says little. Look at the weeks", &[WEIGHT], true),
+    tick("Blood tests", "Your doctor says when to test", &[LDL, HBA1C], false),
+    tick("Body shape", "Chest, arm, hips, thigh. For looks", &["chest", "arm", "hips", "thigh"], false),
+    tick("Fat from the tape", "Needs neck, waist, height. About, not exact", &["neck"], false),
+];
 
 #[derive(Clone, Copy, Debug)]
 pub struct Question {
@@ -138,10 +175,17 @@ pub const QUESTIONS: &[Question] = &[
         ]),
     },
     Question {
-        topic: Topic::Health,
+        topic: Topic::Follow,
         name: "Health",
+        title: "What do you want to follow?",
+        about: "This list is chosen by evidence. Enter takes it. A Garmin watch is connected later, on the page Health.",
+        shape: Shape::Ticks,
+    },
+    Question {
+        topic: Topic::Health,
+        name: "Body",
         title: "Where is your body now?",
-        about: "Fill in only what you know. Height, waist, neck and sex let Life estimate body fat. It reminds you to measure again every two weeks.",
+        about: "Fill in only what you know. Life reminds you to measure again.",
         shape: Shape::Blanks(&[
             blank(Ask::Weight, "Weight, kg", "For example 82.4"),
             blank(Ask::WantedWeight, "Weight you want, kg", "For example 78"),
@@ -149,7 +193,7 @@ pub const QUESTIONS: &[Question] = &[
             blank(Ask::Waist, "Waist, cm", "Around the navel, relaxed"),
             blank(Ask::Neck, "Neck, cm", "Just below the larynx"),
             blank(Ask::Hips, "Hips, cm", "At the widest place. Only women's body fat needs it"),
-            blank(Ask::Sex, "Sex", "male or female. Only the body fat formula uses it"),
+            blank(Ask::Sex, "Sex", "male or female, for body fat from the tape. Or leave it empty"),
         ]),
     },
     Question {
@@ -210,6 +254,8 @@ pub struct Answers {
     known: Known,
     blanks: BTreeMap<Ask, String>,
     lines: BTreeMap<Topic, Vec<Line>>,
+    ticks: Vec<bool>,
+    ticked_before: Vec<bool>,
 }
 
 pub fn currency_of_locale(locale: &str) -> Option<&'static str> {
@@ -245,7 +291,22 @@ impl Answers {
             (Ask::Height, latest(snapshot, "height")),
         ];
         blanks.extend(known_ones.into_iter().filter_map(|(ask, value)| Some((ask, value?))));
-        Self { today, known: snapshot.known.clone(), blanks, lines: BTreeMap::new() }
+        let tracked = &snapshot.health.wellbeing.tracked;
+        let is_followed = |tick: &Tick| match tick.is_usual {
+            true => tick.things.iter().any(|thing| !tracked.is_hidden(thing)),
+            false => tick.things.iter().any(|thing| {
+                snapshot.health.has_values(thing) && !tracked.is_hidden(thing) || tracked.is_chosen(thing)
+            }),
+        };
+        let ticks: Vec<bool> = TICKS.iter().map(is_followed).collect();
+        Self {
+            today,
+            known: snapshot.known.clone(),
+            blanks,
+            lines: BTreeMap::new(),
+            ticked_before: ticks.clone(),
+            ticks,
+        }
     }
 
     pub fn blank(&self, ask: Ask) -> &str {
@@ -254,6 +315,32 @@ impl Answers {
 
     pub fn fill(&mut self, ask: Ask, text: &str) {
         self.blanks.insert(ask, text.split_whitespace().collect::<Vec<_>>().join(" "));
+    }
+
+    pub fn is_ticked(&self, at: usize) -> bool {
+        self.ticks.get(at).copied().unwrap_or_default()
+    }
+
+    pub fn turn_tick(&mut self, at: usize) {
+        if let Some(tick) = self.ticks.get_mut(at) {
+            *tick = !*tick;
+        }
+    }
+
+    pub fn is_asked(&self, ask: Ask) -> bool {
+        match ask {
+            Ask::Weight | Ask::WantedWeight => self.is_ticked(WEIGHT_TICK),
+            Ask::Waist => self.is_ticked(WAIST_TICK) || self.is_ticked(TAPE_FAT_TICK),
+            Ask::Neck | Ask::Hips => self.is_ticked(TAPE_FAT_TICK),
+            _ => true,
+        }
+    }
+
+    fn followed(&self) -> Vec<Change> {
+        let changed = TICKS.iter().enumerate().filter(|(at, _)| self.ticks[*at] != self.ticked_before[*at]);
+        changed
+            .flat_map(|(at, tick)| tick.things.iter().map(move |thing| shown(thing, self.ticks[at])))
+            .collect()
     }
 
     pub fn told_lines(&self, topic: Topic) -> Vec<String> {
@@ -344,6 +431,10 @@ impl Answers {
                 named(Ask::Hips, "hips"),
                 ask(Ask::Sex).map(str::to_owned),
             ],
+            Topic::Follow => {
+                let on = TICKS.iter().enumerate().filter(|(at, _)| self.is_ticked(*at));
+                on.map(|(_, tick)| Some(tick.name.to_lowercase())).collect()
+            }
             Topic::BirthDate => {
                 let born = birth_date(self.blank(Ask::BirthDate), self.today);
                 vec![born.map(|born| born.strftime("%-d %B %Y").to_string())]
@@ -399,6 +490,7 @@ impl Answers {
         match topic {
             Topic::Goal => self.goal(),
             Topic::Habit => self.habit(),
+            Topic::Follow => Ok(self.followed()),
             Topic::Health => self.health(),
             Topic::BirthDate => self.birth_date(),
             Topic::Currency => self.main_currency(),
@@ -479,7 +571,9 @@ impl Answers {
         let believable = |name, unit| believable_range(name, unit).unwrap_or((0.0, f64::MAX));
         let mut changes = Vec::new();
         for (ask, name, unit) in MEASURED {
-            if let Some(value) = self.number(*ask, believable(name, unit))? {
+            if self.is_asked(*ask)
+                && let Some(value) = self.number(*ask, believable(name, unit))?
+            {
                 let is_known =
                     self.known.measures.get(*name).is_some_and(|known| known.latest == Some(value));
                 if *ask != Ask::Height || !is_known {
@@ -699,7 +793,7 @@ mod tests {
     #[test]
     fn measurements_give_a_target_and_an_estimate_of_body_fat() {
         let mut home = Home::empty();
-        let answers = filled(
+        let mut answers = filled(
             &home,
             &[
                 (Ask::Weight, "82,4"),
@@ -710,11 +804,28 @@ mod tests {
                 (Ask::Sex, "M"),
             ],
         );
+        assert!(!answers.is_asked(Ask::Neck));
+        answers.turn_tick(TAPE_FAT_TICK);
         home.save(&answers);
         let health = home.shown().health;
         let weight = health.weight.unwrap();
         assert_eq!((weight.value, weight.target), (82.4, Some(78.0)));
         assert!(health.body_fat.is_some() && health.body_fat_is_calculated);
+    }
+
+    #[test]
+    fn only_the_ticks_that_were_changed_are_saved() {
+        let mut home = Home::empty();
+        let mut answers = filled(&home, &[]);
+        assert!(answers.followed().is_empty());
+        answers.turn_tick(WEIGHT_TICK);
+        answers.turn_tick(6);
+        assert!(!answers.is_asked(Ask::Weight) && !answers.is_asked(Ask::WantedWeight));
+        home.save(&answers);
+        let health = home.shown().health;
+        assert!(!health.is_shown("weight") && health.is_shown("ldl") && health.is_shown("hba1c"));
+        let again = filled(&home, &[]);
+        assert!(!again.is_ticked(WEIGHT_TICK) && again.is_ticked(6) && again.followed().is_empty());
     }
 
     #[test]

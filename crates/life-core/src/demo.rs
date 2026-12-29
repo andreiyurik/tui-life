@@ -98,6 +98,7 @@ pub fn fill(store: &mut Store, today: Date) -> Result<()> {
             changes.push(measure(name, "cm", ago(back), value));
         }
     }
+    changes.extend(health(today));
     changes.push(Change::create("setting", fields! { "name": "sex", "value": "male" }));
     changes.extend(focus(today, &habits[1], &goals[1]));
     changes.push(Change::create("target", fields! { "name": "waist", "value": 86, "unit": "cm" }));
@@ -620,6 +621,22 @@ fn habit(title: &str, per_week: u32, cue: &str, since: Date, goal: &str) -> Chan
             "title": title, "per_week": per_week, "cue": cue, "since": since, "goal": goal, "state": "active",
         },
     )
+}
+
+fn health(today: Date) -> Vec<Change> {
+    let ago = |days: i64| today.saturating_sub(days.days());
+    let nights = [425.0, 440.0, 390.0, 455.0, 410.0, 430.0, 445.0, 400.0, 420.0, 435.0];
+    let nights = nights.into_iter().zip(1..).map(|(slept, back)| measure("sleep", "min", ago(back), slept));
+    let exercise = [(2, 40.0), (6, 45.0), (9, 40.0), (13, 35.0)];
+    let exercise = exercise.into_iter().map(|(back, spent)| measure("strength", "min", ago(back), spent));
+    let pressure = [(12, 124.0, 80.0), (11, 121.0, 78.0), (10, 122.0, 79.0)].into_iter().flat_map(
+        |(back, upper, lower)| {
+            [("pressure-upper", upper), ("pressure-lower", lower)]
+                .map(|(name, value)| measure(name, "mmHg", ago(back), value))
+        },
+    );
+    let ldl = measure("ldl", "mmol/L", ago(80), 2.9);
+    nights.chain(exercise).chain(pressure).chain([ldl]).collect()
 }
 
 fn measure(name: &str, unit: &str, day: Date, value: f64) -> Change {

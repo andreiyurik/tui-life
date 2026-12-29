@@ -668,6 +668,9 @@ impl Ui {
             Pick::Remove(kind) => self.remove_with_history(kind, targets),
             Pick::Attach(path) => self.attach_or_take_off(targets, &path),
             Pick::Manager(program) => self.use_manager(program),
+            Pick::Follow(name) => self.follow_measure(&name),
+            Pick::FollowOwn(new) => self.follow_own_measure(&new),
+            Pick::Watch(wish) => self.grant_to_the_watch(wish),
             Pick::Folder(_) | Pick::Color(_) | Pick::Archive | Pick::BringBack | Pick::DropList => {
                 self.change_list(pick, targets);
             }

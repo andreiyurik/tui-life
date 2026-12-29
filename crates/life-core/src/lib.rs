@@ -54,9 +54,13 @@ pub mod text;
 pub mod timeline;
 pub mod timer;
 pub mod today;
+pub mod tracked;
 pub mod versions;
 pub mod views;
+pub mod vital;
 pub mod waiting;
+pub mod watch;
+pub mod wellbeing;
 
 pub use error::{Error, Result};
 pub use event::{Author, Change, Fields, Origin};

@@ -1,5 +1,6 @@
+use crate::alarm;
 use crate::board::{BoardPage, OnBoard};
-use crate::body::{Asks, HealthPage, Place as BodyPlace, Typed};
+use crate::body::{Asks, GARMIN, HealthPage, Place as BodyPlace, Typed};
 use crate::bookcase::{LibraryPage, OnLibrary, Thought};
 use crate::calendar::{CalendarPage, Draft, Way};
 use crate::canvas::{Area, Canvas, Ink};
@@ -36,6 +37,7 @@ use life_core::filter::Filter;
 use life_core::focus::Period;
 use life_core::goal::GoalNow;
 use life_core::habit::{HabitState, PartOfDay};
+use life_core::health::Alarm;
 use life_core::health::MeasureNow;
 use life_core::library::{Item, ItemState};
 use life_core::money::{Bill, Transaction};
@@ -156,6 +158,7 @@ pub enum Hit {
     Turn(ListPlace, i32),
     List(ListPlace),
     Answer(Answer),
+    Alarm(bool),
     Consent(Consent),
     Column(Column),
     Box(String),
@@ -235,6 +238,7 @@ pub struct Screen {
     pub hovered_day: Option<Date>,
     pub picker: Option<Picker>,
     pub drag: Option<Drag>,
+    pub alarm: Option<Alarm>,
     pub reminding: Option<Reminding>,
     pub waits: Option<Waits>,
     pub asking: Option<Asking>,
@@ -303,6 +307,7 @@ impl Screen {
             hovered_day: None,
             picker: None,
             drag: None,
+            alarm: None,
             reminding: None,
             waits: None,
             asking: None,
@@ -483,8 +488,9 @@ impl Screen {
                 every_countdown(),
             ],
             Page::Health => {
-                let places = BodyPlace::ALL.map(|place| RowId::Measure(place.name().to_owned()));
-                vec![places.to_vec(), self.days_measured()]
+                let places = self.places_shown().into_iter();
+                let places = places.map(|place| RowId::Measure(place.name().to_owned())).collect();
+                vec![places, self.days_measured()]
             }
             Page::Money => self.money_panes(),
             Page::Library => {
@@ -741,7 +747,7 @@ impl Screen {
             return self.first_on_board();
         }
         if self.is_on_health() {
-            return Some(RowId::Measure(BodyPlace::Weight.name().to_owned()));
+            return Some(RowId::Measure(self.chosen_place().name().to_owned()));
         }
         if !self.is_focused && !matches!(self.page, Page::Cockpit | Page::Journal) {
             return rows.first().cloned();
@@ -880,7 +886,7 @@ impl Screen {
                 .map(|need| need.text.clone()),
             RowId::Goal(reference) => self.goal(reference).map(|goal| goal.title.clone()),
             RowId::Measure(name) => {
-                let place = BodyPlace::named(name).map(|place| place.title().to_owned());
+                let place = self.place_named(name).map(|place| place.title().to_owned());
                 Some(place.unwrap_or_else(|| named(name)))
             }
             RowId::MeasureDay(name, day) => {
@@ -940,6 +946,7 @@ impl Screen {
                 Some(goal) if goal.follows_money => "see the account",
                 _ => "new value",
             },
+            RowId::Measure(name) if name == GARMIN => "open",
             RowId::Measure(_) => "new value",
             RowId::MeasureDay(..) => "correct",
             RowId::Account(_) => "new balance",
@@ -1493,6 +1500,9 @@ impl Screen {
         if let Some(typed) = self.health.typed {
             let next = match typed.asks {
                 Asks::Correct(_) => return vec![("Enter", "save"), ("Esc", "leave")],
+                Asks::Height if typed.place != BodyPlace::BodyFat => {
+                    return vec![("Enter", "save"), ("Esc", "leave")];
+                }
                 Asks::Target => "save, next target",
                 Asks::Height | Asks::Sex => "save, next question",
                 Asks::Value => "save, next place",
@@ -1512,7 +1522,7 @@ impl Screen {
         if self.is_tape_due() {
             hints.push(("o", "measure all"));
         }
-        if is_measured {
+        if is_measured && self.chosen_place().takes_a_target() {
             hints.push(("T", "target"));
         }
         if is_measured && !self.is_worked_out(self.chosen_place()) {
@@ -1522,6 +1532,9 @@ impl Screen {
         if !self.is_tape_due() {
             hints.push(("o", "measure all"));
         }
+        let shape = if self.health.is_shape { "back" } else { "shape" };
+        hints.extend([("S", shape), ("O", "add a measure"), ("z", "hide")]);
+        hints.extend(self.health.watch.is_connected.then_some(("r", "fetch")));
         hints.push(("c", "ask"));
         hints
     }
@@ -1532,6 +1545,7 @@ impl Screen {
             Asks::Value => typed.place.how_to_measure(),
             Asks::Correct(_) => "Empty leaves it as it was",
             Asks::Target => "Empty takes the target away",
+            Asks::Height if typed.place != BodyPlace::BodyFat => "The waist is compared with your height",
             Asks::Height | Asks::Sex => "Body fat is worked out from height, sex, waist and neck",
         })
     }
@@ -1844,6 +1858,7 @@ impl Component for Screen {
         }
         consent::paint(&mut canvas, area, self);
         reminder::paint(&mut canvas, area, self);
+        alarm::paint(&mut canvas, area, self);
     }
 }
 

@@ -117,6 +117,7 @@ pub enum Spot {
     Projects(Box<ProjectsPlace>),
     Review { week: Date, question: Option<usize> },
     Library { first_piles: [usize; RackType::COUNT], first_rack: usize },
+    Health { is_shape: bool },
     Plain,
 }
 
@@ -367,7 +368,8 @@ impl Screen {
                 let (first_piles, first_rack) = self.library.scrolled();
                 Spot::Library { first_piles, first_rack }
             }
-            Page::Cockpit | Page::Health => Spot::Plain,
+            Page::Health => Spot::Health { is_shape: self.health.is_shape },
+            Page::Cockpit => Spot::Plain,
         }
     }
 
@@ -448,6 +450,10 @@ impl Screen {
             Spot::Library { first_piles, first_rack } => {
                 self.choose_again(place.chosen.as_ref());
                 self.library.scroll_to(*first_piles, *first_rack);
+            }
+            Spot::Health { is_shape } => {
+                self.health.is_shape = *is_shape;
+                self.choose_again(place.chosen.as_ref());
             }
             Spot::Journal(_) | Spot::Plain => self.choose_again(place.chosen.as_ref()),
         }

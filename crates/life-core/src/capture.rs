@@ -4,7 +4,7 @@ use crate::day_words;
 use crate::event::{Change, Fields, Value};
 use crate::fields;
 use crate::goal::GoalNow;
-use crate::health::{converted, unbelievable};
+use crate::health::{Alarm, converted};
 use crate::library::{ItemType, is_web};
 use crate::lifetime::{BORN, birth_date};
 use crate::money::{
@@ -16,6 +16,8 @@ use crate::schema::{self, MOST_DAYS_LONG, slug};
 use crate::series::{Series, days_between};
 use crate::tasks::List;
 use crate::today::Priority;
+pub use crate::vital::TAPE_MEASURES;
+use crate::vital::Vital;
 use jiff::civil::Date;
 use rust_decimal::Decimal;
 use std::collections::{BTreeMap, BTreeSet};
@@ -24,6 +26,7 @@ use task::{list, task_or_event};
 mod countdown;
 mod focus;
 mod habit;
+mod measured;
 mod note;
 mod project;
 mod spent;
@@ -119,12 +122,25 @@ pub struct Capture {
     pub repeats: bool,
     pub count: usize,
     pub changes: Vec<Change>,
+    pub notes: Vec<String>,
+    pub alarm: Option<Alarm>,
 }
 
 impl Capture {
     fn one(kind: CaptureKind, summary: String, when: Option<Date>, change: Change) -> Self {
         let parts = vec![Part::new(summary.clone())];
-        Self { kind, summary, parts, when, last_day: None, repeats: false, count: 1, changes: vec![change] }
+        Self {
+            kind,
+            summary,
+            parts,
+            when,
+            last_day: None,
+            repeats: false,
+            count: 1,
+            changes: vec![change],
+            notes: Vec::new(),
+            alarm: None,
+        }
     }
 
     fn with_parts(self, parts: Vec<Part>) -> Self {
@@ -240,7 +256,7 @@ fn refusal_for(input: &str, target: Option<&Target>, today: Date, known: &Known)
     }
     let line = Line::read(after_a_ready_word(&input, context), context);
     let is_goal_unfinished = is_goal(&line) && command(&line, context).is_none();
-    is_goal_unfinished.then(|| GOAL_WANTED.to_owned()).or_else(|| unclear_measure(&line.words, known))
+    is_goal_unfinished.then(|| GOAL_WANTED.to_owned()).or_else(|| measured::refusal(&line, context))
 }
 
 fn is_goal(line: &Line<'_>) -> bool {
@@ -278,7 +294,7 @@ fn after_a_ready_word<'a>(input: &'a str, context: Context<'_>) -> &'a str {
     let Some((ready, rest)) = input.split_once(' ') else { return input };
     let ready = ready.to_lowercase();
     let typed = rest.split(' ').next().unwrap_or_default();
-    let is_measure = |word: &str| MEASURES.iter().any(|(known, _, _)| *known == word);
+    let is_measure = |word: &str| Vital::typed(word).is_some() || measured::PRESSURE_WORDS.contains(&word);
     let kind_of =
         |word: &str| THINGS_ON_ONE_PAGE.iter().find(|(known, _)| *known == word).map(|(_, kind)| *kind);
     let read = |text: &str| command(&Line::read(text, context), context).map(|capture| capture.kind);
@@ -328,21 +344,6 @@ const COMMANDS: &[&str] = &[
     "anniversary",
     "since",
 ];
-
-pub(crate) const MEASURES: &[(&str, &str, &str)] = &[
-    ("weight", "weight", "kg"),
-    ("waist", "waist", "cm"),
-    ("neck", "neck", "cm"),
-    ("hips", "hips", "cm"),
-    ("chest", "chest", "cm"),
-    ("arm", "arm", "cm"),
-    ("thigh", "thigh", "cm"),
-    ("height", "height", "cm"),
-    ("bodyfat", "body-fat", "%"),
-    ("body-fat", "body-fat", "%"),
-];
-
-pub const TAPE_MEASURES: &[&str] = &["waist", "neck", "hips", "chest", "arm", "thigh"];
 
 pub(crate) const CURRENCIES: &[&str] = &[
     "USD", "EUR", "GBP", "UAH", "PLN", "CHF", "CZK", "SEK", "NOK", "DKK", "RON", "HUF", "TRY", "GEL", "KZT",
@@ -418,7 +419,15 @@ const NUMBERED_PARTS: &[&str] = &[
 ];
 
 const UNITS: &[&str] = &["kg", "lb", "lbs", "g", "cm", "mm", "m", "in", "inch", "inches", "ft", "%"];
-const RUSSIAN_UNITS: &[(&str, &str)] = &[("кг", "kg"), ("г", "g"), ("см", "cm"), ("мм", "mm"), ("м", "m")];
+const RUSSIAN_UNITS: &[(&str, &str)] = &[
+    ("кг", "kg"),
+    ("г", "g"),
+    ("см", "cm"),
+    ("мм", "mm"),
+    ("м", "m"),
+    ("ммоль/л", "mmol/L"),
+    ("мг/дл", "mg/dL"),
+];
 const NEVER_A_UNIT: &[&str] =
     &["s", "sec", "min", "h", "hr", "hrs", "am", "pm", "st", "nd", "rd", "th", "мин", "ч", "час"];
 const LONGEST_MISTYPED_UNIT: usize = 3;
@@ -442,6 +451,7 @@ pub struct KnownAccount {
 pub struct KnownMeasure {
     pub unit: Option<String>,
     pub latest: Option<f64>,
+    pub day: Option<Date>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -500,12 +510,15 @@ impl Known {
         let mut known = Self { currency: book.currency.clone(), ..Self::default() };
         for goal in goals.iter().filter(|goal| !goal.follows_money) {
             let unit = Some(goal.unit.clone()).filter(|unit| !unit.is_empty());
-            known.measures.insert(goal.measure.clone(), KnownMeasure { unit, latest: Some(goal.current) });
+            let measure = KnownMeasure { unit, latest: Some(goal.current), day: None };
+            known.measures.insert(goal.measure.clone(), measure);
         }
         for (name, series) in measures {
             let measure = known.measures.entry(name.clone()).or_default();
             measure.unit = series.unit.clone().or(measure.unit.take());
-            measure.latest = series.latest(today).map(|(_, value)| value).or(measure.latest);
+            let latest = series.latest(today);
+            measure.latest = latest.map(|(_, value)| value).or(measure.latest);
+            measure.day = latest.map(|(day, _)| day);
         }
         known.goals = goals
             .iter()
@@ -652,7 +665,7 @@ fn names_an_income(text: &str) -> bool {
 }
 
 fn usual_unit(name: &str) -> Option<String> {
-    MEASURES.iter().find(|(_, known, _)| *known == name).map(|(_, _, unit)| (*unit).to_owned())
+    Vital::named(name).map(|vital| vital.unit.to_owned())
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -819,6 +832,8 @@ pub fn parse_lines<'a>(lines: impl IntoIterator<Item = &'a str>, today: Date, mu
     for line in lines {
         if let Some(capture) = parse(line, today, &known) {
             read.hints.extend(kept_note_without_a_list(line, &known));
+            read.hints.extend(capture.notes.iter().cloned());
+            read.hints.extend(capture.alarm.map(Alarm::told));
             known.learn(&capture.changes);
             read.captures.push(capture);
         } else {
@@ -861,7 +876,7 @@ fn parse_in(input: &str, context: Context<'_>) -> Option<Capture> {
     }
     let input = after_a_ready_word(&input, context);
     let line = Line::read(input, context);
-    if unclear_measure(&line.words, context.known).is_some() {
+    if measured::refusal(&line, context).is_some() {
         return None;
     }
     if is_goal(&line) {
@@ -870,7 +885,7 @@ fn parse_in(input: &str, context: Context<'_>) -> Option<Capture> {
     if line.words.first().is_some_and(|word| COMMANDS.contains(&word.to_lowercase().as_str())) {
         return command(&line, context).or_else(|| task_or_event(&line, context));
     }
-    measure(&line, context)
+    measured::measure(&line, context)
         .or_else(|| library(input, context))
         .or_else(|| {
             let line = Line::read_as_spent(input, context);
@@ -916,7 +931,7 @@ fn command(line: &Line<'_>, context: Context<'_>) -> Option<Capture> {
         "birthday" => countdown::countdown(CountdownType::Birthday, rest, line, context),
         "anniversary" => countdown::countdown(CountdownType::Anniversary, rest, line, context),
         "since" => countdown::countdown(CountdownType::Since, rest, line, context),
-        "target" => target(rest, context),
+        "target" => measured::target(rest, context.known),
         "balance" => balance(rest, line, context),
         "transfer" => transfer(rest, line, context),
         "budget" => budget(rest, context),
@@ -1015,106 +1030,6 @@ pub fn times_a_week(times: f64) -> String {
         "1" => "once a week".to_owned(),
         times => format!("{times} times a week"),
     }
-}
-
-fn known_measure(word: &str, known: &Known) -> Option<(String, String)> {
-    let word = slug(word);
-    if let Some((_, name, unit)) = MEASURES.iter().find(|(typed, _, _)| *typed == word) {
-        let used = known.measures.get(*name).and_then(|measure| measure.unit.clone());
-        return Some(((*name).to_owned(), used.unwrap_or_else(|| (*unit).to_owned())));
-    }
-    known.measures.get(&word).map(|measure| (word.clone(), measure.unit.clone().unwrap_or_default()))
-}
-
-fn measured_value(words: &[&str], known: &Known) -> Option<(String, f64, String)> {
-    let (word, value, unit) = match words {
-        [word, value] => (word, value, None),
-        [word, value, unit] => (word, value, Some(*unit)),
-        _ => return None,
-    };
-    let (name, usual) = known_measure(word, known)?;
-    let digits = value.trim_end_matches(|character: char| character.is_alphabetic() || character == '%');
-    let attached = &value[digits.len()..];
-    let unit = match (attached, unit) {
-        ("", None) => usual.clone(),
-        ("", Some(unit)) | (unit, None) => unit_named(unit, &usual)?,
-        _ => return None,
-    };
-    let value = number(digits)?;
-    if usual.is_empty() || unit == usual {
-        return Some((name, value, unit));
-    }
-    let has_own_values = known.measures.get(&name).is_some_and(|measure| measure.unit.is_some());
-    let is_body = MEASURES.iter().any(|(_, body, _)| *body == name);
-    match converted(value, &unit, &usual) {
-        Some(value) if has_own_values => Some((name, value, usual)),
-        None if is_body => None,
-        _ => Some((name, value, unit)),
-    }
-}
-
-fn unit_named(typed: &str, usual: &str) -> Option<String> {
-    let lower = typed.to_lowercase();
-    if lower == usual.to_lowercase() {
-        return Some(usual.to_owned());
-    }
-    if let Some((_, unit)) = RUSSIAN_UNITS.iter().find(|(russian, _)| *russian == lower) {
-        return Some((*unit).to_owned());
-    }
-    let is_free = usual.is_empty() && !NEVER_A_UNIT.contains(&lower.as_str());
-    (is_free || UNITS.contains(&lower.as_str())).then(|| typed.to_owned())
-}
-
-fn unclear_measure(words: &[&str], known: &Known) -> Option<String> {
-    if let Some((name, value, unit)) = measured_value(words, known) {
-        return unbelievable(&name, value, &unit);
-    }
-    let (word, value, unit) = match words {
-        [word, value] => (word, value, ""),
-        [word, value, unit] => (word, value, *unit),
-        _ => return None,
-    };
-    let (name, usual) = known_measure(word, known)?;
-    let digits = value.trim_end_matches(char::is_alphabetic);
-    let attached = &value[digits.len()..];
-    let mistyped = format!("{attached}{unit}").to_lowercase();
-    let length = mistyped.chars().count();
-    let is_body = MEASURES.iter().any(|(_, body, _)| *body == name);
-    let is_a_slip = mistyped.chars().all(char::is_alphabetic)
-        && (1..=LONGEST_MISTYPED_UNIT).contains(&length)
-        && (is_body || !attached.is_empty() || length == 1);
-    let means_something_else = NEVER_A_UNIT.contains(&mistyped.as_str()) || is_known_currency(&mistyped);
-    if number(digits).is_none() || !is_a_slip || means_something_else {
-        return None;
-    }
-    let typed = format!("{value} {unit}");
-    let unit = if usual.is_empty() { String::new() } else { format!(" in {usual}") };
-    let latest = known.measures.get(&name).and_then(|measure| measure.latest);
-    let example = latest.map(|latest| format!(", like {name} {}", trimmed(latest))).unwrap_or_default();
-    Some(format!("{} is not a value{unit} for {name}. Type a number{example}", typed.trim()))
-}
-
-fn measure(line: &Line<'_>, context: Context<'_>) -> Option<Capture> {
-    let (name, value, unit) = measured_value(&line.words, context.known)?;
-    let day = line.day.unwrap_or(context.happened());
-    let mut fields = fields! { "name": name, "day": day, "value": value };
-    if !unit.is_empty() {
-        fields.extend(fields! { "unit": unit });
-    }
-    let summary = format!("{} {} {unit}", capitalized(&name), trimmed(value));
-    Some(Capture::one(
-        CaptureKind::Measure,
-        summary.trim().to_owned(),
-        Some(day),
-        Change::create("measure", fields),
-    ))
-}
-
-fn target(rest: &[&str], context: Context<'_>) -> Option<Capture> {
-    let (name, value, unit) = measured_value(rest, context.known)?;
-    let summary = format!("{} {} {unit}", capitalized(&name), trimmed(value));
-    let change = Change::create("target", fields! { "name": name, "value": value, "unit": unit });
-    Some(Capture::one(CaptureKind::Target, summary, None, change))
 }
 
 fn library_word(word: &str) -> Option<ItemType> {
@@ -1343,6 +1258,8 @@ fn balance(rest: &[&str], line: &Line<'_>, context: Context<'_>) -> Option<Captu
         repeats: false,
         count: 1,
         changes,
+        notes: Vec::new(),
+        alarm: None,
     })
 }
 
@@ -1596,7 +1513,7 @@ mod tests {
             is_for_spending,
             balance: 4000.0,
         };
-        let weight = KnownMeasure { unit: Some("kg".to_owned()), latest: Some(84.0) };
+        let weight = KnownMeasure { unit: Some("kg".to_owned()), latest: Some(84.0), day: None };
         let used = Used {
             text: "Coffee".to_owned(),
             times: 1,
@@ -1723,7 +1640,6 @@ mod tests {
             "Taxi 12,5",
             "Android 16.1",
             "Update to Android 16.1",
-            "Sleep 7.5",
             "Oleg 31.12",
             "Meeting with Oleg 31.12",
             "Write essay for IELTS 7.50",
@@ -1917,7 +1833,7 @@ mod tests {
     #[test]
     fn ordinary_lines_that_start_with_a_measure_can_be_saved_as_tasks() {
         let mut known = known();
-        let words = KnownMeasure { unit: Some("words".to_owned()), latest: Some(120.0) };
+        let words = KnownMeasure { unit: Some("words".to_owned()), latest: Some(120.0), day: None };
         known.measures.insert("spanish".to_owned(), words);
         known.measures.insert("piano".to_owned(), KnownMeasure::default());
         for input in [
@@ -1959,7 +1875,7 @@ mod tests {
     fn a_value_in_another_unit_is_converted_to_the_unit_of_the_values_before() {
         let mut known = known();
         for (name, unit) in [("weight", "kg"), ("waist", "cm"), ("run", "km")] {
-            let measure = KnownMeasure { unit: Some(unit.to_owned()), latest: Some(80.0) };
+            let measure = KnownMeasure { unit: Some(unit.to_owned()), latest: Some(80.0), day: None };
             known.measures.insert(name.to_owned(), measure);
         }
         for (input, value, unit) in [
@@ -2011,7 +1927,7 @@ mod tests {
     #[test]
     fn a_goal_with_a_range_takes_the_unit_of_the_values_before() {
         let mut known = known();
-        let weight = KnownMeasure { unit: Some("kg".to_owned()), latest: Some(82.0) };
+        let weight = KnownMeasure { unit: Some("kg".to_owned()), latest: Some(82.0), day: None };
         known.measures.insert("weight".to_owned(), weight);
         let (_, fields) = captured_with("goal Weight 180..165 lb @06-01", &known);
         let told = (fields["start"].as_f64(), fields["target"].as_f64(), text(&fields, "unit"));

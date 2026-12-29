@@ -101,6 +101,14 @@ pub struct Store {
     issues: Vec<Issue>,
 }
 
+const DEVICE_OF_THE_WATCH: &str = "-watch";
+const LONGEST_DEVICE_BEFORE_THE_WATCH: usize = 34;
+
+pub fn device_of_the_watch(device: &str) -> String {
+    let device: String = device.chars().take(LONGEST_DEVICE_BEFORE_THE_WATCH).collect();
+    format!("{device}{DEVICE_OF_THE_WATCH}")
+}
+
 impl Store {
     pub fn open(root: impl Into<PathBuf>, device: &str) -> Result<Self> {
         if !is_device_name(device) {
@@ -146,6 +154,7 @@ impl Store {
         let zone = TimeZone::system();
         let kept =
             self.events.values().filter(|event| !event.is_undo() && !self.undone.contains(event.undo_key()));
+        let kept = kept.filter(|event| !event.id.device.ends_with(DEVICE_OF_THE_WATCH));
         let batches: BTreeSet<&Stamp> = kept.map(Event::undo_key).collect();
         let mut days = BTreeMap::new();
         for stamp in batches {

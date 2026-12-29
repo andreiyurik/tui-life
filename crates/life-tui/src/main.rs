@@ -1,5 +1,6 @@
 use jiff::Zoned;
 use life_agent::agent::Connector;
+use life_agent::garmin::Garmin;
 use life_agent::keys::Keys;
 use life_agent::tools::Tools;
 use life_core::location::{Location, state_folder};
@@ -79,6 +80,7 @@ fn outside(demo_folder: Option<&Path>) -> Outside {
 fn run(arguments: &Arguments) -> Result<(), Box<dyn Error>> {
     let today = Zoned::now().date();
     let demo_folder = arguments.is_demo.then(tempfile::tempdir).transpose()?;
+    let mut watch = None;
     let store = match &demo_folder {
         Some(folder) => {
             let mut store = Store::open(folder.path(), "demo")?;
@@ -88,6 +90,8 @@ fn run(arguments: &Arguments) -> Result<(), Box<dyn Error>> {
         }
         None => {
             let location = Location::from_environment()?;
+            let (root, device) = (location.root.clone(), location.device.clone());
+            watch = Some(Arc::new(Garmin::new(state_folder(), root, device, Arc::new(Keys::Keyring))));
             Store::open(location.root, &location.device)?
         }
     };
@@ -106,6 +110,7 @@ fn run(arguments: &Arguments) -> Result<(), Box<dyn Error>> {
         outside: outside(demo_folder.as_ref().map(tempfile::TempDir::path)),
         is_demo: arguments.is_demo,
         assistant: assistant(state_folder())?,
+        watch,
     };
     let ui = Ui::new(&app, store, options);
     app.run()?;

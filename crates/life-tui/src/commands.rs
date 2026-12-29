@@ -354,6 +354,12 @@ pub fn commands(screen: &Screen, history: History) -> Vec<Command> {
             .also_found_by("tape round body")
             .with_key("o")
     });
+    let measures = (screen.is_on_health()).then(|| {
+        Command::new("Choose what to measure", Doing::Act(Act::AddFilter))
+            .about("add a measure, or one of your own")
+            .also_found_by("follow track hidden health")
+            .with_key("O")
+    });
     let manager = Command::new("Choose the file manager", Doing::Manager)
         .about("it opens the folders of your projects")
         .also_found_by("files folder tfm yazi dolphin");
@@ -361,12 +367,14 @@ pub fn commands(screen: &Screen, history: History) -> Vec<Command> {
         .into_iter()
         .chain(attach)
         .chain(round)
+        .chain(measures)
         .chain(pages)
         .chain(views)
         .chain(times)
         .chain(boards)
         .chain(statistics)
-        .chain([list, filter])
+        .chain([list])
+        .chain((!screen.is_on_health()).then_some(filter))
         .chain(change)
         .chain([shelves, obsidian, manager])
         .chain(arrangements(screen))

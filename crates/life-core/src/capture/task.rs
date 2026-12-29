@@ -448,7 +448,18 @@ pub(super) fn task_or_event(line: &Line<'_>, context: Context<'_>) -> Option<Cap
     let mut changes: Vec<Change> = parts.place.and_then(|place| place.change).into_iter().collect();
     changes.push(Change::create("entry", fields));
     let summary = told.join(", ");
-    Some(Capture { kind, summary, parts: shown, when, last_day, repeats, count: 1, changes })
+    Some(Capture {
+        kind,
+        summary,
+        parts: shown,
+        when,
+        last_day,
+        repeats,
+        count: 1,
+        changes,
+        notes: Vec::new(),
+        alarm: None,
+    })
 }
 
 pub(super) fn several<'a>(lines: impl IntoIterator<Item = &'a str>, context: Context<'_>) -> Option<Capture> {
@@ -487,7 +498,18 @@ pub(super) fn several<'a>(lines: impl IntoIterator<Item = &'a str>, context: Con
     let when = first.filter(|_| found.iter().all(|(_, capture)| capture.when == first));
     let last_day = found[0].1.last_day.filter(|_| when.is_some());
     let changes = found.into_iter().flat_map(|(_, capture)| capture.changes).collect();
-    Some(Capture { kind: CaptureKind::Task, summary, parts, when, last_day, repeats: false, count, changes })
+    Some(Capture {
+        kind: CaptureKind::Task,
+        summary,
+        parts,
+        when,
+        last_day,
+        repeats: false,
+        count,
+        changes,
+        notes: Vec::new(),
+        alarm: None,
+    })
 }
 
 fn without_marks(line: &str) -> (&str, bool) {

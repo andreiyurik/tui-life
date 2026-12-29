@@ -239,11 +239,21 @@ pub const KINDS: &[Kind] = &[
     },
     Kind {
         name: "measure",
-        about: "One number on one day, such as weight or waist; its ref is name/day",
+        about: "One number on one day, such as weight or waist; its ref is name/day. Names that start with watch- come from the watch of the person and are never written by hand. sleep, cardio and strength count minutes; sleep-start and sleep-end are minutes from midnight of the day of waking, -30 is 23:30; pressure-upper and pressure-lower are mmHg",
         fields: &[
             must("name", FieldType::Slug),
             must("day", FieldType::Day),
             must("value", FieldType::Number),
+            may("unit", FieldType::Text),
+        ],
+    },
+    Kind {
+        name: "tracked",
+        about: "What the person chose for the page Health: shown or hidden; its ref is its name, such as sleep, pressure, endurance or neck. Without a record the recommended measures and all that have values are shown. title and unit are only for a measure of their own, such as grip in kg. Hiding keeps every value",
+        fields: &[
+            must("name", FieldType::Slug),
+            must("state", FieldType::OneOf(&["shown", "hidden"])),
+            may("title", FieldType::Text),
             may("unit", FieldType::Text),
         ],
     },
@@ -417,7 +427,7 @@ pub fn fixed_reference(kind: &str, fields: &Fields) -> Option<String> {
         "measure" => Some(format!("{}/{}", text("name")?, text("day")?)),
         "balance" => Some(format!("{}/{}", text("account")?, text("day")?)),
         "rate" => Some(format!("{}/{}/{}", text("currency")?, text("to")?, text("day")?)),
-        "target" | "account" | "setting" => text("name").map(str::to_owned),
+        "target" | "account" | "setting" | "tracked" => text("name").map(str::to_owned),
         "budget" => text("category").map(str::to_owned),
         "attachment" => Some(format!("{}/{}", text("list")?, text("path")?)),
         "project" => text("list").map(str::to_owned),

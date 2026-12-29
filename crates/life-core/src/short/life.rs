@@ -1,11 +1,13 @@
 use super::{LETTERS_OF_A_TITLE, Page, Question, days_left, number_of, pace_of, percent, rounded};
 use crate::goal::GoalNow;
-use crate::health::MeasureNow;
+use crate::health::{Health, MeasureNow};
 use crate::library::{Item, ItemState, ItemType};
 use crate::need::counted;
 use crate::private::Private;
 use crate::series::days_between;
 use crate::text::{shortened, signed, value_text};
+use crate::tracked::ENDURANCE;
+use crate::vital;
 use jiff::civil::Date;
 
 const GOALS: usize = 10;
@@ -93,11 +95,27 @@ fn measure_line(measure: &MeasureNow) -> String {
     format!("{}: {} on {}{more}", measure.name, value_text(measure.value, unit), measure.day)
 }
 
+fn told_line(health: &Health, name: &str) -> Option<String> {
+    let told = health.told(name);
+    if told.value.is_empty() || !health.is_shown(name) {
+        return None;
+    }
+    let from = if told.from.is_empty() { String::new() } else { format!(" ({})", told.from) };
+    let here = if told.here.is_empty() { &told.value } else { &told.here };
+    let aim = if told.aim.is_empty() { String::new() } else { format!(", aim: {}", told.aim) };
+    let under = if name == ENDURANCE { format!(", {} this week", told.under) } else { String::new() };
+    Some(format!("{name}: {here}{under}{from}{aim}"))
+}
+
 pub(super) fn health(question: &Question<'_>) -> Page {
     let health = &question.snapshot.health;
     let mut page = question.page("Health");
     let measures = || health.weight.iter().chain(&health.body_fat).chain(&health.tape);
     let mut lines: Vec<String> = measures().map(measure_line).collect();
+    lines.extend(health.others.iter().filter_map(|now| told_line(health, &now.name)));
+    if health.measure(ENDURANCE).is_none() {
+        lines.extend(told_line(health, ENDURANCE));
+    }
     if lines.is_empty() {
         page.say("Nothing has been measured yet.");
     }
@@ -121,9 +139,10 @@ pub(super) fn health(question: &Question<'_>) -> Page {
     lines.extend((!next.is_empty()).then(|| format!("Next: {next}")));
     page.part("", lines);
     if question.is_whole {
-        for measure in measures() {
+        for measure in measures().chain(&health.others) {
             let before = measure.points.iter().rev().skip(1);
-            let before = before.map(|(day, value)| format!("{day}: {}", value_text(*value, &measure.unit)));
+            let before = before
+                .map(|(day, value)| format!("{day}: {}", vital::told(&measure.name, *value, &measure.unit)));
             let title = format!("{} before, the newest first", measure.name);
             page.some(&title, ["earlier value", "earlier values"], before.collect(), VALUES);
         }

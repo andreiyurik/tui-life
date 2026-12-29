@@ -1,6 +1,7 @@
 use crate::connections::{Connections, Editing, Wish};
-use crate::sheet::{Field, Page, Row, Spot, StepState, Tone};
-use life_core::setup::{Answers, Ask, Blank, Problem, QUESTIONS, Question, Shape, Topic};
+use crate::sheet::{Field, Item, Page, Row, Spot, StepState, Tone};
+use crate::watching::KeyStep;
+use life_core::setup::{Answers, Ask, Blank, Problem, QUESTIONS, Question, Shape, TICKS, Topic};
 use life_core::{Change, Store};
 use opentui::input::KeyEvent;
 
@@ -30,6 +31,7 @@ pub enum Move {
     Leave,
     Finish,
     Assistant(Wish),
+    Key(KeyStep),
 }
 
 fn question(at: usize) -> Option<&'static Question> {
@@ -39,7 +41,7 @@ fn question(at: usize) -> Option<&'static Question> {
 fn blanks(question: &Question) -> &'static [Blank] {
     match question.shape {
         Shape::Blanks(blanks) => blanks,
-        Shape::Lines { .. } => &[],
+        Shape::Lines { .. } | Shape::Ticks => &[],
     }
 }
 
@@ -72,7 +74,15 @@ impl Setup {
     }
 
     fn blank(&self) -> Option<&'static Blank> {
-        blanks(question(self.at)?).get(self.field)
+        self.asked(question(self.at)?).get(self.field).copied()
+    }
+
+    fn asked(&self, question: &Question) -> Vec<&'static Blank> {
+        blanks(question).iter().filter(|blank| self.answers.is_asked(blank.ask)).collect()
+    }
+
+    fn is_about_ticks(&self) -> bool {
+        question(self.at).is_some_and(|question| matches!(question.shape, Shape::Ticks))
     }
 
     fn is_about_lines(&self) -> bool {
@@ -94,7 +104,7 @@ impl Setup {
     }
 
     fn complain(&mut self, problem: Problem) {
-        let asked = question(self.at).map(blanks).unwrap_or_default();
+        let asked = question(self.at).map(|question| self.asked(question)).unwrap_or_default();
         if let Some(at) = asked.iter().position(|blank| Some(blank.ask) == problem.ask) {
             self.field = at;
         }
@@ -193,12 +203,18 @@ impl Setup {
         if self.is_about_lines() {
             return self.draft.trim().is_empty();
         }
+        if self.is_about_ticks() {
+            return true;
+        }
         let is_skipping = self.field == 0 && self.answers.is_untouched(question.topic);
-        is_skipping || self.field + 1 >= blanks(question).len()
+        is_skipping || self.field + 1 >= self.asked(question).len()
     }
 
     fn step_field(&mut self, by: isize) {
-        let count = question(self.at).map_or(1, |question| blanks(question).len().max(1)) as isize;
+        let count = match question(self.at) {
+            Some(_) if self.is_about_ticks() => TICKS.len(),
+            question => question.map_or(1, |question| self.asked(question).len().max(1)),
+        } as isize;
         self.field = (self.field as isize + by).rem_euclid(count) as usize;
     }
 
@@ -230,6 +246,11 @@ impl Setup {
                     self.take_back(last - 1);
                 }
             }
+            () if self.is_about_ticks() && (key.matches("space") || key.matches("x")) => {
+                self.answers.turn_tick(self.field);
+            }
+            () if self.is_about_ticks() && key.matches("j") => self.step_field(1),
+            () if self.is_about_ticks() && key.matches("k") => self.step_field(-1),
             () if is_choice && (key.matches("right") || key.matches("l") || key.matches("space")) => {
                 self.choose_sex(1);
             }
@@ -273,7 +294,10 @@ impl Setup {
                 self.answers.fill(Ask::Sex, SEXES.get(option).map_or("", |(_, value)| value));
             }
             Spot::Line(index) => self.take_back(index),
-            Spot::Item(_) => {}
+            Spot::Item(index) => {
+                self.field = index;
+                self.answers.turn_tick(index);
+            }
         }
         Move::Stay
     }
@@ -368,13 +392,17 @@ impl Setup {
                     ("Esc", "back"),
                 ]
             }
+            _ if self.is_about_ticks() => {
+                vec![("Enter", "take it"), ("Space", "tick"), ("j k", "move"), ("Esc", "back")]
+            }
             _ => vec![("Enter", "next"), ("Tab", "next line"), ("PgDn", "go on"), ("Esc", "back")],
         }
     }
 
     fn buttons(&self) -> Row {
         let is_untouched = self.topic().is_some_and(|topic| self.answers.is_untouched(topic));
-        let next = if is_untouched && self.draft.is_empty() { "Skip" } else { "Go on" };
+        let next =
+            if is_untouched && !self.is_about_ticks() && self.draft.is_empty() { "Skip" } else { "Go on" };
         Row::Buttons {
             next: next.to_owned(),
             next_key: if self.enter_moves_on() { "Enter" } else { "PgDn" },
@@ -391,9 +419,23 @@ impl Setup {
         ];
         if self.is_about_lines() {
             rows.extend(self.line_rows(question));
+        } else if self.is_about_ticks() {
+            rows.extend(TICKS.iter().enumerate().map(|(index, tick)| {
+                Row::Item(Item {
+                    index,
+                    mark: Some(self.answers.is_ticked(index)),
+                    name: tick.name.to_owned(),
+                    note: tick.about.to_owned(),
+                    is_active: index == self.field,
+                    ..Item::default()
+                })
+            }));
         } else {
             rows.extend(
-                blanks(question).iter().enumerate().map(|(index, blank)| self.blank_row(index, blank)),
+                self.asked(question)
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, blank)| self.blank_row(index, blank)),
             );
             rows.push(Row::Space);
             rows.push(match (&self.problem, self.blank()) {

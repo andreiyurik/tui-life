@@ -16,7 +16,8 @@
 | `Renew the passport @2027-03` | task for a month, it comes back when the month starts |
 | `list Work: To do, Waiting` | list with sections |
 | `project Blog ~/Documents/blog`, `project Garden` | project: a list with a folder or a file that belongs to it. The path stands at the end and may have spaces. It stands in Active on the board of projects, unless it has a stage already |
-| `weight 82.4`, `target weight 78` | measurement, target |
+| `weight 82.4`, `weight 83.15, fat 19.7, muscle 36.7`, `target weight 78` | measurement, several of one scale at once, target |
+| `pressure 128/82`, `sleep 23:30-7:05`, `strength 40`, `cardio 30`, `steps 9000` | blood pressure, sleep, minutes of strength and of brisk movement, steps |
 | `goal Spanish 0..500 words @2027-06-01`, `spanish 120` | goal, new value for it |
 | `habit Train 3x, after work` | habit with a cue, 3 times a week |
 | `habit Water 8 glasses, after waking up`, `habit Read 20 pages 5x`, `habit Stretch 10 min, in the morning` | habit with an amount for one day, and with a part of the day. `by 5` after the amount sets the usual portion |

@@ -122,6 +122,7 @@ impl Stage {
             outside,
             page,
             is_demo: fill,
+            watch: None,
             assistant: Assistant {
                 connect: Box::new(|_, _| Err("no agent in this test".to_owned())),
                 standing: Arc::new(|_| Standing::Ready("installed".to_owned())),
@@ -343,7 +344,7 @@ fn an_empty_app_says_how_to_start_on_every_page() {
     assert!(stage.shows("Press a to add the first thing") && stage.shows("Start here"));
     for (page, hint) in [
         (Page::Goals, "goal Learn Spanish"),
-        (Page::Health, "Press Space and type your weight"),
+        (Page::Health, "Start with this one. A tape and one minute"),
         (Page::Money, "balance bank 1200 usd"),
         (Page::Library, "book Dune"),
         (Page::Review, "What went well?"),
@@ -483,7 +484,13 @@ fn every_hotkey_does_the_same_on_a_russian_layout() {
         (Page::Health, "", "T", "Е"),
         (Page::Health, "", "dd", "вв"),
         (Page::Health, "", "i", "ш"),
-        (Page::Health, "k ", "38.5\t", "38ю5\t"),
+        (Page::Health, "k ", "102.5\t", "102ю5\t"),
+        (Page::Health, "", "S", "Ы"),
+        (Page::Health, "S", "S", "Ы"),
+        (Page::Health, "k", "z", "я"),
+        (Page::Health, "", "O", "Щ"),
+        (Page::Health, "", "r", "к"),
+        (Page::Health, "gglk ", "23:30-7:05\r", "23Ж30-7Ж05\r"),
         (Page::Library, "G", "r", "к"),
         (Page::Library, "", "j", "о"),
         (Page::Library, "j", "k", "л"),

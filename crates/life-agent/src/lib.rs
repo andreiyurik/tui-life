@@ -2,6 +2,7 @@ pub mod agent;
 pub mod consent;
 pub mod describe;
 pub mod desk;
+pub mod garmin;
 pub mod keys;
 pub mod outside;
 pub mod preferences;

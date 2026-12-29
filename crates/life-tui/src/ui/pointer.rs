@@ -297,6 +297,7 @@ impl Ui {
             Hit::Key(_) | Hit::Turn(..) | Hit::List(_) => {}
             Hit::Act(_)
             | Hit::Answer(_)
+            | Hit::Alarm(_)
             | Hit::Consent(_)
             | Hit::Box(_)
             | Hit::Fold(_)
@@ -462,6 +463,7 @@ impl Ui {
             }
             Hit::Act(act) if self.is_on_calendar() => self.perform(act),
             Hit::Answer(answer) => self.answer(answer),
+            Hit::Alarm(is_again) => self.answer_alarm(is_again),
             Hit::Consent(answer) => self.consent(answer),
             Hit::ShowOnGoals(id) => self.show_on_goals(id),
             Hit::Hours(by) => self.0.screen.update(|screen| screen.calendar.wheel(Column::Tasks, by)),

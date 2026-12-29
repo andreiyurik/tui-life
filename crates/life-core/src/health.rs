@@ -1,9 +1,11 @@
-use crate::capture::{TAPE_MEASURES, trimmed};
+use crate::capture::trimmed;
 use crate::goal::GoalNow;
-use crate::money::capitalized;
 use crate::series::{self, Point, Series, days_between};
-use crate::store::{Record, Store};
-use crate::text::value_text;
+use crate::store::Store;
+use crate::tracked::{HRV, Tracked};
+pub use crate::vital::{BODY_FAT, WEIGHT};
+use crate::vital::{HBA1C, LDL, MUSCLE, TAPE_MEASURES, Vital, WATCH_HRV, is_from_the_watch, title_of, told};
+use crate::wellbeing::{Measured, Told, Wellbeing};
 use jiff::ToSpan;
 use jiff::civil::Date;
 use serde::{Deserialize, Serialize};
@@ -11,22 +13,10 @@ use std::collections::BTreeMap;
 
 pub const TAPE_INTERVAL_DAYS: i64 = 14;
 pub const WEIGH_INTERVAL_DAYS: i64 = 7;
-pub const BODY_FAT: &str = "body-fat";
-pub const WEIGHT: &str = "weight";
 pub const NEEDS_HEIGHT: &str = "height 180";
 pub const NEEDS_SEX: &str = "sex male or sex female";
+const BLOOD: [&str; 2] = [LDL, HBA1C];
 const ROUNDS_BEFORE_A_PLACE_IS_GIVEN_UP: i64 = 2;
-const BELIEVABLE: &[(&str, &str, f64, f64)] = &[
-    (WEIGHT, "kg", 20.0, 400.0),
-    (BODY_FAT, "%", 2.0, 70.0),
-    ("height", "cm", 100.0, 250.0),
-    ("waist", "cm", 40.0, 250.0),
-    ("neck", "cm", 20.0, 80.0),
-    ("hips", "cm", 50.0, 250.0),
-    ("chest", "cm", 50.0, 250.0),
-    ("arm", "cm", 10.0, 100.0),
-    ("thigh", "cm", 20.0, 150.0),
-];
 
 const WEIGHTS: &[(&str, f64)] = &[("kg", 1.0), ("g", 0.001), ("lb", 0.453_592_37), ("lbs", 0.453_592_37)];
 const LENGTHS: &[(&str, f64)] = &[
@@ -51,30 +41,55 @@ pub fn converted(value: f64, from: &str, to: &str) -> Option<f64> {
     })
 }
 
-pub fn is_about_the_body(measure: &str) -> bool {
-    BELIEVABLE.iter().any(|(known, ..)| *known == measure)
+pub fn is_about_the_body(measure: &str, unit: &str) -> bool {
+    is_from_the_watch(measure) || Vital::named(measure).is_some_and(|vital| vital.counts_in(unit))
 }
 
 pub fn believable_range(name: &str, unit: &str) -> Option<(f64, f64)> {
-    let (_, usual, least, most) = BELIEVABLE.iter().find(|(known, ..)| *known == name)?;
-    if *usual == unit {
-        return Some((*least, *most));
-    }
-    Some((converted(*least, usual, unit)?.round(), converted(*most, usual, unit)?.round()))
+    Vital::named(name)?.range_in(unit)
 }
 
 pub fn usual_unit(name: &str) -> Option<&'static str> {
-    BELIEVABLE.iter().find(|(known, ..)| *known == name).map(|(_, unit, ..)| *unit)
+    Vital::named(name).map(|vital| vital.unit)
 }
 
 pub fn unbelievable(name: &str, value: f64, unit: &str) -> Option<String> {
     let (least, most) = believable_range(name, unit)?;
-    let told = || {
-        let title = capitalized(&name.replace('-', " "));
-        let value = value_text(value, unit);
+    let problem = || {
+        let (title, value) = (title_of(name), told(name, value, unit));
         format!("{title} {value} is hard to believe. Type {} to {}", trimmed(least), trimmed(most))
     };
-    (!(least..=most).contains(&value)).then(told)
+    (!(least..=most).contains(&value)).then(problem)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Sex {
+    Male,
+    Female,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Alarm {
+    pub upper: f64,
+    pub lower: f64,
+}
+
+impl Alarm {
+    pub const SIGNS: &str = "Call the emergency number now if you have chest pain, short breath, back pain, numbness, weakness, changed sight or trouble speaking.";
+    pub const AGAIN: &str = "Sit down, wait a minute and measure again.";
+    pub const OTHERWISE: &str = "If it stays this high and you feel fine: contact your doctor today.";
+
+    pub fn of(upper: f64, lower: f64) -> Option<Self> {
+        (upper > 180.0 || lower > 120.0).then_some(Self { upper, lower })
+    }
+
+    pub fn title(self) -> String {
+        format!("{}/{} is very high", trimmed(self.upper), trimmed(self.lower))
+    }
+
+    pub fn told(self) -> String {
+        format!("{}. {} {} {}", self.title(), Self::AGAIN, Self::SIGNS, Self::OTHERWISE)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -92,12 +107,6 @@ struct TargetRecord {
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 struct SettingRecord {
     value: String,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Sex {
-    Male,
-    Female,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -161,6 +170,13 @@ pub struct Health {
     pub tape: Vec<MeasureNow>,
     pub tape_due: Option<Date>,
     pub weigh_due: Option<Date>,
+    pub measures: Vec<Measured>,
+    #[serde(skip)]
+    pub fat_by_tape: Option<MeasureNow>,
+    #[serde(skip)]
+    pub others: Vec<MeasureNow>,
+    #[serde(skip)]
+    pub wellbeing: Wellbeing,
 }
 
 impl Health {
@@ -195,30 +211,68 @@ impl Health {
         let tape: Vec<MeasureNow> = TAPE_MEASURES.iter().filter_map(|name| now(name, "cm")).collect();
         let measured = now(BODY_FAT, "%");
         let body_fat_is_calculated = measured.is_none();
-        let sex = match store.record("setting", "sex").and_then(Record::read::<SettingRecord>) {
-            Some(setting) if setting.value == "male" => Some(Sex::Male),
-            Some(setting) if setting.value == "female" => Some(Sex::Female),
+        let setting = |name: &str| Some(store.record("setting", name)?.read::<SettingRecord>()?.value);
+        let sex = match setting("sex").as_deref() {
+            Some("male") => Some(Sex::Male),
+            Some("female") => Some(Sex::Female),
             _ => None,
         };
         let (points, body_fat_needs) = calculated_body_fat(measures, sex, today);
+        let fat_by_tape = MeasureNow::new(BODY_FAT, "%", points, aim(BODY_FAT), today);
         let weight = now(WEIGHT, "kg");
-        Self {
-            weigh_due: weight.as_ref().map(|weight| weight.day.saturating_add(WEIGH_INTERVAL_DAYS.days())),
-            tape_due: still_measured(&tape).map(next_round).min(),
+        let tracked = Tracked::of(store);
+        let own = tracked.own();
+        let wellbeing = Wellbeing::of(measures, tracked, today);
+        let single = [(HRV, WATCH_HRV), (MUSCLE, MUSCLE)].into_iter().chain(BLOOD.map(|name| (name, name)));
+        let single = single.filter_map(|(name, measure)| {
+            let series = measures.get(measure)?;
+            let unit = series.unit.as_deref().or_else(|| usual_unit(measure)).unwrap_or_default();
+            MeasureNow::new(name, unit, series.until(today).collect(), aim(name), today)
+        });
+        let joined = wellbeing.series().into_iter();
+        let joined =
+            joined.filter_map(|(name, unit, points)| MeasureNow::new(name, unit, points, aim(name), today));
+        let others: Vec<MeasureNow> =
+            single.chain(joined).chain(own.iter().filter_map(|own| now(&own.name, &own.unit))).collect();
+        let mut health = Self {
+            weigh_due: weight
+                .as_ref()
+                .filter(|_| !wellbeing.tracked.is_hidden(WEIGHT))
+                .map(|weight| weight.day.saturating_add(WEIGH_INTERVAL_DAYS.days())),
+            tape_due: still_measured(&tape, &wellbeing.tracked).map(next_round).min(),
             weight,
-            body_fat: measured.or_else(|| MeasureNow::new(BODY_FAT, "%", points, aim(BODY_FAT), today)),
+            body_fat: measured.or_else(|| fat_by_tape.clone()),
             body_fat_is_calculated,
             body_fat_needs: if body_fat_is_calculated { body_fat_needs } else { Vec::new() },
             tape,
-        }
+            measures: Vec::new(),
+            fat_by_tape,
+            others,
+            wellbeing,
+        };
+        health.measures = health.wellbeing.measured(&health);
+        health
     }
 
     pub fn measure(&self, name: &str) -> Option<&MeasureNow> {
-        self.weight.iter().chain(&self.body_fat).chain(&self.tape).find(|measure| measure.name == name)
+        let known = self.weight.iter().chain(&self.body_fat).chain(&self.tape).chain(&self.others);
+        known.into_iter().find(|measure| measure.name == name)
+    }
+
+    pub fn is_shown(&self, name: &str) -> bool {
+        self.wellbeing.tracked.is_shown(name, self.has_values(name))
+    }
+
+    pub fn has_values(&self, name: &str) -> bool {
+        self.measure(name).is_some() || !self.wellbeing.weeks(name).is_empty()
+    }
+
+    pub fn told(&self, name: &str) -> Told {
+        self.wellbeing.told(name, self)
     }
 
     pub fn still_measured(&self) -> impl Iterator<Item = &MeasureNow> {
-        still_measured(&self.tape)
+        still_measured(&self.tape, &self.wellbeing.tracked)
     }
 
     pub fn tape_to_measure(&self, today: Date) -> Vec<&str> {
@@ -239,8 +293,8 @@ fn next_round(measure: &MeasureNow) -> Date {
     measure.day.saturating_add(TAPE_INTERVAL_DAYS.days())
 }
 
-fn still_measured(tape: &[MeasureNow]) -> impl Iterator<Item = &MeasureNow> {
-    tape.iter().filter(|measure| {
+fn still_measured<'a>(tape: &'a [MeasureNow], tracked: &Tracked) -> impl Iterator<Item = &'a MeasureNow> {
+    tape.iter().filter(|measure| !tracked.is_hidden(&measure.name)).filter(|measure| {
         let later = || tape.iter().flat_map(|other| &other.points).map(|(day, _)| *day);
         let later = || later().filter(|day| *day > measure.day);
         let went_on_for =

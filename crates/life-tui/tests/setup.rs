@@ -28,13 +28,14 @@ const TODAY: Date = date(2026, 12, 27);
 const PATIENCE: Duration = Duration::from_secs(8);
 const GOAL: usize = 1;
 const HABIT: usize = 2;
-const HEALTH: usize = 3;
-const BIRTH_DATE: usize = 4;
-const CURRENCY: usize = 5;
-const ACCOUNTS: usize = 6;
-const BILLS: usize = 7;
-const ASSISTANT: usize = 8;
-const FINISH: usize = 9;
+const FOLLOW: usize = 3;
+const HEALTH: usize = 4;
+const BIRTH_DATE: usize = 5;
+const CURRENCY: usize = 6;
+const ACCOUNTS: usize = 7;
+const BILLS: usize = 8;
+const ASSISTANT: usize = 9;
+const FINISH: usize = 10;
 
 struct Stage {
     app: TestApp,
@@ -65,6 +66,7 @@ impl Stage {
             outside: Outside::untouched(folder.path().join("home")),
             page: Page::Cockpit,
             is_demo,
+            watch: None,
             assistant: Assistant {
                 connect: Box::new(move |agent, tools| connector.connect(agent, tools)),
                 standing: Arc::new(|agent| match agent {
@@ -198,6 +200,9 @@ fn a_whole_setup_is_answered_from_the_keyboard() {
     stage.app.type_text("Learn 20 words");
     stage.press(&["tab", "tab"]);
     stage.write(&["after breakfast"]);
+    assert_eq!(stage.step(), FOLLOW);
+    stage.must_show(&["Waist and height", "Blood pressure", "Fat from the tape", "Garmin"]);
+    stage.press(&["k", "space", "enter"]);
     assert_eq!(stage.step(), HEALTH);
     stage.write(&["82.4", "78", "180", "88", "38", ""]);
     stage.press(&["right", "enter"]);
@@ -223,7 +228,7 @@ fn a_whole_setup_is_answered_from_the_keyboard() {
         })
     };
     let health = "weight 82.4, wanted weight 78, height 180, waist 88, neck 38, male";
-    assert_eq!(told("Health").as_deref(), Some(health));
+    assert_eq!(told("Body").as_deref(), Some(health));
     assert_eq!(told("Birth date").as_deref(), Some("31 May 1990"));
     stage.must_show(&["neck", "male", "Cash account Cash, 300 EUR"]);
     stage.must_show(&["Learn Spanish, 0 → 500 words", "Learn 20 words, every day, after breakfast", "EUR"]);
@@ -392,6 +397,8 @@ fn the_mouse_can_do_the_whole_setup() {
     stage.click(Spot::Field(0));
     stage.app.type_text("Launch the shop");
     stage.click(Spot::Next);
+    stage.click(Spot::Next);
+    stage.click(Spot::Item(8));
     stage.click(Spot::Next);
     stage.click(Spot::Pick(6, 2));
     stage.click(Spot::Next);

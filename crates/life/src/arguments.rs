@@ -51,6 +51,7 @@ life undo <word> --llm            take back a change of an assistant by the word
 life waiting [ref] [--json]       changes of an assistant that wait for you, and what became of one;
                                   you answer them in the app: ga
 life check [--repair]             look for damaged data; --repair moves damaged lines into a file beside it
+life garmin check                what Garmin answers: names of fields and their types, no value of yours
 life schema                       every kind and its fields, as JSON
 life ledger                       your money as an hledger journal
 life guide [topic]                instructions for an assistant such as Claude, or more about one thing
@@ -100,6 +101,7 @@ pub enum Command {
     Undo(Option<String>),
     Redo,
     Check { repair: bool },
+    GarminCheck,
     Schema,
     Help,
 }
@@ -200,6 +202,7 @@ pub fn parse(mut words: Vec<String>) -> Result<Arguments, String> {
         ("redo", 0) => Command::Redo,
         ("check", 0) => Command::Check { repair: false },
         ("check", 1) if rest[0] == "--repair" => Command::Check { repair: true },
+        ("garmin", 1) if rest[0] == "check" => Command::GarminCheck,
         ("schema", 0) => Command::Schema,
         ("help", _) => Command::Help,
         _ => {
@@ -299,7 +302,7 @@ mod tests {
         let commands = [
             "add", "today", "status", "show", "find", "due", "remind", "sync", "devices", "apply", "ledger",
             "guide", "list", "set", "drop", "undo", "redo", "check", "schema", "context", "waiting", "mcp",
-            "help", "--demo",
+            "garmin", "help", "--demo",
         ];
         for command in commands {
             for help in HELP {
@@ -320,6 +323,8 @@ mod tests {
         assert_eq!(parsed(&["add", "- An idea"]).unwrap().command, Command::Add(vec!["- An idea".into()]));
         assert_eq!(parsed(&["add", "-5 kg"]).unwrap().command, Command::Add(vec!["-5 kg".into()]));
         assert_eq!(parsed(&["check", "--repair"]).unwrap().command, Command::Check { repair: true });
+        assert_eq!(parsed(&["garmin", "check"]).unwrap().command, Command::GarminCheck);
+        assert!(parsed(&["garmin"]).is_err());
         assert_eq!(parsed(&["due", "--notify"]).unwrap().command, Command::Due { notify: true });
     }
 

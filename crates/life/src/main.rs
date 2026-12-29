@@ -9,6 +9,8 @@ mod service;
 use arguments::{Command, Staying, USAGE};
 use jiff::civil::Date;
 use jiff::{Timestamp, Zoned};
+use life_agent::garmin::Garmin;
+use life_agent::keys::Keys;
 use life_agent::outside::{
     self, ANSWER_IN_LIFE, Client, all_that_waits, told_of_waiting, told_that_it_waits,
 };
@@ -34,6 +36,7 @@ use std::error::Error;
 use std::io::{self, Read};
 use std::os::unix::process::CommandExt;
 use std::process::{self, ExitCode};
+use std::sync::Arc;
 
 enum Saved {
     Now(Vec<String>),
@@ -116,6 +119,16 @@ fn changes_from(text: &str) -> Result<Vec<Change>, String> {
         .collect()
 }
 
+fn check_garmin(location: Location) -> Result<(), String> {
+    let keys = Arc::new(Keys::Keyring);
+    let garmin = Garmin::new(state_folder(), location.root, location.device, keys);
+    for (kind, found) in garmin.check()? {
+        say(kind);
+        found.iter().for_each(|line| say(format!("  {line}")));
+    }
+    Ok(())
+}
+
 fn run(command: Command, author: Author, wants_json: bool) -> Result<ExitCode, Box<dyn Error>> {
     match command {
         Command::Interface(arguments) => {
@@ -167,6 +180,13 @@ fn run(command: Command, author: Author, wants_json: bool) -> Result<ExitCode, B
         }
         Command::Sync(staying) => {
             devices::sync(&staying, location)?;
+            return Ok(ExitCode::SUCCESS);
+        }
+        Command::GarminCheck if author == Author::Llm => {
+            return Err("only the person asks Garmin, without --llm".into());
+        }
+        Command::GarminCheck => {
+            check_garmin(location)?;
             return Ok(ExitCode::SUCCESS);
         }
         command => command,
@@ -393,6 +413,7 @@ fn run(command: Command, author: Author, wants_json: bool) -> Result<ExitCode, B
         | Command::Mcp { .. }
         | Command::Help
         | Command::Devices(_)
+        | Command::GarminCheck
         | Command::Sync(_) => {}
     }
     Ok(ExitCode::SUCCESS)

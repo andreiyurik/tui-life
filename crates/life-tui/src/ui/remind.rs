@@ -62,6 +62,7 @@ impl Ui {
         let is_in_the_middle = self.0.screen.with(|screen| {
             screen.help
                 || screen.asking.is_some()
+                || screen.alarm.is_some()
                 || screen.picker.is_some()
                 || screen.drag.is_some()
                 || !screen.pending_keys.is_empty()

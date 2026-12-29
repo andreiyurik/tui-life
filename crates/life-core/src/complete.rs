@@ -1,6 +1,6 @@
 use crate::capture::{
-    CURRENCIES, Known, KnownAccount, KnownHabit, KnownThing, MEASURES, RECIPES, day_from_text, decimal,
-    several_days, time_and_length_at_start, trimmed,
+    CURRENCIES, Known, KnownAccount, KnownHabit, KnownThing, RECIPES, day_from_text, decimal, several_days,
+    time_and_length_at_start, trimmed,
 };
 use crate::habit::DailyAmount;
 use crate::layout::on_us_layout;
@@ -9,6 +9,7 @@ use crate::schema::{minutes_from_text, slug};
 use crate::series::days_between;
 use crate::timer::Subject;
 use crate::today::Priority;
+use crate::vital::{self, VITALS, Vital, is_from_the_watch};
 use jiff::ToSpan;
 use jiff::civil::Date;
 
@@ -364,7 +365,7 @@ fn is_amount(word: &str) -> bool {
 }
 
 fn is_measure(word: &str, known: &Known) -> bool {
-    MEASURES.iter().any(|(typed, _, _)| *typed == word) || known.measures.contains_key(word)
+    Vital::typed(word).is_some() || known.measures.contains_key(word)
 }
 
 fn without_mark(day: Suggestion) -> Suggestion {
@@ -385,14 +386,14 @@ fn first_words(known: &Known) -> impl Iterator<Item = Suggestion> {
 }
 
 fn measures(known: &Known) -> impl Iterator<Item = Suggestion> {
-    let built_in = MEASURES.iter().filter(|(typed, name, _)| typed == name);
-    let own = known.measures.keys().filter(|name| !MEASURES.iter().any(|(_, known, _)| known == name));
-    built_in.map(|(_, name, unit)| (*name, *unit)).chain(own.map(|name| (name.as_str(), ""))).map(
+    let built_in = VITALS.iter().filter(|vital| vital.words.contains(&vital.name));
+    let own = known.measures.keys().filter(|name| Vital::named(name).is_none() && !is_from_the_watch(name));
+    built_in.map(|vital| (vital.name, vital.unit)).chain(own.map(|name| (name.as_str(), ""))).map(
         |(name, usual)| {
             let measure = known.measures.get(name);
             let unit = measure.and_then(|measure| measure.unit.as_deref()).unwrap_or(usual);
             let about = match measure.and_then(|measure| measure.latest) {
-                Some(latest) => format!("last time {} {unit}", trimmed(latest)),
+                Some(latest) => format!("last time {}", vital::told(name, latest, unit)),
                 None => format!("in {unit}"),
             };
             suggestion(name, about.trim())

@@ -28,6 +28,7 @@ mod suggest;
 mod talk;
 mod tasks;
 mod timeline;
+mod watch;
 mod window;
 mod writing;
 
@@ -51,9 +52,11 @@ use consent::{HOW_TO_SAY_WHY, Questions};
 use filters::{Draft, FilterStep};
 use find::Finder;
 use health::Measurer;
+pub use health::OwnMeasure;
 use jiff::civil::Date;
 use jiff::{Timestamp, ToSpan, Zoned};
 use library::Rated;
+use life_agent::garmin::Garmin;
 use life_core::action;
 use life_core::calendar::day_to_go;
 use life_core::capture::{
@@ -70,6 +73,7 @@ use life_core::text::value_text;
 use life_core::text::with_capital;
 use life_core::timer::Keeper;
 use life_core::today::{Entry, find_entry};
+use life_core::tracked::Thing;
 use life_core::views::Views;
 use life_core::{Author, Change, Fields, Snapshot, Store, fields};
 use lists::Naming;
@@ -80,9 +84,11 @@ use sheet::Overlay;
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 use talk::Chat;
 pub use talk::{Assistant, Connect};
+use watch::Watching;
 use window::Anchor;
 use writing::Writer;
 
@@ -112,6 +118,7 @@ pub struct Options {
     pub outside: Outside,
     pub is_demo: bool,
     pub assistant: Assistant,
+    pub watch: Option<Arc<Garmin>>,
 }
 
 #[derive(Clone)]
@@ -181,6 +188,7 @@ struct Inner {
     typing: RefCell<Typing>,
     form: RefCell<Option<Rc<Form>>>,
     overlay: Overlay,
+    watching: Watching,
     journal_day: Cell<Option<Date>>,
     press: RefCell<Option<pointer::Press>>,
     nudge_number: Cell<u64>,
@@ -281,6 +289,7 @@ impl Ui {
             typing: RefCell::new(Typing::Nothing),
             form: RefCell::new(None),
             overlay,
+            watching: Watching::new(options.watch.clone()),
             journal_day: Cell::new(None),
             press: RefCell::new(None),
             nudge_number: Cell::new(0),
@@ -333,6 +342,7 @@ impl Ui {
         ui.notice_reminders();
         ui.show_reminder();
         ui.follow_files();
+        ui.begin_with_the_watch();
         ui
     }
 
@@ -413,7 +423,11 @@ impl Ui {
             if ui.is_typing() {
                 return;
             }
-            if ui.is_reminding() {
+            if ui.is_alarming() {
+                ui.answer_alarm_with(key);
+                cx.stop_propagation();
+                cx.prevent_default();
+            } else if ui.is_reminding() {
                 ui.answer_with(key);
                 cx.stop_propagation();
                 cx.prevent_default();
@@ -518,6 +532,7 @@ impl Ui {
         self.listen_to_measurer();
         self.listen_to_answerer();
         self.listen_to_files();
+        self.listen_to_the_watch();
     }
 
     pub fn keep_what_is_typed(&self) {
@@ -559,6 +574,9 @@ impl Ui {
             });
             self.reveal();
             self.follow_files();
+            if page == Page::Health {
+                self.look_at_the_watch_again();
+            }
         }
     }
 
@@ -1074,6 +1092,7 @@ impl Ui {
                 .splice(0..0, earlier.map(|task| Change::set("entry", task, fields! { "top": false })));
         }
         let said = self.told(&capture);
+        let notes: String = capture.notes.iter().map(|note| format!(". {note}")).collect();
         let Some(references) = self.commit(capture.changes.clone()) else { return };
         let mut new =
             capture.changes.iter().zip(&references).filter_map(|(change, new)| row_for(change, new));
@@ -1092,8 +1111,9 @@ impl Ui {
                 format!("Saved: {}. Press u to undo", capture.summary)
             }
             () if is_the_one_thing(&capture) => format!("{}. Press u to undo", with_capital(&said)),
-            () => format!("Added {said}"),
+            () => format!("Added {said}{notes}"),
         });
+        self.tell_the_alarm(capture.alarm);
     }
 
     fn told(&self, capture: &Capture) -> String {
@@ -1437,7 +1457,11 @@ fn row_for(change: &Change, reference: &str) -> Option<RowId> {
         "account" | "target" => RowId::Account(reference),
         "balance" => RowId::Account(fields.get("account")?.as_str()?.to_owned()),
         "review" => RowId::Review(reference.parse().ok()?),
-        "measure" => RowId::Measure(fields.get("name")?.as_str()?.to_owned()),
+        "measure" => {
+            let name = fields.get("name")?.as_str()?;
+            RowId::Measure(Thing::of_measure(name).map_or(name, |thing| thing.name).to_owned())
+        }
+        "tracked" => RowId::Measure(reference),
         _ => return None,
     })
 }

@@ -613,7 +613,8 @@ impl Ui {
 
     fn show_on(&self, page: Page, what: &What) -> bool {
         self.go(page);
-        let id = row_of(what).filter(|id| self.shows(id));
+        let is_a_measure = page == Page::Health && matches!(what, What::Measure(_));
+        let id = row_of(what).filter(|id| is_a_measure || self.shows(id));
         let is_there = id.is_some();
         self.select(id);
         is_there

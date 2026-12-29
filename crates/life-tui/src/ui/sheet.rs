@@ -5,6 +5,7 @@ use crate::page::Page;
 use crate::setup::{Move, Setup};
 use crate::sheet::{Page as SheetPage, Sheet, Spot};
 use crate::theme::Palette;
+use crate::watching::{KeyStep, KeyWindow};
 use life_agent::agent::{Agent, Standing};
 use life_agent::keys::Secret;
 use life_agent::session::{Report, Session, Trouble};
@@ -34,6 +35,7 @@ enum News {
 enum Content {
     Setup(Box<Setup>),
     Settings(Box<Connections>),
+    Key(Box<KeyWindow>),
 }
 
 pub(super) struct Overlay {
@@ -87,10 +89,11 @@ impl Overlay {
 }
 
 impl Content {
-    fn connections(&mut self) -> &mut Connections {
+    fn connections(&mut self) -> Option<&mut Connections> {
         match self {
-            Self::Setup(setup) => &mut setup.connections,
-            Self::Settings(connections) => connections,
+            Self::Setup(setup) => Some(&mut setup.connections),
+            Self::Settings(connections) => Some(connections),
+            Self::Key(_) => None,
         }
     }
 
@@ -103,6 +106,7 @@ impl Content {
                 hints: connections.hints(),
                 ..SheetPage::default()
             },
+            Self::Key(window) => window.page(),
         }
     }
 
@@ -110,6 +114,7 @@ impl Content {
         match self {
             Self::Setup(setup) => setup.editing(),
             Self::Settings(connections) => connections.editing(),
+            Self::Key(window) => window.editing(),
         }
     }
 
@@ -117,6 +122,7 @@ impl Content {
         match self {
             Self::Setup(setup) => setup.keeps_what_is_typed(),
             Self::Settings(connections) => connections.keeps_what_is_typed(),
+            Self::Key(window) => window.keeps_what_is_typed(),
         }
     }
 
@@ -124,6 +130,7 @@ impl Content {
         match self {
             Self::Setup(setup) => setup.typed(text),
             Self::Settings(connections) => connections.typed(text),
+            Self::Key(window) => window.typed(text),
         }
     }
 
@@ -131,6 +138,7 @@ impl Content {
         match self {
             Self::Setup(setup) => setup.steer(key),
             Self::Settings(connections) => heeded(connections.steer(key)),
+            Self::Key(window) => Move::Key(window.steer(key)),
         }
     }
 
@@ -138,6 +146,7 @@ impl Content {
         match self {
             Self::Setup(setup) => setup.click(spot),
             Self::Settings(connections) => heeded(connections.click(spot)),
+            Self::Key(window) => Move::Key(window.click(spot)),
         }
     }
 }
@@ -205,6 +214,28 @@ impl Ui {
         self.open_sheet(Content::Settings(Box::new(Connections::new(self.preferences(), false))));
     }
 
+    pub(super) fn open_the_key_window(&self) {
+        self.open_sheet(Content::Key(Box::default()));
+    }
+
+    pub(super) fn close_the_key_window(&self) {
+        if matches!(&*self.0.overlay.content.borrow(), Some(Content::Key(_))) {
+            self.close_sheet();
+        }
+    }
+
+    pub(super) fn tell_the_key_window(&self, problem: &str) -> bool {
+        let is_open = match &mut *self.0.overlay.content.borrow_mut() {
+            Some(Content::Key(window)) => {
+                window.failed(problem);
+                true
+            }
+            _ => false,
+        };
+        self.show_sheet();
+        is_open
+    }
+
     fn open_sheet(&self, content: Content) {
         self.forget_half_a_command();
         let overlay = &self.0.overlay;
@@ -255,7 +286,7 @@ impl Ui {
     fn steer_sheet(&self, key: &KeyEvent) -> bool {
         let next = self.0.overlay.content.borrow_mut().as_mut().map(|content| content.steer(key));
         match next {
-            None | Some(Move::PassOn) => false,
+            None | Some(Move::PassOn | Move::Key(KeyStep::PassOn)) => false,
             Some(next) => {
                 self.follow(next);
                 true
@@ -270,7 +301,7 @@ impl Ui {
             .content
             .borrow_mut()
             .as_mut()
-            .map(|content| content.connections().preferences.clone());
+            .and_then(|content| Some(content.connections()?.preferences.clone()));
         if let Some(preferences) = preferences {
             self.keep_preferences(&preferences);
         }
@@ -283,9 +314,12 @@ impl Ui {
                 }
                 return;
             }
+            Move::Key(KeyStep::Leave) => return self.close_sheet(),
+            Move::Key(KeyStep::OpenKeyPage) => self.open_the_key_page(),
+            Move::Key(KeyStep::Connect(key, days)) => self.check_the_key(key, days),
             Move::Finish => return self.finish_setup(),
             Move::Assistant(wish) => self.grant(wish),
-            Move::Stay | Move::PassOn => {}
+            Move::Stay | Move::PassOn | Move::Key(KeyStep::Stay | KeyStep::PassOn) => {}
         }
         self.show_sheet();
     }
@@ -383,9 +417,7 @@ impl Ui {
 
     fn fail_trial(&self, trouble: &Trouble) {
         self.end_trial();
-        if let Some(content) = &mut *self.0.overlay.content.borrow_mut() {
-            content.connections().failed(trouble);
-        }
+        self.tell_connections(|connections| connections.failed(trouble));
     }
 
     fn hear_sheet(&self) {
@@ -410,7 +442,7 @@ impl Ui {
                         .content
                         .borrow_mut()
                         .as_mut()
-                        .map(|content| content.connections().connected(models));
+                        .and_then(|content| Some(content.connections()?.connected(models)));
                     self.follow(wish.map_or(Move::Stay, heeded));
                 }
                 News::Report(number, Report::Failed(trouble)) if number == now => self.fail_trial(&trouble),
@@ -421,15 +453,16 @@ impl Ui {
     }
 
     fn tell_connections(&self, tell: impl FnOnce(&mut Connections)) {
-        if let Some(content) = &mut *self.0.overlay.content.borrow_mut() {
-            tell(content.connections());
+        if let Some(connections) = self.0.overlay.content.borrow_mut().as_mut().and_then(Content::connections)
+        {
+            tell(connections);
         }
     }
 
     fn pulse_sheet(&self) {
         let is_connecting = {
             let mut content = self.0.overlay.content.borrow_mut();
-            let connections = content.as_mut().map(Content::connections);
+            let connections = content.as_mut().and_then(Content::connections);
             connections.is_some_and(|connections| {
                 connections.pulse();
                 connections.is_connecting()

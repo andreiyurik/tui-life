@@ -153,6 +153,7 @@ impl Stage {
             outside: Outside::untouched(folder.path().join("home")),
             page: Page::Cockpit,
             is_demo: true,
+            watch: None,
             assistant: Assistant {
                 connect: Box::new(move |agent, server| {
                     starts.borrow_mut().push(agent);

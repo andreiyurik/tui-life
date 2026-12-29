@@ -26,7 +26,7 @@ impl Private {
     pub fn of_kind(kind: &str) -> Option<Self> {
         match kind {
             "transaction" | "balance" | "account" | "budget" | "bill" | "rate" => Some(Self::Money),
-            "measure" | "target" => Some(Self::Health),
+            "measure" | "target" | "tracked" => Some(Self::Health),
             _ => None,
         }
     }
@@ -34,7 +34,7 @@ impl Private {
     pub fn of_goal(goal: &GoalNow) -> Option<Self> {
         match goal {
             goal if goal.follows_money => Some(Self::Money),
-            goal if is_about_the_body(&goal.measure) => Some(Self::Health),
+            goal if is_about_the_body(&goal.measure, &goal.unit) => Some(Self::Health),
             _ => None,
         }
     }

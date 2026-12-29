@@ -644,11 +644,13 @@ impl Ui {
             RowId::Item(reference) => (Change::drop("item", reference), "Dropped"),
             RowId::Review(week) => (Change::drop("review", week.to_string()), "Dropped"),
             RowId::Measure(name) => {
-                let day = self.0.screen.with(|screen| screen.measure(&name).map(|measure| measure.day));
-                let reference = format!("{name}/{}", day.unwrap_or(self.today()));
-                (Change::drop("measure", reference), "Dropped the last value of")
+                self.drop_measure(&name, None, &format!("Dropped the last value of: {title}"));
+                return;
             }
-            RowId::MeasureDay(name, day) => (Change::drop("measure", format!("{name}/{day}")), "Dropped"),
+            RowId::MeasureDay(name, day) => {
+                self.drop_measure(&name, Some(day), &format!("Dropped: {title}"));
+                return;
+            }
             RowId::Calendar => {
                 let how =
                     if self.is_on_calendar() { "{ and } go between things" } else { "Tab goes to the list" };

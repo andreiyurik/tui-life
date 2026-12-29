@@ -223,6 +223,7 @@ fn noun(kind: &str, fields: &Fields) -> String {
         ("countdown", Some(own_type @ ("birthday" | "anniversary"))) => own_type.to_owned(),
         ("focus", _) => "focus time".to_owned(),
         ("matrix", _) => "field of the matrix".to_owned(),
+        ("tracked", _) => "choice for Health".to_owned(),
         _ => kind.to_owned(),
     }
 }

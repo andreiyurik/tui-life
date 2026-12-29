@@ -4,6 +4,8 @@ use crate::details::Detail;
 use crate::focus::RhythmPart;
 use crate::keys::Act;
 use crate::theme::{Palette, Rgb};
+use crate::ui::OwnMeasure;
+use crate::watching::WatchWish;
 use life_core::arrange::{Grouping, Sorting};
 use life_core::countdown::CountdownState;
 use life_core::habit::HabitState;
@@ -89,6 +91,9 @@ pub enum Pick {
     Remove(&'static str),
     Attach(String),
     Manager(Option<&'static str>),
+    Follow(String),
+    FollowOwn(OwnMeasure),
+    Watch(WatchWish),
     Archive,
     BringBack,
     DropList,

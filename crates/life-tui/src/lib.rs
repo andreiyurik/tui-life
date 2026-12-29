@@ -1,3 +1,4 @@
+mod alarm;
 pub mod bigtext;
 pub mod board;
 pub mod body;
@@ -53,4 +54,5 @@ pub mod timegrid;
 pub mod timeline;
 pub mod typing_window;
 pub mod ui;
+pub mod watching;
 pub mod weeks;

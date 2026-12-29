@@ -761,3 +761,13 @@ fn a_project_named_all_is_found() {
     assert!(run(&["show", "project", "one", "for", "all"]).starts_with("# One for all\n"));
     assert!(run(&["show", "project", "one", "for"]).starts_with("# One for\n"));
 }
+
+#[test]
+fn garmin_is_not_asked_before_the_person_connected_it_and_never_for_an_assistant() {
+    let folder = TempDir::new().unwrap();
+    let asked = life(folder.path(), &["garmin", "check"]);
+    let told = String::from_utf8_lossy(&asked.stderr).into_owned();
+    assert!(!asked.status.success() && told.contains("Garmin is not connected"), "{told}");
+    let asked = life(folder.path(), &["garmin", "check", "--llm"]);
+    assert!(String::from_utf8_lossy(&asked.stderr).contains("only the person asks Garmin"));
+}

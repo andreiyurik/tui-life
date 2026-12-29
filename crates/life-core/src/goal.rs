@@ -5,6 +5,7 @@ use crate::series::{self, Point, Series, days_between};
 use crate::store::{Record, Store};
 use jiff::civil::Date;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::collections::BTreeMap;
 
 const ON_TRACK_MARGIN: f64 = 0.05;
@@ -87,7 +88,10 @@ pub fn private_ones(
         let follows_money = !measures.contains_key(measure) && book.is_a_measure(measure);
         let kind = match follows_money {
             true => Private::Money,
-            false => is_about_the_body(measure).then_some(Private::Health)?,
+            false => {
+                let unit = record.fields.get("unit").and_then(Value::as_str).unwrap_or_default();
+                is_about_the_body(measure, unit).then_some(Private::Health)?
+            }
         };
         Some((record.reference.clone(), kind))
     };

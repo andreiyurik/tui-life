@@ -71,7 +71,7 @@ impl Ui {
                 || screen.tasks.carrying.is_some()
                 || screen.draft.as_ref().is_some_and(|draft| !draft.is_nudged())
         };
-        self.is_typing() || self.is_reminding() || self.0.screen.with(holds_something)
+        self.is_typing() || self.is_reminding() || self.is_alarming() || self.0.screen.with(holds_something)
     }
 
     fn keeps_what_is_typed(&self) -> bool {

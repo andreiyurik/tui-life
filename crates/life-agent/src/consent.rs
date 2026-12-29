@@ -1,6 +1,7 @@
 use life_core::event::{Fields, Value};
 use life_core::occurrence::origin;
 use life_core::project::PROJECT;
+use life_core::vital::is_from_the_watch;
 use life_core::{Change, Store};
 
 const MOST_SAVED_AT_ONCE: usize = 12;
@@ -50,6 +51,9 @@ pub fn may_undo<'a>(kinds: impl IntoIterator<Item = &'a str>) -> bool {
 
 fn is_small(change: &Change, store: &Store) -> bool {
     let Change::Set { kind, fields, .. } = change else { return false };
+    if kind == "measure" && change.reference().is_some_and(|name| is_from_the_watch(&name)) {
+        return false;
+    }
     let removes = fields.get("state").and_then(Value::as_str) == Some("dropped");
     let known = change.reference().and_then(|reference| {
         store.record(kind, &reference).or_else(|| store.record(kind, origin(&reference)?))
