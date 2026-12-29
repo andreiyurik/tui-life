@@ -96,6 +96,8 @@ impl Finder {
     }
 }
 
+const HINT_GAP: &str = "   ";
+
 fn hint_for(target: Option<&Target>, deeds: &[(Deed, &'static str, &'static str)]) -> String {
     let first = match target {
         None => return "Esc closes".to_owned(),
@@ -114,7 +116,7 @@ fn hint_for(target: Option<&Target>, deeds: &[(Deed, &'static str, &'static str)
         hints.extend(with_keys.map(|(_, told, key)| format!("{key} {}", told.to_lowercase())));
     }
     hints.push(if is_acting { "Esc goes back" } else { "Esc closes" }.to_owned());
-    hints.join("   ")
+    hints.join(HINT_GAP)
 }
 
 impl Ui {
@@ -151,6 +153,35 @@ impl Ui {
             cx.prevent_default();
             cx.stop_propagation();
         });
+        let ui = self.clone();
+        finder.hint.on_mouse(move |cx, event| {
+            if event.kind == MouseEventKind::Down(MouseButton::Left) {
+                let x = f64::from(event.x) - ui.0.finder.hint.rect().screen_x;
+                ui.click_on_finder_hint(x.max(0.0) as usize);
+                cx.prevent_default();
+                cx.stop_propagation();
+            }
+        });
+    }
+
+    fn click_on_finder_hint(&self, x: usize) {
+        let told = self.finder_hint();
+        let mut start = 0;
+        for hint in told.split(HINT_GAP) {
+            let end = start + hint.chars().count();
+            if (start..end).contains(&x) {
+                match hint.split(' ').next() {
+                    Some("Enter") => self.follow_found(),
+                    Some("Tab") => self.offer_deeds(),
+                    Some("Ctrl+D") => self.do_with_key(&[Deed::Finish, Deed::Reopen]),
+                    Some("Ctrl+T") => self.do_with_key(&[Deed::Today]),
+                    _ if self.0.finder.acting.borrow().is_some() => self.return_to_found(),
+                    _ => self.close_finder(),
+                }
+                return;
+            }
+            start = end + HINT_GAP.len();
+        }
     }
 
     pub(super) fn is_finding(&self) -> bool {
@@ -283,13 +314,16 @@ impl Ui {
     }
 
     fn tell_in_finder(&self) {
-        let finder = &self.0.finder;
-        let chosen = finder.chosen();
+        self.0.finder.hint.set_text(self.finder_hint());
+    }
+
+    fn finder_hint(&self) -> String {
+        let chosen = self.0.finder.chosen();
         let deeds = match &chosen {
             Some(Target::Thing(what)) => self.0.screen.with(|screen| deeds(what, screen)),
             _ => Vec::new(),
         };
-        finder.hint.set_text(hint_for(chosen.as_ref(), &deeds));
+        hint_for(chosen.as_ref(), &deeds)
     }
 
     pub fn found(&self) -> Vec<String> {

@@ -406,11 +406,29 @@ fn paint_scale(
     if screen.choices().shows_focus {
         paint_focus(canvas, area, screen, frame, rows, offset);
     }
+    mark_scale(screen, area, frame, rows, offset);
     if offset > 0 {
         canvas.text(area.x, area.y, "↑", muted);
     }
     if offset + area.height < rows.count() {
         canvas.text(area.x, area.bottom() - 1, "↓", muted);
+    }
+}
+
+fn mark_scale(screen: &Screen, area: Area, frame: &Frame, rows: Rows, offset: i32) {
+    let page = (area.height - 2).max(1);
+    if offset > 0 {
+        screen.mark(Area::new(area.x, area.y, 2, 1), Hit::Hours(-page));
+    }
+    if offset + area.height < rows.count() {
+        screen.mark(Area::new(area.x, area.bottom() - 1, 2, 1), Hit::Hours(page));
+    }
+    for y in area.y..area.bottom().min(area.y + rows.count() - offset) {
+        let row = offset + y - area.y;
+        if !rows.is_folded(row) {
+            let hour = Area::new(area.x, y, frame.x(0) - area.x, 1);
+            screen.mark(hour, Hit::Place(Place::Time(screen.calendar.day, rows.covers(row))));
+        }
     }
 }
 

@@ -68,6 +68,7 @@ pub enum Tone {
     Planned,
     Late,
     InList,
+    Goal,
     Priority(Priority),
 }
 
@@ -250,7 +251,7 @@ pub fn rows(screen: &Screen, entry: &Entry, room: Room<'_>, measure: Measure<'_>
         rows.push(field(Detail::Tags, "Tags", tags, Tone::Plain));
     }
     if let Some(goal) = entry.goal.as_deref().and_then(|goal| screen.data.today.goal_title(goal)) {
-        rows.push(field(Detail::Goal, "Goal", goal.to_owned(), Tone::Plain));
+        rows.push(field(Detail::Goal, "Goal", goal.to_owned(), Tone::Goal));
     }
     rows.push(DetailRow::still(Look::Gap));
     rows.extend(chips(missing(screen, entry), room.width, measure));

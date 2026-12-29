@@ -175,7 +175,7 @@ fn paint_header(
     let title = titles.iter().find(|title| canvas.width_of(title) <= room).or(titles.last());
     let title = canvas.fit(title.map_or("", String::as_str), room);
     let color = if screen.calendar.column == Column::Tasks { palette.accent } else { palette.bright };
-    x = canvas.text(x, line.y, &title, Ink::new(color).bold());
+    x = place(canvas, x, &title, Ink::new(color).bold(), Hit::Act(Act::GoToDay));
     x = place(canvas, x, " ›", Ink::new(palette.text), Hit::Period(1));
     if !is_today_shown && x + 8 <= end {
         x = place(canvas, x + 2, "today", muted, Hit::Today);

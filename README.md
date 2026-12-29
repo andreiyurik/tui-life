@@ -100,6 +100,8 @@ The left column has Today, Tomorrow, Next 7 days, Inbox, All and Done, then your
 
 In the right column `Enter` changes the selected line in place and `dd` takes it away. In the details `Enter` starts a new line, and `Esc` or a click elsewhere saves. When the text changed on another device meanwhile, both versions are kept.
 
+`→` on a task means that it leads to a goal, with its name when there is room. In the details a click on the goal, or `gl`, opens it, and "change" chooses another one.
+
 With a list selected in the left column:
 
 | Key | What it does |
@@ -183,23 +185,25 @@ Drag a bar to move it, or one of its ends to change the first or the last day. D
 
 ## Projects and their files
 
-A project is a list of tasks with folders and files attached to it, so the board, the calendar and the timer work for it as they are. `0` opens the page: your projects at the left, the selected one in the middle with its tasks, folders and files by type, and what is selected or changed last at the right.
+A project is a list of tasks with folders and files attached to it, so the board, the calendar and the timer work for it as they are. `0` opens a desk. At the top lie the folders of your projects in the colors of their lists, below them the things of the chosen one as sheets, the one changed last first: a folder, a table, a document, a photo. A yellow note holds the goals the tasks lead to and what is left to do. A click on a goal opens it.
 
-A selected photo, table or text is seen at the right without opening it: `xlsx`, `xls`, `ods` and `csv` as a table, photos in full color where the terminal can show them (foot, kitty, Ghostty, WezTerm), and notes as text. Other files show their size and date.
+Under the note stands what is selected, with its full name. A photo, table or text is seen there without opening it, when there is room: `xlsx`, `xls`, `ods` and `csv` as a table, photos in full color where the terminal can show them (foot, kitty, Ghostty, WezTerm), and notes as text.
 
-Under your projects stand All tables, All photos and All documents: the files of every project together, by month, the newest first.
+The piles at the right, Tables, Photos and Documents, hold the files of every project together, by month, the newest first.
 
-`Plan.xlsx`, `Plan v2.xlsx` and `Plan copy 2026-12-10.xlsx` in one folder are versions of one file. Only the one changed last is shown, with `▸ 2 older` beside it.
+`Plan.xlsx`, `Plan v2.xlsx` and `Plan copy 2026-12-10.xlsx` in one folder are versions of one file. Only the one changed last is shown, with another sheet behind it. A click on that sheet or `z` lays the older ones beside it. In a very small window the desk is a plain list.
 
 Files stay where they are. Life keeps only the path, and never moves, changes or deletes a file.
 
 | Key | What it does |
 | --- | --- |
 | `+` | Attaches a folder or a file. Type a part of its name, or a path such as `~/Doc`; `Tab` goes into a folder. `Enter` attaches, a second `Enter` takes it off, and the window stays for the next one until `Esc` |
-| `Enter` or `l` | Goes into the project, opens a file in its program, opens a folder in the file manager |
+| `h` `j` `k` `l` | The folder, file or task beside, below or above |
+| `Tab` | From the folders to the files, then to the note |
+| `Enter` | Goes into the project, opens a file in its program, opens a folder in the file manager, opens a task or a goal. A second click does the same |
 | `Space` | Looks closer at a file over the whole page. There `j` and `k` go to the next file, `J` and `K` scroll, `h` and `l` move through the columns of a table, and `Space` or `Esc` closes it |
 | `z` | Shows or hides the older versions of a file |
-| `h` | Back to the projects |
+| `Esc` | Back to the folder of the project |
 | `y` | Opens the folder of what is selected in the file manager |
 | `o` | Opens the note of the project in Obsidian, or your vault when the project has no note |
 | `S` | Chooses the file manager |
@@ -395,7 +399,7 @@ The Review shows every week that has records. The greener a square, the more tim
 
 ## Statistics
 
-`/` and "Statistics", `v` on the Review page, or `Tab` in Focus. One look answers for a day, a week, a month or a year: how many tasks you finished and how many in the period before, how many on time, late or without a date, the same by list, tag and priority, the days your habits were kept, and your focus time.
+`/` and "Statistics", `v` on the Review page, or `Tab` in Focus. One look answers for a day, a week, a month or a year: how many tasks you finished and how many in the period before, how many on time, late or without a date, the same by list, tag and priority, the days your habits were kept, and your focus time. A click on a list, a tag, a task or a habit there opens it.
 
 | Key | What it does |
 | --- | --- |
@@ -576,7 +580,7 @@ life ledger > life.journal
 life guide
 ```
 
-`life show tasks` prints the tasks of one list: `today`, `tomorrow`, `next`, `inbox`, `all`, `done`, `~work`, `#calls` or the name of a filter. `life find` looks for words in everything and prints each match with its kind and ref. `life show board ~work by priority` prints the columns of a board, `life show matrix` the four fields with their rules, and `life show timeline` the tasks from their first to their last day, for the days you name. `life show calendar` prints some days with their things, how long they take and the free time between 7:00 and 21:00: `2026-12-28..2027-01-03`, `mon..fri`, `tomorrow`, `next` or `2027-01`. `life show focus` prints the focused time of `today`, `week`, `month`, `year` or `"last week"` by list, tag and task. `life show statistics` prints what the statistics show for the same periods, `life show habits` the amounts of every day, and `life show projects` each project with its open tasks and attached paths. `life due --notify` sends a desktop notification only when something is due: a bill, a deadline, the weekly review, a tape measurement or old account balances. `life remind` waits for reminders and sends each one on time; `life remind --once` sends what is due now and ends. `life status` counts the days of your life and the free ones among them. `life ledger` exports the money as an hledger journal. `life guide` prints the instructions for an LLM assistant, and `life apply` lets it write many changes at once, all or nothing.
+`life show tasks` prints the tasks of one list: `today`, `tomorrow`, `next`, `inbox`, `all`, `done`, `~work`, `#calls` or the name of a filter. `life find` looks for words in everything and prints each match with its kind and ref. `life show board ~work by priority` prints the columns of a board, `life show matrix` the four fields with their rules, and `life show timeline` the tasks from their first to their last day, for the days you name. `life show calendar` prints some days with their things, how long they take and the free time between 7:00 and 21:00: `2026-12-28..2027-01-03`, `mon..fri`, `tomorrow`, `next` or `2027-01`. `life show focus` prints the focused time of `today`, `week`, `month`, `year` or `"last week"` by list, tag and task. `life show statistics` prints what the statistics show for the same periods, `life show habits` the amounts of every day, and `life show projects` each project with its open tasks and attached paths. `life due --notify` sends a desktop notification only when something is due: a bill, a deadline, the weekly review, a tape measurement or old account balances. `life remind` waits for reminders and sends each one on time; `life remind --once` sends what is due now and ends. `life status` counts the days of your life and the free ones among them. `life ledger` exports the money as an hledger journal. `--help` or `-h` after any command only prints the help, and a word such as `--halp` that a command does not know is refused: nothing is saved then. `life guide` prints the instructions for an LLM assistant, and `life apply` lets it write many changes at once, all or nothing.
 
 ## Parts
 

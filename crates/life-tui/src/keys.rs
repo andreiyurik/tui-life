@@ -157,7 +157,9 @@ impl Where {
             Self::OnCalendar => page == Page::Calendar,
             Self::NotOnCalendar => page != Page::Calendar,
             Self::NotOnTasks => page != Page::Tasks,
-            Self::BesidePanes => !matches!(page, Page::Library | Page::Health | Page::Goals | Page::Review),
+            Self::BesidePanes => {
+                !matches!(page, Page::Library | Page::Health | Page::Goals | Page::Review | Page::Projects)
+            }
             Self::OnHealth => page == Page::Health,
             Self::OnReview => page == Page::Review,
             Self::OnMoney => page == Page::Money,
@@ -270,7 +272,7 @@ pub const SHORTCUTS: &[Shortcut] = &[
     on_projects(Act::Open, "Enter", "open, or into the project"),
     on_projects(Act::Longer, "+", "attach a folder or a file"),
     with_next(on_projects(Act::Toggle, "Space", "look closer")),
-    on_projects(Act::Fold, "z", "versions"),
+    on_projects(Act::Fold, "z", "older versions"),
     on_projects(Act::MoveDown, "J K", "scroll a closer look"),
     with_next(told(Where::OnProjects, shortcut(Act::OpenFolder, &["y"], "y", "its folder"))),
     on_projects(Act::AddList, "o", "Obsidian"),
@@ -308,6 +310,7 @@ pub const SHORTCUTS: &[Shortcut] = &[
     hidden(Act::PreviousGroup, &["{"]),
     told(Where::BesidePanes, shortcut(Act::Right, &["l", "right"], "h l", "column, panel or day")),
     on_library(Act::Right, "h l", "the thing beside"),
+    on_projects(Act::Right, "h l", "the folder or file beside"),
     hidden(Act::Left, &["h", "left"]),
     outside(shortcut(Act::NextPane, &["tab"], "Tab", "next panel")),
     hidden(Act::PreviousPane, &["shift+tab"]),

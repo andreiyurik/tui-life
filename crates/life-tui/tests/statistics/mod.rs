@@ -1,4 +1,5 @@
 use super::*;
+use life_core::filter::Filter;
 use life_core::focus::Period;
 use life_tui::focus::{FocusView, Sorting};
 
@@ -209,4 +210,43 @@ fn a_small_window_still_answers_everything() {
     assert!(text.lines().skip(focus).all(is_inside), "{text}");
     stage.click(&Hit::Statistics(Period::Week, date(2026, 12, 14)));
     assert_eq!(stage.look(), (FocusView::Everything, Period::Week, date(2026, 12, 14)));
+}
+
+#[test]
+fn lists_tags_and_tasks_in_the_statistics_open_with_a_click() {
+    let stage = Stage::demo_of_today(Page::Tasks, (130, 44));
+    let work = Filter::List("work".to_owned());
+    stage.open_statistics();
+    stage.click(&Hit::ShowTasks(work.clone()));
+    assert_eq!(stage.page(), Page::Tasks);
+    assert_eq!(stage.ui.screen().with(|screen| screen.tasks.which.clone()), work);
+    stage.open_statistics();
+    stage.press(&["tab"]);
+    let task = stage.hits().into_iter().find_map(|(_, hit)| match hit {
+        Hit::ShowTask(task) => Some(task),
+        _ => None,
+    });
+    let task = task.expect("a task to open");
+    stage.click(&Hit::ShowTask(task.clone()));
+    assert_eq!((stage.page(), stage.selected()), (Page::Tasks, RowId::Entry(task)));
+    stage.open_statistics();
+    stage.press(&["tab"]);
+    let habit = stage.hits().into_iter().find(|(_, hit)| matches!(hit, Hit::ShowOnGoals(RowId::Habit(_))));
+    stage.click(&habit.expect("a habit to open").1);
+    assert_eq!(stage.page(), Page::Goals);
+}
+
+#[test]
+fn the_range_and_the_words_over_the_records_are_buttons() {
+    let stage = Stage::demo_of_today(Page::Tasks, (130, 44));
+    stage.open_statistics();
+    stage.press(&["tab"]);
+    stage.click_text("a add");
+    assert_eq!(stage.ui.capture_text(), "focus ");
+    stage.press(&["escape", "escape"]);
+    stage.open_statistics();
+    stage.click_text("21 to 27 December");
+    stage.app.type_text("2026-12-10");
+    stage.press(&["enter"]);
+    assert_eq!(stage.look().2, date(2026, 12, 10));
 }

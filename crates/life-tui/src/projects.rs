@@ -5,7 +5,7 @@ use crate::screen::{RowId, Screen};
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use life_core::files::{FileNow, FileType, Found, look_into, path_from_text, text_of_path};
-use life_core::filter::Filter;
+use life_core::goal::GoalNow;
 use life_core::project::{Attachment, Project};
 use life_core::today::{Entry, EntryType};
 use life_core::versions::{Family, families};
@@ -13,9 +13,7 @@ use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 
-const FILES_AT_FIRST: usize = 8;
-const COLLECTED_AT_FIRST: usize = 200;
-const TASKS_AT_FIRST: usize = 4;
+const FILES_AT_FIRST: usize = 200;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PlaceNow {
@@ -31,6 +29,7 @@ pub struct Contents {
     places: BTreeMap<String, PlaceNow>,
     groups: BTreeMap<FileType, Vec<FileNow>>,
     families: BTreeMap<FileType, Vec<Family>>,
+    by_change: Vec<(FileType, usize)>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -69,6 +68,14 @@ impl Contents {
             });
             self.families.insert(*file_type, families(files));
         }
+        let places = self.families.iter().filter(|(file_type, _)| **file_type != FileType::Other);
+        let places = places.flat_map(|(file_type, all)| (0..all.len()).map(|at| (*file_type, at)));
+        let mut by_change: Vec<(FileType, usize)> = places.collect();
+        let changed = |(file_type, at): &(FileType, usize)| {
+            self.of(*file_type)[self.families(*file_type)[*at].newest].changed
+        };
+        by_change.sort_by_key(|place| Reverse(changed(place)));
+        self.by_change = by_change;
         self
     }
 
@@ -131,14 +138,6 @@ impl Contents {
     pub fn file(&self, path: &Path) -> Option<&FileNow> {
         self.of(FileType::of(path)).iter().find(|file| file.path == path)
     }
-
-    pub fn latest(&self, most: usize) -> Vec<&FileNow> {
-        let mut latest: Vec<&FileNow> =
-            self.groups.values().flat_map(|files| files.iter().take(most)).collect();
-        latest.sort_by_key(|file| Reverse(file.changed));
-        latest.truncate(most);
-        latest
-    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -172,31 +171,33 @@ pub struct ProjectsPage {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Line {
     Gap,
-    Heading { title: String, count: usize },
+    Heading(String),
     Row(RowId),
 }
 
-fn put_group(lines: &mut Vec<Line>, title: impl Into<String>, count: usize, rows: Vec<RowId>) {
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Section {
+    pub title: String,
+    pub rows: Vec<RowId>,
+}
+
+fn put_group(lines: &mut Vec<Line>, title: &str, rows: Vec<RowId>) {
     if rows.is_empty() {
         return;
     }
     if !lines.is_empty() {
         lines.push(Line::Gap);
     }
-    lines.push(Line::Heading { title: title.into(), count });
+    lines.push(Line::Heading(title.into()));
     lines.extend(rows.into_iter().map(Line::Row));
 }
 
 pub fn rows_in(lines: Vec<Line>) -> Vec<RowId> {
     let row = |line| match line {
         Line::Row(id) => Some(id),
-        Line::Gap | Line::Heading { .. } => None,
+        Line::Gap | Line::Heading(_) => None,
     };
     lines.into_iter().filter_map(row).collect()
-}
-
-const fn at_first(file_type: FileType) -> usize {
-    if matches!(file_type, FileType::Other) { 0 } else { FILES_AT_FIRST }
 }
 
 impl ProjectsPage {
@@ -331,7 +332,7 @@ impl Screen {
         self.projects.choose(&list);
         let row = RowId::File(path.to_owned());
         if !self.rows_of_project().contains(&row) {
-            self.projects.unfolded.insert(FileType::of(path));
+            self.projects.unfolded.insert(FileType::Other);
         }
         self.choose_row(row);
     }
@@ -376,18 +377,22 @@ impl Screen {
         tasks
     }
 
+    pub fn collections(&self) -> Vec<FileType> {
+        let everything = &self.projects.everything;
+        let is_there =
+            |file_type: &FileType| *file_type != FileType::Other && !everything.of(*file_type).is_empty();
+        FileType::ALL.into_iter().filter(is_there).collect()
+    }
+
     pub fn side_lines(&self) -> Vec<Line> {
         let row = |project: &Project| RowId::Project(project.list.clone());
         let (with, without): (Vec<&Project>, Vec<&Project>) =
             self.data.projects.all.iter().partition(|project| project.has_files());
-        let everything = &self.projects.everything;
-        let is_there =
-            |file_type: &FileType| *file_type != FileType::Other && !everything.of(*file_type).is_empty();
         let mut lines = Vec::new();
-        put_group(&mut lines, "Projects", with.len(), with.into_iter().map(row).collect());
-        let collections = FileType::ALL.into_iter().filter(is_there).map(RowId::Collection).collect();
-        put_group(&mut lines, "From all projects", 0, collections);
-        put_group(&mut lines, "Lists without files", without.len(), without.into_iter().map(row).collect());
+        put_group(&mut lines, "Projects", with.into_iter().map(row).collect());
+        put_group(&mut lines, "Lists without files", without.into_iter().map(row).collect());
+        let collections = self.collections().into_iter().map(RowId::Collection).collect();
+        put_group(&mut lines, "From all projects", collections);
         lines
     }
 
@@ -402,83 +407,96 @@ impl Screen {
         paths.map(|path| RowId::File(path.clone())).collect()
     }
 
-    fn put_files(&self, lines: &mut Vec<Line>, contents: &Contents, file_type: FileType) {
-        let (files, families) = (contents.of(file_type), contents.families(file_type));
-        let at_first = at_first(file_type);
-        let is_unfolded = self.projects.is_unfolded(file_type);
-        let is_whole = is_unfolded || families.len() == at_first + 1 && at_first > 0;
-        let shown = if is_whole { families.len() } else { at_first };
-        let mut rows: Vec<RowId> =
-            families.iter().take(shown).flat_map(|family| self.rows_of_family(files, family)).collect();
-        if families.len() > at_first && (!is_whole || is_unfolded) {
-            rows.push(RowId::MoreFiles(file_type));
-        }
-        put_group(lines, file_type.title(), files.len(), rows);
-    }
-
-    fn collected_lines(&self, file_type: FileType) -> Vec<Line> {
+    fn collected(&self, file_type: FileType) -> Vec<Section> {
         let contents = &self.projects.everything;
         let (files, families) = (contents.of(file_type), contents.families(file_type));
-        let is_unfolded = self.projects.is_unfolded(file_type);
-        let shown = if is_unfolded { families.len() } else { COLLECTED_AT_FIRST };
+        let shown = if self.projects.is_unfolded(file_type) { families.len() } else { FILES_AT_FIRST };
         let zone = TimeZone::system();
         let month =
             |family: &Family| files[family.newest].changed.to_zoned(zone.clone()).date().first_of_month();
-        let mut lines = Vec::new();
+        let mut sections = Vec::new();
         let mut before = 0;
         while let Some(first) = families.get(before).filter(|_| before < shown) {
             let this = month(first);
             let group: Vec<&Family> =
                 families[before..].iter().take_while(|family| month(family) == this).collect();
-            let count = group.iter().map(|family| 1 + family.older.len()).sum();
+            let count: usize = group.iter().map(|family| 1 + family.older.len()).sum();
             let seen = group.iter().take(shown - before);
             let rows = seen.flat_map(|family| self.rows_of_family(files, family)).collect();
-            put_group(&mut lines, this.strftime("%B %Y").to_string(), count, rows);
+            sections.push(Section { title: format!("{}  {count}", this.strftime("%B %Y")), rows });
             before += group.len();
         }
-        if families.len() > COLLECTED_AT_FIRST {
-            lines.push(Line::Row(RowId::MoreFiles(file_type)));
+        if let Some(last) = sections.last_mut().filter(|_| families.len() > FILES_AT_FIRST) {
+            last.rows.push(RowId::MoreFiles(file_type));
         }
-        lines
+        sections
     }
 
-    pub fn project_lines(&self) -> Vec<Line> {
+    pub fn goals_of_project(&self) -> Vec<&GoalNow> {
+        let Some(project) = self.project() else { return Vec::new() };
+        let tasks = self.tasks_of(&project.list);
+        let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
+        for goal in tasks.iter().filter_map(|task| task.goal.as_deref()) {
+            *counts.entry(goal).or_default() += 1;
+        }
+        let mut goals: Vec<&GoalNow> = counts.keys().filter_map(|goal| self.goal(goal)).collect();
+        goals.sort_by_key(|goal| Reverse(counts[goal.reference.as_str()]));
+        goals
+    }
+
+    pub fn note_rows(&self) -> Vec<RowId> {
+        let Some(project) = self.project() else { return Vec::new() };
+        let goals = self.goals_of_project().into_iter().map(|goal| RowId::Goal(goal.reference.clone()));
+        let tasks = self.tasks_of(&project.list).into_iter();
+        goals.chain(tasks.map(|task| RowId::Entry(task.reference.clone()))).collect()
+    }
+
+    pub fn sections(&self) -> Vec<Section> {
         if let Some(file_type) = self.collection() {
-            return self.collected_lines(file_type);
+            return self.collected(file_type);
         }
         let Some(project) = self.project() else { return Vec::new() };
-        let mut lines = Vec::new();
-        let tasks = self.tasks_of(&project.list);
-        let first = tasks.iter().take(TASKS_AT_FIRST).map(|task| RowId::Entry(task.reference.clone()));
-        let more = (tasks.len() > TASKS_AT_FIRST).then(|| RowId::List(Filter::List(project.list.clone())));
-        put_group(&mut lines, "To do", tasks.len(), first.chain(more).collect());
         let contents = self.contents();
         let is_a_file = |attachment: &&Attachment| {
             contents.and_then(|contents| contents.place(&attachment.path)) == Some(PlaceNow::File)
         };
-        let folders: Vec<RowId> = project
+        let mut rows: Vec<RowId> = project
             .attachments
             .iter()
             .filter(|attachment| !is_a_file(attachment))
             .map(|attachment| RowId::Attachment(attachment.reference.clone()))
             .collect();
-        put_group(&mut lines, "Folders", folders.len(), folders);
         if let Some(contents) = contents {
-            for file_type in FileType::ALL {
-                self.put_files(&mut lines, contents, file_type);
+            let is_unfolded = self.projects.is_unfolded(FileType::Other);
+            let shown = if is_unfolded { usize::MAX } else { FILES_AT_FIRST };
+            for (file_type, at) in contents.by_change.iter().take(shown) {
+                let family = &contents.families(*file_type)[*at];
+                rows.extend(self.rows_of_family(contents.of(*file_type), family));
+            }
+            if is_unfolded {
+                let others = contents.of(FileType::Other);
+                let families = contents.families(FileType::Other).iter();
+                rows.extend(families.flat_map(|family| self.rows_of_family(others, family)));
+            }
+            if self.hidden_files(FileType::Other) > 0 {
+                rows.push(RowId::MoreFiles(FileType::Other));
             }
         }
-        lines
+        vec![Section { title: String::new(), rows }]
     }
 
     pub fn rows_of_project(&self) -> Vec<RowId> {
-        rows_in(self.project_lines())
+        let things = self.sections().into_iter().flat_map(|section| section.rows);
+        self.note_rows().into_iter().chain(things).collect()
     }
 
     pub fn hidden_files(&self, file_type: FileType) -> usize {
-        let count = self.contents().map_or(0, |contents| contents.families(file_type).len());
-        let shown = if self.collection().is_some() { COLLECTED_AT_FIRST } else { at_first(file_type) };
-        count.saturating_sub(shown)
+        let Some(contents) = self.contents() else { return 0 };
+        let others = contents.families(file_type).len();
+        if self.collection().is_some() {
+            return others.saturating_sub(FILES_AT_FIRST);
+        }
+        contents.by_change.len().saturating_sub(FILES_AT_FIRST) + others
     }
 
     pub fn turn_versions(&mut self) -> bool {
@@ -497,11 +515,6 @@ impl Screen {
             self.choose_row(RowId::File(newest));
         }
         has_older
-    }
-
-    pub fn hidden_tasks(&self) -> usize {
-        let tasks = self.project().map_or(0, |project| self.tasks_of(&project.list).len());
-        tasks.saturating_sub(TASKS_AT_FIRST)
     }
 
     pub fn is_among_projects(&self) -> bool {
@@ -524,7 +537,7 @@ impl Screen {
             RowId::File(_) => "look closer",
             RowId::Attachment(_) => "open",
             RowId::MoreFiles(file_type) if self.projects.is_unfolded(*file_type) => "show fewer",
-            RowId::MoreFiles(_) | RowId::List(_) => "show all",
+            RowId::MoreFiles(_) => "show all",
             _ => return None,
         })
     }
@@ -545,13 +558,17 @@ impl Screen {
         let chosen = self.selected();
         match chosen {
             None => return hints,
-            Some(RowId::Project(_)) => hints.extend([("Enter", "go in"), ("+", "attach")]),
+            Some(RowId::Project(_)) => hints.extend([("Enter", "go in"), ("Tab", "tasks"), ("+", "attach")]),
+            Some(RowId::Goal(_)) => {
+                hints.extend([("Enter", "open the goal"), ("Esc", "folders")]);
+                return hints;
+            }
             Some(RowId::Collection(_)) => {
                 hints.extend([("Enter", "go in"), ("o", "Obsidian")]);
                 return hints;
             }
             Some(RowId::Entry(_)) => {
-                hints.extend([("Space", "done"), (">", "tomorrow"), ("f", "focus"), ("h", "projects")]);
+                hints.extend([("Space", "done"), (">", "tomorrow"), ("f", "focus"), ("Esc", "folders")]);
                 return hints;
             }
             Some(RowId::File(path)) => {
@@ -577,8 +594,8 @@ impl Screen {
             Some(RowId::Project(_)) => {
                 hints.extend([("i", "rename"), ("p", "color"), ("dd", "archive or delete")]);
             }
-            Some(RowId::Attachment(_)) => hints.extend([("dd", "take off"), ("h", "projects")]),
-            _ => hints.push(("h", "projects")),
+            Some(RowId::Attachment(_)) => hints.extend([("dd", "take off"), ("Esc", "folders")]),
+            _ => hints.push(("Esc", "folders")),
         }
         hints
     }
@@ -625,7 +642,6 @@ mod tests {
         assert_eq!((files("~/Blog"), files("~/Blog/photos")), (Some(3), Some(2)));
         assert_eq!(contents.place("~/other.csv"), Some(PlaceNow::File));
         assert_eq!(contents.place("~/gone"), Some(PlaceNow::Missing));
-        assert_eq!(contents.latest(3).len(), 3);
         assert!(contents.file(&home.path().join("other.csv")).is_some());
     }
 }

@@ -1,5 +1,6 @@
 use super::*;
 use life_core::files::FileType;
+use life_tui::desk::OnDesk;
 use std::fs;
 use std::path::Path;
 
@@ -51,54 +52,169 @@ impl Stage {
 }
 
 #[test]
-fn a_project_shows_its_tasks_and_its_files_by_type_with_the_newest_first() {
+fn a_project_lies_on_the_desk_with_its_tasks_and_its_files_the_newest_first() {
     let stage = Stage::on_projects(130, 44);
     assert_eq!(stage.selected(), RowId::Project("work".to_owned()));
-    stage.must_show(&[
-        "0 Projects",
-        "Lists without files",
-        "To do  ",
-        "Folders  1",
-        "~/Work/Website",
-        "8 files",
-    ]);
-    stage.must_show(&[
-        "Tables  4",
-        "Photos  3",
-        "Documents  2",
-        "Changed last",
-        "9 files",
-        "+ Attach",
-        "y tfm",
-    ]);
+    stage.must_show(&["0 Projects", "To do in Work", "Website", "8 files", "Tables 5", "Photos 4"]);
+    stage.must_show(&["4 tables, 3 photos, 2 documents", "9 files, newest first", "+ Attach", "y tfm"]);
     assert_eq!(stage.line_with("Send the invoice").matches("Work").count(), 0);
     let frame = stage.app.text();
     let at = |text: &str| frame.find(text).unwrap_or_else(|| panic!("no {text} in\n{frame}"));
-    assert!(at("Visitors.csv") < at("Prices 2027.csv"));
-    assert!(at("Prices 2027.csv") < at("Competitors v2.csv"));
-    stage.press(&["j"]);
+    assert!(at("Launch page.md") < at("Visitors.csv") && at("Visitors.csv") < at("Prices…027.csv"));
+    assert!(at("Prices…027.csv") < at("Compet… v2.csv"));
+    stage.press(&["l"]);
     assert_eq!(stage.selected(), RowId::Project("home".to_owned()));
     stage.wait_for_files();
-    stage.must_show(&["~/Home/Kitchen", "Plan.png", "2 files"]);
+    stage.must_show(&["Kitchen", "Plan.png", "2 files"]);
 }
 
 #[test]
-fn moving_up_and_down_stays_among_the_projects_or_inside_one() {
-    let stage = Stage::on_projects(130, 44);
-    stage.press(&["shift+g"]);
-    assert_eq!(stage.selected(), RowId::Project("groceries".to_owned()));
-    stage.press(&["g", "g", "l"]);
-    assert_eq!(stage.selected(), RowId::Attachment("work/~/Work/Website".to_owned()), "files come first");
-    stage.press(&["shift+g", "j"]);
-    assert_eq!(stage.selected(), stage.file("Work/Website/texts/Questions.md"));
-    stage.press(&["g", "g", "k"]);
-    assert!(matches!(stage.selected(), RowId::Entry(_)), "the first task, not another project");
-    stage.press(&["h"]);
-    assert_eq!(stage.selected(), RowId::Project("work".to_owned()));
-    stage.press(&["tab", "escape"]);
-    assert_eq!(stage.selected(), RowId::Project("work".to_owned()));
-    stage.press(&["escape"]);
-    assert_eq!(stage.page(), Page::Cockpit);
+fn a_project_names_the_goals_of_its_tasks_and_a_click_goes_there() {
+    for size in [(130, 40), (80, 24)] {
+        let stage = Stage::on_projects(size.0, size.1);
+        stage.click_text("→ Launch the product");
+        assert_eq!(stage.page(), Page::Goals);
+        assert_eq!(stage.selected_title(), "Launch the product");
+        stage.press(&["0", "g", "g", "tab", "tab"]);
+        assert!(matches!(stage.selected(), RowId::Goal(_)));
+        stage.press(&["enter"]);
+        assert_eq!(stage.page(), Page::Goals);
+    }
+}
+
+#[test]
+fn hjkl_go_by_position_over_folders_files_and_the_note() {
+    for size in [(130, 44), (80, 24)] {
+        let stage = Stage::on_projects(size.0, size.1);
+        let website = RowId::Attachment("work/~/Work/Website".to_owned());
+        stage.press(&["h", "k", "j"]);
+        assert_eq!(stage.selected(), website, "{size:?}");
+        stage.press(&["l"]);
+        assert_eq!(stage.selected(), stage.file("Work/Website/texts/Launch page.md"));
+        stage.press(&["j"]);
+        let below = if size.0 == 130 { "Competitors v2.csv" } else { "texts/Questions.md" };
+        assert_eq!(stage.selected(), stage.file(&format!("Work/Website/{below}")));
+        stage.press(&["k", "k"]);
+        assert_eq!(stage.selected(), RowId::Project("work".to_owned()));
+        stage.press(&["j", "l", "l", "l", "l", "l"]);
+        assert!(matches!(stage.selected(), RowId::Goal(_)), "right of the files is the note");
+        stage.press(&["j", "j"]);
+        assert!(matches!(stage.selected(), RowId::Entry(_)));
+        stage.press(&["h"]);
+        assert!(matches!(stage.selected(), RowId::File(_)));
+        stage.press(&["shift+g"]);
+        assert_eq!(stage.selected(), stage.file("Work/Website/photos/Logo.png"));
+        stage.press(&["j", "g", "g"]);
+        assert_eq!(stage.selected(), website);
+        stage.press(&["escape", "shift+g"]);
+        assert_eq!(stage.selected(), RowId::Collection(FileType::Document));
+        stage.press(&["g", "g", "tab"]);
+        assert_eq!(stage.selected(), website);
+        stage.press(&["tab"]);
+        assert!(matches!(stage.selected(), RowId::Goal(_)));
+        stage.press(&["tab", "shift+tab"]);
+        assert!(matches!(stage.selected(), RowId::Goal(_)));
+        stage.press(&["escape"]);
+        assert_eq!(stage.selected(), RowId::Project("work".to_owned()));
+        stage.press(&["escape"]);
+        assert_eq!(stage.page(), Page::Cockpit);
+    }
+}
+
+#[test]
+fn many_projects_are_counted_beside_the_folders_and_reached_by_keys_and_clicks() {
+    for size in [(130, 40), (80, 24)] {
+        let stage = Stage::on_projects(size.0, size.1);
+        for name in ["Aaa", "Bbb", "Ccc", "Ddd", "Eee", "Fff"] {
+            stage.commit(vec![Change::create("list", fields! { "title": name, "state": "active" })]);
+        }
+        let all = stage.ui.screen().with(|screen| screen.project_rows());
+        stage.press(&["g", "g"]);
+        stage.must_show(&["6 more ›", "+ New project"]);
+        stage.click_text("6 more ›");
+        stage.must_show(&["‹ "]);
+        stage.press(&["g", "g"]);
+        for row in all {
+            assert_eq!(stage.selected(), row);
+            stage.settle();
+            assert!(stage.hits().iter().any(|(_, hit)| *hit == Hit::Row(row.clone())), "{row:?}");
+            stage.press(&["l"]);
+        }
+        stage.click_text("New project");
+        assert_eq!(stage.ui.capture_text(), "project ");
+    }
+}
+
+#[test]
+fn nothing_of_the_desk_is_clickable_outside_the_page_at_odd_sizes() {
+    let stage = Stage::on_projects(130, 40);
+    for number in 0..300 {
+        stage.write(&format!("Work/Website/photos/shot {number:03}.png"));
+    }
+    stage.come_back();
+    stage.press(&["j"]);
+    for (width, height) in
+        [(300, 80), (200, 55), (200, 28), (118, 30), (100, 21), (80, 24), (62, 20), (40, 12)]
+    {
+        stage.app.resize(width, height);
+        stage.settle();
+        for keys in [&["g", "g"][..], &["shift+g"], &["escape", "j"]] {
+            stage.press(keys);
+            let is_of_the_desk = |hit: &Hit| {
+                matches!(
+                    hit,
+                    Hit::OnDesk(_) | Hit::Row(RowId::File(_) | RowId::Attachment(_) | RowId::Entry(_))
+                )
+            };
+            let is_outside = |(_, y): (u16, u16)| y < 3 || y >= height - 1;
+            let wrong = stage.hits().into_iter().find(|(at, hit)| is_of_the_desk(hit) && is_outside(*at));
+            assert!(wrong.is_none(), "{width}x{height} {wrong:?}\n{}", stage.app.text());
+            let selected = stage.selected();
+            let is_seen = stage.hits().iter().any(|(_, hit)| *hit == Hit::Row(selected.clone()));
+            assert!(is_seen, "{width}x{height} {selected:?}\n{}", stage.app.text());
+        }
+    }
+}
+
+#[test]
+fn the_wheel_scrolls_the_sheets_and_the_choice_stays() {
+    let stage = Stage::on_projects(80, 24);
+    let chosen = stage.selected();
+    assert!(!stage.shows("Logo.png"));
+    for _ in 0..4 {
+        stage.app.scroll(10, 14, true);
+        stage.settle();
+    }
+    stage.must_show(&["Logo.png"]);
+    assert_eq!(stage.selected(), chosen);
+}
+
+#[test]
+fn every_text_of_the_desk_is_readable_in_both_themes() {
+    let light = "accent = \"#1e66f5\"\nbackground = \"#eff1f5\"\nforeground = \"#4c4f69\"\nred = \"#d20f39\"\n\
+        yellow = \"#df8e1d\"\ngreen = \"#40a02b\"\nblue = \"#04a5e5\"\nmuted = \"#8c8fa1\"";
+    let rgb = |color: opentui::prelude::Color| life_tui::theme::Rgb(color.r, color.g, color.b);
+    for palette in [Palette::default(), Palette::from_colors(light).unwrap()] {
+        PALETTE.set(palette);
+        for size in [(130, 40), (80, 24)] {
+            let stage = Stage::on_projects(size.0, size.1);
+            for keys in [&[][..], &["j"], &["l"], &["tab"], &["tab", "h"]] {
+                stage.press(keys);
+                stage.wait_for_files();
+                let frame = stage.app.render();
+                for (x, y) in
+                    (3..u32::from(size.1) - 1).flat_map(|y| (0..u32::from(size.0)).map(move |x| (x, y)))
+                {
+                    let cell = frame.cell(x, y).unwrap();
+                    if cell.symbol.chars().any(char::is_alphanumeric) {
+                        let contrast = rgb(cell.fg).contrast(rgb(cell.bg));
+                        assert!(contrast >= 4.5, "{size:?} {x} {y} {contrast}\n{}", stage.app.text());
+                    }
+                }
+            }
+        }
+    }
+    PALETTE.set(Palette::default());
 }
 
 #[test]
@@ -106,7 +222,7 @@ fn a_file_opens_in_its_program_and_its_folder_in_the_file_manager() {
     let stage = Stage::on_projects(130, 44);
     let table = stage.home().join("Work/Website/Visitors.csv");
     stage.select(RowId::File(table.clone()));
-    stage.must_show(&["File", "table", "Size", "26 December 2026", "its folder in tfm"]);
+    stage.must_show(&["Visitors.csv", "26 December 2026", "~/Work/Website"]);
     stage.press(&["enter"]);
     assert_eq!(*stage.opened.borrow(), [table.display().to_string()]);
     stage.press(&["y"]);
@@ -152,7 +268,7 @@ fn a_folder_is_found_by_a_part_of_its_name_and_attached() {
     stage.press(&["enter", "escape"]);
     stage.wait_for_files();
     assert_eq!(stage.attached("groceries"), ["~/Documents/Blog photos", "~/Documents/blog.xlsx"]);
-    stage.must_show(&["sea.jpg", "blog.xlsx", "Tables  1", "Folders  1"]);
+    stage.must_show(&["sea.jpg", "blog.xlsx", "1 table, 1 photo"]);
     stage.press(&["+"]);
     stage.app.type_text("blog.xl");
     stage.press(&["enter", "escape"]);
@@ -248,36 +364,36 @@ fn a_new_project_is_typed_with_its_folder() {
     stage.enter("Blog ~/Blog");
     stage.wait_for_files();
     assert_eq!(stage.selected(), RowId::Project("blog".to_owned()));
-    stage.must_show(&["first post.md", "~/Blog", "Added project: Blog, files in ~/Blog"]);
-    stage.press(&["l", "a"]);
+    stage.must_show(&["first post.md", "Added project: Blog, files in ~/Blog"]);
+    stage.press(&["enter", "a"]);
     assert_eq!(stage.ui.capture_text(), "");
     stage.must_show(&["Goes to Blog"]);
     stage.enter("Write the second post tomorrow");
-    stage.must_show(&["To do  1", "Write the second post"]);
+    stage.must_show(&["To do in Blog", "Write the second post"]);
     let task = stage.saved().tasks.open.first().cloned().unwrap();
     assert_eq!((task.list.as_deref(), task.day), (Some("blog"), TODAY.tomorrow().ok()));
 }
 
 #[test]
-fn long_groups_are_folded_and_open_with_enter() {
-    let stage = Stage::on_projects(100, 60);
-    for number in 0..12 {
-        stage.write(&format!("Home/Kitchen/photo {number:02}.jpg"));
+fn files_of_other_types_are_counted_and_open_with_enter() {
+    for size in [(130, 60), (59, 40)] {
+        let stage = Stage::on_projects(size.0, size.1);
+        for number in 0..12 {
+            stage.write(&format!("Home/Kitchen/photo {number:02}.jpg"));
+        }
+        stage.write("Home/Kitchen/drawing.step");
+        stage.come_back();
+        stage.select(RowId::Project("home".to_owned()));
+        stage.wait_for_files();
+        stage.press(&["enter"]);
+        stage.must_show(&["15 files", "photo 02.jpg", "1 more"]);
+        assert!(!stage.shows("drawing.step"));
+        stage.select(RowId::MoreFiles(FileType::Other));
+        stage.press(&["enter"]);
+        stage.must_show(&["drawing.step", "Show fewer"]);
+        stage.press(&["enter"]);
+        assert!(!stage.shows("drawing.step"));
     }
-    stage.write("Home/Kitchen/drawing.step");
-    stage.come_back();
-    stage.select(RowId::Project("home".to_owned()));
-    stage.wait_for_files();
-    stage.must_show(&["Photos  13", "5 more", "Other files  1", "Show them"]);
-    assert!(!stage.shows("drawing.step") && !stage.shows("photo 02.jpg"));
-    stage.select(RowId::MoreFiles(FileType::Photo));
-    stage.press(&["enter"]);
-    stage.must_show(&["photo 02.jpg", "Show fewer"]);
-    stage.select(RowId::MoreFiles(FileType::Other));
-    stage.press(&["enter"]);
-    stage.must_show(&["drawing.step"]);
-    stage.app.resize(160, 60);
-    stage.must_show(&["In all", "1 other file"]);
 }
 
 #[test]
@@ -287,8 +403,9 @@ fn a_folder_from_another_computer_is_told_and_new_files_come_with_the_focus() {
     stage.press(&["a", "ctrl+u"]);
     stage.enter("project Work ~/Elsewhere");
     stage.wait_for_files();
-    stage.must_show(&["not on this computer"]);
+    stage.must_show(&["Elsewhere", "not here"]);
     stage.select(RowId::Attachment("work/~/Elsewhere".to_owned()));
+    stage.must_show(&["It is not on this computer"]);
     stage.press(&["y"]);
     stage.must_show(&["~/Elsewhere is not on this computer"]);
     stage.write("Elsewhere/map.pdf");
@@ -300,9 +417,10 @@ fn a_folder_from_another_computer_is_told_and_new_files_come_with_the_focus() {
 fn tasks_and_the_list_of_a_project_are_at_hand() {
     let stage = Stage::on_projects(130, 44);
     let before = stage.saved().projects.get("work").unwrap().open_tasks;
-    stage.press(&["l", "g", "g", "space"]);
+    stage.press(&["tab", "tab", "j", "j", "space"]);
     assert_eq!(stage.saved().projects.get("work").unwrap().open_tasks, before - 1);
-    stage.press(&["h", "g", "l"]);
+    stage.select(RowId::Project("work".to_owned()));
+    stage.press(&["g", "l"]);
     assert_eq!(stage.page(), Page::Tasks);
     stage.must_show(&["Work"]);
     stage.press(&["0", "i"]);
@@ -319,7 +437,7 @@ fn the_page_fits_windows_of_every_size() {
     for (width, height) in [(40, 14), (59, 20), (80, 24), (104, 30), (120, 36), (180, 50)] {
         let stage = Stage::on_projects(width, height);
         stage.must_show(&["Work"]);
-        stage.press(&["l"]);
+        stage.press(&["enter"]);
         let frame = stage.app.text();
         assert!(frame.contains("Website"), "{width}x{height}\n{frame}");
     }
@@ -340,17 +458,21 @@ fn a_file_that_is_gone_is_told() {
 #[test]
 fn older_versions_hide_under_the_newest_until_z() {
     let stage = Stage::on_projects(130, 44);
-    stage.must_show(&["Tables  4", "Competitors v2.csv", "▸ 1 older"]);
-    assert!(!stage.shows("Competitors v1.csv"));
+    assert!(stage.shows("Compet… v2.csv") && !stage.shows("Compet… v1.csv"));
     let newest = stage.file("Work/Website/Competitors v2.csv");
     stage.select(newest.clone());
-    stage.must_show(&["z older versions"]);
-    stage.press(&["z", "j"]);
+    stage.must_show(&["z older versions", "1 older version, z shows it"]);
+    stage.press(&["z", "l"]);
     assert_eq!(stage.selected(), stage.file("Work/Website/Competitors v1.csv"));
-    stage.must_show(&["└", "▾ older"]);
+    stage.must_show(&["Compet… v1.csv", "old, ", "An older version, z folds it"]);
     stage.press(&["z"]);
     assert_eq!(stage.selected(), newest);
-    assert!(!stage.shows("Competitors v1.csv"));
+    assert!(!stage.shows("Compet… v1.csv"));
+    let behind = Hit::OnDesk(OnDesk::Versions(stage.home().join("Work/Website/Competitors v2.csv")));
+    stage.click(&behind);
+    assert!(stage.shows("Compet… v1.csv"));
+    stage.click(&behind);
+    assert!(!stage.shows("Compet… v1.csv"));
     stage.select(stage.file("Work/Website/Visitors.csv"));
     stage.press(&["z"]);
     stage.must_show(&["There are no older versions here"]);
@@ -361,10 +483,10 @@ fn a_table_is_seen_beside_and_closer_with_space() {
     let stage = Stage::on_projects(130, 44);
     stage.select(stage.file("Work/Website/Visitors.csv"));
     stage.wait_for_files();
-    stage.must_show(&["Month", "From search", "2650", "6 rows, 4 columns", "looks closer"]);
+    stage.must_show(&["Month", "From search", "6 rows, 4 columns", "Space look closer"]);
     stage.press(&["space"]);
-    stage.must_show(&["Visitors.csv", "~/Work/Website", "1 of 8", "Signed up", "88", "Space close"]);
-    assert!(!stage.shows("Lists without files"));
+    stage.must_show(&["Visitors.csv", "~/Work/Website", "2 of 8", "Signed up", "88", "Space close"]);
+    assert!(!stage.shows("+ New project"));
     stage.press(&["l", "l"]);
     assert!(!stage.shows("Visitors  ") && !stage.shows("Month") && stage.shows("From search"));
     stage.press(&["h", "h"]);
@@ -375,11 +497,11 @@ fn a_table_is_seen_beside_and_closer_with_space() {
     stage.must_show(&["July"]);
     stage.press(&["j"]);
     stage.wait_for_files();
-    stage.must_show(&["Prices 2027.csv", "2 of 8", "Support", "Phone"]);
+    stage.must_show(&["Prices 2027.csv", "3 of 8", "Support", "Phone"]);
     stage.press(&["enter"]);
     assert_eq!(stage.opened.borrow().len(), 1);
     stage.press(&["escape"]);
-    stage.must_show(&["Lists without files"]);
+    stage.must_show(&["+ New project"]);
     assert_eq!(stage.selected(), stage.file("Work/Prices 2027.csv"));
 }
 
@@ -428,14 +550,14 @@ fn a_picture_stands_in_its_place_and_leaves_with_the_page() {
     assert!(stage.ui.place_of_picture().is_none());
     stage.press(&["0"]);
     stage.wait_for_files();
-    stage.must_show(&["Lists without files"]);
+    stage.must_show(&["+ New project"]);
 }
 
 #[test]
 fn tables_and_photos_of_all_projects_stand_together() {
     let stage = Stage::on_projects(130, 44);
-    stage.must_show(&["From all projects", "All tables", "All photos", "All documents"]);
-    stage.press(&["j", "j"]);
+    stage.must_show(&["Tables 5", "Photos 4", "Documents 2"]);
+    stage.press(&["l", "l", "l"]);
     assert_eq!(stage.selected(), RowId::Collection(FileType::Table));
     stage.must_show(&[
         "All tables",
@@ -445,18 +567,17 @@ fn tables_and_photos_of_all_projects_stand_together() {
         "Budget.csv",
         "Visitors.csv",
     ]);
-    assert!(!stage.shows("+ Attach") && !stage.shows("To do"));
-    let row = stage.line_with("Budget.csv");
-    assert!(row.contains("Home"), "{row}");
-    stage.press(&["l"]);
+    assert!(!stage.shows("+ Attach") && !stage.shows("To do in"));
+    stage.press(&["enter"]);
     assert_eq!(stage.selected(), stage.file("Work/Website/Visitors.csv"));
     stage.wait_for_files();
-    stage.must_show(&["Project", "From search"]);
+    stage.must_show(&["In Work", "From search"]);
     stage.press(&["+"]);
-    stage.must_show(&["Choose a project at the left first"]);
+    stage.must_show(&["Choose a project first"]);
     stage.press(&["y"]);
     assert_eq!(stage.shown.borrow().len(), 1);
-    stage.press(&["h", "j", "l", "space"]);
+    stage.select(RowId::Collection(FileType::Photo));
+    stage.press(&["enter", "space"]);
     stage.wait_for_files();
     stage.must_show(&["Harbour.jpg", "1 of 4"]);
     stage.press(&["shift+g"]);
@@ -481,7 +602,7 @@ fn the_assistant_hears_of_the_project_and_never_of_a_file() {
 fn a_collection_without_files_gives_way_to_a_project() {
     let stage = Stage::on_projects(130, 44);
     stage.select(RowId::Collection(FileType::Photo));
-    stage.press(&["k", "k", "k"]);
+    stage.press(&["h", "h", "h"]);
     for attachment in ["work/~/Work/Website", "home/~/Home/Kitchen"] {
         let list = attachment.split('/').next().unwrap();
         stage.select(RowId::Project(list.to_owned()));
@@ -489,8 +610,8 @@ fn a_collection_without_files_gives_way_to_a_project() {
         stage.press(&["d", "d"]);
         stage.wait_for_files();
     }
-    assert!(!stage.shows("All photos"));
-    stage.must_show(&["All tables"]);
+    assert!(!stage.shows("Photos 4"));
+    stage.must_show(&["Tables 1"]);
 }
 
 #[test]
@@ -554,8 +675,8 @@ fn a_month_with_many_photos_tells_how_many_there_are_and_not_how_many_are_shown(
     stage.come_back();
     stage.select(RowId::Collection(FileType::Photo));
     stage.must_show(&["234 photos", "December 2026  233"]);
-    stage.press(&["l", "shift+g"]);
+    stage.press(&["enter", "shift+g"]);
     assert_eq!(stage.selected(), RowId::MoreFiles(FileType::Photo));
-    stage.press(&["enter", "shift+g", "k"]);
+    stage.press(&["enter", "shift+g", "h"]);
     assert_eq!(stage.selected(), stage.file("Work/Website/photos/Logo.png"));
 }

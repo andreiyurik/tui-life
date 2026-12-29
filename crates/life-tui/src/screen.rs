@@ -3,6 +3,7 @@ use crate::bookcase::{LibraryPage, OnLibrary, Thought};
 use crate::calendar::{CalendarPage, Draft, Way};
 use crate::canvas::{Area, Canvas, Ink};
 use crate::cockpit::{Closing, CockpitPage, OnCockpit};
+use crate::desk::OnDesk;
 use crate::details::{self, Detail, Room};
 use crate::focus::{FocusPage, Stage};
 use crate::goals::{GoalsPage, OnGoal};
@@ -148,11 +149,15 @@ pub enum Hit {
     Statistics(Period, Date),
     FocusTime,
     ShowOnGoals(RowId),
+    ShowTasks(Filter),
+    Hours(i32),
+    ShowTask(String),
     Library(OnLibrary),
     OnGoal(OnGoal, String),
     OnCockpit(OnCockpit),
     OnReview(OnReview),
     OnMoney(OnMoney),
+    OnDesk(OnDesk),
     Ask(Typed),
 }
 
@@ -494,8 +499,16 @@ impl Screen {
             self.stop_closing();
         }
         match &id {
-            RowId::Project(list) => self.projects.choose(list),
-            RowId::Collection(file_type) => self.projects.choose_all(*file_type),
+            RowId::Project(_) | RowId::Collection(_) => {
+                if self.chosen_row().as_ref() != Some(&id) {
+                    self.scrolled.borrow_mut().clear();
+                }
+                match &id {
+                    RowId::Project(list) => self.projects.choose(list),
+                    RowId::Collection(file_type) => self.projects.choose_all(*file_type),
+                    _ => {}
+                }
+            }
             RowId::Review(_) if !self.is_selected(&id) => {
                 self.review.question = None;
                 self.forget_scrolled(&self.review.lists.borrow());
@@ -1108,6 +1121,9 @@ impl Screen {
                 hints.extend([("Enter", "change"), ("Esc", "back")]);
                 if matches!(detail, Detail::Title | Detail::Subtask(_)) {
                     hints.push(("Space", "done"));
+                }
+                if *detail == Detail::Goal {
+                    hints.push(("gl", "the goal"));
                 }
                 hints.push(("A", "subtask"));
                 if matches!(detail, Detail::Subtask(_)) {

@@ -370,6 +370,7 @@ impl Ui {
     }
 
     pub(super) fn show_on_goals(&self, id: RowId) {
+        let from = self.standing();
         self.go(Page::Goals);
         self.0.screen.update(|screen| {
             let is_resting = match &id {
@@ -390,6 +391,7 @@ impl Ui {
             }
         });
         self.select(Some(id));
+        self.remember_where_from(from);
     }
 
     pub(super) fn pin_countdown(&self, reference: &str) {

@@ -127,9 +127,11 @@ pub fn paint(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
     let muted = Ink::new(palette.muted);
     if offset > 0 {
         canvas.right(inner.right() + 2, inner.y, "↑", muted);
+        screen.mark(Area::new(inner.right(), inner.y, 2, 1), Hit::Hours(2 - inner.height));
     }
     if offset + inner.height < rows.len() as i32 {
         canvas.right(inner.right() + 2, inner.bottom() - 1, "↓", muted);
+        screen.mark(Area::new(inner.right(), inner.bottom() - 1, 2, 1), Hit::Hours(inner.height - 2));
     }
 }
 

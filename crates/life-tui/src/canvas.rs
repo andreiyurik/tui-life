@@ -288,12 +288,20 @@ impl<'c, 'p> Canvas<'c, 'p> {
     }
 
     pub fn fit_name(&self, name: &str, width: i32) -> String {
-        const LONGEST_END: usize = 14;
+        const LONGEST_END: i32 = 14;
+        self.fit_with_end(name, width, (width / 3).min(LONGEST_END))
+    }
+
+    pub fn fit_middle(&self, name: &str, width: i32) -> String {
+        self.fit_with_end(name, width, width / 2)
+    }
+
+    fn fit_with_end(&self, name: &str, width: i32, kept: i32) -> String {
         if self.width_of(name) <= width {
             return name.to_owned();
         }
         let count = name.chars().count();
-        let kept = (width.max(0) as usize / 3).min(LONGEST_END);
+        let kept = kept.max(0) as usize;
         let end: String = name.chars().skip(count.saturating_sub(kept)).collect();
         format!("{}{end}", self.fit(name, width - self.width_of(&end)))
     }

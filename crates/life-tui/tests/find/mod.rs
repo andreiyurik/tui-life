@@ -389,3 +389,18 @@ fn many_matches_are_folded_behind_a_line_that_shows_them_all() {
     let all = stage.ui.found();
     assert!(all.len() > 60 && !all.iter().any(|row| row.ends_with(" more")), "{all:?}");
 }
+
+#[test]
+fn the_words_under_the_window_are_buttons() {
+    let stage = Stage::demo(Page::Cockpit);
+    stage.find("landlord");
+    stage.click_text("Tab more");
+    assert!(stage.shows("Esc goes back"), "{}", stage.app.text());
+    stage.click_text("Esc goes back");
+    assert!(stage.shows("Tab more"));
+    stage.click_text("Enter opens");
+    assert_eq!((stage.page(), stage.ui.found().len()), (Page::Tasks, 0));
+    stage.press(&["/"]);
+    stage.click_text("Esc closes");
+    assert!(stage.ui.found().is_empty());
+}

@@ -667,7 +667,7 @@ fn priority_tags_goal_and_list_are_picked_from_short_lists() {
     assert_eq!(stage.field(name, "tags"), Value::from(vec!["computer"]));
     stage.click(&Hit::Chip(Detail::Goal));
     stage.press(&["1"]);
-    stage.must_show("Goal      Launch the product");
+    stage.must_show("Goal      → Launch the product");
     stage.press(&["shift+m"]);
     stage.app.type_text("web");
     stage.press(&["enter"]);
@@ -1325,5 +1325,36 @@ fn searching_five_thousand_tasks_and_years_of_records_is_instant() {
         }
         println!("typing {typed:?}, the slowest key, painted: {slowest:?}, found {}", stage.ui.found().len());
         stage.app.press("ctrl+u");
+    }
+}
+
+#[test]
+fn a_task_points_at_its_goal_and_the_goal_in_the_details_opens_it() {
+    for size in [USUAL, SMALL] {
+        let stage = Stage::demo_at(size, Page::Tasks);
+        stage.show(Filter::Today);
+        stage.choose("Finish the pricing page");
+        let is_marked = |line: &str| line.contains("Finish the pricing page") && line.contains('→');
+        assert!(stage.app.text().lines().any(is_marked), "{}", stage.app.text());
+        stage.press(&["enter"]);
+        stage.must_show("→ Launch the product");
+        stage.must_show("change");
+        let goal = stage.field("Finish the pricing page", "goal");
+        let goal = RowId::Goal(goal.as_str().unwrap().to_owned());
+        stage.click(&Hit::ShowOnGoals(goal.clone()));
+        assert_eq!(
+            (stage.ui.screen().with(|screen| screen.page), stage.selected()),
+            (Page::Goals, goal.clone())
+        );
+        stage.press(&["escape"]);
+        assert_eq!(stage.ui.screen().with(|screen| screen.page), Page::Tasks);
+        stage.choose("Finish the pricing page");
+        stage.press(&["enter"]);
+        stage.click(&Hit::Chip(Detail::Goal));
+        stage.must_show("No goal");
+        stage.press(&["escape"]);
+        assert_eq!(stage.selected(), RowId::Detail(Detail::Goal));
+        stage.press(&["g", "l"]);
+        assert_eq!(stage.selected(), goal);
     }
 }

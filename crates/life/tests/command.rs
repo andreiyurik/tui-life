@@ -59,6 +59,23 @@ fn a_mistake_is_explained_and_changes_nothing() {
 }
 
 #[test]
+fn asking_for_help_or_a_wrong_flag_saves_nothing() {
+    let folder = TempDir::new().unwrap();
+    for line in [&["add", "--help"][..], &["add", "-h"], &["add", "Call", "--help"], &["undo", "-h"]] {
+        let help = life(folder.path(), line);
+        assert!(help.status.success() && text(&help).contains("life add"), "{line:?} {help:?}");
+    }
+    for line in
+        [&["add", "--halp"][..], &["add", "Call", "--dry-run"], &["set", "goal", "new", "title=x", "--no"]]
+    {
+        let refused = life(folder.path(), line);
+        assert_eq!(refused.status.code(), Some(2), "{line:?}");
+        assert!(String::from_utf8_lossy(&refused.stderr).contains("nothing was done"));
+    }
+    assert_eq!(std::fs::read_dir(folder.path()).unwrap().count(), 0);
+}
+
+#[test]
 fn today_as_json_has_references_an_assistant_can_use() {
     let folder = TempDir::new().unwrap();
     life(folder.path(), &["add", "Write"]);

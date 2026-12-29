@@ -13,7 +13,9 @@ use crate::screen::{Hit, RowId, Screen, counted};
 use crate::theme::{Palette, Rgb};
 use jiff::ToSpan;
 use jiff::civil::{Date, Weekday};
+use life_core::filter::Filter;
 use life_core::focus::{Period, Session, Share, Statistics};
+use life_core::tasks::INBOX;
 use life_core::text::{length_text, short_length};
 
 const PAGE_WIDTH: i32 = 150;
@@ -66,16 +68,22 @@ pub fn paint(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
         let split = screen.focus.split;
         let after = split.next();
         screen.mark(Area::new(rest.x, rest.y + 1, records.x - rest.x, 1), Hit::Act(Act::Arrange));
-        paint_split(canvas, tasks, split, &numbers, "");
+        paint_split(canvas, tasks, split, &numbers, (screen, ""));
         let half = rest.height / 2;
         let [lists, tags] = stacked(others, [half, rest.height - half]);
-        paint_split(canvas, lists, after, &numbers, "");
-        paint_split(canvas, tags, after.next(), &numbers, "");
+        paint_split(canvas, lists, after, &numbers, (screen, ""));
+        paint_split(canvas, tags, after.next(), &numbers, (screen, ""));
         paint_records(canvas, records, screen);
     } else if rest.width >= 60 {
         let [split, records] = side_by_side(rest, [1, 1]);
         screen.mark(Area::new(split.x, split.y + 1, split.width, 1), Hit::Act(Act::Arrange));
-        paint_split(canvas, split, screen.focus.split, &numbers, &format!("S {}", next_split(screen)));
+        paint_split(
+            canvas,
+            split,
+            screen.focus.split,
+            &numbers,
+            (screen, &format!("S {}", next_split(screen))),
+        );
         paint_records(canvas, records, screen);
     } else {
         paint_records(canvas, rest, screen);
@@ -137,6 +145,7 @@ fn paint_top(canvas: &mut Canvas<'_, '_>, page: Area, screen: &Screen, numbers: 
         screen.mark(Area::new(x - 1, 1, 3, 1), Hit::Act(Act::PreviousPeriod));
         let after = canvas.text(x + 2, 1, &range, Ink::new(palette.text)) + 1;
         let has_later = numbers.last < screen.data.today.day;
+        screen.mark(Area::new(x + 2, 1, after - x - 3, 1), Hit::Act(Act::GoToDay));
         canvas.text(after, 1, "›", Ink::new(if has_later { palette.accent } else { palette.faint }));
         screen.mark(Area::new(after - 1, 1, 3, 1), Hit::Act(Act::NextPeriod));
         x = after + 3;
@@ -388,7 +397,40 @@ fn paint_year(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen, numbers:
     mosaic.paint(canvas, Area::new(x, inner.y, LONGEST_MONTH * cell, height), 0);
 }
 
-fn paint_split(canvas: &mut Canvas<'_, '_>, area: Area, split: Split, numbers: &Statistics, aside: &str) {
+fn mark_tasks_of(screen: &Screen, place: Area, title: &str) {
+    let filter = match title.strip_prefix('#') {
+        Some(tag) => Some(Filter::Tag(tag.to_owned())),
+        None if title == INBOX => Some(Filter::Inbox),
+        None => {
+            let mut lists = screen.data.tasks.lists.iter();
+            lists.find(|list| list.title == title).map(|list| Filter::List(list.reference.clone()))
+        }
+    };
+    if let Some(filter) = filter {
+        screen.mark(place, Hit::ShowTasks(filter));
+    }
+}
+
+fn mark_share(screen: &Screen, place: Area, split: Split, share: &Share) {
+    match (split, &share.reference) {
+        (Split::Tasks, Some(thing)) if screen.habit(thing).is_some() => {
+            screen.mark(place, Hit::ShowOnGoals(RowId::Habit(thing.clone())));
+        }
+        (Split::Tasks, Some(thing)) if screen.entry(thing).is_some() => {
+            screen.mark(place, Hit::ShowTask(thing.clone()));
+        }
+        (Split::Tasks, _) => {}
+        (Split::Lists | Split::Tags, _) => mark_tasks_of(screen, place, &share.title),
+    }
+}
+
+fn paint_split(
+    canvas: &mut Canvas<'_, '_>,
+    area: Area,
+    split: Split,
+    numbers: &Statistics,
+    (screen, aside): (&Screen, &str),
+) {
     let inner = panel(canvas, area, split.title(), aside, false);
     let palette = canvas.palette;
     let shares: &[Share] = match split {
@@ -414,6 +456,7 @@ fn paint_split(canvas: &mut Canvas<'_, '_>, area: Area, split: Split, numbers: &
         let end = canvas.right(end, y, &length_text(share.minutes), Ink::new(palette.text)) - 2;
         let title = canvas.fit(&share.title, end - inner.x);
         canvas.text(inner.x, y, &title, Ink::new(palette.bright));
+        mark_share(screen, Area::new(inner.x, y, inner.width, step), split, share);
         if is_tall && y + 1 < inner.bottom() {
             let line = Area::new(inner.x, y + 1, inner.width, 1);
             canvas.bar(line, f64::from(share.minutes) / f64::from(most), None, palette.accent);
@@ -422,7 +465,17 @@ fn paint_split(canvas: &mut Canvas<'_, '_>, area: Area, split: Split, numbers: &
 }
 
 fn paint_records(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
-    let inner = panel(canvas, area, "Records", "a add  i correct  dd drop", true);
+    let keys = [("a add", Act::Add), ("i correct", Act::Edit), ("dd drop", Act::Drop)];
+    let aside = keys.map(|(told, _)| told).join("  ");
+    let inner = panel(canvas, area, "Records", &aside, true);
+    let mut x = inner.right() - canvas.width_of(&aside);
+    if x > inner.x + canvas.width_of("Records") + 1 {
+        for (told, act) in keys {
+            let width = canvas.width_of(told);
+            screen.mark(Area::new(x, area.y + 1, width, 1), Hit::Act(act));
+            x += width + 2;
+        }
+    }
     let has_days = screen.focus.period != Period::Day;
     let mut last_day = None;
     let items: Vec<Item<'_>> = screen

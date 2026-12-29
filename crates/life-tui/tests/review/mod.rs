@@ -29,7 +29,7 @@ impl Stage {
         Plan::of(&Store::open(self.folder.path(), "desktop").unwrap()).born
     }
 
-    fn commit(&self, changes: Vec<Change>) {
+    pub fn commit(&self, changes: Vec<Change>) {
         let mut store = Store::open(self.folder.path(), "phone").unwrap();
         store.commit(Author::Me, changes).unwrap();
         self.app.idle(Duration::from_secs(2));

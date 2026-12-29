@@ -146,19 +146,7 @@ pub fn paint_with_place(
             chosen = Some((start, total));
         }
     }
-    let furthest = (total - area.height).max(0);
-    let own = ListPlace::of(area, screen);
-    let scrolled =
-        Scrolled::settled(screen.scrolled(own), screen.selected(), chosen, (area.height, furthest));
-    let offset = scrolled.offset;
-    screen.keep_scrolled(own, scrolled);
-    let outer = Area::new(area.x - 2, area.y, area.width + 4, area.height);
-    let page = (area.height - SCROLL_MARGIN).max(1);
-    for (is_shown, y, by) in [(offset > 0, area.y, -page), (offset < furthest, area.bottom() - 1, page)] {
-        if is_shown {
-            screen.mark(Area::new(area.right(), y, 2, 1), Hit::Turn(own, by));
-        }
-    }
+    let offset = settle(screen, area, chosen, total);
     let mut y = area.y - offset;
     for item in items {
         let line = Area::new(area.x, y, area.width, item.height());
@@ -197,14 +185,36 @@ pub fn paint_with_place(
             }
         }
     }
+    frame(canvas, screen, area, total);
+}
+
+pub fn settle(screen: &Screen, area: Area, chosen: Option<(i32, i32)>, total: i32) -> i32 {
+    let furthest = (total - area.height).max(0);
+    let own = ListPlace::of(area, screen);
+    let scrolled =
+        Scrolled::settled(screen.scrolled(own), screen.selected(), chosen, (area.height, furthest));
+    let offset = scrolled.offset;
+    screen.keep_scrolled(own, scrolled);
+    let page = (area.height - SCROLL_MARGIN).max(1);
+    for (is_shown, y, by) in [(offset > 0, area.y, -page), (offset < furthest, area.bottom() - 1, page)] {
+        if is_shown {
+            screen.mark(Area::new(area.right(), y, 2, 1), Hit::Turn(own, by));
+        }
+    }
+    offset
+}
+
+pub fn frame(canvas: &mut Canvas<'_, '_>, screen: &Screen, area: Area, total: i32) {
+    let own = ListPlace::of(area, screen);
+    let offset = screen.scrolled(own).unwrap_or_default().offset;
     let muted = Ink::new(canvas.palette.muted);
     if offset > 0 {
         canvas.right(area.right() + 2, area.y, "↑", muted);
     }
-    if offset < furthest {
+    if offset < (total - area.height).max(0) {
         canvas.right(area.right() + 2, area.bottom() - 1, "↓", muted);
     }
-    screen.mark(outer, Hit::List(own));
+    screen.mark(Area::new(area.x - 2, area.y, area.width + 4, area.height), Hit::List(own));
 }
 
 pub fn entry_items<'a>(screen: &'a Screen, entries: &'a [Entry], empty: &str) -> Vec<Item<'a>> {
@@ -377,7 +387,11 @@ pub fn paint_entry(canvas: &mut Canvas<'_, '_>, line: Area, screen: &Screen, ent
         }
     }
     let is_too_long = |notes: &str| canvas.width_of(&entry.text) + canvas.width_of(notes) + 2 > end - x;
-    let notes = if screen.is_on_cockpit() && is_too_long(&notes) { String::new() } else { notes };
+    let notes = if (screen.is_on_cockpit() || screen.is_on_projects()) && is_too_long(&notes) {
+        String::new()
+    } else {
+        notes
+    };
     let room_for_text = end - x - if notes.is_empty() { 0 } else { canvas.width_of(&notes) + 2 };
     let open_ink = match entry.entry_type {
         EntryType::Note => Ink::new(palette.text).italic(),
@@ -450,6 +464,17 @@ pub fn place(palette: Palette, screen: &Screen, entry: &Entry) -> Option<(String
     Some((list.title.clone(), Ink::new(palette.of_list(list))))
 }
 
+pub fn goal_of(palette: Palette, screen: &Screen, entry: &Entry) -> Option<(String, Ink)> {
+    let reference = entry.goal.as_deref()?;
+    let title = screen.data.today.goal_title(reference)?;
+    let color = match screen.goal(reference) {
+        _ if entry.state == EntryState::Done => palette.muted,
+        Some(goal) => color_of(palette, goal),
+        None => palette.good,
+    };
+    Some((format!("→ {title}"), Ink::new(color)))
+}
+
 fn facts(palette: Palette, screen: &Screen, entry: &Entry, done: bool) -> Vec<(String, Ink)> {
     let muted = Ink::new(palette.muted);
     let mut facts = Vec::new();
@@ -469,21 +494,10 @@ fn facts(palette: Palette, screen: &Screen, entry: &Entry, done: bool) -> Vec<(S
         let tags = entry.tags.iter().map(|tag| format!("#{tag}")).collect::<Vec<_>>().join(" ");
         facts.push((tags, muted));
     }
-    if let Some(title) = entry.goal.as_deref().and_then(|goal| screen.data.today.goal_title(goal)) {
-        if screen.is_on_cockpit() {
-            let ink = if entry.top && !done {
-                Ink::new(
-                    screen
-                        .goal(entry.goal.as_deref().unwrap_or_default())
-                        .map_or(palette.good, |goal| color_of(palette, goal)),
-                )
-            } else {
-                muted
-            };
-            facts.insert(0, (format!("→ {title}"), ink));
-        } else {
-            facts.push((title.to_owned(), muted.italic()));
-        }
+    if let Some((goal, ink)) = goal_of(palette, screen, entry) {
+        let is_first = screen.is_on_cockpit();
+        let ink = if is_first && entry.top && !done { ink } else { muted };
+        facts.insert(if is_first { 0 } else { facts.len() }, (goal, ink));
     }
     facts
 }

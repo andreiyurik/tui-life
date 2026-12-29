@@ -1,11 +1,16 @@
+mod facts;
+mod pieces;
+
 use super::preview;
 use super::tasks::mark_of as mark_of_list;
 use crate::canvas::{Area, Canvas, Ink};
+use crate::desk::{Desk, OnDesk, Thing};
+use crate::goals::color_of;
 use crate::keys::Act;
 use crate::list::{self, Item, paint_entry};
-use crate::panel::{fact, inside, panel, told_fact, wrapped};
+use crate::panel::{inside, panel, told_fact};
 use crate::preview::{Preview, can_be_shown};
-use crate::projects::{Contents, Line, PlaceNow, Version};
+use crate::projects::{Line, PlaceNow, Version};
 use crate::screen::{Hit, RowId, Screen, counted};
 use crate::theme::{Palette, Rgb};
 use jiff::Timestamp;
@@ -15,18 +20,9 @@ use life_core::files::{FileNow, FileType, size_told};
 use life_core::filter::Filter;
 use life_core::project::{Attachment, Project};
 use life_core::series::days_between;
-use life_core::today::Entry;
-use std::collections::BTreeMap;
-use std::path::PathBuf;
+use pieces::{Materials, Piece, paint_button, paint_note, paint_on};
+use std::path::{Path, PathBuf};
 
-const SIDE_BY_SIDE_FROM: i32 = 60;
-const THREE_COLUMNS_FROM: i32 = 104;
-const LIST_WIDTH: i32 = 26;
-const GAP: i32 = 2;
-const LATEST_SHOWN: usize = 6;
-const BUTTONS: i32 = 2;
-const FACTS_BELOW_PREVIEW: i32 = 11;
-const LOWEST_PREVIEW: i32 = 5;
 const LINES_OVER_LARGE: i32 = 2;
 const ROOM_FOR_PROJECT: i32 = 36;
 
@@ -41,35 +37,6 @@ pub fn mark_of(file_type: FileType, palette: Palette) -> (&'static str, Rgb) {
     }
 }
 
-struct Columns {
-    side: Option<Area>,
-    middle: Option<Area>,
-    right: Option<Area>,
-}
-
-fn columns(area: Area, screen: &Screen) -> Columns {
-    if area.width < SIDE_BY_SIDE_FROM {
-        let is_side = screen.is_among_projects();
-        return Columns { side: is_side.then_some(area), middle: (!is_side).then_some(area), right: None };
-    }
-    let side = Area::new(area.x, area.y, LIST_WIDTH, area.height);
-    let rest = Area::new(side.right() + GAP, area.y, area.width - LIST_WIDTH - GAP, area.height);
-    if area.width < THREE_COLUMNS_FROM {
-        return Columns { side: Some(side), middle: Some(rest), right: None };
-    }
-    let [middle, right] = super::side_by_side(rest, [56, 44]);
-    Columns { side: Some(side), middle: Some(middle), right: Some(right) }
-}
-
-pub fn has_room_beside(area: Area, screen: &Screen) -> bool {
-    columns(area, screen).right.is_some()
-}
-
-fn over_the_facts(inner: Area) -> Option<Area> {
-    let height = (inner.height - FACTS_BELOW_PREVIEW).min(inner.width / 2);
-    (height >= LOWEST_PREVIEW).then(|| Area::new(inner.x, inner.y, inner.width, height))
-}
-
 fn under_the_place(inner: Area) -> Area {
     Area::new(inner.x, inner.y + LINES_OVER_LARGE, inner.width, inner.height - LINES_OVER_LARGE)
 }
@@ -78,28 +45,424 @@ pub fn place_of_preview(area: Area, screen: &Screen) -> Option<Area> {
     if screen.shows_a_large_preview() {
         return Some(under_the_place(inside(area)));
     }
-    columns(area, screen).right.map(inside).and_then(over_the_facts)
+    Desk::of(area, screen).and_then(|desk| facts::under_the_facts(desk.facts))
 }
 
 pub fn paint(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
-    if screen.data.projects.all.is_empty() {
-        paint_start(canvas, area);
-        return;
-    }
     if let Some(file) = screen.large_file() {
         paint_large(canvas, area, screen, file);
         return;
     }
-    let columns = columns(area, screen);
-    if let Some(side) = columns.side {
-        paint_projects(canvas, side, screen);
+    if !Desk::fits(area) {
+        if screen.data.projects.all.is_empty() {
+            let inner = panel(canvas, area, "Projects", "", false);
+            paint_help(canvas, inner);
+        } else {
+            paint_one_list(canvas, area, screen);
+        }
+        return;
     }
-    if let Some(middle) = columns.middle {
-        paint_files(canvas, middle, screen);
+    let materials = Materials::of(canvas.palette);
+    let top = Area::new(0, area.y, area.right() + area.x, area.height);
+    canvas.fill(top, materials.desk);
+    let edge = "▀".repeat(top.width.max(0) as usize);
+    canvas.text(0, top.bottom(), &edge, Ink::new(materials.edge));
+    paint_on(canvas, materials.desk, |canvas| match Desk::of(area, screen) {
+        Some(desk) => paint_desk(canvas, &desk, materials, screen),
+        None => paint_start(canvas, area, materials, screen),
+    });
+}
+
+fn paint_help(canvas: &mut Canvas<'_, '_>, inner: Area) {
+    let mut y = inner.y;
+    for (label, text) in [
+        ("Start", "Press a and type project Blog ~/Documents/blog. The folder may come later"),
+        ("Files", "stay where they are: Life only keeps the path and never moves, changes or deletes them"),
+        ("Tasks", "Every list of tasks is a project too, with its board, calendar and timer"),
+        ("Notes", "o opens your Obsidian"),
+    ] {
+        y = told_fact(canvas, inner, y, label, text) + 1;
     }
-    if let Some(right) = columns.right {
-        paint_beside(canvas, right, screen);
+}
+
+fn paint_start(canvas: &mut Canvas<'_, '_>, area: Area, materials: Materials, screen: &Screen) {
+    let palette = canvas.palette;
+    let (width, height) = (17, 6);
+    let place = Area::new(area.x + 1, area.y + 1, width, height);
+    let (folder, front) = Piece::folder((width, height), palette.muted, materials.desk, None);
+    folder.paint(canvas, place.x, place.y, area);
+    let before = canvas.legible_on(Some(front));
+    canvas.text(place.x + 2, place.y + 3, "+ New project", Ink::new(palette.on(front)).bold());
+    canvas.legible_on(before);
+    screen.mark(place, Hit::OnDesk(OnDesk::NewProject));
+    let x = place.right() + 4;
+    let note = Area::new(x, place.y, (area.right() - x).min(64), (area.height - 2).min(17));
+    paint_note(canvas, note, materials);
+    paint_on(canvas, materials.note, |canvas| paint_help(canvas, note.inset(2, 1)));
+}
+
+fn paint_desk(canvas: &mut Canvas<'_, '_>, desk: &Desk, materials: Materials, screen: &Screen) {
+    paint_folders(canvas, desk, materials, screen);
+    paint_piles(canvas, desk, materials, screen);
+    paint_heading(canvas, desk, screen);
+    paint_things(canvas, desk, materials, screen);
+    paint_tools(canvas, desk.tools, screen);
+    if let Some(note) = desk.note {
+        paint_tasks(canvas, note, desk.sizes.is_wide, materials, screen);
     }
+    facts::paint(canvas, desk.facts, screen);
+}
+
+fn color_of_project(palette: Palette, screen: &Screen, list: &str) -> Rgb {
+    mark_of_list(&Filter::List(list.to_owned()), palette, screen).1
+}
+
+fn paint_folders(canvas: &mut Canvas<'_, '_>, desk: &Desk, materials: Materials, screen: &Screen) {
+    let palette = canvas.palette;
+    let sizes = desk.sizes;
+    for (list, place) in &desk.folders.places {
+        let Some(project) = screen.data.projects.get(list) else { continue };
+        let id = RowId::Project(list.clone());
+        let color = color_of_project(materials.palette, screen, list);
+        let paper = project.has_files().then_some(materials.paper);
+        let (folder, front) = Piece::folder(sizes.folder, color, materials.desk, paper);
+        folder.paint(canvas, place.x, place.y, *place);
+        let before = canvas.legible_on(Some(front));
+        let ink = Ink::new(palette.on(front));
+        let count = project.open_tasks;
+        if sizes.is_wide {
+            let room = place.width - 4;
+            canvas.text(place.x + 2, place.y + 3, &canvas.fit(&project.title, room), ink.bold());
+            if count > 0 {
+                canvas.text(place.x + 2, place.y + 4, &format!("{count} to do"), ink);
+            }
+        } else {
+            let count = if count > 0 { count.to_string() } else { String::new() };
+            let end = canvas.right(place.right() - 1, place.y + 1, &count, ink) - 1;
+            canvas.text(place.x + 1, place.y + 1, &canvas.fit(&project.title, end - place.x - 1), ink.bold());
+        }
+        canvas.legible_on(before);
+        paint_choice(canvas, *place, screen.is_selected(&id), screen.chosen_row().as_ref() == Some(&id));
+        screen.mark_row(*place, id);
+    }
+    let Some(beside) = desk.folders.beside else { return };
+    let y = beside.y + i32::from(sizes.is_wide);
+    let muted = Ink::new(palette.muted);
+    let turn = |canvas: &mut Canvas<'_, '_>, y: i32, text: String, list: &str| {
+        let end = canvas.text(beside.x, y, &text, muted);
+        screen.mark_row(Area::new(beside.x, y, end - beside.x, 1), RowId::Project(list.to_owned()));
+    };
+    if let Some((count, list)) = &desk.folders.before {
+        turn(canvas, y, format!("‹ {count} before"), list);
+    }
+    let end = canvas.text(beside.x, y + 1, "+", Ink::new(palette.accent).bold());
+    let end = canvas.text(end + 1, y + 1, "New project", muted);
+    screen.mark(Area::new(beside.x, y + 1, end - beside.x, 1), Hit::OnDesk(OnDesk::NewProject));
+    if let Some((count, list)) = &desk.folders.after {
+        turn(canvas, y + 2, format!("{count} more ›"), list);
+    }
+}
+
+fn paint_choice(canvas: &mut Canvas<'_, '_>, place: Area, is_selected: bool, is_open: bool) {
+    if is_open || is_selected {
+        let palette = canvas.palette;
+        let color = if is_selected { palette.accent } else { palette.bright };
+        let line = if is_selected { "▀" } else { "▔" };
+        canvas.text(place.x, place.bottom(), &line.repeat(place.width.max(0) as usize), Ink::new(color));
+    }
+}
+
+fn paint_piles(canvas: &mut Canvas<'_, '_>, desk: &Desk, materials: Materials, screen: &Screen) {
+    const SHEET: (i32, i32) = (8, 4);
+    let palette = canvas.palette;
+    for (file_type, place) in &desk.piles {
+        let id = RowId::Collection(*file_type);
+        let is_selected = screen.is_selected(&id);
+        let count = screen.projects.everything().of(*file_type).len();
+        let words = format!("{} {count}", file_type.title());
+        let ink = Ink::new(if is_selected { palette.bright } else { palette.text });
+        let ink = if screen.collection() == Some(*file_type) { ink.bold() } else { ink };
+        if desk.sizes.is_wide {
+            let mark = mark_of(*file_type, palette);
+            let sheet = Piece::sheet(SHEET, *file_type, materials, false, mark);
+            Piece::pile(SHEET, &sheet, materials).paint(canvas, place.x + 3, place.y, *place);
+        }
+        let line = Area::new(place.x, place.bottom() - 1, place.width, 1);
+        let before = canvas.legible_on(Some(if is_selected { palette.selection } else { palette.base }));
+        if is_selected {
+            canvas.fill(line, palette.selection);
+        }
+        if desk.sizes.is_wide {
+            canvas.centered(line, line.y, &words, ink);
+        } else {
+            let (mark, color) = mark_of(*file_type, palette);
+            canvas.text(line.x, line.y, mark, Ink::new(color));
+            canvas.text(line.x + 2, line.y, &canvas.fit(&words, line.width - 2), ink);
+        }
+        canvas.legible_on(before);
+        screen.mark_row(*place, id);
+    }
+}
+
+fn paint_heading(canvas: &mut Canvas<'_, '_>, desk: &Desk, screen: &Screen) {
+    let palette = canvas.palette;
+    let line = desk.heading;
+    let title = title_told(screen);
+    let x = canvas.text(line.x, line.y, &canvas.fit(&title, line.width), Ink::new(palette.bright).bold()) + 2;
+    let aside = files_told(screen);
+    let has_an_order = screen.contents().is_some_and(|contents| contents.total() > 1);
+    let aside =
+        if has_an_order && screen.collection().is_none() { format!("{aside}, newest first") } else { aside };
+    canvas.hint(x, line.y, &canvas.fit(&aside, line.right() - x), Ink::new(palette.muted));
+}
+
+fn title_told(screen: &Screen) -> String {
+    match screen.collection() {
+        Some(file_type) => title_of_all(file_type),
+        None => screen.project().map(|project| project.title.clone()).unwrap_or_default(),
+    }
+}
+
+fn files_told(screen: &Screen) -> String {
+    let collection = screen.collection();
+    if collection.is_none() && !screen.project().is_some_and(Project::has_files) {
+        return "nothing is attached yet".to_owned();
+    }
+    match (screen.contents(), collection) {
+        (None, _) => "looking…".to_owned(),
+        (Some(contents), Some(file_type)) => counted(contents.of(file_type).len(), file_type.name()),
+        (Some(contents), None) => {
+            let more = if contents.is_cut { "more than " } else { "" };
+            format!("{more}{}", counted(contents.total(), "file"))
+        }
+    }
+}
+
+fn paint_things(canvas: &mut Canvas<'_, '_>, desk: &Desk, materials: Materials, screen: &Screen) {
+    let grid = desk.grid;
+    let height = desk.sizes.height_of_a_thing();
+    let chosen =
+        screen.selected().and_then(|id| desk.place_of(id)).map(|thing| (thing.top, thing.top + height));
+    let offset = list::settle(screen, grid, chosen, desk.rows);
+    for (top, month) in &desk.months {
+        let y = grid.y + top - offset;
+        if grid.contains(grid.x, y) {
+            canvas.text(grid.x, y, month, Ink::new(canvas.palette.muted));
+        }
+    }
+    for thing in &desk.things {
+        let y = grid.y + thing.top - offset;
+        if y < grid.bottom() && y + height > grid.y {
+            paint_thing(canvas, desk, materials, screen, (thing, y));
+        }
+    }
+    list::frame(canvas, screen, grid, desk.rows);
+}
+
+struct Shown {
+    piece: Piece,
+    name: String,
+    under: String,
+    is_warning: bool,
+    versions: Option<PathBuf>,
+}
+
+fn paint_thing(
+    canvas: &mut Canvas<'_, '_>,
+    desk: &Desk,
+    materials: Materials,
+    screen: &Screen,
+    (thing, y): (&Thing, i32),
+) {
+    let palette = canvas.palette;
+    let (sizes, grid) = (desk.sizes, desk.grid);
+    let x = grid.x + thing.x;
+    let clipped = |area: Area| {
+        let (top, bottom) = (area.y.max(grid.y), area.bottom().min(grid.bottom()));
+        Area::new(area.x, top, area.width, bottom - top)
+    };
+    let names = Area::new(x - (sizes.name - sizes.sheet.0) / 2, y + sizes.sheet.1, sizes.name, 2);
+    let Some(id) = &thing.id else {
+        let line = Area::new(names.x, y + sizes.sheet.1 / 2, names.width, 1);
+        if grid.contains(line.x, line.y) {
+            let end = canvas.text(line.x + 1, line.y, "+", Ink::new(palette.accent).bold());
+            canvas.text(end + 1, line.y, "Attach", Ink::new(palette.muted));
+            screen.mark(line, Hit::Act(Act::Longer));
+        }
+        return;
+    };
+    let Some(shown) = shown(desk, materials, screen, id) else { return };
+    shown.piece.paint(canvas, x, y, grid);
+    let is_selected = screen.is_selected(id);
+    if grid.contains(names.x, names.y) {
+        let before = canvas.legible_on(Some(if is_selected { palette.selection } else { materials.desk }));
+        if is_selected {
+            canvas.fill(Area { height: 1, ..names }, palette.selection);
+        }
+        let name = canvas.fit_middle(&shown.name, names.width);
+        let ink = Ink::new(if is_selected { palette.bright } else { palette.text });
+        canvas.centered(names, names.y, &name, if is_selected { ink.bold() } else { ink });
+        canvas.legible_on(before);
+    }
+    if grid.contains(names.x, names.y + 1) {
+        let ink = Ink::new(if shown.is_warning { palette.warn } else { palette.muted });
+        canvas.centered(names, names.y + 1, &shown.under, ink);
+    }
+    if let Some(newest) = shown.versions {
+        let behind =
+            [Area::new(x + 1, y, sizes.sheet.0, 1), Area::new(x + sizes.sheet.0, y, 1, sizes.sheet.1 - 1)];
+        for part in behind.map(clipped) {
+            screen.mark(part, Hit::OnDesk(OnDesk::Versions(newest.clone())));
+        }
+    }
+    screen.mark_row(clipped(Area::new(x, y, sizes.sheet.0, sizes.sheet.1)), id.clone());
+    screen.mark_row(clipped(names), id.clone());
+}
+
+fn shown(desk: &Desk, materials: Materials, screen: &Screen, id: &RowId) -> Option<Shown> {
+    let sizes = desk.sizes;
+    let plain = |piece, name, under| Shown { piece, name, under, is_warning: false, versions: None };
+    match id {
+        RowId::Attachment(reference) => {
+            let attachment = screen.attachment(reference)?;
+            let place = screen.contents().and_then(|contents| contents.place(&attachment.path));
+            let is_missing = place == Some(PlaceNow::Missing);
+            let list = screen.project().map(|project| project.list.clone()).unwrap_or_default();
+            let color = color_of_project(materials.palette, screen, &list);
+            let color = if is_missing { materials.palette.muted.mix(materials.desk, 0.5) } else { color };
+            let paper = (!is_missing).then_some(materials.paper);
+            let (piece, _) = Piece::folder(sizes.sheet, color, materials.desk, paper);
+            let under = match place {
+                Some(PlaceNow::Missing) => "not here".to_owned(),
+                Some(PlaceNow::Folder { files, .. }) => counted(files, "file"),
+                Some(PlaceNow::File) | None => String::new(),
+            };
+            let name = Path::new(&attachment.path).file_name();
+            let name =
+                name.map_or_else(|| attachment.path.clone(), |name| name.to_string_lossy().into_owned());
+            Some(Shown { is_warning: is_missing, ..plain(piece, name, under) })
+        }
+        RowId::File(path) => {
+            let file = screen.file(path)?;
+            let version = screen.contents()?.version(path);
+            let mark = mark_of(file.file_type, materials.palette);
+            let is_old = version == Version::Older;
+            let sheet = |size| Piece::sheet(size, file.file_type, materials, is_old, mark);
+            let has_older = matches!(version, Version::Newest { older: 1.. });
+            let piece = if has_older {
+                Piece::pile(sizes.sheet, &sheet((sizes.sheet.0, sizes.sheet.1 - 1)), materials)
+            } else {
+                sheet(sizes.sheet)
+            };
+            let under = changed_told(file.changed, screen.now);
+            let under = if is_old { format!("old, {under}") } else { under };
+            let versions = has_older.then(|| path.clone());
+            Some(Shown { versions, ..plain(piece, file.name(), under) })
+        }
+        RowId::MoreFiles(file_type) => {
+            let mark = mark_of(FileType::Other, materials.palette);
+            let sheet = Piece::sheet(sizes.sheet, FileType::Other, materials, true, mark);
+            let (name, under) = more_told(screen, *file_type);
+            Some(plain(sheet, name, under))
+        }
+        _ => None,
+    }
+}
+
+fn more_told(screen: &Screen, file_type: FileType) -> (String, String) {
+    if screen.projects.is_unfolded(file_type) {
+        return ("Show fewer".to_owned(), String::new());
+    }
+    let count = screen.hidden_files(file_type);
+    (format!("{count} more"), if count == 1 { "file" } else { "files" }.to_owned())
+}
+
+fn paint_tools(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
+    let manager = screen.projects.manager.map_or("Folder", |manager| manager.name);
+    let mut x = area.x;
+    for (key, name, act) in [("y", manager, Act::OpenFolder), ("o", "Obsidian", Act::AddList)] {
+        let button = Area::new(x, area.y, canvas.width_of(key) + canvas.width_of(name) + 3, 1);
+        if button.right() > area.right() {
+            break;
+        }
+        paint_button(canvas, button, key, name);
+        screen.mark(button, Hit::Act(act));
+        x = button.right() + 2;
+    }
+}
+
+fn paint_tasks(
+    canvas: &mut Canvas<'_, '_>,
+    note: Area,
+    is_wide: bool,
+    materials: Materials,
+    screen: &Screen,
+) {
+    paint_note(canvas, note, materials);
+    paint_on(canvas, materials.note, |canvas| {
+        let palette = canvas.palette;
+        let inner = note.inset(2, 1);
+        let link = "gl";
+        let start = canvas.right(inner.right(), inner.y, link, Ink::new(palette.muted));
+        canvas.press(Area::new(start, inner.y, 2, 1), Act::ShowInList);
+        let title = format!("To do in {}", title_told(screen));
+        let title = canvas.fit(&title, start - inner.x - 2);
+        canvas.text(inner.x, inner.y, &title, Ink::new(palette.bright).bold());
+        let top = if is_wide { 2 } else { 1 };
+        let place = Area::new(inner.x, inner.y + top, inner.width, inner.height - top);
+        let items = note_items(screen);
+        if items.is_empty() {
+            canvas.hint(place.x, place.y, &canvas.fit("a adds a task", place.width), Ink::new(palette.muted));
+        }
+        list::paint(canvas, place, screen, &items);
+    });
+}
+
+fn note_items(screen: &Screen) -> Vec<Item<'_>> {
+    let rows = screen.note_rows().into_iter();
+    rows.map(|id| {
+        let row = id.clone();
+        Item::row(id, move |canvas, line| paint_row(canvas, line, screen, &row))
+    })
+    .collect()
+}
+
+fn paint_one_list(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
+    let is_among = screen.is_among_projects();
+    let aside = if is_among { String::new() } else { files_told(screen) };
+    let title = if is_among { "Projects".to_owned() } else { title_told(screen) };
+    let inner = if area.height < 8 {
+        Area::new(area.x + 2, area.y, area.width - 4, area.height)
+    } else {
+        panel(canvas, area, &title, &aside, true)
+    };
+    let row = |id: RowId| {
+        let shown = id.clone();
+        Item::row(id, move |canvas, line| paint_row(canvas, line, screen, &shown))
+    };
+    let mut items: Vec<Item<'_>> = Vec::new();
+    if is_among {
+        for line in screen.side_lines() {
+            items.push(match line {
+                Line::Gap => Item::Gap,
+                Line::Heading(title) => Item::Heading(title),
+                Line::Row(id) => row(id),
+            });
+        }
+        list::paint_with_place(canvas, inner, screen, &items, screen.chosen_row().as_ref());
+        return;
+    }
+    items.extend(note_items(screen));
+    for section in screen.sections() {
+        if !items.is_empty() {
+            items.push(Item::Gap);
+        }
+        if !section.title.is_empty() {
+            items.push(Item::Heading(section.title));
+        }
+        items.extend(section.rows.into_iter().map(row));
+    }
+    list::paint(canvas, inner, screen, &items);
 }
 
 fn paint_large(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen, file: &FileNow) {
@@ -134,43 +497,6 @@ fn paint_shown(
     }
 }
 
-fn paint_start(canvas: &mut Canvas<'_, '_>, area: Area) {
-    let inner = panel(canvas, area, "Projects", "", false);
-    let mut y = inner.y;
-    for (label, text) in [
-        ("Start", "Press a and type project Blog ~/Documents/blog. The folder may come later"),
-        ("Files", "stay where they are: Life only keeps the path and never moves, changes or deletes them"),
-        ("Tasks", "Every list of tasks is a project too, with its board, calendar and timer"),
-        ("Notes", "o opens your Obsidian"),
-    ] {
-        y = told_fact(canvas, inner, y, label, text) + 1;
-    }
-}
-
-fn paint_projects(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
-    let inner = Area::new(area.x + 2, area.y + 1, area.width - 4, area.height - 1);
-    let mut lines: Vec<Item<'_>> = Vec::new();
-    for line in screen.side_lines() {
-        lines.push(match line {
-            Line::Gap => Item::Gap,
-            Line::Heading { title, .. } => Item::Heading(title),
-            Line::Row(id) => {
-                let row = id.clone();
-                Item::row(id, move |canvas, line| match &row {
-                    RowId::Project(list) => {
-                        if let Some(project) = screen.data.projects.get(list) {
-                            paint_name(canvas, line, screen, project);
-                        }
-                    }
-                    RowId::Collection(file_type) => paint_collection(canvas, line, screen, *file_type),
-                    _ => {}
-                })
-            }
-        });
-    }
-    list::paint_with_place(canvas, inner, screen, &lines, screen.chosen_row().as_ref());
-}
-
 fn paint_collection(canvas: &mut Canvas<'_, '_>, line: Area, screen: &Screen, file_type: FileType) {
     let palette = canvas.palette;
     let (mark, color) = mark_of(file_type, palette);
@@ -199,66 +525,6 @@ fn paint_name(canvas: &mut Canvas<'_, '_>, line: Area, screen: &Screen, project:
     canvas.text(line.x + 2, line.y, &canvas.fit(&project.title, end - line.x - 2), ink);
 }
 
-fn paint_buttons(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
-    let palette = canvas.palette;
-    let manager = screen.projects.manager.map_or("Folder", |manager| manager.name);
-    let attach = screen.project().map(|_| ("+", "Attach", Act::Longer));
-    let others = [("y", manager, Act::OpenFolder), ("o", "Obsidian", Act::AddList)];
-    let mut x = area.x;
-    for (key, name, act) in attach.into_iter().chain(others) {
-        let width = canvas.width_of(key) + canvas.width_of(name) + 3;
-        if x + width > area.right() {
-            break;
-        }
-        let button = Area::new(x, area.y, width, 1);
-        canvas.fill(button, palette.selection);
-        let after = canvas.text(x + 1, area.y, key, Ink::new(palette.accent).bold());
-        canvas.text(after + 1, area.y, name, Ink::new(palette.text));
-        screen.mark(button, Hit::Act(act));
-        x = button.right() + 2;
-    }
-}
-
-fn paint_files(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
-    let collection = screen.collection();
-    let project = screen.project();
-    let has_files = collection.is_some() || project.is_some_and(Project::has_files);
-    let aside = match (screen.contents(), collection) {
-        _ if !has_files => String::new(),
-        (None, _) => "looking…".to_owned(),
-        (Some(contents), Some(file_type)) => counted(contents.of(file_type).len(), file_type.name()),
-        (Some(contents), None) => {
-            let more = if contents.is_cut { "more than " } else { "" };
-            format!("{more}{}", counted(contents.total(), "file"))
-        }
-    };
-    let title = match (collection, project) {
-        (Some(file_type), _) => title_of_all(file_type),
-        (None, project) => project.map(|project| project.title.clone()).unwrap_or_default(),
-    };
-    let inner = panel(canvas, area, &title, &aside, !screen.is_among_projects());
-    paint_buttons(canvas, Area::new(inner.x, inner.y, inner.width, 1), screen);
-    let inner = Area::new(inner.x, inner.y + BUTTONS, inner.width, inner.height - BUTTONS);
-    let mut lines: Vec<Item<'_>> = Vec::new();
-    for line in screen.project_lines() {
-        lines.push(match line {
-            Line::Gap => Item::Gap,
-            Line::Heading { title, count } => Item::Heading(format!("{title}  {count}")),
-            Line::Row(id) => {
-                let row = id.clone();
-                Item::row(id, move |canvas, line| paint_row(canvas, line, screen, &row))
-            }
-        });
-    }
-    if !has_files {
-        if !lines.is_empty() {
-            lines.push(Item::Gap);
-        }
-        lines.push(Item::Heading("No files yet. + attaches a folder or a file".to_owned()));
-    }
-    list::paint(canvas, inner, screen, &lines);
-}
-
 fn paint_row(canvas: &mut Canvas<'_, '_>, line: Area, screen: &Screen, id: &RowId) {
     let muted = Ink::new(canvas.palette.muted);
     match id {
@@ -267,9 +533,20 @@ fn paint_row(canvas: &mut Canvas<'_, '_>, line: Area, screen: &Screen, id: &RowI
                 paint_entry(canvas, line, screen, task);
             }
         }
-        RowId::List(_) => {
-            canvas.text(line.x + 3, line.y, &format!("{} more", screen.hidden_tasks()), muted);
+        RowId::Goal(reference) => {
+            if let Some(goal) = screen.goal(reference) {
+                let ink = Ink::new(color_of(canvas.palette, goal));
+                let title = canvas.fit(&format!("→ {}", goal.title), line.width);
+                canvas.text(line.x, line.y, &title, ink);
+                screen.mark(line, Hit::ShowOnGoals(id.clone()));
+            }
         }
+        RowId::Project(list) => {
+            if let Some(project) = screen.data.projects.get(list) {
+                paint_name(canvas, line, screen, project);
+            }
+        }
+        RowId::Collection(file_type) => paint_collection(canvas, line, screen, *file_type),
         RowId::Attachment(reference) => {
             if let Some(attachment) = screen.attachment(reference) {
                 paint_attachment(canvas, line, screen, attachment);
@@ -277,17 +554,12 @@ fn paint_row(canvas: &mut Canvas<'_, '_>, line: Area, screen: &Screen, id: &RowI
         }
         RowId::File(path) => {
             if let Some(file) = screen.file(path) {
-                paint_file(canvas, line, screen, file, true);
+                paint_file(canvas, line, screen, file);
             }
         }
-        RowId::MoreFiles(file_type) if screen.projects.is_unfolded(*file_type) => {
-            canvas.text(line.x + 3, line.y, "Show fewer", muted);
-        }
         RowId::MoreFiles(file_type) => {
-            let count = screen.hidden_files(*file_type);
-            let text =
-                if *file_type == FileType::Other { "Show them".to_owned() } else { format!("{count} more") };
-            canvas.text(line.x + 3, line.y, &text, muted);
+            let (count, what) = more_told(screen, *file_type);
+            canvas.text(line.x + 3, line.y, &format!("{count} {what}"), muted);
         }
         _ => {}
     }
@@ -321,19 +593,11 @@ fn changed_told(changed: Timestamp, now: DateTime) -> String {
     }
 }
 
-fn paint_file(
-    canvas: &mut Canvas<'_, '_>,
-    line: Area,
-    screen: &Screen,
-    file: &FileNow,
-    tells_versions: bool,
-) {
+fn paint_file(canvas: &mut Canvas<'_, '_>, line: Area, screen: &Screen, file: &FileNow) {
     let palette = canvas.palette;
     let muted = Ink::new(palette.muted);
-    let version = match screen.contents() {
-        Some(contents) if tells_versions => contents.version(&file.path),
-        _ => Version::Newest { older: 0 },
-    };
+    let version =
+        screen.contents().map_or(Version::Newest { older: 0 }, |contents| contents.version(&file.path));
     let is_older = version == Version::Older;
     let start = line.x + if is_older { 6 } else { 3 };
     if is_older {
@@ -356,197 +620,4 @@ fn paint_file(
     }
     let ink = if is_older { muted } else { Ink::new(palette.text) };
     canvas.text(start, line.y, &canvas.fit_name(&file.name(), end - start), ink);
-}
-
-fn paint_beside(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
-    match screen.selected() {
-        Some(RowId::File(path)) => {
-            if let Some(file) = screen.file(path) {
-                paint_facts_of_file(canvas, area, screen, file);
-                return;
-            }
-        }
-        Some(RowId::Attachment(reference)) => {
-            if let Some(attachment) = screen.attachment(reference) {
-                paint_facts_of_folder(canvas, area, screen, attachment);
-                return;
-            }
-        }
-        Some(RowId::Entry(reference)) => {
-            if let Some(task) = screen.entry(reference) {
-                paint_facts_of_task(canvas, area, task);
-                return;
-            }
-        }
-        _ => {}
-    }
-    paint_latest(canvas, area, screen);
-}
-
-fn paint_title(canvas: &mut Canvas<'_, '_>, inner: Area, title: &str) -> i32 {
-    let mut y = inner.y;
-    for line in wrapped(canvas, title, inner.width) {
-        if y < inner.bottom() {
-            canvas.text(inner.x, y, &line, Ink::new(canvas.palette.bright).bold());
-        }
-        y += 1;
-    }
-    y + 1
-}
-
-fn paint_keys(canvas: &mut Canvas<'_, '_>, inner: Area, from: i32, keys: &[(&str, &str)]) {
-    let palette = canvas.palette;
-    let start = (inner.bottom() - keys.len() as i32).max(from + 1);
-    for (y, (key, does)) in (start..inner.bottom()).zip(keys) {
-        canvas.text(inner.x, y, key, Ink::new(palette.accent));
-        canvas.text(inner.x + 9, y, &canvas.fit(does, inner.width - 9), Ink::new(palette.muted));
-    }
-}
-
-fn paint_facts_of_file(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen, file: &FileNow) {
-    let inner = panel(canvas, area, "File", file.file_type.name(), false);
-    let shown = over_the_facts(inner).filter(|_| can_be_shown(&file.path));
-    let below = match shown {
-        Some(place) => {
-            paint_shown(canvas, place, screen, file, (0, 0));
-            Area::new(inner.x, place.bottom() + 1, inner.width, inner.bottom() - place.bottom() - 1)
-        }
-        None => inner,
-    };
-    let mut y = paint_title(canvas, below, &file.name());
-    if let Some(project) = screen.collection().and_then(|_| screen.project_with(&file.path)) {
-        y = fact(canvas, below, y, "Project", &project.title);
-    }
-    let folder = file.path.parent().map(|folder| screen.projects.text_of(folder)).unwrap_or_default();
-    y = fact(canvas, below, y, "Folder", &folder);
-    let size = match screen.preview_of(&file.path) {
-        Some(Preview::Picture(picture)) => {
-            format!("{}, {} × {}", size_told(file.size), picture.own_size.0, picture.own_size.1)
-        }
-        _ => size_told(file.size),
-    };
-    y = fact(canvas, below, y, "Size", &size);
-    let changed = moment(file.changed).strftime("%-d %B %Y, %H:%M").to_string();
-    y = fact(canvas, below, y, "Changed", &changed);
-    if screen.attachment_of(&file.path).is_some() {
-        y = fact(canvas, below, y, "Attached", "on its own, dd takes it off");
-    }
-    let manager = screen.projects.manager.map_or("your file manager", |manager| manager.name);
-    let keys = [("Space", "looks closer"), ("Enter", "opens it"), ("y", &format!("its folder in {manager}"))];
-    paint_keys(canvas, below, y, &keys);
-}
-
-fn types_told(contents: &Contents) -> String {
-    let told = FileType::ALL.into_iter().filter_map(|file_type| {
-        let count = contents.of(file_type).len();
-        let name = if file_type == FileType::Other { "other file" } else { file_type.name() };
-        (count > 0).then(|| counted(count, name))
-    });
-    told.collect::<Vec<_>>().join(", ")
-}
-
-fn paint_facts_of_folder(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen, attachment: &Attachment) {
-    let place = screen.contents().and_then(|contents| contents.place(&attachment.path));
-    let inner = panel(canvas, area, "Folder", "attached", false);
-    let mut y = paint_title(canvas, inner, &attachment.path);
-    match place {
-        Some(PlaceNow::Missing) => {
-            let text = "This folder is not on this computer. It may be on another one, or it was moved";
-            y = fact(canvas, inner, y, "Where", text);
-        }
-        Some(PlaceNow::Folder { files, latest }) => {
-            y = fact(canvas, inner, y, "Holds", &counted(files, "file"));
-            if let Some(latest) = latest {
-                let changed = moment(latest).strftime("%-d %B %Y").to_string();
-                y = fact(canvas, inner, y, "Changed", &changed);
-            }
-        }
-        Some(PlaceNow::File) | None => {}
-    }
-    let manager = screen.projects.manager.map_or("your file manager", |manager| manager.name);
-    let opens = format!("opens it in {manager}");
-    paint_keys(canvas, inner, y, &[("Enter", &opens), ("dd", "takes it off, the files stay")]);
-}
-
-fn paint_facts_of_task(canvas: &mut Canvas<'_, '_>, area: Area, task: &Entry) {
-    let inner = panel(canvas, area, "Task", "", false);
-    let mut y = paint_title(canvas, inner, &task.text);
-    if let Some(day) = task.day {
-        y = fact(canvas, inner, y, "Day", &day.strftime("%A, %-d %B").to_string());
-    }
-    if let Some(section) = &task.section {
-        y = fact(canvas, inner, y, "Section", section);
-    }
-    if let Some(priority) = task.priority {
-        y = fact(canvas, inner, y, "Priority", priority.name());
-    }
-    if let Some(details) = &task.details {
-        y = fact(canvas, inner, y, "Details", details);
-    }
-    paint_keys(
-        canvas,
-        inner,
-        y,
-        &[("Space", "done"), ("f", "starts the timer"), ("gl", "opens it in Tasks")],
-    );
-}
-
-fn paint_latest(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
-    let palette = canvas.palette;
-    if let Some(file_type) = screen.collection() {
-        paint_shares(canvas, area, screen, file_type);
-        return;
-    }
-    let has_files = screen.project().is_some_and(Project::has_files);
-    let contents = screen.contents().filter(|_| has_files);
-    let inner = panel(canvas, area, "Changed last", "", false);
-    let mut y = inner.y;
-    let latest = contents.map(|contents| contents.latest(LATEST_SHOWN)).unwrap_or_default();
-    for file in latest {
-        if y < inner.bottom() {
-            let line = Area::new(inner.x, y, inner.width, 1);
-            paint_file(canvas, line, screen, file, false);
-            screen.mark_row(line, RowId::File(file.path.clone()));
-        }
-        y += 1;
-    }
-    match contents {
-        Some(contents) if contents.total() > 0 => {
-            fact(canvas, inner, y + 1, "In all", &types_told(contents));
-        }
-        Some(_) => {
-            canvas.text(inner.x, y, "The folders are empty", Ink::new(palette.muted));
-        }
-        None if has_files => {}
-        None => {
-            let help = "Attach the folders of this project, and everything in them is at hand: tables, photos, documents, the newest first";
-            for line in wrapped(canvas, help, inner.width) {
-                if y < inner.bottom() {
-                    canvas.text(inner.x, y, &line, Ink::new(palette.muted));
-                }
-                y += 1;
-            }
-        }
-    }
-}
-
-fn paint_shares(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen, file_type: FileType) {
-    let palette = canvas.palette;
-    let inner = panel(canvas, area, "By project", "", false);
-    let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
-    for file in screen.projects.everything().of(file_type) {
-        if let Some(project) = screen.project_with(&file.path) {
-            *counts.entry(&project.list).or_default() += 1;
-        }
-    }
-    let mut y = inner.y;
-    for project in &screen.data.projects.all {
-        let Some(count) = counts.get(project.list.as_str()).filter(|_| y < inner.bottom()) else { continue };
-        let (mark, color) = mark_of_list(&Filter::List(project.list.clone()), palette, screen);
-        canvas.text(inner.x, y, mark, Ink::new(color));
-        let end = canvas.right(inner.right(), y, &count.to_string(), Ink::new(palette.muted)) - 2;
-        canvas.text(inner.x + 3, y, &canvas.fit(&project.title, end - inner.x - 3), Ink::new(palette.text));
-        screen.mark_row(Area::new(inner.x, y, inner.width, 1), RowId::Project(project.list.clone()));
-        y += 1;
-    }
 }

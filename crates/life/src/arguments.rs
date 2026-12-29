@@ -41,6 +41,8 @@ life schema                       every kind and its fields, as JSON
 life ledger                       your money as an hledger journal
 life guide                        instructions for an assistant such as Claude
 
+life <command> --help             this text; no command changes anything then
+
 --llm marks a change as made by an assistant";
 
 #[derive(Debug, PartialEq)]
@@ -90,10 +92,34 @@ pub struct Arguments {
     pub wants_json: bool,
 }
 
+const HELP: [&str; 2] = ["--help", "-h"];
+
+fn flags_of(command: &str) -> &'static [&'static str] {
+    match command {
+        "due" => &["--notify"],
+        "remind" | "sync" => &["--once", "--service"],
+        "check" => &["--repair"],
+        _ => &[],
+    }
+}
+
+fn refuse_unknown_flags(command: &str, words: &[String]) -> Result<(), String> {
+    let is_known = |word: &str| ["--llm", "--json"].contains(&word) || flags_of(command).contains(&word);
+    match words.iter().find(|word| word.starts_with("--") && !is_known(word)) {
+        Some(word) => Err(format!("\"{word}\" is not known here, nothing was done")),
+        None => Ok(()),
+    }
+}
+
 pub fn parse(mut words: Vec<String>) -> Result<Arguments, String> {
+    if words.iter().any(|word| HELP.contains(&word.as_str())) {
+        return Ok(Arguments { command: Command::Help, author: Author::Me, wants_json: false });
+    }
     if words.first().is_none_or(|word| matches!(word.as_str(), "--demo" | "--page")) {
         return Ok(Arguments { command: Command::Interface(words), author: Author::Me, wants_json: false });
     }
+    let name = words.iter().find(|word| !word.starts_with("--")).cloned().unwrap_or_default();
+    refuse_unknown_flags(&name, &words)?;
     let mut take_flag = |flag: &str| {
         let before = words.len();
         words.retain(|word| word != flag);
@@ -147,7 +173,7 @@ pub fn parse(mut words: Vec<String>) -> Result<Arguments, String> {
         ("check", 0) => Command::Check { repair: false },
         ("check", 1) if rest[0] == "--repair" => Command::Check { repair: true },
         ("schema", 0) => Command::Schema,
-        ("help" | "--help" | "-h", _) => Command::Help,
+        ("help", _) => Command::Help,
         _ => {
             return Err(format!(
                 "\"{}\" is not complete or not known",
@@ -238,6 +264,33 @@ mod tests {
         assert_eq!(devices(&["sync", "--once"]), Command::Sync(Staying::Once));
         assert_eq!(devices(&["sync"]), Command::Sync(Staying::Stay));
         assert!(parsed(&["devices", "join"]).is_err() && parsed(&["devices", "sell"]).is_err());
+    }
+
+    #[test]
+    fn help_and_unknown_flags_never_reach_a_command() {
+        let commands = [
+            "add", "today", "status", "show", "find", "due", "remind", "sync", "devices", "apply", "ledger",
+            "guide", "list", "set", "drop", "undo", "redo", "check", "schema", "help", "--demo",
+        ];
+        for command in commands {
+            for help in HELP {
+                assert_eq!(parsed(&[command, help]).unwrap().command, Command::Help, "{command} {help}");
+                assert_eq!(parsed(&[command, "Call", help]).unwrap().command, Command::Help);
+            }
+        }
+        for command in &commands[..commands.len() - 1] {
+            for flag in ["--halp", "--force", "--dry-run"] {
+                let refused = parsed(&[command, "goal", "x", "title=1", flag]);
+                assert!(refused.is_err_and(|told| told.contains(flag)), "{command} {flag}");
+            }
+        }
+        for flag in ["--once", "--repair", "--notify", "--service"] {
+            assert!(parsed(&["add", "Call", flag]).is_err(), "{flag}");
+            assert!(parsed(&["undo", flag]).is_err(), "{flag}");
+        }
+        assert_eq!(parsed(&["add", "- An idea"]).unwrap().command, Command::Add(vec!["- An idea".into()]));
+        assert_eq!(parsed(&["check", "--repair"]).unwrap().command, Command::Check { repair: true });
+        assert_eq!(parsed(&["due", "--notify"]).unwrap().command, Command::Due { notify: true });
     }
 
     #[test]

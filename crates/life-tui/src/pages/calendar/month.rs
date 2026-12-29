@@ -37,6 +37,7 @@ pub fn paint(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
         if days.iter().any(|day| screen.things_on(*day).next().is_some()) {
             let told = screen.hovered_day.unwrap_or(chosen);
             paint_day_in_words(canvas, line, told, &screen.in_order_on(told));
+            screen.mark(line, Hit::More(told));
         } else {
             let texts = [
                 "Choose a day and press a to plan something, Enter opens the day",

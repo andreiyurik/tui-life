@@ -956,6 +956,12 @@ impl Ui {
     }
 
     pub(super) fn show_in_list(&self) {
+        if self.selected() == Some(RowId::Detail(Detail::Goal))
+            && let Some(goal) = self.entries(&self.targets()).pop().and_then(|entry| entry.goal)
+        {
+            self.show_on_goals(RowId::Goal(goal));
+            return;
+        }
         let task = self.0.screen.with(|screen| {
             let id = screen.selected()?;
             let entry = screen.entry(screen.entry_named_by(id)?)?;

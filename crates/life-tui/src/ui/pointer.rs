@@ -175,11 +175,12 @@ impl Ui {
             Hit::TasksView(_) | Hit::Side(_) | Hit::AddTo(_) => {}
             Hit::AddHere | Hit::NewSection | Hit::Rules(_) => {}
             Hit::OnHabit(..) | Hit::Habits | Hit::Library(_) | Hit::Ask(_) | Hit::OnGoal(..) => {}
-            Hit::OnCockpit(_) | Hit::OnReview(_) | Hit::OnMoney(_) => {}
+            Hit::OnCockpit(_) | Hit::OnReview(_) | Hit::OnMoney(_) | Hit::OnDesk(_) => {}
             Hit::HabitMonth(by) => self.browse_habit(*by),
             Hit::Today if is_on_timeline => {}
             Hit::Timer => self.show_timer(),
-            Hit::Sun | Hit::Statistics(..) | Hit::FocusTime | Hit::ShowOnGoals(_) => {}
+            Hit::Sun | Hit::Statistics(..) | Hit::FocusTime => {}
+            Hit::ShowOnGoals(_) | Hit::ShowTasks(_) | Hit::ShowTask(_) | Hit::Hours(_) => {}
             Hit::Row(_) if self.holds_a_task() => {}
             _ if is_over_calendar => {}
             Hit::Key(_) | Hit::Turn(..) | Hit::List(_) => {}
@@ -319,20 +320,32 @@ impl Ui {
             }
             Hit::Chip(detail) => {
                 self.focus_column(Column::Details);
+                let row = RowId::Detail(detail.clone());
+                if self.shows(&row) {
+                    self.select(Some(row));
+                }
                 self.change_detail(&detail);
             }
             Hit::Act(act) if self.is_on_calendar() => self.perform(act),
             Hit::Answer(answer) => self.answer(answer),
+            Hit::ShowOnGoals(id) => self.show_on_goals(id),
+            Hit::Hours(by) => self.0.screen.update(|screen| screen.calendar.wheel(Column::Tasks, by)),
             _ if self.is_over_calendar() => self.click_on_calendar(press),
             Hit::Statistics(period, day) if self.is_on_focus_statistics() => self.look_at(period, day),
             Hit::Statistics(period, day) => self.open_statistics(period, day),
             Hit::Sun => self.perform(Act::Open),
             Hit::FocusTime => self.show_look(FocusView::FocusTime),
-            Hit::ShowOnGoals(id) => self.show_on_goals(id),
+            Hit::ShowTasks(filter) => {
+                let from = self.standing();
+                self.show_filter(&filter);
+                self.remember_where_from(from);
+            }
+            Hit::ShowTask(task) => self.show_in_list_of(&task),
             Hit::OnGoal(what, goal) => self.do_on_goal(what, &goal),
             Hit::OnCockpit(what) => self.do_on_cockpit(what),
             Hit::OnReview(what) => self.do_on_review(what),
             Hit::OnMoney(what) => self.do_on_money(what),
+            Hit::OnDesk(what) => self.do_on_desk(what),
             Hit::Ask(typed) => self.ask_in_place(typed),
             Hit::OnHabit(what, id) => self.do_on_habit(&id, what),
             Hit::Row(RowId::Shelf(shelf)) => self.turn_shelf(shelf),

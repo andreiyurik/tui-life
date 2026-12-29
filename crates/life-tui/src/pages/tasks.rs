@@ -6,6 +6,7 @@ pub use lanes::{is_low, lists_told, title_of_list};
 
 use crate::canvas::{Area, Canvas, Ink};
 use crate::details::{self, Detail, DetailRow, Look, Measure, Tone};
+use crate::goals::color_of;
 use crate::keys::Act;
 use crate::list;
 use crate::panel::card;
@@ -481,6 +482,7 @@ struct Facts {
     place: Option<(String, Ink)>,
     notes: Vec<String>,
     tags: String,
+    goal: Option<(String, Ink)>,
 }
 
 fn facts_of(palette: Palette, screen: &Screen, entry: &Entry, shown: Shown<'_>) -> Facts {
@@ -508,6 +510,7 @@ fn facts_of(palette: Palette, screen: &Screen, entry: &Entry, shown: Shown<'_>) 
         place: place.map(|(place, ink)| (place, if is_done { muted } else { ink })),
         notes: list::every_note(screen, entry),
         tags: tags.collect::<Vec<_>>().join(" "),
+        goal: list::goal_of(palette, screen, entry).filter(|_| !shown.is_subtask),
     }
 }
 
@@ -537,6 +540,7 @@ fn paint_task(canvas: &mut Canvas<'_, '_>, line: Area, screen: &Screen, entry: &
     }
     let left = end - x - canvas.width_of(&entry.text);
     let mut room = RoomLeft { left, is_wide: line.width >= ROOM_FOR_FACTS };
+    let has_arrow = facts.goal.is_some() && room.take(1);
     if let Some((place, ink)) = facts.place {
         let place = canvas.fit(&place, line.width / 3);
         if room.take(canvas.width_of(&place)) {
@@ -547,6 +551,11 @@ fn paint_task(canvas: &mut Canvas<'_, '_>, line: Area, screen: &Screen, entry: &
         facts.notes.into_iter().filter(|note| room.take(canvas.width_of(note))).collect();
     if !facts.tags.is_empty() && room.take(canvas.width_of(&facts.tags)) {
         end = canvas.right(end, line.y, &facts.tags, muted) - 2;
+    }
+    if let Some((goal, ink)) = facts.goal.filter(|_| has_arrow) {
+        let goal = canvas.fit(&goal, line.width / 3);
+        let is_told = room.left + 1 >= canvas.width_of(&goal);
+        end = canvas.right(end, line.y, if is_told { &goal } else { "→" }, ink) - 2;
     }
     let title = canvas.fit(&entry.text, end - x);
     let x = canvas.text(x, line.y, &title, ink_of_title(palette, entry));
@@ -659,6 +668,10 @@ fn ink_of(tone: Tone, palette: Palette, screen: &Screen, entry: &Entry) -> Ink {
             list.map_or(palette.text, |list| palette.of_list(list))
         }
         Tone::Priority(priority) => palette.of_priority(priority),
+        Tone::Goal => {
+            let goal = entry.goal.as_deref().and_then(|goal| screen.goal(goal));
+            goal.map_or(palette.text, |goal| color_of(palette, goal))
+        }
     })
 }
 
@@ -685,6 +698,17 @@ fn paint_detail(
             let ink = if is_done { muted.struck() } else { Ink::new(palette.bright).bold() };
             for (y, text) in (line.y..).zip(lines).filter(|(y, _)| is_visible(*y) && !is_written) {
                 canvas.text(line.x + 3, y, text.trim_end(), ink);
+            }
+        }
+        Look::Field { label, value, tone: Tone::Goal } => {
+            canvas.text(line.x, line.y, label, muted);
+            let change = canvas.right(line.right(), line.y, "change", muted);
+            screen.mark(Area::new(change, line.y, line.right() - change, 1), Hit::Chip(Detail::Goal));
+            let (x, ink) = (line.x + LABEL, ink_of(Tone::Goal, palette, screen, entry));
+            let end = canvas.text(x, line.y, &canvas.fit(&format!("→ {value}"), change - x - 2), ink);
+            if let Some(goal) = &entry.goal {
+                let link = Hit::ShowOnGoals(RowId::Goal(goal.clone()));
+                screen.mark(Area::new(x, line.y, end - x, 1), link);
             }
         }
         Look::Field { label, value, tone } => {

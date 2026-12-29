@@ -11,6 +11,7 @@ pub mod cockpit;
 pub mod commands;
 pub mod connections;
 pub mod days;
+pub mod desk;
 pub mod details;
 pub mod dial;
 pub mod finder;

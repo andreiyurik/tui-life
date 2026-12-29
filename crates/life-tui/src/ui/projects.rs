@@ -1,6 +1,7 @@
 use super::{Typing, Ui};
 use crate::canvas::Area;
 use crate::choices::{Choice, Maker, Pick};
+use crate::desk::{Desk, OnDesk, Way, Zone};
 use crate::keys::Act;
 use crate::managers::{Manager, Managers, Shown};
 use crate::obsidian::{Vault, link_to_note, vault_of};
@@ -33,6 +34,14 @@ const SCROLLED_ROWS: isize = 10;
 const ASKS_FOR_A_NAME: &str = "Type a part of its name, or a path like ~/Documents";
 const LOOKING: &str = "Looking through your folders…";
 const HOW_TO_ATTACH: &str = "Enter attaches or takes off, Tab goes into a folder, Esc ends";
+
+fn rows_of(screen: &Screen, zone: Zone) -> Vec<RowId> {
+    match zone {
+        Zone::Folders => screen.project_rows(),
+        Zone::Note => screen.note_rows(),
+        Zone::Things => screen.sections().into_iter().flat_map(|section| section.rows).collect(),
+    }
+}
 
 struct Wake;
 
@@ -370,6 +379,16 @@ impl Ui {
         match act {
             Act::Toggle if matches!(selected, Some(RowId::File(_))) => self.look_closer(true),
             Act::Fold => self.turn_versions(),
+            Act::Down | Act::Up | Act::Left | Act::Right if self.has_a_desk() => {
+                self.step_on_desk(match act {
+                    Act::Down => Way::Down,
+                    Act::Up => Way::Up,
+                    Act::Left => Way::Left,
+                    _ => Way::Right,
+                })
+            }
+            Act::NextPane if self.has_a_desk() => self.go_to_zone(1),
+            Act::PreviousPane if self.has_a_desk() => self.go_to_zone(2),
             Act::Down => self.step_within(1),
             Act::Up => self.step_within(-1),
             Act::First => self.step_within(isize::MIN / 2),
@@ -399,7 +418,7 @@ impl Ui {
                 _ => return false,
             },
             Act::Toggle | Act::Open => match selected {
-                Some(RowId::List(_)) => self.show_tasks_of_project(),
+                Some(RowId::Goal(_)) if act == Act::Toggle => self.perform(Act::Open),
                 None => self.open_attach(),
                 _ => return false,
             },
@@ -473,11 +492,58 @@ impl Ui {
 
     fn step_within(&self, by: isize) {
         let (rows, selected) = self.0.screen.with(|screen| {
-            let is_among = screen.is_among_projects();
-            let rows = if is_among { screen.project_rows() } else { screen.rows_of_project() };
-            (rows, screen.selected().cloned())
+            let selected = screen.selected().cloned();
+            let zone = selected.as_ref().map_or(Zone::Folders, Zone::of);
+            let rows = match zone {
+                Zone::Folders => screen.project_rows(),
+                _ if self.has_a_desk() => rows_of(screen, zone),
+                _ => screen.rows_of_project(),
+            };
+            (rows, selected)
         });
         self.step_through(rows, selected, by);
+    }
+
+    fn desk(&self) -> Option<Desk> {
+        let body = self.0.files.body();
+        self.0.screen.with(|screen| Desk::of(body, screen))
+    }
+
+    fn has_a_desk(&self) -> bool {
+        Desk::fits(self.0.files.body())
+    }
+
+    fn step_on_desk(&self, way: Way) {
+        let next = self.desk().and_then(|desk| self.0.screen.with(|screen| desk.step(screen, way)));
+        if next.is_some() {
+            self.select(next);
+        } else if self.selected().is_none() {
+            self.select_project();
+        }
+    }
+
+    fn go_to_zone(&self, by: usize) {
+        const ZONES: [Zone; 3] = [Zone::Folders, Zone::Things, Zone::Note];
+        let next = self.0.screen.with(|screen| {
+            let zone = screen.selected().map_or(Zone::Folders, Zone::of);
+            let at = ZONES.iter().position(|one| *one == zone).unwrap_or_default();
+            let mut others = (1..ZONES.len()).map(|step| ZONES[(at + step * by) % ZONES.len()]);
+            others.find_map(|zone| match zone {
+                Zone::Folders => screen.chosen_row(),
+                zone => rows_of(screen, zone).into_iter().next(),
+            })
+        });
+        self.select(next);
+    }
+
+    pub(super) fn do_on_desk(&self, what: OnDesk) {
+        match what {
+            OnDesk::NewProject => self.open_capture(Typing::New, "project "),
+            OnDesk::Versions(newest) => {
+                self.select(Some(RowId::File(newest)));
+                self.turn_versions();
+            }
+        }
     }
 
     fn select_project(&self) {
@@ -487,7 +553,7 @@ impl Ui {
     fn enter_project(&self) {
         let first = self.0.screen.with(|screen| {
             let rows = screen.rows_of_project();
-            let is_file = |id: &&RowId| !matches!(id, RowId::Entry(_) | RowId::List(_));
+            let is_file = |id: &&RowId| Zone::of(id) == Zone::Things;
             rows.iter().find(is_file).or(rows.first()).cloned()
         });
         match first {
@@ -655,7 +721,7 @@ impl Ui {
         let Some(project) = self.project() else {
             let has_projects = self.0.screen.with(|screen| !screen.data.projects.all.is_empty());
             self.say(if has_projects {
-                "Choose a project at the left first, then + attaches files to it"
+                "Choose a project first, then + attaches files to it"
             } else {
                 "Make a project first: press a and type project Blog"
             });

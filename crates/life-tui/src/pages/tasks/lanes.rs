@@ -69,7 +69,7 @@ impl Card {
         let tags = Some((all.tags, muted)).filter(|(tags, _)| !tags.is_empty());
         let mut left = room;
         let mut facts: Vec<(String, Ink)> = Vec::new();
-        for (text, ink) in all.when.into_iter().chain(notes).chain(all.place).chain(tags) {
+        for (text, ink) in all.when.into_iter().chain(notes).chain(all.place).chain(all.goal).chain(tags) {
             let text = if facts.is_empty() { canvas.fit(&text, room) } else { text };
             let width = canvas.width_of(&text);
             if width <= left {

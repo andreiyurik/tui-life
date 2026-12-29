@@ -270,6 +270,9 @@ fn paint_shares(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen, tasks:
     for (y, share) in (inner.y..).step_by(step as usize).zip(&shares[..shown]) {
         let end = canvas.right(inner.right(), y, &share.count.to_string(), Ink::new(palette.text)) - 2;
         canvas.text(inner.x, y, &canvas.fit(&share.title, end - inner.x), Ink::new(palette.bright));
+        if sorting != Sorting::Priorities {
+            super::mark_tasks_of(screen, Area::new(inner.x, y, inner.width, step), &share.title);
+        }
         if step == 2 {
             let line = Area::new(inner.x, y + 1, inner.width, 1);
             canvas.bar(line, share.count as f64 / most as f64, None, palette.accent);

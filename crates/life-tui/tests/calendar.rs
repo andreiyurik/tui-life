@@ -885,3 +885,36 @@ fn five_thousand_tasks_and_a_year_of_repeating_things_stay_smooth() {
     println!("dropped and saved, painted: {:?}", start.elapsed());
     assert!(stage.shows("Moved to"), "{}", stage.app.text());
 }
+
+#[test]
+fn the_title_the_hours_the_arrows_and_the_line_under_a_month_answer_a_click() {
+    let stage = Stage::demo();
+    let click = |text: &str| {
+        let frame = stage.app.text();
+        let found = frame
+            .lines()
+            .enumerate()
+            .find_map(|(y, line)| Some((line[..line.find(text)?].chars().count(), y)));
+        let (x, y) = found.unwrap_or_else(|| panic!("no {text} in\n{frame}"));
+        stage.app.click(x as u16, y as u16);
+        stage.settle();
+    };
+    click("15:00");
+    assert_eq!(stage.ui.screen().with(|screen| screen.calendar.minute), Some(15 * 60));
+    let before = stage.app.text();
+    click("↑");
+    assert!(before != stage.app.text() && stage.shows("↓"));
+    click("↓");
+    assert!(stage.shows("↑"));
+    click("December 2026");
+    stage.app.type_text("2026-12-10");
+    stage.press(&["enter"]);
+    assert_eq!(stage.ui.screen().with(|screen| screen.calendar.day), date(2026, 12, 10));
+    stage.press(&["t"]);
+    stage.click(&Hit::View(CalendarView::Month));
+    let shown = stage.app.text();
+    let (y, _) = shown.lines().enumerate().filter(|(_, line)| line.contains("Sun 27 Dec  ")).last().unwrap();
+    stage.app.click(8, y as u16);
+    stage.settle();
+    assert_eq!(stage.ui.screen().with(|screen| screen.calendar.view()), CalendarView::Day);
+}
