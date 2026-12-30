@@ -8,12 +8,13 @@ const HOUSE: &str = "Buy a house";
 const PRODUCT: &str = "Live from my own product";
 const TUBE: &str = "100 000 on YouTube";
 const JAPAN: &str = "Ride across all Japan";
-const WINDOWS: [(u16, u16); 5] = [(60, 20), (80, 24), (100, 30), (130, 40), (200, 55)];
-const ODD_WINDOWS: [(u16, u16); 7] = [(24, 8), (40, 12), (60, 16), (100, 9), (118, 30), (91, 18), (300, 80)];
+pub const WINDOWS: [(u16, u16); 5] = [(60, 20), (80, 24), (100, 30), (130, 40), (200, 55)];
+pub const ODD_WINDOWS: [(u16, u16); 7] =
+    [(24, 8), (40, 12), (60, 16), (100, 9), (118, 30), (91, 18), (300, 80)];
 const FRAMES_WITH_A_NEW_SKY: usize = 12;
 const THE_SHOW: Duration = Duration::from_secs(8);
 
-fn big(reference: &str, title: &str, more: life_core::Fields) -> Change {
+pub fn big(reference: &str, title: &str, more: life_core::Fields) -> Change {
     let mut fields = fields! { "title": title, "state": "active", "begin": "2026-12-01", "order": reference };
     fields.extend(more);
     Change::set("big_goal", reference, fields)
@@ -29,14 +30,14 @@ impl Stage {
         Self::new(size.0, size.1, Page::Goals, true)
     }
 
-    fn with_big_goals(size: (u16, u16), changes: Vec<Change>) -> Self {
+    pub fn with_big_goals(size: (u16, u16), changes: Vec<Change>) -> Self {
         let folder = TempDir::new().unwrap();
         let mut store = Store::open(folder.path(), "desktop").unwrap().with_clock(long_ago);
         store.commit(Author::Me, changes).unwrap();
         Self::with(folder, store, size, Page::Goals, false)
     }
 
-    fn big(&self, title: &str) -> BigGoal {
+    pub fn big(&self, title: &str) -> BigGoal {
         self.saved().big_goals.all.into_iter().find(|goal| goal.title == title).unwrap()
     }
 
@@ -48,7 +49,7 @@ impl Stage {
         self.select(RowId::BigGoal(self.big(title).reference));
     }
 
-    fn goals_view(&self) -> GoalsView {
+    pub fn goals_view(&self) -> GoalsView {
         self.ui.screen().with(|screen| screen.goals_view())
     }
 }
@@ -59,7 +60,9 @@ fn goals_without_a_big_goal_offer_both_kinds() {
         (130, 40),
         vec![Change::create("list", fields! { "title": "Old", "state": "active" })],
     );
-    assert_eq!(stage.goals_view(), GoalsView::Goals);
+    assert_eq!(stage.goals_view(), GoalsView::Mountains);
+    assert!(stage.shows("Your first big goal") && stage.shows("A small goal or a habit"));
+    stage.press(&["v"]);
     assert!(stage.shows("Your first goal") && stage.shows("Your first big goal"), "{}", stage.app.text());
 }
 
@@ -123,11 +126,12 @@ fn a_goal_is_made_with_a_name_and_only_empty_enters() {
     let stage = Stage::empty(Page::Goals);
     stage.press(&["O"]);
     stage.app.type_text("Buy a boat");
-    stage.press(&["enter", "enter", "enter", "enter", "enter"]);
+    stage.press(&["enter", "enter", "enter", "enter", "enter", "enter"]);
     let goal = stage.big("Buy a boat");
     assert_eq!((goal.state, goal.by, goal.why), (State::Active, None, None));
     assert_eq!(stage.goals_view(), GoalsView::Mountains);
-    assert!(stage.shows("Buy a boat is in front of you"), "{}", stage.app.text());
+    assert!(stage.shows("It is in front of you"), "{}", stage.app.text());
+    stage.app.idle(THE_SHOW);
     stage.press(&["u"]);
     assert!(stage.saved().big_goals.all.is_empty());
 }
@@ -508,7 +512,8 @@ fn must_2_two_new_goals_with_one_unit_never_share_a_number() {
     let stage = Stage::empty(Page::Goals);
     for name in ["Ride the coast", "Walk to Santiago"] {
         typed_goal(&stage, name, "5000 km");
-        stage.press(&["enter", "enter"]);
+        stage.press(&["enter", "enter", "enter"]);
+        stage.app.idle(THE_SHOW);
         assert!(!stage.ui.is_typing(), "{}", stage.app.text());
     }
     let measures = ["Ride the coast", "Walk to Santiago"].map(|title| stage.big(title).measure);
@@ -570,7 +575,7 @@ fn a_money_goal_is_tied_to_an_account_by_its_title_and_tells_what_is_not_counted
 fn must_3_a_number_inside_a_title_is_no_target() {
     let stage = Stage::empty(Page::Goals);
     typed_goal(&stage, "Buy a 3 room flat", "");
-    stage.press(&["enter", "enter"]);
+    stage.press(&["enter", "enter", "enter"]);
     assert_eq!(stage.big("Buy a 3 room flat").target, None);
 }
 
@@ -586,7 +591,7 @@ fn an_unclear_day_is_told_at_its_field_and_the_words_stay() {
     assert!(stage.saved().big_goals.all.is_empty());
     stage.press(&["ctrl+u"]);
     stage.app.type_text("summer 2029");
-    stage.press(&["enter", "enter", "enter", "enter"]);
+    stage.press(&["enter", "enter", "enter", "enter", "enter"]);
     assert!(stage.big("Buy a boat").by.is_some(), "{}", stage.app.text());
 }
 
@@ -687,7 +692,7 @@ fn a_goal_let_go_can_be_taken_up_again() {
     let stage = Stage::with_big_goals((130, 40), vec![big("sail", "Sail", fields! {})]);
     stage.press(&["d", "d"]);
     assert!(stage.saved().big_goals.all.is_empty());
-    stage.press(&["v", "z"]);
+    stage.press(&["z"]);
     assert_eq!(stage.ui.offered(), ["Sail"], "{}", stage.app.text());
     stage.press(&["enter"]);
     assert_eq!(stage.big("Sail").state, State::Active);

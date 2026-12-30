@@ -88,7 +88,7 @@ fn a_big_goal_needs_only_a_name() {
     assert_eq!(capture.kind, CaptureKind::BigGoal);
     let goal = home.goal_on("ride-across-all-japan", TODAY);
     assert_eq!((goal.title.as_str(), goal.way, goal.share), ("Ride across all Japan", Way::Open, None));
-    assert_eq!((goal.sign.as_str(), goal.next.clone()), ("motorcycle", Next::Missing));
+    assert_eq!((goal.sign.as_str(), goal.next.clone()), ("globe", Next::Missing));
     assert_eq!(refusal("big goal", TODAY, &home.on(TODAY).known).unwrap(), crate::capture::BIG_GOAL_WANTED);
     let told = refusal("goal Ride across all Japan", TODAY, &home.on(TODAY).known).unwrap();
     assert!(told.ends_with("big goal Ride across all Japan"), "{told}");
@@ -391,18 +391,67 @@ fn a_reached_goal_tells_its_days_hours_and_steps() {
 }
 
 #[test]
-fn the_sign_comes_from_the_words_and_a_plain_flag_when_unsure() {
-    for (title, sign) in [
-        ("Buy a house", "house"),
-        ("Купить дом", "house"),
-        ("Проехать всю Японию на мотоцикле", "motorcycle"),
-        ("100 000 подписчиков на YouTube", "play"),
-        ("Speak Spanish freely", "speech"),
-        ("Run a half marathon", "race"),
-        ("Be calm", "flag"),
-        ("Brunch every month", "flag"),
+fn the_sign_comes_from_sure_words_then_money_then_weak_words_and_else_a_flag() {
+    for (title, is_counted_in_money, sign) in [
+        ("Speak Spanish freely", false, "speech"),
+        ("Be calm", false, "flag"),
+        ("Brunch every month", false, "flag"),
+        ("Стать пилотом", false, "plane"),
+        ("Купить дом", true, "house"),
+        ("Проехать всю Японию на мотоцикле", false, "motorcycle"),
+        ("Проехать всю Японию", false, "globe"),
+        ("Проехать 5000 км на велосипеде", false, "bicycle"),
+        ("Проехать всю Японию на машине", false, "globe"),
+        ("Ride across all Japan", false, "globe"),
+        ("Ride a motorcycle to Iceland", false, "motorcycle"),
+        ("Bike across France", false, "bicycle"),
+        ("Get ready for winter", false, "flag"),
+        ("Read 50 books", false, "book"),
+        ("Be already free", false, "flag"),
+        ("Buy a house 60000 usd", true, "house"),
+        ("Save 100 000 USD", true, "bag"),
+        ("Emergency fund 10000 usd", true, "bag"),
+        ("Купить дом", false, "house"),
+        ("Домашние дела", false, "flag"),
+        ("Накопить миллион", false, "bag"),
+        ("Накопить на квартиру", false, "bag"),
+        ("Заработать на квартиру", false, "house"),
+        ("100000 подписчиков на ютюб", false, "play"),
+        ("100 000 on YouTube", false, "play"),
+        ("Прочистить канализацию", false, "flag"),
+        ("Move to Singapore", false, "house"),
+        ("Stay single", false, "flag"),
+        ("Visit every planet museum", false, "flag"),
+        ("Plan the year", false, "flag"),
+        ("Run my own business", false, "briefcase"),
+        ("Run 10 km", false, "race"),
+        ("Run a half marathon", false, "race"),
+        ("Переехать в деревню", false, "house"),
+        ("Посадить сад", false, "tree"),
+        ("Машинное обучение", false, "flag"),
+        ("Романтический ужин", false, "flag"),
+        ("Написать роман", false, "book"),
+        ("Write an app", false, "rocket"),
+        ("Запустить свой продукт", false, "rocket"),
+        ("Открыть кафе", false, "shop"),
+        ("Выучить испанский", false, "speech"),
+        ("Speak Spanish freely", false, "speech"),
+        ("Золотая осень", false, "flag"),
+        ("Golden years", false, "flag"),
+        ("Стать чемпионом", false, "trophy"),
+        ("Window cleaning", false, "flag"),
+        ("Carry on", false, "flag"),
+        ("Care for parents", false, "family"),
+        ("Бросить курить", false, "heart"),
+        ("Поднять 100 кг", false, "dumbbell"),
+        ("Персональная фотовыставка", false, "flag"),
+        ("Выставка моих фото", false, "camera"),
+        ("Keyboard skills", false, "flag"),
+        ("Мирный договор", false, "flag"),
+        ("Весной на море", false, "sail"),
+        ("Own shop in town", false, "shop"),
     ] {
-        assert_eq!(sign_for(title), sign, "{title}");
+        assert_eq!(sign_for(title, is_counted_in_money), sign, "{title}");
     }
 }
 
@@ -437,7 +486,7 @@ fn a_big_goal_with_an_unclear_measure_is_refused() {
         goal("a", fields! { "target": 10 }),
         goal("a", fields! { "accounts": ["fund"], "target": 10 }),
         goal("a", fields! { "by": date(2025, 1, 1) }),
-        goal("a", fields! { "sign": "rocket" }),
+        goal("a", fields! { "sign": "balloon" }),
         Change::create(TIE, fields! { "big_goal": "a", "list": "trip" }),
     ] {
         assert!(home.store.validate(std::slice::from_ref(&wrong)).is_err(), "{wrong:?}");
@@ -707,4 +756,66 @@ fn a_step_is_always_a_task() {
         assert_eq!((kind.as_str(), &fields["type"]), ("entry", &Value::from("task")), "{typed}");
         home.store.validate(&capture.changes).expect(typed);
     }
+}
+
+#[test]
+fn req_sign_001_a_sign_of_a_newer_life_stays_and_only_a_change_of_the_sign_is_refused() {
+    let sign = |sign: &str| Change::set(BIG_GOAL, "house", fields! { "sign": sign });
+    let mut home = Home::new();
+    home.type_in("big goal House by 2030");
+    let folder = home._folder.path().to_owned();
+    let log = std::fs::read_dir(folder.join("events/desktop"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .find(|path| path.extension().is_some_and(|extension| extension == "jsonl"))
+        .unwrap();
+    let written = std::fs::read_to_string(&log).unwrap();
+    std::fs::write(&log, written.replace("\"sign\":\"house\"", "\"sign\":\"hot-air-balloon\"")).unwrap();
+    home.store = Store::open(&folder, "desktop").unwrap();
+    let kept = |home: &Home| home.store.record(BIG_GOAL, "house").unwrap().fields["sign"].clone();
+    assert_eq!((home.goal("house").sign.as_str(), kept(&home)), ("house", "hot-air-balloon".into()));
+
+    home.save(vec![Change::set(BIG_GOAL, "house", fields! { "why": "A door of my own" })]);
+    assert_eq!(kept(&home), "hot-air-balloon");
+    let refused = home.store.commit(Author::Me, vec![sign("balloon")]).unwrap_err().to_string();
+    assert!(refused.contains("big_goal.sign must be one of flag, motorcycle"), "{refused}");
+    home.save(vec![sign("key")]);
+    assert_eq!(home.goal("house").sign, "key");
+}
+
+#[test]
+fn req_sign_002_a_goal_in_a_currency_gets_the_bag_and_a_chosen_sign_wins() {
+    let sign = |text: &str| Plan::read(text, TODAY).sign().to_owned();
+    assert_eq!(sign("Emergency fund 10000 usd"), "bag");
+    assert_eq!(sign("Buy a house 60000 usd"), "house");
+    assert_eq!(sign("Reach 5000 readers"), "flag");
+    let mut chosen = Plan::read("Buy a house", TODAY);
+    chosen.chosen_sign = Some("crown".to_owned());
+    let Some(Change::Set { fields, .. }) = chosen.change(&Home::new().on(TODAY).known, TODAY) else {
+        panic!("a goal with a name is made");
+    };
+    assert_eq!(fields["sign"], "crown");
+}
+
+#[test]
+fn req_birth_001_a_goal_its_list_its_tie_and_the_first_step_are_one_change() {
+    let make = |home: &mut Home, title: &str, tied: Option<Tied<'_>>| {
+        let now = home.on(TODAY);
+        let step = parse("Write to three owners", TODAY, &now.known).unwrap().changes;
+        let plan = Plan::read(title, TODAY);
+        home.save(plan.changes(&now.known, &now.tasks, TODAY, tied, step).unwrap());
+    };
+    let mut home = Home::new();
+    make(&mut home, "Open a bakery", None);
+    let goal = home.goal("open-a-bakery");
+    assert_eq!(goal.lists, ["open-a-bakery"]);
+    assert!(matches!(goal.next, Next::Step { .. }), "{:?}", goal.next);
+    home.store.undo(Author::Me).unwrap();
+    let after = home.on(TODAY);
+    assert!(after.big_goals.ahead().is_empty() && after.tasks.lists.is_empty());
+
+    home.type_in("project Rent");
+    make(&mut home, "Open a shop", Some(Tied::List("rent")));
+    assert_eq!(home.goal("open-a-shop").lists, ["rent"]);
+    assert_eq!(home.on(TODAY).tasks.lists.len(), 1);
 }

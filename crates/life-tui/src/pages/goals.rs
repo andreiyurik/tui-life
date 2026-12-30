@@ -1,7 +1,9 @@
+pub mod birth;
 mod countdown;
 mod habit;
 mod mountains;
 mod path;
+pub mod signs;
 
 pub use self::mountains::{sign_of, time_told};
 
@@ -75,6 +77,14 @@ pub fn paint(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
     let before = canvas.legible_on(Some(canvas.palette.raised));
     paint_page(canvas, area, screen);
     canvas.legible_on(before);
+}
+
+pub fn paint_a_birth(canvas: &mut Canvas<'_, '_>, body: Area, screen: &Screen) {
+    match (&screen.sign_picker, &screen.birth) {
+        (Some(picker), _) => signs::paint(canvas, body, screen, picker),
+        (None, Some(birth)) => birth::paint(canvas, body, screen, birth),
+        (None, None) => {}
+    }
 }
 
 fn paint_page(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {

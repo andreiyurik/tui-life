@@ -1,12 +1,12 @@
 use super::days::{BEFORE_A_DAY, MOST_WORDS_OF_A_DAY, by_from_text, is_a_time};
-use super::{BIG_GOAL, MILESTONE, State, sign_for};
-use crate::big_goal::free_look;
+use super::{BIG_GOAL, MILESTONE, State, Tied, own_list, put_steps, sign_for, tie};
 use crate::capture::{Known, is_known_currency, with_symbol};
 use crate::event::{Change, Fields, Value};
 use crate::fields;
 use crate::money::{parse_amount, plain};
 use crate::rank;
 use crate::schema::slug;
+use crate::tasks::Tasks;
 use crate::text::{one_line, value_text, with_capital};
 use jiff::civil::Date;
 
@@ -65,6 +65,7 @@ pub struct Plan {
     pub obstacle: Option<String>,
     pub why: Option<String>,
     pub accounts: Vec<String>,
+    pub chosen_sign: Option<String>,
     whole_title: String,
 }
 
@@ -226,12 +227,10 @@ impl Plan {
         if slug(&title).is_empty() {
             return None;
         }
-        let taken =
-            known.big_goals.iter().filter(|goal| goal.is_ahead).map(|goal| (goal.shape.as_str(), goal.hue));
-        let (shape, hue) = free_look(taken);
+        let (shape, hue) = known.look_of_a_new_big_goal();
         let mut fields = fields! {
             "title": title, "state": State::Active, "begin": today,
-            "sign": sign_for(&title), "shape": shape, "hue": hue,
+            "sign": self.sign(), "shape": shape, "hue": hue,
         };
         let texts = [("done_when", &self.done_when), ("obstacle", &self.obstacle), ("why", &self.why)];
         for (name, text) in texts {
@@ -249,6 +248,34 @@ impl Plan {
         let numbered = (2..).map(|number| format!("{}-{number}", slug(&title)));
         let reference = std::iter::once(slug(&title)).chain(numbered).find(is_free)?;
         Some(Change::set(BIG_GOAL, reference, fields))
+    }
+
+    pub fn sign(&self) -> &str {
+        self.chosen_sign.as_deref().unwrap_or_else(|| self.sign_from_the_name())
+    }
+
+    pub fn sign_from_the_name(&self) -> &'static str {
+        sign_for(&self.title, self.aim.as_ref().is_some_and(|aim| aim.is_money))
+    }
+
+    pub fn changes(
+        &self,
+        known: &Known,
+        tasks: &Tasks,
+        today: Date,
+        tied: Option<Tied<'_>>,
+        first_steps: Vec<Change>,
+    ) -> Option<Vec<Change>> {
+        let goal = self.change(known, today)?;
+        let Change::Set { reference: Some(reference), .. } = &goal else { return None };
+        let tie = tied.map(|tied| tie(tied, reference));
+        let place = match tied {
+            _ if first_steps.is_empty() => None,
+            Some(Tied::List(list)) => Some((list.to_owned(), Vec::new())),
+            _ => Some(own_list(&one_line(&self.title), reference, tasks)?),
+        };
+        let steps = place.map(|place| put_steps(first_steps, place).changes).unwrap_or_default();
+        Some(std::iter::once(goal).chain(tie).chain(steps).collect())
     }
 
     fn counted(&self, aim: &Aim, known: &Known) -> Fields {

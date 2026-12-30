@@ -1,4 +1,4 @@
-use crate::big_goal::{BIG_GOAL, BigGoals, Plan, by_told, unclear_day_at_the_end};
+use crate::big_goal::{BIG_GOAL, BigGoals, Plan, by_told, free_look, unclear_day_at_the_end};
 use crate::calendar::month_named;
 use crate::countdown::CountdownType;
 use crate::day_words;
@@ -662,6 +662,11 @@ impl Known {
                 _ => {}
             }
         }
+    }
+
+    pub fn look_of_a_new_big_goal(&self) -> (&'static str, usize) {
+        let ahead = self.big_goals.iter().filter(|goal| goal.is_ahead);
+        free_look(ahead.map(|goal| (goal.shape.as_str(), goal.hue)))
     }
 
     pub(crate) fn learn_the_numbers_of(&mut self, big_goals: &BigGoals) {

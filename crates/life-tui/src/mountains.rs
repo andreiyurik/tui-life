@@ -2,7 +2,9 @@ use crate::habits::Shelf;
 use crate::keys::Act;
 use crate::page::Page;
 use crate::range::Ranges;
+use crate::range::birth::Newborn;
 use crate::range::victory::Showing;
+use crate::raster::Gallery;
 use crate::screen::{RowId, Screen};
 use life_core::big_goal::{BigGoal, Milestone, Next, State, Way};
 use life_core::capture::Target;
@@ -22,6 +24,7 @@ pub enum OnBigGoal {
     OpenLink(String),
     Look,
     OnClimber,
+    OnSign,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -41,6 +44,7 @@ pub struct MountainsPage {
     pub victory: Option<Showing>,
     pub shows: u32,
     pub news: Option<String>,
+    pub awaited: Gallery<Newborn>,
 }
 
 impl Screen {
@@ -49,8 +53,10 @@ impl Screen {
     }
 
     pub fn goals_view(&self) -> GoalsView {
-        let has_some = !self.data.big_goals.all.is_empty();
-        let usual = if has_some { GoalsView::Mountains } else { GoalsView::Goals };
+        let today = &self.data.today;
+        let has_small = !(today.goals.is_empty() && today.habits.is_empty() && today.reached.is_empty());
+        let has_big = !self.data.big_goals.all.is_empty();
+        let usual = if has_small && !has_big { GoalsView::Goals } else { GoalsView::Mountains };
         self.tasks.views.goals().unwrap_or(usual)
     }
 

@@ -8,7 +8,7 @@ use crate::timeline::Scale;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 const NOTHING_IN_GROUPS: &str = "everything";
 const MOST_RECENT: usize = 40;
@@ -282,6 +282,10 @@ impl Views {
         let folder = folder.into();
         let text = fs::read_to_string(folder.join("views.json")).unwrap_or_default();
         Self { folder, saved: serde_json::from_str(&text).unwrap_or_default() }
+    }
+
+    pub fn folder(&self) -> &Path {
+        &self.folder
     }
 
     pub fn save(&self) -> Result<()> {
