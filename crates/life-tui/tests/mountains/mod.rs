@@ -514,6 +514,7 @@ fn must_2_two_new_goals_with_one_unit_never_share_a_number() {
         typed_goal(&stage, name, "5000 km");
         stage.press(&["enter", "enter", "enter"]);
         stage.app.idle(THE_SHOW);
+        stage.press(&["enter"]);
         assert!(!stage.ui.is_typing(), "{}", stage.app.text());
     }
     let measures = ["Ride the coast", "Walk to Santiago"].map(|title| stage.big(title).measure);

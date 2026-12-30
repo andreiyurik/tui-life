@@ -463,7 +463,8 @@ impl Ui {
                 ui.answer_question_with(key);
                 cx.stop_propagation();
                 cx.prevent_default();
-            } else if ui.type_in_picker(key)
+            } else if ui.steer_the_end(&on_us_layout(key))
+                || ui.type_in_picker(key)
                 || ui.rate_with(&on_us_layout(key))
                 || keymap.handle_key(&on_us_layout(key)).handled
             {
@@ -492,7 +493,8 @@ impl Ui {
         });
         let ui = self.clone();
         app.on_paste(move |cx, text| {
-            if !ui.is_typing() && !ui.is_reminding() && !ui.is_asking() && !text.trim().is_empty() {
+            let is_busy = ui.is_reminding() || ui.is_asking() || ui.is_born();
+            if !ui.is_typing() && !is_busy && !text.trim().is_empty() {
                 let is_an_address = life_core::link::read(text).is_some_and(|(_, name)| name.is_none());
                 if is_an_address && ui.add_a_link(text.trim()) {
                     cx.prevent_default();

@@ -14,7 +14,7 @@ target/release/life --demo
 
 ## First setup
 
-An empty Life starts with a few questions: your main goal, a habit, your body, your birth date, your currency, your accounts, your regular payments and your assistant. `Enter` skips a question, also the one about the assistant: nothing is connected until you choose who answers. `Esc` goes back, and nothing is saved before the last page. One `u` takes the whole setup back. To answer again, press `s` and choose "First setup".
+An empty Life starts with a few questions: a big goal and a small one, a habit, your body, your birth date, your currency, your accounts, your regular payments and your assistant. `Enter` skips a question, also the one about the assistant: nothing is connected until you choose who answers. `Esc` goes back, and nothing is saved before the last page. One `u` takes the whole setup back. A big goal you name there goes on with its own questions at the end. To answer again, press `s` and choose "First setup".
 
 ## Pages
 
@@ -346,7 +346,7 @@ A big goal is what the smaller ones are for: buy a house, ride across a country,
 
 Press `O`, or type `big goal Buy a house 60000 usd by 2031` on any page. How far it is comes from the accounts you choose, from a number you type, or from milestones.
 
-`O` asks six short questions, and the mountain grows with every answer: what, by when, done when, why, what is in the way, and the first step. Only the name is needed. `Enter` goes on, also past an empty question, `Shift+Tab` goes back and `Ctrl+S` saves at once. What the name already says is not asked again. `Esc` closes and keeps your words for the next time, also after a restart. `u` takes back the goal, its list and its first step together.
+`O` asks six short questions, and the mountain grows with every answer: what, by when, done when, why, what is in the way, and the first step. Only the name is needed. `Enter` goes on, also past an empty question, `Shift+Tab` goes back and `Ctrl+S` saves at once. What the name already says is not asked again. `Esc` closes and keeps your words for the next time, also after a restart: the page then says "Go on with" and the name, and `X` clears them. A goal started with `b` on a project remembers that project. `u` takes back the goal, its list and its first step together.
 
 The name chooses the sign on the top. `Down` while you type the name, a click on the sign, or `Enter` on "Sign on the top" in `i` shows all 30.
 

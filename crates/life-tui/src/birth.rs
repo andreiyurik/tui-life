@@ -1,4 +1,3 @@
-use crate::choices::Tied;
 use crate::range::Shown;
 use crate::range::birth::{Growth, Newborn};
 use crate::raster::{Drawing, Gallery, Size};
@@ -8,7 +7,8 @@ use crate::theme::Palette;
 use jiff::civil::Date;
 use jiff::{Span, ToSpan};
 use life_core::Snapshot;
-use life_core::big_goal::{Draft, Plan, Question, SIGNS};
+use life_core::big_goal::{BigGoal, Draft, NO_DAY, Plan, Question, SIGNS, Tied};
+use life_core::today::Entry;
 use std::rc::Rc;
 
 pub const LONG: f32 = 2.2;
@@ -72,7 +72,6 @@ pub struct Born {
 
 pub struct Birth {
     pub draft: Draft,
-    pub tied: Option<Tied>,
     pub choice: Option<usize>,
     pub problem: Option<String>,
     pub look: Look,
@@ -94,7 +93,17 @@ fn last_day_in(years: Span, today: Date) -> Date {
 
 pub fn text_of_choice(choice: usize, today: Date) -> String {
     let day = YEARS.get(choice).map(|years| last_day_in(years.years(), today));
-    day.map(|day| day.strftime("%b %Y").to_string()).unwrap_or_default()
+    day.map(|day| day.strftime("%b %Y").to_string()).unwrap_or_else(|| NO_DAY.to_owned())
+}
+
+pub fn title_of_the_tied(draft: &Draft, data: &Snapshot) -> Option<String> {
+    match Tied::read(draft.tied.as_deref()?)? {
+        Tied::List(list) => data.tasks.list(list).map(|list| list.title.clone()),
+        Tied::Goal(goal) => {
+            let mut goals = data.today.goals.iter();
+            goals.find(|own| own.reference == goal).map(|goal| goal.title.clone())
+        }
+    }
 }
 
 fn mist_after(reached: Question) -> f32 {
@@ -109,12 +118,11 @@ fn mist_after(reached: Question) -> f32 {
 }
 
 impl Birth {
-    pub fn new(draft: Draft, tied: Option<Tied>, data: &Snapshot) -> Self {
+    pub fn new(draft: Draft, data: &Snapshot) -> Self {
         let (shape, hue) = data.known.look_of_a_new_big_goal();
         let others = data.big_goals.ahead().into_iter().take(MOST_OTHERS).map(Shown::of).collect();
         let mut birth = Self {
             draft,
-            tied,
             choice: None,
             problem: None,
             look: Look::default(),
@@ -132,6 +140,13 @@ impl Birth {
 
     pub fn read(&mut self, data: &Snapshot) {
         self.plan = self.draft.plan(&data.known, data.today.day);
+    }
+
+    pub fn tell_what_was_saved(&mut self, goal: &BigGoal, step: Option<&Entry>) {
+        self.plan.title.clone_from(&goal.title);
+        self.plan.by = goal.by;
+        self.draft.answer(Question::FirstStep, step.map_or("", |step| &step.text));
+        self.look = self.look_wanted();
     }
 
     pub fn told(&self) -> Option<String> {
@@ -214,10 +229,10 @@ impl Screen {
     pub fn hints_of_a_birth(&self) -> Option<Vec<(&'static str, &'static str)>> {
         if let Some(picker) = &self.sign_picker {
             let back = match picker.target {
-                SignFor::NewGoal => "back to the name",
-                SignFor::Goal(_) | SignFor::Form(_) => "leave it as it was",
+                SignFor::NewGoal => "back",
+                SignFor::Goal(_) | SignFor::Form(_) => "leave it",
             };
-            return Some(vec![("h j k l", "move"), ("Enter", "take it"), ("Esc", back)]);
+            return Some(vec![("h j k l", "move"), ("Enter", "take"), ("Esc", back)]);
         }
         let birth = self.birth.as_ref()?;
         if birth.born.is_some() {

@@ -330,7 +330,7 @@ fn a_project_leads_to_one_big_goal_on_two_devices() {
 fn a_step_for_a_goal_without_a_project_makes_and_ties_a_list_in_one_undo() {
     let mut home = Home::with(vec![goal("japan", fields! {})]);
     let now = home.on(TODAY);
-    let (list, mut changes) = now.big_goals.all[0].place_for_a_step(&now.projects, &now.tasks).unwrap();
+    let (list, mut changes) = now.big_goals.all[0].place_for_a_step(&now).unwrap();
     changes.push(task("ferry", fields! { "list": list }));
     home.save(changes);
     let step = Next::Step { entry: "ferry".into(), list: Some("japan".into()) };
@@ -803,7 +803,7 @@ fn req_birth_001_a_goal_its_list_its_tie_and_the_first_step_are_one_change() {
         let now = home.on(TODAY);
         let step = parse("Write to three owners", TODAY, &now.known).unwrap().changes;
         let plan = Plan::read(title, TODAY);
-        home.save(plan.changes(&now.known, &now.tasks, TODAY, tied, step).unwrap());
+        home.save(plan.changes(&now, tied, step).unwrap());
     };
     let mut home = Home::new();
     make(&mut home, "Open a bakery", None);
@@ -818,4 +818,74 @@ fn req_birth_001_a_goal_its_list_its_tie_and_the_first_step_are_one_change() {
     make(&mut home, "Open a shop", Some(Tied::List("rent")));
     assert_eq!(home.goal("open-a-shop").lists, ["rent"]);
     assert_eq!(home.on(TODAY).tasks.lists.len(), 1);
+}
+
+fn draft(answers: &[(Question, &str)]) -> Draft {
+    let mut draft = Draft::default();
+    answers.iter().for_each(|(question, text)| draft.answer(*question, text));
+    draft
+}
+
+#[test]
+fn req_birth_030_a_first_step_always_leads_to_its_goal() {
+    for (typed, text) in [
+        ("#errands", "#errands"),
+        ("Buy glue ~errands", "Buy glue ~errands"),
+        ("Buy glue ~home/kitchen", "Buy glue ~home/kitchen"),
+        ("Run a lap #run", "Run a lap #run"),
+        ("Buy glue #errands", "Buy glue"),
+        ("Call Anna @fri", "Call Anna"),
+        ("~", "~"),
+    ] {
+        let mut home = Home::new();
+        home.save(vec![goal("sea", fields! {})]);
+        let run = fields! {
+            "title": "Run", "measure": "km", "start": 0, "target": 10, "begin": TODAY,
+            "due": TODAY.saturating_add(200.days()), "state": "active",
+        };
+        home.save(vec![Change::set("goal", "run", run), tie(Tied::Goal("run"), "sea")]);
+        home.type_in("task to sort ~errands");
+        let changes =
+            draft(&[(Question::What, "Boat"), (Question::FirstStep, typed)]).changes(&home.on(TODAY));
+        home.save(changes.expect(typed));
+        let now = home.on(TODAY);
+        let step = now.tasks.open.iter().find(|task| task.text == text).expect(typed);
+        assert_eq!(now.big_goals.leads.of_task(step), Some("boat"), "{typed}");
+    }
+}
+
+#[test]
+fn req_birth_031_a_step_without_words_is_told_and_never_dropped() {
+    let now = Home::new().on(TODAY);
+    let unclear = draft(&[(Question::What, "Boat"), (Question::FirstStep, "@fri")]);
+    assert!(unclear.unclear_step(&now.known, TODAY).is_some());
+    assert_eq!(unclear.changes(&now), None);
+    let empty = draft(&[(Question::What, "Boat")]);
+    assert_eq!(empty.unclear_step(&now.known, TODAY), None);
+    assert!(empty.changes(&now).is_some());
+}
+
+#[test]
+fn req_birth_032_not_sure_takes_away_the_day_of_the_name() {
+    let now = Home::new().on(TODAY);
+    let unsure = draft(&[(Question::What, "Ride Japan by 2030"), (Question::ByWhen, NO_DAY)]);
+    assert_eq!((unsure.plan(&now.known, TODAY).by, unsure.unclear_day(TODAY)), (None, None));
+    let silent = draft(&[(Question::What, "Ride Japan by 2030")]);
+    assert!(silent.plan(&now.known, TODAY).by.is_some());
+}
+
+#[test]
+fn req_birth_033_a_new_goal_never_takes_a_project_of_another_goal() {
+    let mut home = Home::with(vec![goal("sea", fields! {})]);
+    home.type_in("project Boat");
+    home.save(vec![tie(Tied::List("boat"), "sea")]);
+    for reference in ["boat", "boat-2"] {
+        let new = draft(&[(Question::What, "Boat"), (Question::FirstStep, "Paint it")]);
+        let changes = new.changes(&home.on(TODAY)).unwrap();
+        home.save(changes);
+        assert!(matches!(home.goal(reference).next, Next::Step { .. }), "{reference}");
+    }
+    assert_eq!(home.goal("sea").lists, ["boat"]);
+    let titles: Vec<String> = home.on(TODAY).tasks.lists.iter().map(|list| list.title.clone()).collect();
+    assert_eq!(titles.len(), 3, "{titles:?}");
 }

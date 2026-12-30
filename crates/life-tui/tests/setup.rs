@@ -192,7 +192,7 @@ fn an_empty_life_starts_with_the_setup_and_a_filled_one_does_not() {
 #[test]
 fn a_whole_setup_is_answered_from_the_keyboard() {
     let stage = Stage::first_start();
-    stage.press(&["enter"]);
+    stage.press(&["enter", "tab"]);
     stage.write(&["Learn Spanish", "words", "", "500"]);
     stage.press(&["ctrl+u"]);
     stage.write(&["1 june"]);
@@ -254,6 +254,7 @@ fn a_whole_setup_is_answered_from_the_keyboard() {
 fn answers_typed_without_a_pause_all_arrive() {
     let stage = Stage::first_start();
     stage.app.press("enter");
+    stage.app.press("tab");
     for text in ["Learn Spanish", "words", "0", "500"] {
         stage.app.type_text(text);
         stage.app.press("enter");
@@ -270,7 +271,7 @@ fn answers_typed_without_a_pause_all_arrive() {
             _ => None,
         })
         .collect();
-    assert_eq!(values[..4], ["Learn Spanish", "words", "0", "500"]);
+    assert_eq!(values[1..5], ["Learn Spanish", "words", "0", "500"]);
 }
 
 #[test]
@@ -309,6 +310,7 @@ fn a_birth_date_without_its_day_is_explained() {
 fn a_setup_that_could_not_be_saved_keeps_every_answer() {
     let stage = Stage::new(80, 24, false);
     stage.go_to(GOAL);
+    stage.press(&["tab"]);
     stage.write(&["Learn Spanish"]);
     stage.go_to(FINISH);
     let data = stage.folder.path().join("data");
@@ -323,6 +325,23 @@ fn a_setup_that_could_not_be_saved_keeps_every_answer() {
 }
 
 #[test]
+fn req_birth_044_a_big_goal_of_the_first_setup_goes_on_as_a_mountain() {
+    let stage = Stage::first_start();
+    stage.go_to(GOAL);
+    stage.must_show(&["What do you most want to reach?", "Big goal", "Small goal", "takes years"]);
+    stage.write(&["Buy a house", ""]);
+    assert_eq!(stage.step(), HABIT, "{}", stage.app.text());
+    stage.go_to(FINISH);
+    stage.must_show(&["Big goal Buy a house"]);
+    stage.press(&["enter"]);
+    assert!(stage.ui.sheet().is_none());
+    stage.must_show(&["By when?", "3 years"]);
+    stage.press(&["ctrl+s"]);
+    let saved = stage.saved();
+    assert_eq!((saved.big_goals.all[0].title.as_str(), saved.today.goals.len()), ("Buy a house", 0));
+}
+
+#[test]
 fn an_empty_start_names_the_folder_it_looked_in() {
     let stage = Stage::new(80, 24, false);
     stage.must_show(&["There is nothing in", "If you used Life before", "Start"]);
@@ -332,6 +351,7 @@ fn an_empty_start_names_the_folder_it_looked_in() {
 fn a_mistake_is_explained_beside_its_field_and_keeps_the_answers() {
     let stage = Stage::first_start();
     stage.go_to(GOAL);
+    stage.press(&["tab"]);
     stage.write(&["Run", "km"]);
     stage.press(&["pagedown"]);
     assert_eq!(stage.step(), GOAL);
@@ -346,7 +366,7 @@ fn a_mistake_left_behind_is_found_before_the_end() {
     let stage = Stage::first_start();
     stage.go_to(FINISH);
     stage.click(Spot::Step(GOAL));
-    stage.press(&["tab"]);
+    stage.press(&["tab", "tab"]);
     stage.app.type_text("km");
     stage.press(&["escape"]);
     stage.click(Spot::Step(FINISH));
@@ -358,6 +378,7 @@ fn a_mistake_left_behind_is_found_before_the_end() {
 fn escape_goes_back_without_losing_answers_and_leaves_from_the_start() {
     let stage = Stage::first_start();
     stage.go_to(GOAL);
+    stage.press(&["tab"]);
     stage.write(&["Run"]);
     stage.press(&["escape"]);
     assert_eq!(stage.step(), 0);
@@ -397,7 +418,7 @@ fn a_line_is_taken_back_with_backspace_or_a_click_and_corrected() {
 fn the_mouse_can_do_the_whole_setup() {
     let stage = Stage::first_start();
     stage.click(Spot::Next);
-    stage.click(Spot::Field(0));
+    stage.click(Spot::Field(1));
     stage.app.type_text("Launch the shop");
     stage.click(Spot::Next);
     stage.click(Spot::Next);
@@ -491,6 +512,7 @@ fn asking_before_every_change_is_remembered() {
 fn the_setup_works_on_the_russian_layout() {
     let stage = Stage::first_start();
     stage.go_to(GOAL);
+    stage.press(&["tab"]);
     stage.write(&["Выучить испанский"]);
     stage.go_to(HEALTH);
     stage.press(&["shift+tab", "shift+tab"]);
@@ -547,6 +569,7 @@ fn the_setup_can_be_answered_again_from_the_settings() {
     stage.press(&["j", "j", "j", "j", "enter"]);
     stage.must_show(&["Let's set up your control panel"]);
     stage.go_to(GOAL);
+    stage.press(&["tab"]);
     stage.write(&["Run 10 km"]);
     stage.go_to(FINISH);
     stage.press(&["enter"]);

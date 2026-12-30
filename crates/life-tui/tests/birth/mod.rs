@@ -42,6 +42,10 @@ impl Stage {
         goals.remove(0)
     }
 
+    fn draft(&self) -> life_core::big_goal::Draft {
+        life_core::big_goal::Draft::kept_in(&self.folder.path().join("state"))
+    }
+
     fn has_a_draft(&self) -> bool {
         self.folder.path().join(DRAFT).exists()
     }
@@ -430,4 +434,241 @@ fn req_sign_013_the_sign_picked_while_creating_is_the_sign_of_the_goal() {
     let sign = stage.sign_tried().unwrap();
     stage.press(&["enter", "ctrl+s"]);
     assert_eq!(stage.only_goal().sign, sign);
+}
+
+fn first_step(typed: &str) -> Stage {
+    let stage = Stage::empty(Page::Goals);
+    stage.press(&["O"]);
+    stage.answer(&[BOAT, "", "", "", "", typed]);
+    stage
+}
+
+#[test]
+fn req_birth_034_a_first_step_is_saved_as_typed_and_the_end_tells_what_was_saved() {
+    for (typed, told) in [
+        ("#errands", "#errands"),
+        ("Buy glue ~errands", "Buy glue ~errands"),
+        ("Buy glue #errands", "Buy glue"),
+        ("Call  Anna @2027-02-01", "Call Anna"),
+    ] {
+        let stage = first_step(typed);
+        stage.app.idle(THE_WALK);
+        let saved = stage.saved();
+        let goal = stage.only_goal();
+        let step = saved.tasks.open.iter().find(|task| task.text == told).expect(typed);
+        assert_eq!(saved.big_goals.leads.of_task(step), Some(goal.reference.as_str()), "{typed}");
+        let line = stage.line_with("Now in Tasks: ");
+        assert_eq!(line.trim().trim_start_matches("Now in Tasks: "), told, "{typed}");
+    }
+}
+
+#[test]
+fn req_birth_035_a_step_that_is_only_a_day_is_refused_and_the_words_stay() {
+    let stage = first_step("@fri");
+    assert_eq!(stage.question(), Some(Question::FirstStep), "{}", stage.app.text());
+    assert!(stage.shows("Say what you will do first") && stage.shows("@fri"));
+    assert!(stage.saved().big_goals.all.is_empty() && stage.has_a_draft());
+    stage.press(&["shift+tab", "ctrl+s"]);
+    assert_eq!(stage.question(), Some(Question::FirstStep));
+}
+
+#[test]
+fn req_birth_036_not_sure_removes_the_day_that_the_name_gave() {
+    let stage = Stage::empty(Page::Goals);
+    stage.press(&["O"]);
+    stage.answer(&["Ride Japan by 2030"]);
+    stage.press(&["shift+tab", "right", "right", "right", "right", "ctrl+s"]);
+    assert_eq!(stage.only_goal().by, None, "{}", stage.app.text());
+}
+
+#[test]
+fn req_birth_037_a_project_of_another_goal_stays_with_it() {
+    let tied = life_core::big_goal::Tied::List("boat");
+    let project = Change::set("list", "boat", fields! { "title": "Boat", "state": "active" });
+    let changes =
+        vec![big("sea", "Sail the world", fields! {}), project, life_core::big_goal::tie(tied, "sea")];
+    let stage = Stage::with_big_goals((130, 40), changes);
+    stage.press(&["O"]);
+    stage.answer(&["Boat", "", "", "", "", "Paint it"]);
+    assert_eq!(stage.big("Sail the world").lists, ["boat"]);
+    assert_eq!(stage.big("Boat").lists, ["boat-2"]);
+}
+
+#[test]
+fn req_birth_038_the_draft_keeps_its_project_and_an_older_one_names_the_new_project() {
+    let stage = Stage::demo(Page::Projects);
+    stage.wait_for_files();
+    let project = || stage.ui.screen().with(|screen| screen.project().unwrap().clone());
+    let start = || {
+        stage.press(&["b"]);
+        let new = stage.ui.offered().iter().position(|name| name.contains("new")).unwrap();
+        stage.press(&vec!["down"; new]);
+        stage.press(&["enter"]);
+    };
+    let first = project();
+    start();
+    assert!(stage.shows(&format!("{} leads there", first.title)), "{}", stage.app.text());
+    stage.app.type_text("Harvest");
+    stage.press(&["escape", "5", "O"]);
+    assert_eq!(stage.draft().tied, Some(format!("list/{}", first.list)));
+    assert!(stage.shows(&format!("{} leads there", first.title)), "{}", stage.app.text());
+    stage.press(&["escape", "0"]);
+    let other = stage.ui.screen().with(|screen| {
+        let mut all = screen.data.projects.all.iter().map(|project| project.list.clone());
+        all.find(|list| *list != first.list).unwrap()
+    });
+    stage.select(RowId::Project(other));
+    let second = project();
+    assert_ne!(first.list, second.list);
+    start();
+    assert!(stage.shows("Harvest") && stage.shows(&format!("{} leads there", second.title)));
+    stage.press(&["ctrl+s"]);
+    assert_eq!(stage.big("Harvest").lists, [second.list]);
+}
+
+#[test]
+fn req_birth_039_a_kept_draft_is_named_on_every_page_of_goals_and_can_be_cleared() {
+    for size in WINDOWS {
+        for has_goals in [true, false] {
+            let stage = if has_goals { sail(size) } else { Stage::new(size.0, size.1, Page::Goals, false) };
+            let empty = "Your first big goal";
+            stage.press(&["O"]);
+            stage.answer(&[BOAT]);
+            stage.press(&["escape"]);
+            stage.app.idle(Duration::from_secs(12));
+            assert!(
+                stage.shows("Go on with Buy a boat") && !stage.shows(empty),
+                "{size:?}\n{}",
+                stage.app.text()
+            );
+            let stage = stage.opened_again();
+            assert!(stage.shows("Go on with Buy a boat"), "{size:?}\n{}", stage.app.text());
+            stage.click(&Hit::Key(Act::Fill));
+            assert!(!stage.has_a_draft() && !stage.shows("Go on with"), "{size:?}\n{}", stage.app.text());
+            stage.press(&["X"]);
+            assert_eq!(stage.draft().at, Question::ByWhen, "X brings it back");
+            stage.app.feed("Ч".as_bytes());
+            stage.settle();
+            assert!(!stage.has_a_draft());
+            assert_eq!(stage.saved().big_goals.all.len(), usize::from(has_goals));
+        }
+    }
+}
+
+#[test]
+fn req_birth_040_tab_never_saves() {
+    let stage = Stage::empty(Page::Goals);
+    stage.press(&["O"]);
+    stage.app.type_text(BOAT);
+    stage.press(&["tab"; 12]);
+    assert_eq!(stage.question(), Some(Question::FirstStep));
+    assert!(stage.saved().big_goals.all.is_empty());
+    stage.press(&["enter"]);
+    assert_eq!(stage.only_goal().title, BOAT);
+}
+
+#[test]
+fn req_birth_041_at_the_end_only_the_named_keys_work() {
+    let end = || {
+        let stage = first_step("Harbour");
+        stage.app.idle(Duration::from_secs(12));
+        stage
+    };
+    let stage = end();
+    let (saved, shown) = (stage.saved(), stage.app.text());
+    let keys = [
+        "i",
+        "l",
+        "m",
+        "a",
+        "O",
+        "d",
+        "d",
+        "space",
+        "tab",
+        "1",
+        "0",
+        "?",
+        "/",
+        "q",
+        "s",
+        "z",
+        "v",
+        "w",
+        "down",
+        "c",
+        "D",
+        "X",
+        "b",
+        "backspace",
+        "ctrl+r",
+    ];
+    stage.press(&keys);
+    stage.app.paste("Film the area");
+    stage.settle();
+    assert_eq!(stage.app.text(), shown);
+    assert_eq!(stage.saved(), saved);
+    for (key, is_done) in [
+        ("enter", (|stage| !stage.ui.is_typing()) as fn(&Stage) -> bool),
+        ("escape", |stage| !stage.ui.is_typing()),
+        ("u", |stage| stage.saved().big_goals.all.is_empty()),
+        ("г", |stage| stage.saved().big_goals.all.is_empty()),
+        ("o", |stage| stage.ui.is_typing()),
+        ("A", |stage| stage.ui.is_typing()),
+        ("Ф", |stage| stage.ui.is_typing()),
+    ] {
+        let stage = end();
+        if key.is_ascii() {
+            stage.press(&[key]);
+        } else {
+            stage.app.feed(key.as_bytes());
+            stage.settle();
+        }
+        assert!(!stage.is_at_the_end() && is_done(&stage), "{key}\n{}", stage.app.text());
+    }
+}
+
+#[test]
+fn req_birth_042_keys_stay_beside_their_buttons_in_a_small_window() {
+    let stage = sail((60, 20));
+    stage.press(&["O"]);
+    stage.answer(&[BOAT]);
+    for question in [Question::ByWhen, Question::DoneWhen, Question::Why, Question::InTheWay] {
+        assert_eq!(stage.question(), Some(question));
+        for typed in ["", "2029"] {
+            stage.app.type_text(typed);
+            stage.settle();
+            let buttons = stage.line_with("Back");
+            for key in ["Enter", "Tab", "Ctrl+S", "Esc"] {
+                assert!(buttons.contains(key), "{key} in {buttons}");
+            }
+        }
+        stage.press(&["enter"]);
+    }
+}
+
+#[test]
+fn req_birth_043_a_skipped_question_has_a_quiet_mark_and_can_be_visited() {
+    let stage = Stage::empty(Page::Goals);
+    stage.press(&["O"]);
+    stage.answer(&[BOAT, "", "", "Silence"]);
+    let trail = stage.line_with("By when");
+    for mark in ["✓ What", "· By when", "· Done when", "✓ Why", "● In the way", "○ First step"] {
+        assert!(trail.contains(mark), "{mark} in {trail}");
+    }
+    stage.at_the_birth(OnBirth::Question(Question::ByWhen));
+    assert_eq!(stage.question(), Some(Question::ByWhen));
+}
+
+#[test]
+fn req_sign_014_a_small_window_tells_how_many_signs_are_hidden() {
+    let stage = sail((60, 20));
+    stage.click(&Hit::OnBigGoal(OnBigGoal::OnSign, "sail".to_owned()));
+    assert!(stage.shows("↓ ") && stage.shows("Esc"), "{}", stage.app.text());
+    stage.press(&["down"; 12]);
+    stage.press(&["right"; 6]);
+    assert!(stage.shows("↑ ") && !stage.shows("↓ "), "{}", stage.app.text());
+    let stage = sail((130, 40));
+    stage.click(&Hit::OnBigGoal(OnBigGoal::OnSign, "sail".to_owned()));
+    assert!(!stage.shows(" more"), "{}", stage.app.text());
 }

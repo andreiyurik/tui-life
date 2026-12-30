@@ -70,6 +70,7 @@ pub enum Topic {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Ask {
+    BigGoal,
     Goal,
     Unit,
     Start,
@@ -155,9 +156,14 @@ pub const QUESTIONS: &[Question] = &[
         topic: Topic::Goal,
         name: "Goal",
         title: "What do you most want to reach?",
-        about: "One goal is enough to begin. Life compares your progress with the pace you need.",
+        about: "A big goal takes years, and its mountain asks the rest at the end. A small one takes months.",
         shape: Shape::Blanks(&[
-            blank(Ask::Goal, "Goal", "For example: Learn Spanish, Run 10 km, Launch the shop"),
+            blank(
+                Ask::BigGoal,
+                "Big goal",
+                "Like Buy a house, Ride across all Japan. Tab goes on to a small one",
+            ),
+            blank(Ask::Goal, "Small goal", "For the next months: Learn Spanish, Run 10 km, Launch the shop"),
             blank(Ask::Unit, "Count it in", "words, km, clients. Leave it empty to count percent done"),
             blank(Ask::Start, "Where you are now", "A number, such as 0"),
             blank(Ask::Target, "Where you want to be", "A number, such as 500"),
@@ -258,6 +264,7 @@ struct Line {
 pub struct Answers {
     today: Date,
     known: Known,
+    kept_big_goal: String,
     blanks: BTreeMap<Ask, String>,
     lines: BTreeMap<Topic, Vec<Line>>,
     ticks: Vec<bool>,
@@ -308,11 +315,26 @@ impl Answers {
         Self {
             today,
             known: snapshot.known.clone(),
+            kept_big_goal: String::new(),
             blanks,
             lines: BTreeMap::new(),
             ticked_before: ticks.clone(),
             ticks,
         }
+    }
+
+    pub fn keeping_the_big_goal(mut self, name: &str) -> Self {
+        self.fill(Ask::BigGoal, name);
+        self.blank(Ask::BigGoal).to_owned().clone_into(&mut self.kept_big_goal);
+        self
+    }
+
+    pub fn new_big_goal(&self) -> Option<&str> {
+        Some(self.blank(Ask::BigGoal)).filter(|name| !name.is_empty() && *name != self.kept_big_goal)
+    }
+
+    pub fn has_no_small_goal(&self) -> bool {
+        self.goal().is_ok_and(|changes| changes.is_empty())
     }
 
     pub fn blank(&self, ask: Ask) -> &str {
@@ -393,6 +415,7 @@ impl Answers {
     pub fn is_answered(&self, topic: Topic) -> bool {
         match topic {
             Topic::Accounts | Topic::Bills => self.lines_about(topic).next().is_some(),
+            Topic::Goal if self.new_big_goal().is_some() => true,
             topic => self.changes_about(topic).is_ok_and(|changes| !changes.is_empty()),
         }
     }
@@ -409,6 +432,10 @@ impl Answers {
         let named = |found: Ask, name: &str| ask(found).map(|value| format!("{name} {value}"));
         let parts: Vec<Option<String>> = match topic {
             Topic::Goal => {
+                let big = self.new_big_goal().map(|name| format!("big goal {name}"));
+                if self.has_no_small_goal() {
+                    return big.map(|big| with_capital(&big));
+                }
                 let target = match (ask(Ask::Target), ask(Ask::Unit)) {
                     (Some(target), unit) => {
                         let start = ask(Ask::Start).unwrap_or("0");
@@ -418,7 +445,7 @@ impl Answers {
                 };
                 let due = day_from_text(self.blank(Ask::Due), self.today);
                 let due = due.map(|due| due.strftime("by %-d %B %Y").to_string());
-                vec![ask(Ask::Goal).map(str::to_owned), Some(target), due]
+                vec![big, ask(Ask::Goal).map(str::to_owned), Some(target), due]
             }
             Topic::Habit => {
                 let often = match self.blank(Ask::PerWeek) {
@@ -508,6 +535,9 @@ impl Answers {
     }
 
     fn goal(&self) -> Result<Vec<Change>, Problem> {
+        if let Some(name) = self.new_big_goal() {
+            named(Ask::BigGoal, name)?;
+        }
         let title = self.blank(Ask::Goal);
         if title.is_empty() {
             let is_begun =

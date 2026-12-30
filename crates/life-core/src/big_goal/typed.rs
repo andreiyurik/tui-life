@@ -6,7 +6,7 @@ use crate::fields;
 use crate::money::{parse_amount, plain};
 use crate::rank;
 use crate::schema::slug;
-use crate::tasks::Tasks;
+use crate::snapshot::Snapshot;
 use crate::text::{one_line, value_text, with_capital};
 use jiff::civil::Date;
 
@@ -167,10 +167,6 @@ fn aim_of_a_title(title: &str) -> Option<(Aim, String)> {
     Some((found.aim, title))
 }
 
-pub fn offered_by_a_title(title: &str) -> Option<String> {
-    aim_of_a_title(title).map(|(aim, _)| value_text(aim.amount, &aim.unit))
-}
-
 impl Plan {
     pub fn read(text: &str, today: Date) -> Self {
         let text = one_line(text);
@@ -260,19 +256,17 @@ impl Plan {
 
     pub fn changes(
         &self,
-        known: &Known,
-        tasks: &Tasks,
-        today: Date,
+        now: &Snapshot,
         tied: Option<Tied<'_>>,
         first_steps: Vec<Change>,
     ) -> Option<Vec<Change>> {
-        let goal = self.change(known, today)?;
+        let goal = self.change(&now.known, now.today.day)?;
         let Change::Set { reference: Some(reference), .. } = &goal else { return None };
         let tie = tied.map(|tied| tie(tied, reference));
         let place = match tied {
             _ if first_steps.is_empty() => None,
             Some(Tied::List(list)) => Some((list.to_owned(), Vec::new())),
-            _ => Some(own_list(&one_line(&self.title), reference, tasks)?),
+            _ => Some(own_list(&one_line(&self.title), reference, &now.tasks, &now.big_goals.leads)?),
         };
         let steps = place.map(|place| put_steps(first_steps, place).changes).unwrap_or_default();
         Some(std::iter::once(goal).chain(tie).chain(steps).collect())

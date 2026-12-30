@@ -69,6 +69,10 @@ impl Setup {
         self.answers.changes(store)
     }
 
+    pub fn new_big_goal(&self) -> Option<&str> {
+        self.answers.new_big_goal()
+    }
+
     fn topic(&self) -> Option<Topic> {
         question(self.at).map(|question| question.topic)
     }
@@ -207,7 +211,9 @@ impl Setup {
             return true;
         }
         let is_skipping = self.field == 0 && self.answers.is_untouched(question.topic);
-        is_skipping || self.field + 1 >= self.asked(question).len()
+        let is_without_a_small_goal =
+            self.blank().is_some_and(|blank| blank.ask == Ask::Goal) && self.answers.has_no_small_goal();
+        is_skipping || is_without_a_small_goal || self.field + 1 >= self.asked(question).len()
     }
 
     fn step_field(&mut self, by: isize) {
@@ -561,7 +567,7 @@ fn welcome(empty_folder: Option<&str>) -> Vec<Row> {
         Row::Title("Let's set up your control panel".to_owned()),
         Row::Space,
         Row::Words(
-            "A few questions about your main goal, a habit, your health, your money and your assistant. Skip any of them, and change every answer later."
+            "A few questions about your goals, a habit, your health, your money and your assistant. Skip any of them, and change every answer later."
                 .to_owned(),
             Tone::Plain,
         ),
