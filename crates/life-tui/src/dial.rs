@@ -43,11 +43,56 @@ pub struct Needle {
     pub color: Rgb,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shape {
+    Sun,
+    Moon,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Body {
+    pub shape: Shape,
+    pub at: f32,
+    pub inside: f32,
+    pub radius: f32,
+    pub air: f32,
+    pub color: Rgb,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Mark {
+    Needle(Needle),
+    Body(Body),
+}
+
+impl Mark {
+    fn depth(&self) -> f32 {
+        match self {
+            Self::Needle(needle) => needle.longer,
+            Self::Body(body) => body.inside + body.radius + body.air,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Thread {
+    pub bands: Vec<Band>,
+    pub gap: f32,
+    pub thickness: f32,
+}
+
+impl Thread {
+    pub fn depth(&self) -> f32 {
+        self.gap + self.thickness
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Dial {
     pub arc: Arc,
     pub bands: Vec<Band>,
-    pub needle: Option<Needle>,
+    pub thread: Option<Thread>,
+    pub mark: Option<Mark>,
     pub paper: Rgb,
     pub is_plain: bool,
 }
@@ -77,18 +122,26 @@ impl Arc {
         ((x - center_x).atan2(center_y - y).to_degrees() + self.sweep / 2.0) / self.sweep
     }
 
-    pub fn cell_at(self, share: f32, inside: f32) -> (i32, i32) {
+    fn point_at(self, share: f32, inside: f32) -> Point {
         let angle = (share * self.sweep - self.sweep / 2.0).to_radians();
         let radius = self.radius() - self.thickness - inside;
         let (center_x, center_y) = self.center();
-        let (x, y) = (center_x + angle.sin() * radius, center_y - angle.cos() * radius);
+        (center_x + angle.sin() * radius, center_y - angle.cos() * radius)
+    }
+
+    pub fn cell_at(self, share: f32, inside: f32) -> (i32, i32) {
+        let (x, y) = self.point_at(share, inside);
         (x.floor() as i32, (y / 2.0).floor() as i32)
     }
 
     pub fn share_of_cell(self, column: i32, row: i32) -> Option<f32> {
+        self.share_of_cell_within(column, row, 0.0)
+    }
+
+    pub fn share_of_cell_within(self, column: i32, row: i32, depth: f32) -> Option<f32> {
         let middle = (column as f32 + 0.5, row as f32 * 2.0 + 1.0);
         let away = self.away(middle);
-        let is_on_it = away <= self.radius() + 0.5 && away >= self.radius() - self.thickness - 0.5;
+        let is_on_it = away <= self.radius() + 0.5 && away >= self.radius() - self.thickness - depth - 0.5;
         Some(self.turn(middle)).filter(|share| is_on_it && (0.0..=1.0).contains(share))
     }
 
@@ -97,33 +150,63 @@ impl Arc {
     }
 }
 
+impl Body {
+    fn color_at(&self, arc: Arc, (x, y): Point) -> Option<Option<Rgb>> {
+        const BITE_ASIDE: Point = (0.75, -0.3);
+        const BITE: f32 = 0.85;
+        let (center_x, center_y) = arc.point_at(self.at, self.inside);
+        let away = (x - center_x).hypot(y - center_y);
+        if away > self.radius + self.air {
+            return None;
+        }
+        let (bite_x, bite_y) = (center_x + self.radius * BITE_ASIDE.0, center_y + self.radius * BITE_ASIDE.1);
+        let is_bitten = (x - bite_x).hypot(y - bite_y) < self.radius * BITE;
+        match self.shape {
+            _ if away > self.radius => Some(None),
+            Shape::Moon if is_bitten => (self.air > 0.0).then_some(None),
+            Shape::Sun | Shape::Moon => Some(Some(self.color)),
+        }
+    }
+}
+
+fn color_among(bands: &[Band], share: f32) -> Option<Rgb> {
+    bands.iter().rev().find(|band| band.from <= share && share <= band.to)?.color_at(share)
+}
+
 impl Dial {
     pub fn draw(&self) -> Drawing {
         let arc = self.arc;
         let size = Size { columns: arc.columns, rows: arc.rows() };
         let (outer, inner) = (arc.radius(), arc.radius() - arc.thickness);
-        let deepest = inner - self.needle.map_or(0.0, |needle| needle.longer);
+        let marked = self.mark.map_or(0.0, |mark| mark.depth());
+        let deepest = inner - self.thread.as_ref().map_or(0.0, Thread::depth).max(marked);
         let may_hold = |column: i32, row: i32| {
             let away = arc.away((column as f32 + 0.5, row as f32 * 2.0 + 1.0));
             away <= outer + 1.5 && away >= deepest - 1.5
         };
         let half = arc.half_of_needle();
         let color_at = |y: &f32, x: f32| {
-            let away = arc.away((x, *y));
-            if away > outer || away < deepest {
+            let (away, share) = (arc.away((x, *y)), arc.turn((x, *y)));
+            match self.mark {
+                Some(Mark::Needle(needle)) if (share - needle.at).abs() <= half => {
+                    return (away <= outer && away >= inner - needle.longer).then_some(needle.color);
+                }
+                Some(Mark::Body(body)) => {
+                    if let Some(color) = body.color_at(arc, (x, *y)) {
+                        return color;
+                    }
+                }
+                _ => {}
+            }
+            if away > outer || !(0.0..=1.0).contains(&share) {
                 return None;
             }
-            let share = arc.turn((x, *y));
-            if let Some(needle) = self.needle
-                && (share - needle.at).abs() <= half
-            {
-                return Some(needle.color);
+            if away >= inner {
+                return color_among(&self.bands, share);
             }
-            if away < inner || !(0.0..=1.0).contains(&share) {
-                return None;
-            }
-            let band = self.bands.iter().rev().find(|band| band.from <= share && share <= band.to)?;
-            band.color_at(share)
+            let thread = self.thread.as_ref()?;
+            let is_on_it = away <= inner - thread.gap && away >= inner - thread.depth();
+            color_among(&thread.bands, share).filter(|_| is_on_it)
         };
         draw(size, |_, _| self.paper, self.is_plain, may_hold, |y| y, color_at)
     }
@@ -156,11 +239,27 @@ mod tests {
     #[test]
     fn only_the_ring_is_drawn_and_a_gap_stays_empty() {
         let bands = vec![Band::plain(0.0, 1.0, LIT), Band::gap(0.5, 0.05)];
-        let dial = Dial { arc: DAY, bands, needle: None, paper: Rgb(0, 0, 0), is_plain: false };
+        let dial = Dial { arc: DAY, bands, thread: None, mark: None, paper: Rgb(0, 0, 0), is_plain: false };
         let drawing = dial.draw();
         let ring = DAY.cell_at(0.25, -DAY.thickness / 2.0);
         let gap = DAY.cell_at(0.5, -DAY.thickness / 2.0);
         assert!(drawing.covers(ring.0, ring.1));
         assert!(!drawing.covers(gap.0, gap.1) && !drawing.covers(27, 13));
+    }
+
+    #[test]
+    fn a_body_beside_the_ring_hides_none_of_it() {
+        let bands = vec![Band::plain(0.0, 1.0, LIT)];
+        let body =
+            Body { shape: Shape::Sun, at: 0.5, inside: 1.6, radius: 1.1, air: 0.4, color: Rgb(9, 9, 9) };
+        let dial = |mark| {
+            Dial { arc: DAY, bands: bands.clone(), thread: None, mark, paper: Rgb(0, 0, 0), is_plain: false }
+                .draw()
+        };
+        let (alone, beside) = (dial(None), dial(Some(Mark::Body(body))));
+        let ring = DAY.cell_at(0.5, -DAY.thickness / 2.0);
+        assert_eq!(alone.paper_at(ring.0, ring.1), beside.paper_at(ring.0, ring.1));
+        let sun = DAY.cell_at(0.5, 1.6);
+        assert!(beside.covers(sun.0, sun.1) && !alone.covers(sun.0, sun.1 + 1));
     }
 }

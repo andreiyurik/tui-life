@@ -2,6 +2,7 @@ use crate::dial::Dial;
 use crate::page::Page;
 use crate::raster::Gallery;
 use crate::screen::{RowId, Screen};
+use crate::sky::Sky;
 use jiff::ToSpan;
 use jiff::civil::{Date, Time};
 use life_core::goal::GoalNow;
@@ -36,6 +37,8 @@ pub struct CockpitPage {
     pub closed_on: Option<Date>,
     pub set_aside: Option<(Date, String)>,
     pub shows_the_one_thing: Cell<bool>,
+    pub sky: Option<Sky>,
+    pub is_light_open: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -233,6 +236,10 @@ impl Screen {
     pub fn day_left(&self) -> DayLeft {
         let today = &self.data.today;
         DayLeft::of(&today.entries, &today.from_last_night, self.now.time())
+    }
+
+    pub fn is_light_open(&self) -> bool {
+        self.is_on_cockpit() && self.cockpit.is_light_open && self.cockpit.sky.is_some()
     }
 
     pub fn main_thing(&self) -> Option<&Entry> {

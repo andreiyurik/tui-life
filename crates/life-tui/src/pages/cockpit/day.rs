@@ -1,9 +1,11 @@
+use super::light;
 use crate::canvas::{Area, Canvas, Ink};
-use crate::cockpit::{DayLeft, OnCockpit, Told, share_of_day};
-use crate::dial::{Arc, Band, Dial, Needle};
+use crate::cockpit::{DayLeft, OnCockpit, Planned, Told, share_of_day};
+use crate::dial::{Arc, Band, Body, Dial, Mark, Needle, Shape, Thread};
 use crate::panel::big_number;
 use crate::pixels::Squares;
 use crate::screen::{Hit, RowId, Screen};
+use crate::sky::{Colors, Sky};
 use crate::theme::Palette;
 
 const SWEEP: f32 = 200.0;
@@ -39,19 +41,64 @@ fn dial(palette: Palette, day: &DayLeft, columns: i32, is_plain: bool) -> Dial {
     }
     let is_large = columns >= super::LARGE_DIAL;
     let needle = Needle { at: now, longer: if is_large { 1.6 } else { 0.9 }, color: palette.bright };
-    Dial { arc: arc(columns), bands, needle: Some(needle), paper: palette.base, is_plain }
+    let mark = Some(Mark::Needle(needle));
+    Dial { arc: arc(columns), bands, thread: None, mark, paper: palette.base, is_plain }
+}
+
+fn thread_of_events(palette: Palette, day: &DayLeft, is_large: bool) -> Thread {
+    let color = |is_over: bool| if is_over { palette.base.mix(palette.text, 0.3) } else { palette.cool };
+    let events = day.planned.iter().filter(|one| one.is_on_the_dial());
+    let band =
+        |one: &Planned| Band::plain(share_of_day(one.from), share_of_day(one.drawn_to), color(one.is_over));
+    let (gap, thickness) = if is_large { (0.8, 1.0) } else { (0.6, 1.1) };
+    Thread { bands: events.map(band).collect(), gap, thickness }
+}
+
+fn body_of(palette: Palette, sky: &Sky, now: i32, is_large: bool) -> Body {
+    let colors = Colors::of(palette);
+    let is_golden = sky.is_golden(now);
+    let shape = if sky.light.is_up_at(now) { Shape::Sun } else { Shape::Moon };
+    let color = match shape {
+        Shape::Sun if is_golden && is_large => colors.sun_on_gold,
+        Shape::Sun => colors.sun,
+        Shape::Moon => colors.moon,
+    };
+    let (inside, radius, air) = match (is_large, shape) {
+        (true, Shape::Sun) => (-1.7, 1.75, if is_golden { 0.0 } else { 0.75 }),
+        (true, Shape::Moon) => (-1.7, 2.1, if is_golden { 0.0 } else { 0.75 }),
+        (false, Shape::Sun) => (2.0, 1.15, 0.4),
+        (false, Shape::Moon) => (2.1, 1.3, 0.3),
+    };
+    Body { shape, at: share_of_day(now), inside, radius, air, color }
+}
+
+fn dial_under(sky: &Sky, palette: Palette, day: &DayLeft, columns: i32, is_plain: bool) -> Dial {
+    let is_large = columns >= super::LARGE_DIAL;
+    Dial {
+        arc: arc(columns),
+        bands: sky.bands(palette, day.now),
+        thread: Some(thread_of_events(palette, day, is_large)),
+        mark: Some(Mark::Body(body_of(palette, sky, day.now, is_large))),
+        paper: palette.base,
+        is_plain,
+    }
 }
 
 fn paint_dial(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen, day: &DayLeft) {
-    let dial = dial(canvas.palette, day, area.width, screen.squares == Squares::Joined);
+    let is_plain = screen.squares == Squares::Joined;
+    let dial = match &screen.cockpit.sky {
+        Some(sky) => dial_under(sky, canvas.palette, day, area.width, is_plain),
+        None => dial(canvas.palette, day, area.width, is_plain),
+    };
     let arc = dial.arc;
+    let depth = dial.thread.as_ref().map_or(0.0, Thread::depth);
     screen.cockpit.dials.get(dial, Dial::draw).paint(canvas, area);
     for row in 0..area.height {
         let mut column = 0;
         while column < area.width {
-            let hit = hit_at(arc, day, column, row);
+            let hit = hit_at(arc, day, (column, row), depth);
             let start = column;
-            while column < area.width && hit_at(arc, day, column, row) == hit {
+            while column < area.width && hit_at(arc, day, (column, row), depth) == hit {
                 column += 1;
             }
             if let Some(hit) = hit {
@@ -61,13 +108,13 @@ fn paint_dial(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen, day: &Da
     }
 }
 
-fn hit_at(arc: Arc, day: &DayLeft, column: i32, row: i32) -> Option<Hit> {
-    let share = arc.share_of_cell(column, row)?;
+fn hit_at(arc: Arc, day: &DayLeft, (column, row): (i32, i32), depth: f32) -> Option<Hit> {
+    let share = arc.share_of_cell_within(column, row, depth)?;
     let is_here = |from: i32, to: i32| (share_of_day(from)..=share_of_day(to)).contains(&share);
     let mut on_the_dial = day.planned.iter().rev().filter(|one| one.is_on_the_dial());
-    Some(hit_of(
-        on_the_dial.find(|one| is_here(one.from, one.drawn_to)).and_then(|one| one.reference.as_ref()),
-    ))
+    let event = on_the_dial.find(|one| is_here(one.from, one.drawn_to));
+    let is_on_the_ring = arc.share_of_cell(column, row).is_some();
+    (is_on_the_ring || event.is_some()).then(|| hit_of(event.and_then(|one| one.reference.as_ref())))
 }
 
 fn hit_of(event: Option<&String>) -> Hit {
@@ -130,10 +177,22 @@ pub fn paint_large(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
     let palette = canvas.palette;
     let day = screen.day_left();
     paint_dial(canvas, area, screen, &day);
-    let is_clear = |hour: &i32| (share_of_day(hour * 60) - share_of_day(day.now)).abs() > AROUND_THE_NEEDLE;
+    let is_open = screen.is_light_open();
+    let is_clear = |hour: &i32| {
+        let is_beside = !is_open || *hour == 15;
+        is_beside && (share_of_day(hour * 60) - share_of_day(day.now)).abs() > AROUND_THE_NEEDLE
+    };
+    let inside = if screen.cockpit.sky.is_some() { 3.0 } else { 2.2 };
     for hour in HOURS_TOLD.into_iter().filter(is_clear) {
-        let (column, row) = arc(area.width).cell_at(share_of_day(hour * 60), 2.2);
+        let (column, row) = arc(area.width).cell_at(share_of_day(hour * 60), inside);
         canvas.text(area.x + column - 1, area.y + row, &format!("{hour:02}"), Ink::new(palette.muted));
+    }
+    if is_open {
+        let above = (area.height - light::ROWS_WITH_AIR) / 2 + 3;
+        let x = area.x + (area.width - light::WIDTH) / 2 + 1;
+        let sheet = Area::new(x, area.y + above, light::WIDTH, light::ROWS_WITH_AIR);
+        light::paint_sheet(canvas, sheet, screen, true);
+        return;
     }
     let middle = area.y + area.height / 2;
     paint_large_number(canvas, area, middle, &day.in_large());

@@ -351,6 +351,7 @@ impl Screen {
     pub fn open(&mut self, page: Page) {
         self.scrolled.borrow_mut().clear();
         self.stop_closing();
+        self.cockpit.is_light_open = false;
         self.page = page;
         self.is_focused = false;
         self.draft.take_if(|draft| draft.way != Way::Nudged);
@@ -1011,6 +1012,7 @@ impl Screen {
             _ => None,
         };
         match act {
+            Act::Edit if self.is_light_open() => Some("another place"),
             Act::Toggle => Some(self.space_does()),
             Act::AddSubtask if self.is_on_goals() && matches!(selected, Some(RowId::Goal(_))) => {
                 Some("add the next step")
@@ -1454,6 +1456,9 @@ impl Screen {
         if self.is_on_money() {
             return self.hints_on_money();
         }
+        if self.is_light_open() {
+            return vec![("i", "another place"), ("Esc", "back"), ("?", "all keys")];
+        }
         if (self.is_on_library() || self.is_on_cockpit()) && self.selected().is_none() {
             let mut hints = vec![("?", "all keys"), ("a", "add"), ("c", "ask")];
             hints.extend(self.can_undo.then_some(("u", "undo")));
@@ -1501,6 +1506,7 @@ impl Screen {
                     ));
                 }
                 hints.extend([("Enter", "open"), (">", "tomorrow")]);
+                hints.extend(self.is_on_cockpit().then_some(("z", "light")));
                 if entry.is_some_and(can_be_skipped) {
                     hints.push(("n", "skip once"));
                 }
@@ -1805,7 +1811,7 @@ impl Screen {
         let recipes: Vec<(&str, &str)> =
             RECIPES.iter().map(|recipe| (recipe.makes, recipe.example)).collect();
         let columns = ((area.width - 6) / KEYS_WIDTH).clamp(1, 2);
-        let fits_beside = area.width >= BESIDE_FROM && area.height >= keys.len() as i32 + 6;
+        let fits_beside = area.width >= BESIDE_FROM && area.height >= keys.len() as i32 + 5;
         let rows = if fits_beside {
             keys.len().max(recipes.len()) as i32
         } else {

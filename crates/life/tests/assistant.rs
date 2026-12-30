@@ -1,6 +1,7 @@
+use life_core::place::Place;
 use life_core::waiting::{Answer, Waiting};
 use life_core::{Store, exchange};
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
@@ -244,19 +245,29 @@ fn the_guide_has_topics_and_a_refused_change_names_one() {
 }
 
 const NEVER_TOLD: &str = "SECRETKEY";
+const HOME_TOWN: &str = r#"{"name":"Zanzibar","latitude":-6.2,"longitude":39.2}"#;
+const SIGNS_OF_HOME: [&str; 3] = ["Zanzibar", "39.2", "place.json"];
+
+fn live_in_zanzibar(folder: &Path) {
+    let place: Place = serde_json::from_str(HOME_TOWN).unwrap();
+    Place::keep(&folder.join("state/life"), Some(&place)).unwrap();
+    assert!(folder.join("state/life/place.json").exists());
+}
 
 fn never_told(what: &[&str], output: &Output) {
     for stream in [&output.stdout, &output.stderr] {
         let told = String::from_utf8_lossy(stream);
         assert!(!told.contains(NEVER_TOLD) && !told.contains("token=1"), "{what:?}: {told}");
+        assert!(!SIGNS_OF_HOME.iter().any(|sign| told.contains(sign)), "{what:?}: {told}");
     }
 }
 
 #[test]
-fn must_1_no_command_tells_an_assistant_the_address_of_a_link() {
+fn must_1_no_command_tells_an_assistant_the_address_of_a_link_or_the_place_of_the_person() {
     const NEED_ANOTHER_DEVICE_OR_THE_NET: [&str; 4] = ["sync", "devices", "garmin", "mcp"];
     let folder = TempDir::new().unwrap();
     let folder = folder.path();
+    live_in_zanzibar(folder);
     said(folder, &["add", "project Site", "big goal Buy a house"]);
     let address = |name: &str| format!("url=https://docs.example.com/d/{NEVER_TOLD}{name}?token=1");
     let (bare, named, of_goal) = (address("1"), address("2"), address("3"));
@@ -347,4 +358,48 @@ fn must_1_no_command_tells_an_assistant_the_address_of_a_link() {
             && asked.iter().all(|asked| asked[0] != *word)
     });
     assert_eq!(left_out.collect::<Vec<_>>(), Vec::<&str>::new());
+}
+
+#[test]
+fn must_1_no_tool_over_mcp_tells_the_place_of_the_person() {
+    let folder = TempDir::new().unwrap();
+    let folder = folder.path();
+    live_in_zanzibar(folder);
+    said(folder, &["add", "Call Anna", "book Dune"]);
+    let asked = [
+        ("context", json!({ "size": "large", "with": ["money", "health"] })),
+        ("find", json!({ "words": "Zanz" })),
+        ("find", json!({ "words": "sunrise golden hour" })),
+        ("guide", json!({})),
+        ("schema", json!({})),
+        ("schema", json!({ "kind": "place" })),
+        ("list", json!({ "kind": "place" })),
+        ("list", json!({ "kind": "entry" })),
+        ("undo", json!({})),
+        ("waiting", json!({})),
+        ("add", json!({ "lines": ["Look at the sunset"] })),
+        ("change", json!({ "changes": [{ "do": "set", "kind": "place", "ref": "new", "fields": {} }] })),
+    ];
+    let shown = exchange::AREAS.iter().map(|area| ("show", json!({ "area": area })));
+    let calls: Vec<(&str, Value)> = asked.into_iter().chain(shown).collect();
+    let line = |(id, method, params): (usize, &str, Value)| {
+        format!("{}\n", json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }))
+    };
+    let start = json!({ "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": { "name": "t", "version": "1" } });
+    let mut lines = line((1, "initialize", start)) + &line((2, "tools/list", json!({})));
+    for (id, (name, arguments)) in (3..).zip(&calls) {
+        lines += &line((id, "tools/call", json!({ "name": name, "arguments": arguments })));
+    }
+    let mut server = command(folder, &["mcp"]);
+    let server = server.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut server = server.spawn().unwrap();
+    server.stdin.take().unwrap().write_all(lines.as_bytes()).unwrap();
+    let output = server.wait_with_output().unwrap();
+    never_told(&["mcp"], &output);
+    let told = text(&output);
+    assert_eq!(told.lines().count(), calls.len() + 2, "{told}");
+    let tools: Value = serde_json::from_str(told.lines().nth(1).unwrap()).unwrap();
+    for tool in tools["result"]["tools"].as_array().unwrap() {
+        assert!(calls.iter().any(|(name, _)| tool["name"] == *name), "ask {tool} too");
+    }
 }

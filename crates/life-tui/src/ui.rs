@@ -17,6 +17,7 @@ mod habits;
 mod health;
 mod lanes;
 mod library;
+mod light;
 mod lists;
 mod matrix;
 mod money;
@@ -71,6 +72,7 @@ use life_core::capture::{
 };
 use life_core::filter::Filter;
 use life_core::focus::Period;
+use life_core::place::Place;
 use life_core::project::Stage;
 use life_core::remind::{Alert, Told};
 use life_core::repeat::weekday_named;
@@ -202,6 +204,7 @@ struct Inner {
     overlay: Overlay,
     watching: Watching,
     journal_day: Cell<Option<Date>>,
+    typed_place: RefCell<Option<Place>>,
     press: RefCell<Option<pointer::Press>>,
     nudge_number: Cell<u64>,
     wheeled_at: Cell<Option<Instant>>,
@@ -250,6 +253,7 @@ impl Ui {
         let data = Snapshot::of(&store, now.date(), now.date());
         let palette = (options.palette)();
         let views = std::mem::take(&mut options.views);
+        let typed_place = Place::load(views.folder());
         let mut screen = Screen::new(data, now, palette, options.page, views, options.is_demo);
         screen.issue_count = store.issues().len();
         screen.squares = options.squares;
@@ -305,6 +309,7 @@ impl Ui {
             overlay,
             watching: Watching::new(options.watch.clone()),
             journal_day: Cell::new(None),
+            typed_place: RefCell::new(typed_place),
             press: RefCell::new(None),
             nudge_number: Cell::new(0),
             wheeled_at: Cell::new(None),
@@ -344,6 +349,7 @@ impl Ui {
             options,
         }));
         ui.apply_palette(palette);
+        ui.look_at_the_sky();
         ui.place_windows();
         ui.listen();
         if is_new {
@@ -677,6 +683,7 @@ impl Ui {
             screen.replace_data(data);
         });
         drop(store);
+        self.look_at_the_sky();
         self.settle_focus();
         self.place_writer();
         self.place_measurer();

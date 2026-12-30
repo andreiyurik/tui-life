@@ -50,6 +50,7 @@ pub mod screen;
 pub mod setup;
 pub mod sheet;
 pub mod sign_picker;
+pub mod sky;
 pub mod suggestions;
 pub mod sun;
 pub mod tasks;

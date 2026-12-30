@@ -1,5 +1,5 @@
 use crate::canvas::{Area, Canvas, Ink};
-use crate::dial::{Arc, Band, Dial, Needle};
+use crate::dial::{Arc, Band, Dial, Mark, Needle};
 use crate::goals::is_behind;
 use crate::page::Page;
 use crate::panel::compact;
@@ -80,7 +80,7 @@ impl Meter {
         let needle =
             self.mark.map(|at| Needle { at: at.clamp(0.06, 0.94), longer: 0.8, color: palette.bright });
         let arc = Arc { columns: COLUMNS, sweep: SWEEP, thickness: THICKNESS };
-        Dial { arc, bands, needle, paper: palette.base, is_plain }
+        Dial { arc, bands, thread: None, mark: needle.map(Mark::Needle), paper: palette.base, is_plain }
     }
 }
 

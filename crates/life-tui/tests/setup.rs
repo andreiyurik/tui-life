@@ -429,7 +429,7 @@ fn the_mouse_can_do_the_whole_setup() {
     while stage.step() < ASSISTANT {
         stage.click(Spot::Next);
     }
-    stage.click(Spot::Item(9));
+    stage.click(Spot::Item(10));
     stage.must_show(&["Launch the shop, counted in percent"]);
     stage.click(Spot::Step(HEALTH));
     assert_eq!(stage.step(), HEALTH);
@@ -474,7 +474,7 @@ fn a_service_is_connected_with_its_address_and_key() {
 fn a_local_server_needs_no_key_and_a_failed_try_changes_nothing() {
     let address = service("");
     let stage = Stage::new(120, 40, true);
-    stage.press(&["s", "k", "k", "k", "k", "k", "k", "enter"]);
+    stage.press(&["s", "k", "k", "k", "k", "k", "k", "k", "enter"]);
     stage.must_show(&["Local model", "found automatically", "stays on this computer"]);
     stage.write(&["127.0.0.1:9"]);
     stage.wait_for("There is no answer from 127.0.0.1:9");
@@ -502,7 +502,7 @@ fn a_saved_key_can_be_forgotten() {
 #[test]
 fn asking_before_every_change_is_remembered() {
     let stage = Stage::new(120, 40, true);
-    stage.press(&["s", "k", "k", "k", "k", "k", "space"]);
+    stage.press(&["s", "k", "k", "k", "k", "k", "k", "space"]);
     assert!(stage.preferences().asks_always);
     stage.press(&["space"]);
     assert!(!stage.preferences().asks_always);
@@ -580,7 +580,7 @@ fn the_setup_can_be_answered_again_from_the_settings() {
 #[test]
 fn the_days_of_a_life_are_set_in_the_settings_and_counted_at_once() {
     let stage = Stage::new(120, 40, true);
-    stage.press(&["s", "k", "k", "enter"]);
+    stage.press(&["s", "k", "k", "k", "enter"]);
     stage.must_show(&[
         "Days of your life",
         "Birth date",

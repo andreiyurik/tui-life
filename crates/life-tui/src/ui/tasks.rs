@@ -660,6 +660,7 @@ impl Ui {
             Pick::RhythmValue(part, value) => self.change_rhythm(part, value),
             Pick::Days(part) => self.choose_days_value(part),
             Pick::DaysValue(part, value) => self.change_days(part, value),
+            Pick::PlaceOfLight(place) => self.keep_the_place(place),
             Pick::Rule(quarter, part) => self.choose_part_of_a_rule(quarter, part),
             Pick::RuleValue(quarter, value) => self.change_rule(quarter, value),
             Pick::Scale(scale) => self.show_scale(scale),

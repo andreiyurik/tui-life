@@ -530,7 +530,7 @@ fn the_lengths_are_changed_from_focus_and_from_the_settings() {
     assert_eq!(stage.time(), "50:00");
     stage.press(&["u"]);
     assert_eq!(stage.time(), "25:00");
-    stage.press(&["escape", "escape", "s", "k", "k", "k", "k", "enter"]);
+    stage.press(&["escape", "escape", "s", "k", "k", "k", "k", "k", "enter"]);
     stage.must_show(&["Focus timer", "The next one starts by itself"]);
     stage.press(&["5"]);
     assert!(stage.saved().focus.rhythm.goes_on);
