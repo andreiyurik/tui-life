@@ -230,7 +230,7 @@ private fun todayActions(
         is Care.Pay -> model.act { life, today -> life.pay(care.bill, care.due, today) }
         is Care.Reached -> model.act { life, today -> life.reachGoal(care.goal, today) }
         is Care.Type -> onOpen(Sheet.Add(care.words))
-        Care.Measure -> onOpen(Sheet.Measure)
+        is Care.Measure -> onOpen(Sheet.Measure)
         Care.Review -> onOpen(Sheet.Review)
         Care.Money -> onGo(Page.Money)
     }

@@ -2082,6 +2082,7 @@ version = "0.1.0"
 dependencies = [
  "jiff",
  "life-core",
+ "rust_decimal",
  "serde_json",
  "tempfile",
  "uniffi",

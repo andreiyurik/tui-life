@@ -1,59 +1,7 @@
+use crate::phone::{DEVICE, Phone, TODAY, open, texts};
 use jiff::civil::{Date, date};
-use life_mobile::{Care, DayPage, EntryLine, Life, LifeError, LineKind, Measured, Panel, Shelf, examples};
+use life_mobile::{Care, LifeError, LineKind, Measured, Shelf, examples};
 use std::fs;
-use std::sync::Arc;
-
-const TODAY: Date = date(2026, 12, 27);
-const DEVICE: &str = "phone-test";
-
-struct Phone {
-    folder: tempfile::TempDir,
-    life: Arc<Life>,
-}
-
-impl Phone {
-    fn new() -> Self {
-        let folder = tempfile::tempdir().unwrap();
-        let life = open(&folder, DEVICE);
-        Self { folder, life }
-    }
-
-    fn with_samples() -> Self {
-        let phone = Self::new();
-        phone.life.fill_with_samples(TODAY).unwrap();
-        phone
-    }
-
-    fn add(&self, text: &str) -> String {
-        self.add_on(text, TODAY)
-    }
-
-    fn add_on(&self, text: &str, day: Date) -> String {
-        self.life.add(text.to_owned(), day, TODAY).unwrap()
-    }
-
-    fn panel(&self) -> Panel {
-        self.life.panel(TODAY).unwrap()
-    }
-
-    fn day(&self, day: Date) -> DayPage {
-        self.life.day(day, TODAY).unwrap()
-    }
-
-    fn entry(&self, text: &str) -> EntryLine {
-        let home = self.panel().home;
-        let mut lines = home.entries.into_iter().chain(home.leftovers);
-        lines.find(|entry| entry.text == text).unwrap_or_else(|| panic!("{text} is not shown"))
-    }
-}
-
-fn open(folder: &tempfile::TempDir, device: &str) -> Arc<Life> {
-    Life::open(folder.path().to_str().unwrap().to_owned(), device.to_owned()).unwrap()
-}
-
-fn texts(page: &DayPage) -> Vec<&str> {
-    page.entries.iter().map(|entry| entry.text.as_str()).collect()
-}
 
 #[test]
 fn an_empty_phone_tells_how_to_begin_and_has_no_reminder() {
@@ -243,7 +191,7 @@ fn every_need_says_what_a_tap_does() {
     let needs = phone.panel().home.needs;
     let care = |part: &str| needs.iter().find(|need| need.text.contains(part)).map(|need| need.care.clone());
     assert!(matches!(care("Hosting"), Some(Care::Pay { .. })));
-    assert_eq!(care("Measure"), Some(Care::Measure));
+    assert_eq!(care("Measure"), Some(Care::Measure { name: "waist".to_owned() }));
     assert_eq!(care("Look back"), Some(Care::Review));
 }
 
