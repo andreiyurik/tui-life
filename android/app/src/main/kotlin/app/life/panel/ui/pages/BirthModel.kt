@@ -52,7 +52,7 @@ class BirthModel(private val desk: LifeDesk) : ViewModel() {
 
     fun begin(onBorn: (String) -> Unit) {
         var goal = ""
-        desk.act(onDone = { onBorn(goal) }, onRefused = ::refuse) { life, today ->
+        desk.act(onDone = { onBorn(goal) }, onRefused = ::refuse, isQuiet = true) { life, today ->
             val born = life.beginBigGoal(today)
             goal = born.goal
             born.said

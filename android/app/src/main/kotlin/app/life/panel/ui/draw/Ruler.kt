@@ -13,6 +13,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalDensity
@@ -53,6 +54,7 @@ fun Ruler(ticks: Int, range: IntRange, spoken: String, onChange: (Int) -> Unit, 
         modifier
             .fillMaxWidth()
             .height(70.dp)
+            .clipToBounds()
             .draggable(drag, Orientation.Horizontal, startDragImmediately = true)
             .semantics {
                 contentDescription = spoken

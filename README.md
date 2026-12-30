@@ -816,7 +816,14 @@ cargo run -p life-agent --example ask -- claude-api all --paid
 
 ## Android
 
-The phone is for adding and checking quickly: Today, Calendar, Money, Health and Library, with the same one-line quick add as the terminal. It installs on Android 9 or newer and is tested on Android 10 and 17. It has no internet permission, so its data stays on the phone until sync exists. The data uses the same `events/<device>/<year-month>.jsonl` files.
+The phone shows what matters now and takes one line at a time. It has two places and a **Write** button that is always in reach:
+
+- **Today**: the time left in the day with the light of the sun, the golden hour, the next event, the one thing to do, habits, money left and weight.
+- **Goals**: every big goal as a mountain with its sign and its next step. A new goal takes four short questions.
+
+Days, Money and Health open with one tap from Today. Books and films, the look back at the week, the city for sun times, the daily reminder and undo are in the menu. Every tap that saves can be undone.
+
+It installs on Android 9 or newer and is tested on Android 17. It has no internet permission, so its data stays on the phone until sync exists. The data uses the same `events/<device>/<year-month>.jsonl` files, and data from older versions of the app opens unchanged.
 
 You need Java 21, the Android SDK with `platforms;android-37.2` and `ndk;28.2.13676358`, and two Rust targets:
 

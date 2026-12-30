@@ -154,7 +154,7 @@ fn branches(river: &River, money: &Money) -> Vec<Stream> {
             budget: budget.map(|budget| format!("{} of {}", amount_text(spent), amount_text(budget))),
             over: budget
                 .filter(|_| category.is_over())
-                .map(|budget| format!("{}, {} over", amount_text(spent), amount_text(spent - budget))),
+                .map(|budget| format!("{} over", amount_text(spent - budget))),
         }
     };
     let mut spent: Vec<&CategoryNow> =

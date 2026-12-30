@@ -73,7 +73,8 @@ fun MenuSheet(shown: Shown, actions: LifeActions) {
     }
     val unreadable = shown.panel?.unreadableLines ?: 0
     if (unreadable > 0) {
-        Text("$unreadable lines of the data could not be read", style = Type.note, color = palette.warn)
+        val lines = if (unreadable == 1) "1 line" else "$unreadable lines"
+        Text("$lines of the data could not be read", style = Type.note, color = palette.warn)
     }
     Text("Life $version. Your data stays on this phone.", style = Type.note, color = palette.muted)
 }
@@ -86,12 +87,12 @@ private fun MenuRow(icon: ImageVector, title: String, onOpen: () -> Unit) =
 private fun MenuRowFrame(
     icon: ImageVector,
     title: String,
-    press: Modifier,
+    modifier: Modifier,
     trailing: @Composable RowScope.() -> Unit = {},
 ) {
     val palette = LifeTheme.palette
     Row(
-        press.fillMaxWidth().heightIn(min = 54.dp),
+        modifier.fillMaxWidth().heightIn(min = 54.dp),
         horizontalArrangement = Arrangement.spacedBy(18.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

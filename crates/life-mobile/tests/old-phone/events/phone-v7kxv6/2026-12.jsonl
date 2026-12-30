@@ -1,0 +1,14 @@
+{"id":"2026-12-30T22:22:57.702Z/0/phone-v7kxv6","by":"me","do":"set","kind":"entry","ref":"msjb7dpc","fields":{"text":"Buy bread","state":"open","day":"2026-12-30","type":"task"}}
+{"id":"2026-12-30T22:23:15.932Z/0/phone-v7kxv6","by":"me","do":"set","kind":"entry","ref":"gh3qvrwa","fields":{"text":"Call Anna","state":"open","day":"2026-12-31","type":"task"}}
+{"id":"2026-12-30T22:23:31.645Z/0/phone-v7kxv6","by":"me","do":"set","kind":"transaction","ref":"js2vbbjt","fields":{"type":"expense","text":"coffee","amount":"4.50","currency":"USD","day":"2026-12-30","category":"food"}}
+{"id":"2026-12-30T22:23:47.818Z/0/phone-v7kxv6","by":"me","do":"set","kind":"entry","ref":"4a22p2yq","fields":{"text":"income 3400 usd Salary","state":"open","day":"2026-12-30","type":"task"}}
+{"id":"2026-12-30T22:24:01.985Z/0/phone-v7kxv6","by":"me","batch":"2026-12-30T22:24:01.985Z/0/phone-v7kxv6","do":"set","kind":"account","ref":"bank","fields":{"name":"bank","title":"Bank","type":"bank","currency":"USD","state":"open"}}
+{"id":"2026-12-30T22:24:01.985Z/1/phone-v7kxv6","by":"me","batch":"2026-12-30T22:24:01.985Z/0/phone-v7kxv6","do":"set","kind":"balance","ref":"bank/2026-12-30","fields":{"account":"bank","day":"2026-12-30","amount":"900"}}
+{"id":"2026-12-30T22:24:13.180Z/0/phone-v7kxv6","by":"me","do":"set","kind":"measure","ref":"weight/2026-12-30","fields":{"name":"weight","day":"2026-12-30","value":82.4,"unit":"kg"}}
+{"id":"2026-12-30T22:24:27.838Z/0/phone-v7kxv6","by":"me","do":"set","kind":"habit","ref":"np4zkrny","fields":{"title":"Read 20 pages","per_week":7,"since":"2026-12-30","state":"active","cue":"in bed"}}
+{"id":"2026-12-30T22:24:41.421Z/0/phone-v7kxv6","by":"me","do":"set","kind":"goal","ref":"2t4ekeh4","fields":{"title":"Spanish","measure":"spanish","start":0.0,"target":500.0,"begin":"2026-12-30","due":"2027-06-01","state":"active","unit":"words"}}
+{"id":"2026-12-30T22:25:00.719Z/0/phone-v7kxv6","by":"me","do":"set","kind":"bill","ref":"fnbyaj6p","fields":{"title":"Rent","amount":"800","currency":"USD","every":"month","next":"2027-01-05","state":"active","account":"bank"}}
+{"id":"2026-12-30T22:25:17.853Z/0/phone-v7kxv6","by":"me","do":"set","kind":"item","ref":"6cwmjcx3","fields":{"type":"book","title":"Dune","state":"want","added":"2026-12-30","by":"Frank Herbert"}}
+{"id":"2026-12-30T22:25:31.338Z/0/phone-v7kxv6","by":"me","do":"set","kind":"entry","ref":"6ew9dnm8","fields":{"text":"Dentist tomorrow 15:00","state":"open","day":"2026-12-30","type":"task"}}
+{"id":"2026-12-30T22:25:46.236Z/0/phone-v7kxv6","by":"me","do":"set","kind":"entry","ref":"5pfqys51","fields":{"type":"note","text":"The shop closes at six","state":"open","day":"2026-12-30"}}
+{"id":"2026-12-30T22:25:57.808Z/0/phone-v7kxv6","by":"me","do":"set","kind":"entry","ref":"mmnvvxp5","fields":{"text":"big goal Buy a house by 2030","state":"open","day":"2026-12-30","type":"task"}}

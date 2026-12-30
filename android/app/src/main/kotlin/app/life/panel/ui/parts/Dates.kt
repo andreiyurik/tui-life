@@ -14,12 +14,14 @@ private val DayAndMonth = pattern("d MMMM")
 private val DayAndMonthAndYear = pattern("d MMMM yyyy")
 private val FullDay = pattern("EEEE, d MMMM")
 private val FullDayAndYear = pattern("EEEE, d MMMM yyyy")
+private val BriefDay = pattern("EEE d MMMM")
 private val ShortDay = pattern("d MMM")
 private val MonthAndYear = pattern("MMMM yyyy")
 
 private const val DAYS_IN_WEEK = 7L
 private const val WEEKS_SHOWN = 6
 
+fun LocalDate.brief(): String = format(BriefDay)
 fun LocalDate.shortDay(): String = format(ShortDay)
 fun YearMonth.title(): String = format(MonthAndYear)
 

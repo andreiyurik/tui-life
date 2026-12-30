@@ -157,7 +157,7 @@ private fun SourceName(stream: Stream, palette: Palette, modifier: Modifier) {
 private fun BranchName(stream: Stream, isChosen: Boolean, height: Dp, onChoose: () -> Unit) {
     val palette = LifeTheme.palette
     val over = stream.over
-    val amount = if (isChosen) over ?: stream.budget ?: stream.amount else over ?: stream.amount
+    val amount = if (isChosen) stream.budget ?: stream.amount else over ?: stream.amount
     Column(
         Modifier.clickable(role = Role.Button, onClick = onChoose).fillMaxWidth().height(height),
         verticalArrangement = Arrangement.Center,

@@ -144,7 +144,7 @@ private fun WeightCard(weight: MeasureLine, onMeasure: () -> Unit) {
                 Text(it, Modifier.padding(bottom = 10.dp), style = Type.body, color = palette.text)
             }
         }
-        WeightLine(weight)
+        if (weight.points.size > 1 || weight.targetValue != null) WeightLine(weight)
         AddWeight(onMeasure)
     }
 }

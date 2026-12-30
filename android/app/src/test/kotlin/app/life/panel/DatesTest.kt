@@ -1,7 +1,8 @@
 package app.life.panel
 
 import app.life.panel.ui.parts.ahead
-import app.life.panel.ui.parts.daysLeft
+import app.life.panel.ui.parts.brief
+import app.life.panel.ui.parts.shortDay
 import app.life.panel.ui.parts.told
 import app.life.panel.ui.parts.weeks
 import java.time.DayOfWeek
@@ -39,6 +40,7 @@ class DatesTest {
         assertEquals("tomorrow", today.plusDays(1).ahead(today))
         assertEquals("yesterday", today.minusDays(1).ahead(today))
         assertEquals("4 days ago", today.minusDays(4).ahead(today))
-        assertEquals(listOf("over", "last day", "1 day left", "9 days left"), listOf(-1L, 0L, 1L, 9L).map(::daysLeft))
+        assertEquals("Sun 27 December", today.brief())
+        assertEquals("27 Dec", today.shortDay())
     }
 }
