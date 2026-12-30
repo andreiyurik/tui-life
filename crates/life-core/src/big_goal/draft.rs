@@ -6,6 +6,7 @@ use crate::location::replace_file;
 use crate::schema::slug;
 use crate::snapshot::Snapshot;
 use crate::text::one_line;
+use jiff::ToSpan;
 use jiff::civil::Date;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -14,7 +15,15 @@ use std::path::Path;
 
 const FILE: &str = "new-big-goal.json";
 pub const NO_DAY: &str = "not sure";
+pub const DAY_OFFERS: [&str; 4] = ["1 year", "3 years", "5 years", "Not sure"];
+const YEARS: [i64; 3] = [1, 3, 5];
 const NEEDS_A_STEP: &str = "Say what you will do first, like: Visit the harbour";
+
+pub fn text_of_offer(offer: usize, today: Date) -> String {
+    let last_day = |years: &i64| today.saturating_add(years.years()).last_of_month();
+    let day = YEARS.get(offer).map(last_day);
+    day.map_or_else(|| NO_DAY.to_owned(), |day| day.strftime("%b %Y").to_string())
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -32,8 +41,8 @@ impl Question {
     pub const ALL: [Self; 6] =
         [Self::What, Self::ByWhen, Self::DoneWhen, Self::Why, Self::InTheWay, Self::FirstStep];
 
-    pub fn before(self) -> Option<Self> {
-        Self::ALL.into_iter().rev().find(|other| *other < self)
+    pub fn before(self, asked: &[Self]) -> Option<Self> {
+        asked.iter().copied().rev().find(|other| *other < self)
     }
 }
 
@@ -96,12 +105,12 @@ impl Draft {
         }
     }
 
-    pub fn goes_on(&mut self, today: Date) -> bool {
+    pub fn goes_on(&mut self, asked: &[Question], today: Date) -> bool {
         let is_open = |question: &Question| {
             *question > self.at
                 && (!self.answer_to(*question).is_empty() || !self.is_said_by_the_name(*question, today))
         };
-        let next = Question::ALL.into_iter().find(is_open);
+        let next = asked.iter().copied().find(is_open);
         if let Some(next) = next {
             self.go_to(next);
         }
@@ -182,16 +191,37 @@ mod tests {
     #[test]
     fn req_birth_002_what_the_name_says_is_not_asked_again_but_is_shown_on_the_way_back() {
         let mut said = draft(&[(Question::What, "Save 60000 usd by 2030")]);
-        assert!(said.goes_on(TODAY));
+        assert!(said.goes_on(&Question::ALL, TODAY));
         assert_eq!(said.at, Question::Why);
-        assert_eq!(said.at.before(), Some(Question::DoneWhen));
+        assert_eq!(said.at.before(&Question::ALL), Some(Question::DoneWhen));
 
         let mut plain = draft(&[(Question::What, "Open a bakery")]);
         let mut asked = vec![plain.at];
-        while plain.goes_on(TODAY) {
+        while plain.goes_on(&Question::ALL, TODAY) {
             asked.push(plain.at);
         }
         assert_eq!(asked, Question::ALL);
+    }
+
+    #[test]
+    fn a_shorter_way_asks_only_its_own_questions() {
+        let short = [Question::What, Question::Why];
+        let mut plain = draft(&[(Question::What, "Open a bakery")]);
+        assert!(plain.goes_on(&short, TODAY));
+        assert_eq!((plain.at, plain.at.before(&short)), (Question::Why, Some(Question::What)));
+        assert!(!plain.goes_on(&short, TODAY));
+    }
+
+    #[test]
+    fn every_offered_day_is_understood_and_lies_ahead() {
+        for offer in 0..DAY_OFFERS.len() {
+            let mut offered = draft(&[(Question::What, "Open a bakery")]);
+            offered.answer(Question::ByWhen, &text_of_offer(offer, TODAY));
+            assert_eq!(offered.unclear_day(TODAY), None);
+            let by = offered.plan(&Known::default(), TODAY).by;
+            assert_eq!(by.is_none(), offer == DAY_OFFERS.len() - 1);
+            assert!(by.is_none_or(|day| day > TODAY.saturating_add(11.months())));
+        }
     }
 
     #[test]

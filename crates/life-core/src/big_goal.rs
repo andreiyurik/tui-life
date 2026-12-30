@@ -1,6 +1,8 @@
 mod days;
 mod draft;
 mod look;
+mod pictures;
+mod ridge;
 mod signs;
 mod typed;
 
@@ -23,10 +25,12 @@ use crate::tasks::Tasks;
 use crate::text::value_text;
 use crate::today::{Entry, EntryState, EntryType};
 pub use days::{DAY_WANTED, by_from_text, unclear_day, unclear_day_at_the_end};
-pub use draft::{Draft, NO_DAY, Question};
+pub use draft::{DAY_OFFERS, Draft, NO_DAY, Question, text_of_offer};
 use jiff::ToSpan;
 use jiff::civil::Date;
 pub use look::{HUES, SHAPES, free_look, number_of};
+pub use pictures::{CLIMBER, TENT, picture_of_sign};
+pub use ridge::{Form, Peak, Slope, edge_of_dome, edge_of_fuji};
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 pub use signs::{SIGNS, name_of_sign, sign_for};
@@ -751,7 +755,11 @@ impl BigGoal {
         own.min_by_key(|project| (rank(project), project.quiet_days))
     }
 
-    pub fn place_for_a_step(&self, now: &Snapshot) -> Option<(String, Vec<Change>)> {
+    pub fn with_steps(&self, steps: Vec<Change>, now: &Snapshot) -> Option<Steps> {
+        self.place_for_a_step(now).map(|place| put_steps(steps, place))
+    }
+
+    fn place_for_a_step(&self, now: &Snapshot) -> Option<(String, Vec<Change>)> {
         match self.project_moved_last(&now.projects) {
             Some(project) => Some((project.list.clone(), Vec::new())),
             None => own_list(&self.title, &self.reference, &now.tasks, &now.big_goals.leads),
@@ -778,7 +786,7 @@ pub struct Steps {
     pub go_elsewhere: bool,
 }
 
-pub fn put_steps(steps: Vec<Change>, (list, made): (String, Vec<Change>)) -> Steps {
+fn put_steps(steps: Vec<Change>, (list, made): (String, Vec<Change>)) -> Steps {
     let has_a_list = |change: &Change| match change {
         Change::Set { kind, fields, .. } => kind != "entry" || fields.contains_key("list"),
         Change::Drop { .. } => true,

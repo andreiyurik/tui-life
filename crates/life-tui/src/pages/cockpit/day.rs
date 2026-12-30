@@ -1,12 +1,13 @@
 use super::light;
 use crate::canvas::{Area, Canvas, Ink};
-use crate::cockpit::{DayLeft, OnCockpit, Planned, Told, share_of_day};
+use crate::cockpit::OnCockpit;
 use crate::dial::{Arc, Band, Body, Dial, Mark, Needle, Shape, Thread};
 use crate::panel::big_number;
 use crate::pixels::Squares;
 use crate::screen::{Hit, RowId, Screen};
 use crate::sky::{Colors, bands};
 use crate::theme::Palette;
+use life_core::day_left::{DayLeft, Planned, Told, share_of_day};
 use life_core::light_of_day::LightOfDay;
 
 const SWEEP: f32 = 200.0;

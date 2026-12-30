@@ -330,6 +330,12 @@ impl Today {
         })
     }
 
+    pub fn main_thing(&self) -> Option<&Entry> {
+        let mut tops = self.entries.iter().filter(|entry| entry.top);
+        let is_task = |entry: &&Entry| entry.entry_type == EntryType::Task;
+        tops.clone().find(|entry| entry.is_open_task()).or_else(|| tops.find(is_task))
+    }
+
     pub fn habit(&self, reference: &str) -> Option<&HabitToday> {
         self.habits.iter().chain(&self.resting).find(|habit| habit.reference == reference)
     }

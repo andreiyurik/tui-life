@@ -4,17 +4,13 @@ use crate::raster::{Drawing, Gallery, Size};
 use crate::screen::Screen;
 use crate::sign_picker::SignFor;
 use crate::theme::Palette;
-use jiff::civil::Date;
-use jiff::{Span, ToSpan};
 use life_core::Snapshot;
-use life_core::big_goal::{BigGoal, Draft, NO_DAY, Plan, Question, SIGNS, Tied};
+use life_core::big_goal::{BigGoal, Draft, Plan, Question, SIGNS, Tied};
 use life_core::today::Entry;
 use std::rc::Rc;
 
 pub const LONG: f32 = 2.2;
 pub const CHANGES_IN: f32 = 0.45;
-pub const CHOICES: [&str; 4] = ["1 year", "3 years", "5 years", "Not sure"];
-const YEARS: [i64; 3] = [1, 3, 5];
 const LETTERS_OF_A_WHOLE_NAME: f32 = 13.0;
 const LETTERS_WITH_A_FLAG: usize = 2;
 const MIST_AT_FIRST: f32 = 0.8;
@@ -85,15 +81,6 @@ pub struct Birth {
 
 fn ease(share: f32) -> f32 {
     1.0 - (1.0 - share.clamp(0.0, 1.0)).powi(3)
-}
-
-fn last_day_in(years: Span, today: Date) -> Date {
-    today.saturating_add(years).last_of_month()
-}
-
-pub fn text_of_choice(choice: usize, today: Date) -> String {
-    let day = YEARS.get(choice).map(|years| last_day_in(years.years(), today));
-    day.map(|day| day.strftime("%b %Y").to_string()).unwrap_or_else(|| NO_DAY.to_owned())
 }
 
 pub fn title_of_the_tied(draft: &Draft, data: &Snapshot) -> Option<String> {

@@ -6,7 +6,7 @@ pub mod victory;
 
 use self::ridge::{Paints, Place, Ridge, chance};
 use self::scene::{Dots, Scene};
-use self::signs::{BIG_MAN, MAN, TENT, TENT_SMALL, TINY, sign, size_of};
+use self::signs::{CLIMBER, MAN, TENT, TENT_SMALL, TINY, sign, size_of};
 use crate::canvas::{Area, Canvas};
 use crate::raster::{Drawing, Gallery, Size};
 use crate::theme::{Palette, Rgb};
@@ -210,7 +210,7 @@ pub fn clothes(palette: Palette, letter: char) -> Option<Rgb> {
 
 fn walker(rows: i32, foot: usize) -> signs::Art {
     match rows {
-        BIG_FROM.. => BIG_MAN[foot % 2],
+        BIG_FROM.. => CLIMBER[foot % 2],
         TINY_BELOW.. => MAN[foot % 2],
         _ => TINY,
     }

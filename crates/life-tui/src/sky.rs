@@ -1,16 +1,14 @@
-use crate::cockpit::{DAY_ENDS, DAY_STARTS, share_of_day};
 use crate::dial::Band;
 use crate::theme::{Palette, Rgb};
-use life_core::daylight::{Light, TOP_OF_BLUE, TOP_OF_GOLD, TOP_OF_NIGHT};
-use life_core::light_of_day::LightOfDay;
+use life_core::day_left::share_of_day;
+use life_core::daylight::Light;
+use life_core::light_of_day::{LightOfDay, Piece};
 
 const GOLD: Rgb = Rgb(255, 214, 90);
 const DEEP_GOLD: Rgb = Rgb(255, 190, 0);
 const EMBER: Rgb = Rgb(254, 100, 11);
 const RED_SUN: Rgb = Rgb(241, 74, 24);
 const WARM_WHITE: Rgb = Rgb(255, 250, 230);
-const ONLY_EMBER: f64 = -1.0;
-const ONLY_GOLD: f64 = 4.0;
 const PAST: f32 = 0.24;
 
 #[derive(Clone, Copy, Debug)]
@@ -59,48 +57,31 @@ impl Colors {
         }
     }
 
-    fn at(&self, light: Light, height: f64) -> Rgb {
+    fn at(&self, light: Light, warmth: f32) -> Rgb {
         match light {
             Light::Night => self.night,
             Light::Blue => self.blue,
             Light::Day => self.day,
-            Light::Golden => {
-                let way = (height - ONLY_EMBER) / (ONLY_GOLD - ONLY_EMBER);
-                self.ember.mix(self.gold, way as f32)
-            }
+            Light::Golden => self.ember.mix(self.gold, warmth),
         }
     }
 }
 
 pub fn bands(light: &LightOfDay, palette: Palette, now: i32) -> Vec<Band> {
     let colors = Colors::of(palette);
-    let daylight = &light.daylight;
-    let running = light.golden_hour_at(now);
-    let heights = [TOP_OF_NIGHT, TOP_OF_BLUE, ONLY_EMBER, ONLY_GOLD, TOP_OF_GOLD];
-    let mut cuts: Vec<i32> = heights
-        .into_iter()
-        .flat_map(|height| daylight.turns_at(height))
-        .map(|turn| turn.at)
-        .chain([DAY_STARTS, now, DAY_ENDS])
-        .filter(|at| (DAY_STARTS..=DAY_ENDS).contains(at))
-        .collect();
-    cuts.sort_unstable();
-    cuts.dedup();
-    let band = |pair: &[i32]| {
-        let middle = pair[0].midpoint(pair[1]);
-        let kind = Light::at_height(daylight.height_at(middle));
-        let is_running = running.is_some_and(|span| (span.from..span.to).contains(&middle));
-        let color = |at: i32| {
-            let color = colors.at(kind, daylight.height_at(at));
-            if middle < now && !is_running { colors.ground.mix(color, PAST) } else { color }
+    let band = |piece: Piece| {
+        let color = |warmth: f32| {
+            let color = colors.at(piece.light, warmth);
+            if piece.is_past { colors.ground.mix(color, PAST) } else { color }
         };
+        let [from, to] = piece.warmth.map(color);
         Band {
-            from: share_of_day(pair[0]),
-            to: share_of_day(pair[1]),
-            colors: Some((color(pair[0]), color(pair[1]))),
+            from: share_of_day(piece.span.from),
+            to: share_of_day(piece.span.to),
+            colors: Some((from, to)),
         }
     };
-    cuts.windows(2).map(band).collect()
+    light.pieces(now).into_iter().map(band).collect()
 }
 
 #[cfg(test)]

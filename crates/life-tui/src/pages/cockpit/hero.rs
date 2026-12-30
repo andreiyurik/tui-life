@@ -1,7 +1,7 @@
 use crate::bigtext;
 use crate::canvas::{Area, Canvas, Ink};
 use crate::chips::{Chip, chip, placed};
-use crate::cockpit::{Closing, OnCockpit, reason_told};
+use crate::cockpit::{Closing, OnCockpit};
 use crate::goals::{color_of, time_left_told};
 use crate::keys::Act;
 use crate::list::Item;
@@ -239,7 +239,12 @@ fn paint_candidate(canvas: &mut Canvas<'_, '_>, place: Area, screen: &Screen, ca
     if place.height > 1 {
         let is_late = matches!(candidate.reason, Reason::Late(_) | Reason::StepOfALateGoal);
         let ink = Ink::new(if is_late { palette.warn } else { palette.muted });
-        canvas.text(place.x + 3, place.y + 1, &canvas.fit(&reason_told(screen, candidate), room), ink);
+        canvas.text(
+            place.x + 3,
+            place.y + 1,
+            &canvas.fit(&candidate.told(&screen.data, screen.day_to_choose_for()), room),
+            ink,
+        );
     }
     canvas.legible_on(before);
     screen.mark(around, Hit::OnCockpit(OnCockpit::Choose(task.reference.clone())));

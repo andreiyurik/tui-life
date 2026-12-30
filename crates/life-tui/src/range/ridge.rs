@@ -1,4 +1,5 @@
 use crate::theme::Rgb;
+use life_core::big_goal::{Form, Peak, edge_of_dome, edge_of_fuji};
 
 const SAMPLES: f32 = 8.0;
 const STONES: usize = 25;
@@ -9,102 +10,16 @@ const STEEP_EDGE: f32 = 3.2;
 const LEVEL_STEPS: usize = 300;
 const GLOW: f32 = 1.0 / 6.0;
 
-type Curve = &'static [(f32, f32)];
-
-const FUJI: Curve = &[
-    (-1.0, 0.0),
-    (-0.72, 0.13),
-    (-0.5, 0.31),
-    (-0.3, 0.6),
-    (-0.16, 0.92),
-    (-0.12, 1.0),
-    (-0.04, 0.97),
-    (0.05, 0.985),
-    (0.13, 1.0),
-    (0.18, 0.92),
-    (0.32, 0.59),
-    (0.52, 0.31),
-    (0.75, 0.12),
-    (1.0, 0.0),
-];
-const DOME: Curve = &[
-    (-1.0, 0.0),
-    (-0.85, 0.22),
-    (-0.68, 0.5),
-    (-0.5, 0.74),
-    (-0.33, 0.9),
-    (-0.17, 0.98),
-    (0.0, 1.0),
-    (0.09, 0.97),
-    (0.14, 0.88),
-    (0.17, 0.62),
-    (0.22, 0.46),
-    (0.42, 0.33),
-    (0.66, 0.17),
-    (1.0, 0.0),
-];
-const ZIGZAG: Curve =
-    &[(0.0, 0.0), (0.15, 0.07), (0.3, -0.05), (0.42, 0.1), (0.6, -0.02), (0.75, 0.12), (1.0, 0.04)];
-const EDGE_OF_FUJI: Curve = &[(0.0, 0.0), (0.2, 0.05), (0.4, -0.04), (0.6, 0.09), (0.8, 0.0), (1.0, 0.08)];
-const EDGE_OF_DOME: Curve = &[(0.0, 0.0), (0.2, 0.02), (0.45, 0.07), (0.6, 0.0), (0.8, 0.1), (1.0, 0.04)];
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct Peak {
-    at: f32,
-    height: f32,
-    left: f32,
-    right: f32,
-}
-
-const fn peak(at: f32, height: f32, left: f32, right: f32) -> Peak {
-    Peak { at, height, left, right }
-}
-
-impl Peak {
-    fn height_at(self, u: f32) -> f32 {
-        let side = if u < self.at { (self.at - u) / self.left } else { (u - self.at) / self.right };
-        self.height * (1.0 - side)
+fn face_of(peak: Peak, u: f32, up: f32) -> usize {
+    let down = (peak.height - up) / peak.height;
+    let ridge = peak.edge_at(down);
+    if u < ridge {
+        let away = (ridge - u) / (peak.left * down).max(0.02);
+        usize::from(away > 0.5 && down > 0.3)
+    } else {
+        let away = (u - ridge) / (peak.right * down).max(0.02);
+        if away > 0.45 && away < 0.85 && down > 0.4 { 1 } else { 2 }
     }
-
-    fn face(self, u: f32, up: f32) -> usize {
-        let down = (self.height - up) / self.height;
-        let ridge = self.at + along(ZIGZAG, down) * (self.left + self.right) * 0.8 * self.height;
-        if u < ridge {
-            let away = (ridge - u) / (self.left * down).max(0.02);
-            usize::from(away > 0.5 && down > 0.3)
-        } else {
-            let away = (u - ridge) / (self.right * down).max(0.02);
-            if away > 0.45 && away < 0.85 && down > 0.4 { 1 } else { 2 }
-        }
-    }
-}
-
-const HORN: [Peak; 3] = [peak(0.12, 1.0, 0.86, 0.4), peak(0.52, 0.46, 0.4, 0.46), peak(-0.42, 0.4, 0.5, 0.5)];
-const SHOULDERS: [Peak; 3] =
-    [peak(0.0, 1.0, 0.62, 0.62), peak(-0.46, 0.66, 0.52, 0.5), peak(0.5, 0.58, 0.44, 0.48)];
-const TWIN: [Peak; 3] =
-    [peak(0.24, 1.0, 0.62, 0.72), peak(-0.3, 0.8, 0.68, 0.56), peak(0.02, 0.36, 0.5, 0.5)];
-const ALP: [Peak; 3] = [peak(-0.12, 1.0, 0.72, 0.8), peak(0.42, 0.6, 0.5, 0.56), peak(-0.52, 0.4, 0.46, 0.5)];
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum Form {
-    Fuji,
-    Dome,
-    Peaks([Peak; 3]),
-}
-
-pub fn along(curve: Curve, at: f32) -> f32 {
-    let (first, last) = (curve[0], curve[curve.len() - 1]);
-    if at <= first.0 {
-        return first.1;
-    }
-    for pair in curve.windows(2) {
-        let [(from, low), (to, high)] = [pair[0], pair[1]];
-        if at <= to {
-            return low + (high - low) * (at - from) / (to - from);
-        }
-    }
-    last.1
 }
 
 pub fn chance(seed: usize, at: usize) -> f32 {
@@ -150,15 +65,8 @@ pub struct Ridge {
 
 impl Ridge {
     pub fn new(shape: &str, seed: usize, place: Place, paints: Paints, share: f32) -> Self {
-        let form = match shape {
-            "fuji" => Form::Fuji,
-            "dome" => Form::Dome,
-            "horn" => Form::Peaks(HORN),
-            "shoulders" => Form::Peaks(SHOULDERS),
-            "twin" => Form::Peaks(TWIN),
-            _ => Form::Peaks(ALP),
-        };
-        let lean = if let Form::Peaks([first, ..]) = form { first.at } else { 0.0 };
+        let form = Form::of(shape);
+        let lean = form.summit();
         let rough = std::array::from_fn(|at| chance(seed, at) * 2.0 - 1.0);
         let ridge =
             Self { form, place, paints, share, lean, flat: 0.0, rough, first: 0, heights: Vec::new() };
@@ -197,13 +105,8 @@ impl Ridge {
         if u.abs() > 1.0 {
             return -1.0;
         }
-        let (height, roughness) = match self.form {
-            Form::Fuji => (along(FUJI, u), ROUGH_SLOPE),
-            Form::Dome => (along(DOME, u), ROUGH_SLOPE),
-            Form::Peaks(peaks) => {
-                (peaks.iter().map(|peak| peak.height_at(u)).fold(-1.0, f32::max), ROUGH_PEAK)
-            }
-        };
+        let height = self.form.height_at(u);
+        let roughness = if matches!(self.form, Form::Peaks(_)) { ROUGH_PEAK } else { ROUGH_SLOPE };
         let height = match height > 0.0 && height < SUMMIT {
             true => (height + self.rough_at(u) * roughness).min(0.99),
             false => height,
@@ -245,10 +148,10 @@ impl Ridge {
             Form::Fuji => {
                 let turn = u.abs() / (0.12 + down * 0.6) * 1.5;
                 let is_gully = (turn.fract() - 0.5).abs() < 0.14 * (down * 2.0 - 0.3).clamp(0.0, 1.0);
-                split(0.02 + along(EDGE_OF_FUJI, down), is_gully)
+                split(edge_of_fuji(down), is_gully)
             }
             Form::Dome => {
-                let edge = 0.06 + along(EDGE_OF_DOME, down);
+                let edge = edge_of_dome(down);
                 let is_slab = u > -0.62 + down * 0.1
                     && u < -0.36 + down * 0.06
                     && down > 0.28 + (u + 0.49 - down * 0.08).abs() * 1.6;
@@ -262,7 +165,7 @@ impl Ridge {
                 let up = 1.0 - down;
                 let rough = self.rough_at(u) * ROUGH_PEAK;
                 let front = peaks.iter().rev().find(|peak| peak.height_at(u) + rough >= up);
-                front.map_or(2, |peak| peak.face(u, up))
+                front.map_or(2, |peak| face_of(*peak, u, up))
             }
         }
     }

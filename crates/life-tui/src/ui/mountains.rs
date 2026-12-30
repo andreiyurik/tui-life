@@ -7,7 +7,7 @@ use crate::range::hue_of;
 use crate::screen::{RowId, Screen, counted};
 use life_core::big_goal::{
     BIG_GOAL, BigGoal, LetGo, MILESTONE, MOST_IN_FRONT, State, Steps, Tied, Way, finish_milestone,
-    milestones_from_text, put_in_state, put_steps, take_up_again, tie, untie,
+    milestones_from_text, put_in_state, take_up_again, tie, untie,
 };
 use life_core::capture::{self, Capture};
 use life_core::event::Value;
@@ -488,12 +488,11 @@ impl Ui {
 
     pub(super) fn add_big_step(&self, goal: &str, understood: Option<Capture>, text: &str) {
         let Some(capture) = understood else { return self.add(None, text) };
-        let place = self.0.screen.with(|screen| {
+        let steps = self.0.screen.with(|screen| {
             let goal = screen.big_goal(goal)?;
-            goal.place_for_a_step(&screen.data)
+            goal.with_steps(capture.changes.clone(), &screen.data)
         });
-        let Some(place) = place else { return self.add(Some(capture), text) };
-        let Steps { changes, go_elsewhere } = put_steps(capture.changes.clone(), place);
+        let Some(Steps { changes, go_elsewhere }) = steps else { return self.add(Some(capture), text) };
         if self.commit(changes).is_some() {
             let title = self.big_goal(goal).map(|goal| goal.title).unwrap_or_default();
             self.say(&match go_elsewhere {

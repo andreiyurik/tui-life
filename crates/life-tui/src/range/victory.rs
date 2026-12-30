@@ -1,6 +1,6 @@
 use super::ridge::{Paints, Place, Ridge, chance};
 use super::scene::{Disc, Dots, Scene};
-use super::signs::{Art, BIG_CHEER, BIG_MAN, CHEER, MAN, sign, size_of};
+use super::signs::{Art, BIG_CHEER, CHEER, CLIMBER, MAN, sign, size_of};
 use super::{Shown, Standing, WHITE, clothes, filled_in, hue_of, rock_in, sky_at, snow_in};
 use crate::canvas::{Area, Canvas, Ink};
 use crate::raster::{Drawing, Size};
@@ -330,7 +330,7 @@ impl Victory {
         let (pose, x, feet) = moving.figure;
         let art = match (pose, stage.is_small()) {
             (0 | 1, true) => MAN[pose],
-            (0 | 1, false) => BIG_MAN[pose],
+            (0 | 1, false) => CLIMBER[pose],
             (_, true) => CHEER[pose - 2],
             (_, false) => BIG_CHEER[pose - 2],
         };
