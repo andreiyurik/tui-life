@@ -18,10 +18,9 @@ fn the_day_tells_what_is_left_what_is_next_and_when_the_light_is_golden() {
     assert!(now.bands.first().unwrap().from == 0.0 && now.bands.last().unwrap().to == 1.0);
     assert!(now.bands.windows(2).all(|pair| pair[0].to == pair[1].from));
     assert!(now.bands.iter().any(|band| band.light == LightKind::Golden && !band.is_past));
-    let golden = now.golden.unwrap();
-    assert!(!golden.is_now && golden.told.starts_with("about "), "{}", golden.told);
-    assert!(phone.now(15, 40).golden.unwrap().is_now);
-    assert!(phone.now(22, 0).golden.unwrap().told.starts_with("tomorrow"));
+    assert!(now.golden.unwrap().starts_with("about "));
+    assert!(phone.now(15, 40).golden.unwrap().starts_with("until "));
+    assert!(phone.now(22, 0).golden.unwrap().starts_with("tomorrow"));
     assert_eq!(now.place.map(|place| (place.name, place.is_a_guess)), Some(("London".to_owned(), true)));
 }
 
@@ -103,7 +102,7 @@ fn the_one_thing_is_offered_chosen_and_replaced_as_one_change() {
 fn a_late_task_says_so_and_a_task_shows_the_goal_it_leads_to() {
     let phone = Phone::with_samples();
     let home = phone.panel().home;
-    let lines: Vec<_> = home.one.into_iter().chain(home.others).chain(home.leftovers).collect();
+    let lines: Vec<_> = home.one.into_iter().chain(home.others).collect();
     assert!(lines.iter().any(|line| line.late.as_deref().is_some_and(|late| late.starts_with("from "))));
     assert!(lines.iter().filter_map(|line| line.leads_to.as_ref()).any(|goal| goal.sign.is_some()));
 }
@@ -189,7 +188,7 @@ fn a_step_added_to_a_goal_becomes_its_next_step() {
     phone.keep_state();
     phone.life.answer_birth(life_mobile::BirthQuestion::What, "Open a bakery".to_owned(), TODAY).unwrap();
     let goal = phone.life.begin_big_goal(TODAY).unwrap().goal;
-    assert_eq!(phone.panel().goals.big[0].without_a_step, "no next step");
+    assert_eq!(phone.panel().goals.big[0].without_a_step, "No next step");
     let said = phone.life.add_step(goal.clone(), "Visit three owners".to_owned(), TODAY).unwrap();
     assert_eq!(said, "Next step: Visit three owners, without a date");
     let step = phone.panel().goals.big[0].step.clone().unwrap();

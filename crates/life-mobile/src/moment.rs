@@ -49,7 +49,7 @@ pub struct NowPage {
     pub bands: Vec<Band>,
     pub events: Vec<EventSpan>,
     pub hours: Vec<HourMark>,
-    pub golden: Option<GoldenLine>,
+    pub golden: Option<String>,
     pub next: Vec<NextEvent>,
     pub place: Option<PlaceLine>,
 }
@@ -83,12 +83,6 @@ pub struct EventSpan {
 pub struct HourMark {
     pub at: f32,
     pub text: String,
-}
-
-#[derive(Clone, Debug, PartialEq, uniffi::Record)]
-pub struct GoldenLine {
-    pub is_now: bool,
-    pub told: String,
 }
 
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
@@ -158,13 +152,10 @@ fn clock_of(minute: i32) -> String {
     clock(minute.unsigned_abs())
 }
 
-impl GoldenLine {
-    fn of(light: &LightOfDay, now: Timestamp) -> Option<Self> {
-        let [_, _, line] = light.line_from_long_to_short(now);
-        let [_, time] = line.as_slice() else { return None };
-        let is_now = light.golden_hour_at(light.minute_of(now)).is_some();
-        Some(Self { is_now, told: time.text.trim().to_owned() })
-    }
+fn golden_line(light: &LightOfDay, now: Timestamp) -> Option<String> {
+    let [_, _, line] = light.line_from_long_to_short(now);
+    let [_, time] = line.as_slice() else { return None };
+    Some(time.text.trim().to_owned())
 }
 
 impl NowPage {
@@ -197,7 +188,7 @@ impl NowPage {
             hours: HOURS_SHOWN
                 .map(|hour| HourMark { at: share_of_day(hour * 60), text: format!("{hour:02}") })
                 .to_vec(),
-            golden: light.as_ref().and_then(|light| GoldenLine::of(light, moment.timestamp())),
+            golden: light.as_ref().and_then(|light| golden_line(light, moment.timestamp())),
             next: next
                 .into_iter()
                 .map(|one| NextEvent { title: one.title, time: clock_of(one.at), told: one.when })

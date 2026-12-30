@@ -11,10 +11,6 @@ use std::collections::BTreeMap;
 pub struct HealthPage {
     pub measures: Vec<MeasureLine>,
     pub fields: Vec<MeasureField>,
-    pub body_fat_is_calculated: bool,
-    pub body_fat_needs: Vec<String>,
-    pub weigh_due: Option<Date>,
-    pub tape_due: Option<Date>,
     pub facts: Vec<Fact>,
 }
 
@@ -29,11 +25,8 @@ pub struct MeasureLine {
     pub name: String,
     pub title: String,
     pub value: String,
-    pub change: Option<String>,
-    pub is_better: Option<bool>,
     pub target: Option<String>,
     pub target_value: Option<f64>,
-    pub is_on_target: bool,
     pub reaches_on: Option<Date>,
     pub per_week: Option<String>,
     pub day: Date,
@@ -47,7 +40,6 @@ pub struct MeasureField {
     pub name: String,
     pub title: String,
     pub unit: String,
-    pub last: Option<String>,
     pub last_value: Option<f64>,
     pub least: f64,
     pub most: f64,
@@ -85,19 +77,14 @@ impl HealthPage {
                 name: name.to_owned(),
                 title: capitalized(name),
                 unit: unit.to_owned(),
-                last: measure.map(|measure| trimmed(measure.value)),
             }
         };
-        let measures = health.weight.iter().chain(&health.body_fat).chain(&health.tape);
+        let measures = health.weight.iter().chain(&health.tape);
         Self {
             measures: measures.map(MeasureLine::of).collect(),
             fields: std::iter::once(field("weight", "kg"))
                 .chain(TAPE_MEASURES.iter().map(|name| field(name, "cm")))
                 .collect(),
-            body_fat_is_calculated: health.body_fat_is_calculated,
-            body_fat_needs: health.body_fat_needs.iter().map(|need| (*need).to_owned()).collect(),
-            weigh_due: health.weigh_due,
-            tape_due: health.tape_due,
             facts: facts(health),
         }
     }
@@ -105,16 +92,12 @@ impl HealthPage {
 
 impl MeasureLine {
     fn of(measure: &MeasureNow) -> Self {
-        let change = measure.since_last.filter(|change| *change != 0.0);
         Self {
             name: measure.name.clone(),
             title: capitalized(&measure.name),
             value: value_text(measure.value, &measure.unit),
-            change: change.map(signed),
-            is_better: change.and_then(|change| measure.moves_toward_target(change)),
             target: measure.target.map(|target| value_text(target, &measure.unit)),
             target_value: measure.target,
-            is_on_target: measure.target.is_some_and(|target| target == measure.value),
             reaches_on: measure.reaches_on,
             per_week: measure.per_week.map(signed),
             day: measure.day,

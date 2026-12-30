@@ -62,8 +62,11 @@ impl Phone {
 
     pub fn entry(&self, text: &str) -> EntryLine {
         let home = self.panel().home;
-        let mut lines = home.entries.into_iter().chain(home.leftovers);
-        lines.find(|entry| entry.text == text).unwrap_or_else(|| panic!("{text} is not shown"))
+        let offered = home.offers.into_iter().map(|offer| (offer.reference, offer.text));
+        let listed = home.one.into_iter().chain(home.others).map(|line| (line.reference, line.text));
+        let shown = offered.chain(listed).find(|(_, shown)| shown == text);
+        let (reference, _) = shown.unwrap_or_else(|| panic!("{text} is not shown"));
+        self.life.entry(reference, TODAY).unwrap()
     }
 }
 

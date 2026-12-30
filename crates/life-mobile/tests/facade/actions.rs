@@ -1,6 +1,7 @@
 use crate::phone::{DEVICE, Phone, TODAY, open, texts};
 use jiff::civil::{Date, date};
-use life_mobile::{Care, LifeError, LineKind, Measured, Shelf, examples};
+use life_core::capture::RECIPES;
+use life_mobile::{Care, LifeError, LineKind, Measured, Shelf, first_lines};
 use std::fs;
 
 #[test]
@@ -8,7 +9,7 @@ fn an_empty_phone_tells_how_to_begin_and_has_no_reminder() {
     let phone = Phone::new();
     let panel = phone.panel();
     assert!(panel.is_empty && !panel.can_remind && panel.marks.is_empty());
-    assert_eq!(panel.first_steps[0], "weight 82.4");
+    assert_eq!(first_lines(), ["Call Anna tomorrow", "coffee 4 usd #food", "weight 82.4"]);
     assert_eq!(phone.life.reminder(TODAY), Ok(None));
     assert!(!phone.folder.path().join("events").exists());
 }
@@ -43,8 +44,8 @@ fn a_command_without_its_values_shows_an_example_and_is_not_saved() {
 #[test]
 fn every_example_is_understood() {
     let phone = Phone::with_samples();
-    for example in examples() {
-        let line = example.line.replace("mono", "bank").replace("uah", "usd");
+    for recipe in RECIPES {
+        let line = recipe.example.replace("mono", "bank").replace("uah", "usd");
         let understood = phone.life.understand(line.clone(), TODAY, TODAY).unwrap();
         assert!(understood.preview.is_some(), "{line}");
     }
@@ -89,9 +90,9 @@ fn a_leftover_finished_today_belongs_to_today() {
     let phone = Phone::new();
     let before = date(2026, 12, 20);
     phone.add_on("Old task", before);
-    let leftover = phone.panel().home.leftovers[0].clone();
-    phone.life.finish_leftover(leftover.reference, TODAY).unwrap();
-    assert!(phone.panel().home.leftovers.is_empty());
+    let leftover = phone.entry("Old task");
+    assert_eq!(leftover.late.as_deref(), Some("from 7 days ago"));
+    phone.life.finish_or_reopen(leftover.reference, TODAY).unwrap();
     assert_eq!(texts(&phone.day(TODAY)), ["Old task"]);
 }
 
@@ -103,7 +104,7 @@ fn an_entry_is_renamed_and_dropped() {
     phone.life.rename_entry(reference.clone(), " Buy  bread ".to_owned()).unwrap();
     assert!(phone.life.rename_entry(reference.clone(), " ".to_owned()).is_err());
     assert_eq!(phone.life.drop_entry(reference.clone()).unwrap(), "Dropped: Buy bread");
-    assert!(phone.panel().home.entries.is_empty());
+    assert!(phone.day(TODAY).entries.is_empty());
     assert!(phone.life.drop_entry("nothing".to_owned()).is_err());
 }
 
@@ -127,7 +128,11 @@ fn paying_a_bill_adds_the_expense_and_moves_the_bill_as_one_change() {
     assert_eq!(said, "Paid Hosting, next on 29 January 2027");
     assert!(phone.life.pay(bill.reference.clone(), bill.next, TODAY).is_err());
     let after = phone.panel().money;
-    assert_eq!((after.recent[0].text.as_str(), after.recent[0].amount.as_str()), ("Hosting", "24 USD"));
+    assert_eq!(
+        after.bills.iter().find(|next| next.reference == bill.reference).unwrap().next,
+        date(2027, 1, 29)
+    );
+    assert_ne!(after.net_worth, before.net_worth);
     phone.life.undo().unwrap();
     assert_eq!(phone.panel().money, before);
 }
@@ -136,21 +141,9 @@ fn paying_a_bill_adds_the_expense_and_moves_the_bill_as_one_change() {
 fn a_habit_is_checked_and_undone_by_its_name() {
     let phone = Phone::with_samples();
     let habit = phone.panel().home.habits[0].clone();
-    assert_eq!(phone.life.check_or_uncheck(habit.reference, TODAY).unwrap(), "Done today: Train");
+    assert_eq!(phone.life.press_habit(habit.reference, TODAY).unwrap(), "Done: Train");
     assert!(phone.panel().home.habits[0].done_today);
     assert_eq!(phone.life.undo().unwrap().as_deref(), Some("Undone: Train"));
-}
-
-#[test]
-fn a_habit_with_an_amount_is_checked_as_a_whole_day_and_keeps_its_portions() {
-    let phone = Phone::with_samples();
-    let water = || phone.panel().home.habits.iter().find(|habit| habit.title == "Water").unwrap().clone();
-    assert_eq!((water().often.as_str(), water().done_today), ("3/8 glasses, every day", false));
-    let press = || phone.life.check_or_uncheck(water().reference, TODAY).unwrap();
-    assert_eq!(press(), "Done today: Water");
-    assert_eq!((water().often.as_str(), water().done_today), ("8/8 glasses, every day", true));
-    assert_eq!(press(), "Not done today: Water");
-    assert_eq!((water().often.as_str(), water().done_today), ("3/8 glasses, every day", false));
 }
 
 #[test]
@@ -164,7 +157,8 @@ fn a_book_changes_its_shelf_there_and_back() {
         (Shelf::Want, "Back on the list: Dune"),
     ] {
         assert_eq!(phone.life.put_item(item().reference, shelf, TODAY).unwrap(), said);
-        assert_eq!((item().shelf, item().finished.is_some()), (shelf, shelf == Shelf::Done));
+        assert_eq!(item().shelf, shelf);
+        assert_eq!(phone.panel().library.finished_this_year, i32::from(shelf == Shelf::Done));
         assert!(phone.life.put_item(item().reference, shelf, TODAY).is_err());
     }
 }
@@ -199,12 +193,13 @@ fn every_need_says_what_a_tap_does() {
 fn the_weekly_review_goes_away_once_it_is_written() {
     let phone = Phone::with_samples();
     let review = phone.panel().review;
-    assert!(review.is_due);
+    let is_asked = || phone.panel().home.needs.iter().any(|need| need.care == Care::Review);
+    assert!(is_asked());
     let empty = phone.life.write_review(review.week, " ".into(), String::new(), String::new());
     assert!(empty.is_err());
     phone.life.write_review(review.week, "Slept well".into(), String::new(), "Rest".into()).unwrap();
     let written = phone.panel().review;
-    assert!(!written.is_due);
+    assert!(!is_asked());
     assert_eq!((written.went_well.as_str(), written.focus.as_str()), ("Slept well", "Rest"));
 }
 
@@ -233,7 +228,7 @@ fn samples_never_mix_with_real_data() {
     let phone = Phone::new();
     phone.add("Buy bread");
     assert!(phone.life.fill_with_samples(TODAY).is_err());
-    assert_eq!(phone.panel().home.entries.len(), 1);
+    assert_eq!(texts(&phone.day(TODAY)), ["Buy bread"]);
 }
 
 #[test]
@@ -242,7 +237,7 @@ fn a_new_phone_reads_what_the_old_one_wrote_and_writes_to_its_own_folder() {
     phone.add("Buy bread");
     let newer = open(&phone.folder, "phone-next");
     newer.add("Buy milk".into(), TODAY, TODAY).unwrap();
-    assert_eq!(newer.panel(TODAY).unwrap().home.entries.len(), 2);
-    assert_eq!(phone.panel().home.entries.len(), 2);
+    assert_eq!(newer.panel(TODAY).unwrap().home.offers.len(), 2);
+    assert_eq!(phone.panel().home.offers.len(), 2);
     assert!(phone.folder.path().join("events/phone-next").exists());
 }

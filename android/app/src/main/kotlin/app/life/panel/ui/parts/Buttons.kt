@@ -6,7 +6,9 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -27,6 +29,7 @@ import app.life.panel.ui.theme.LifeTheme
 import app.life.panel.ui.theme.Shape
 import app.life.panel.ui.theme.Space
 import app.life.panel.ui.theme.Type
+import app.life.panel.ui.theme.isTextLarge
 import app.life.panel.ui.theme.mix
 
 enum class ButtonLook { Main, Soft, Line }
@@ -109,5 +112,14 @@ fun IconButton(
         contentAlignment = Alignment.Center,
     ) {
         Picture(icon, tint)
+    }
+}
+
+@Composable
+fun Buttons(modifier: Modifier = Modifier, buttons: @Composable (each: Modifier) -> Unit) {
+    if (isTextLarge()) {
+        Column(modifier, verticalArrangement = Arrangement.spacedBy(Space.small)) { buttons(Modifier.fillMaxWidth()) }
+    } else {
+        Row(modifier, horizontalArrangement = Arrangement.spacedBy(Space.small)) { buttons(Modifier.weight(1f)) }
     }
 }

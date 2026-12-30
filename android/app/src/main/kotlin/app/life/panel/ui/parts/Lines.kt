@@ -3,16 +3,17 @@ package app.life.panel.ui.parts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -27,12 +28,18 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
+import app.life.core.Care
 import app.life.core.EntryLine
+import app.life.core.GoalMark
 import app.life.core.LineKind
+import app.life.core.NeedLine
+import app.life.core.Offer
+import app.life.panel.ui.draw.SignMark
 import app.life.panel.ui.theme.LifeTheme
 import app.life.panel.ui.theme.Shape
 import app.life.panel.ui.theme.Space
 import app.life.panel.ui.theme.Type
+import app.life.panel.ui.verb
 
 private val BoxSize = 22.dp
 
@@ -81,14 +88,14 @@ fun TickMark(isDone: Boolean, color: Color = LifeTheme.palette.muted) {
 }
 
 @Composable
-fun TaskRow(entry: EntryLine, onFinish: (EntryLine) -> Unit, onOpen: (EntryLine) -> Unit) {
+fun TaskRow(entry: EntryLine, onFinish: (String) -> Unit, onOpen: (String) -> Unit) {
     val palette = LifeTheme.palette
     Row(Modifier.fillMaxWidth().heightIn(min = Space.row), verticalAlignment = Alignment.CenterVertically) {
         if (entry.kind == LineKind.TASK) {
             TickBox(
                 entry.isDone,
                 entry.text,
-                { onFinish(entry) },
+                { onFinish(entry.reference) },
                 Modifier.offset(x = (-13).dp),
                 if (entry.late == null) palette.muted else palette.warn,
             )
@@ -98,10 +105,10 @@ fun TaskRow(entry: EntryLine, onFinish: (EntryLine) -> Unit, onOpen: (EntryLine)
                 .weight(1f)
                 .offset(x = if (entry.kind == LineKind.TASK) (-8).dp else 0.dp)
                 .clip(Shape.field)
-                .clickable(onClickLabel = "Change", role = Role.Button) { onOpen(entry) }
+                .clickable(onClickLabel = "Change", role = Role.Button) { onOpen(entry.reference) }
                 .heightIn(min = Space.touch)
                 .padding(vertical = Space.small),
-            verticalArrangement = androidx.compose.foundation.layout.Arrangement.Center,
+            verticalArrangement = Arrangement.Center,
         ) {
             Row {
                 entry.time?.let {
@@ -128,7 +135,7 @@ fun ActionRow(
     onAct: () -> Unit,
     note: String? = null,
     isUrgent: Boolean = false,
-    middle: @Composable RowScope.() -> Unit = {},
+    amount: String? = null,
 ) {
     val palette = LifeTheme.palette
     Row(Modifier.fillMaxWidth().heightIn(min = 60.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -136,8 +143,54 @@ fun ActionRow(
             Text(title, style = Type.body, color = palette.bright)
             note?.let { Text(it, style = Type.note, color = if (isUrgent) palette.warn else palette.muted) }
         }
-        middle()
+        amount?.let { Text(it, style = Type.sum, color = palette.bright) }
         LinkButton(verb, onAct, Modifier.offset(x = 10.dp), spoken = "$verb: $title")
+    }
+}
+
+@Composable
+fun ActionRow(need: NeedLine, onTake: (Care) -> Unit) =
+    ActionRow(need.text, need.care.verb, { onTake(need.care) })
+
+@Composable
+fun GoalName(goal: GoalMark) {
+    Row(
+        Modifier.heightIn(min = 26.dp),
+        horizontalArrangement = Arrangement.spacedBy(Space.small),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        goal.sign?.let { SignMark(it, LifeTheme.palette.hue(goal.hue), pixel = 1.6.dp) }
+        Text(goal.title, style = Type.note, color = LifeTheme.palette.muted)
+    }
+}
+
+@Composable
+fun OfferRow(offer: Offer, onChoose: () -> Unit) {
+    val palette = LifeTheme.palette
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(Shape.field)
+            .clickable(role = Role.Button, onClick = onChoose)
+            .heightIn(min = 68.dp)
+            .padding(end = Space.gap),
+        horizontalArrangement = Arrangement.spacedBy(Space.gap),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.width(36.dp), contentAlignment = Alignment.Center) {
+            val (sign, hue) = offer.goal?.sign to (offer.goal?.hue ?: 0)
+            if (sign != null) {
+                SignMark(sign, palette.hue(hue), pixel = 2.dp)
+            } else {
+                Box(Modifier.size(10.dp).background(palette.faint, Shape.round))
+            }
+        }
+        Column(Modifier.weight(1f).padding(vertical = Space.small)) {
+            Text(offer.text, style = Type.head, color = palette.bright)
+            if (offer.why.isNotEmpty()) {
+                Text(offer.why, style = Type.note, color = if (offer.isLate) palette.warn else palette.muted)
+            }
+        }
     }
 }
 

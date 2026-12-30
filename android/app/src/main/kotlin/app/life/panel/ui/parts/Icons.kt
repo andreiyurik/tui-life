@@ -45,9 +45,13 @@ object Icons {
     val Money = icon("M4 8c5 0 6 3 16 1M4 12c5 0 7 3 16 3M4 8v8c6 0 8 3 16 3")
     val Body = icon("M12 4a2.2 2.2 0 1 0 0 4.4a2.2 2.2 0 0 0 0-4.4M7 11h10M12 11v5M9.5 21l2.5-5 2.5 5")
     val Books = icon("M6 4v16M10 4v16M14.5 4.5l4 15.5")
+    val Book = icon("M7 3h11v18H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2M9 3v18")
+    val Film = icon("M3 6h18v12H3zM10 9.500l5 2.500-5 2.500z")
+    val Article = icon("M6 3h9l4 4v14H6zM9 11h7M9 15h7")
+    val Note = icon("M5 5h14v10l-4 4H5zM8 9h8M8 13h5")
     val Bell = icon("M6 17h12l-1.6-2.4V11a4.4 4.4 0 0 0-8.8 0v3.6zM10.6 20h2.8")
     val Undo = icon("M8 5L4 9l4 4M4 9h10a5 5 0 0 1 0 10h-3")
-    val Week = icon("M5 5h14v14H5zM8 9h8M8 12h8M8 15h5")
+    val Sun = icon("M4 18h16M7 18a5 5 0 0 1 10 0M12 6v3M5 10l2 2M19 10l-2 2")
     val Samples = icon("M12 3l2 6.5 6.5 2.5-6.5 2.5-2 6.5-2-6.5-6.5-2.5 6.5-2.5z")
 }
 

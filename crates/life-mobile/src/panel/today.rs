@@ -1,23 +1,17 @@
-use super::{GoalLine, count};
+use super::count;
 use jiff::civil::Date;
 use life_core::Snapshot;
-use life_core::capture::times_a_week;
 use life_core::goal::GoalNow;
 use life_core::health::WEIGHT;
 use life_core::need::NeedType;
 use life_core::one_thing::{self, Reason, late_told};
 use life_core::series::days_between;
-use life_core::today::{Entry, EntryState, EntryType, HabitToday};
+use life_core::today::{Entry, EntryState, EntryType};
 
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
 pub struct Home {
     pub needs: Vec<NeedLine>,
-    pub leftovers: Vec<EntryLine>,
-    pub entries: Vec<EntryLine>,
     pub habits: Vec<HabitLine>,
-    pub goals: Vec<GoalLine>,
-    pub tasks_done: i32,
-    pub tasks: i32,
     pub one: Option<EntryLine>,
     pub offers: Vec<Offer>,
     pub others: Vec<EntryLine>,
@@ -72,12 +66,9 @@ pub struct EntryLine {
     pub text: String,
     pub time: Option<String>,
     pub day: Option<Date>,
-    pub month: Option<String>,
-    pub goal: Option<String>,
     pub leads_to: Option<GoalMark>,
     pub late: Option<String>,
     pub is_done: bool,
-    pub is_top: bool,
     pub moves: i32,
 }
 
@@ -85,13 +76,7 @@ pub struct EntryLine {
 pub struct HabitLine {
     pub reference: String,
     pub title: String,
-    pub cue: Option<String>,
-    pub often: String,
     pub done_today: bool,
-    pub done_this_week: i32,
-    pub times_a_week: i32,
-    pub strength: f64,
-    pub recent: Vec<bool>,
     pub share: f64,
     pub progress: Option<String>,
 }
@@ -99,7 +84,6 @@ pub struct HabitLine {
 impl Home {
     pub(super) fn of(data: &Snapshot) -> Self {
         let today = &data.today;
-        let (tasks_done, tasks) = today.tasks_done_and_total();
         let one = today.main_thing();
         let offers = one_thing::offered(data, today.day, one.map(|one| one.reference.as_str()));
         let offers: Vec<Offer> = offers
@@ -119,7 +103,6 @@ impl Home {
         };
         let others = today.leftovers.iter().chain(&today.entries);
         let others = others.filter(|entry| entry.entry_type != EntryType::Event && !is_shown_above(entry));
-        let lines = |entries: &[Entry]| entries.iter().map(|entry| EntryLine::of(entry, data)).collect();
         Self {
             needs: data
                 .needs
@@ -130,28 +113,17 @@ impl Home {
                     care: care_for(need.need_type, &need.about, data),
                 })
                 .collect(),
-            leftovers: lines(&today.leftovers),
-            entries: lines(&today.entries),
             habits: today
                 .habits
                 .iter()
                 .map(|habit| HabitLine {
                     reference: habit.reference.clone(),
                     title: habit.title.clone(),
-                    cue: habit.cue.clone(),
-                    often: often(habit, data.today.day),
                     done_today: habit.done_today,
-                    done_this_week: count(habit.done_this_week),
-                    times_a_week: habit.per_week.round() as i32,
-                    strength: habit.strength,
-                    recent: habit.recent.clone(),
                     share: habit.on(today.day).share,
                     progress: habit.progress_on(today.day),
                 })
                 .collect(),
-            goals: today.goals.iter().map(GoalLine::of).collect(),
-            tasks_done: count(tasks_done),
-            tasks: count(tasks),
             one: one.map(|one| EntryLine::of(one, data)),
             others: others.map(|entry| EntryLine::of(entry, data)).collect(),
             offers,
@@ -160,11 +132,6 @@ impl Home {
 }
 
 const WAIST: &str = "waist";
-
-fn often(habit: &HabitToday, today: Date) -> String {
-    let times = times_a_week(habit.per_week);
-    habit.progress_on(today).map_or(times.clone(), |progress| format!("{progress}, {times}"))
-}
 
 fn care_for(need_type: NeedType, about: &str, data: &Snapshot) -> Care {
     let words = |words: String| Care::Type { words };
@@ -227,19 +194,12 @@ impl EntryLine {
             text: entry.text.clone(),
             time: entry.time.clone(),
             day: entry.day,
-            month: entry.month.clone(),
-            goal: entry
-                .goal
-                .as_deref()
-                .and_then(|reference| data.today.goal_title(reference))
-                .map(str::to_owned),
             leads_to: GoalMark::of(entry, data),
             late: entry
                 .final_day()
                 .filter(|last| *last < data.today.day && entry.is_open_task())
                 .map(|last| late_told(days_between(last, data.today.day))),
             is_done: entry.state == EntryState::Done,
-            is_top: entry.top,
             moves: count(entry.moves),
         }
     }

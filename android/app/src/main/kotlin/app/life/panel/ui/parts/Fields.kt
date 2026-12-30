@@ -44,7 +44,7 @@ fun LifeField(
     modifier: Modifier = Modifier,
     placeholder: String = "",
     minHeight: Dp = 58.dp,
-    isFocusedAtOnce: Boolean = true,
+    focusKey: Any? = Unit,
     onDone: (() -> Unit)? = null,
 ) {
     val palette = LifeTheme.palette
@@ -54,7 +54,7 @@ fun LifeField(
         mutableStateOf(TextFieldValue(text, TextRange(text.length)))
     }
     val shown = if (kept.text == text) kept else TextFieldValue(text, TextRange(text.length))
-    LaunchedEffect(isFocusedAtOnce) { if (isFocusedAtOnce) focus.requestFocus() }
+    LaunchedEffect(focusKey) { if (focusKey != null) focus.requestFocus() }
     BasicTextField(
         value = shown,
         onValueChange = {

@@ -1,30 +1,15 @@
-use super::{Point, count, points};
+use super::count;
 use jiff::civil::Date;
 use life_core::Snapshot;
-use life_core::money::{
-    AccountNow, CategoryNow, Money, River, Source, TransactionType, amount_text, capitalized, plain,
-};
-use life_core::need::every_text;
+use life_core::money::{AccountNow, CategoryNow, Money, River, Source, amount_text, capitalized, plain};
 use life_core::series::days_between;
-use life_core::text::signed_amount;
 use rust_decimal::Decimal;
 
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
 pub struct MoneyPage {
-    pub currency: String,
     pub net_worth: String,
-    pub month_change: Option<String>,
-    pub is_growing: bool,
-    pub income: String,
-    pub spent: String,
-    pub history: Vec<Point>,
     pub accounts: Vec<AccountLine>,
-    pub budgets: Vec<BudgetLine>,
-    pub left_per_day: Option<String>,
-    pub month_passed: f64,
-    pub untracked: Option<String>,
     pub bills: Vec<BillLine>,
-    pub recent: Vec<TransactionLine>,
     pub has_moved: bool,
     pub month: String,
     pub figure: MoneyFigure,
@@ -61,22 +46,8 @@ pub struct Stream {
 
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
 pub struct AccountLine {
-    pub name: String,
     pub title: String,
-    pub kind: String,
     pub balance: String,
-    pub is_debt: bool,
-    pub counted_on: Option<Date>,
-}
-
-#[derive(Clone, Debug, PartialEq, uniffi::Record)]
-pub struct BudgetLine {
-    pub category: String,
-    pub title: String,
-    pub spent: String,
-    pub budget: Option<String>,
-    pub share: Option<f64>,
-    pub is_over: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
@@ -84,41 +55,17 @@ pub struct BillLine {
     pub reference: String,
     pub title: String,
     pub amount: String,
-    pub often: String,
     pub next: Date,
     pub days_left: i64,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, uniffi::Enum)]
-pub enum MoneyFlow {
-    Expense,
-    Income,
-    Transfer,
-}
-
-#[derive(Clone, Debug, PartialEq, uniffi::Record)]
-pub struct TransactionLine {
-    pub reference: String,
-    pub flow: MoneyFlow,
-    pub text: String,
-    pub amount: String,
-    pub day: Date,
-    pub category: Option<String>,
 }
 
 impl MoneyPage {
     pub(super) fn of(data: &Snapshot) -> Self {
         let money = &data.money;
         let today = data.today.day;
-        let in_main = |amount| format!("{} {}", amount_text(amount), money.currency);
-        let month = money.this_month();
         let account_line = |account: &AccountNow| AccountLine {
-            name: account.name.clone(),
             title: account.title.clone(),
-            kind: account.account_type.name().to_owned(),
             balance: format!("{} {}", amount_text(account.balance), account.currency),
-            is_debt: account.balance.is_sign_negative() && !account.balance.is_zero(),
-            counted_on: account.counted_on,
         };
         let river = money.rivers.get(&today.first_of_month()).cloned().unwrap_or_default();
         Self {
@@ -131,32 +78,8 @@ impl MoneyPage {
                 let currencies: Vec<&str> = river.uncounted.keys().map(String::as_str).collect();
                 format!("{} is not counted: type a rate, like rate eur 1.08 usd", currencies.join(", "))
             }),
-            currency: money.currency.clone(),
-            net_worth: amount_text(money.net_worth),
-            month_change: (!money.month_change.is_zero()).then(|| signed_amount(money.month_change)),
-            is_growing: !money.month_change.is_sign_negative(),
-            income: in_main(month.map(|month| month.income).unwrap_or_default()),
-            spent: in_main(month.map(|month| month.spent).unwrap_or_default()),
-            history: points(&money.history),
+            net_worth: in_currency(money.net_worth, money),
             accounts: money.accounts.iter().map(account_line).collect(),
-            budgets: money
-                .categories
-                .iter()
-                .map(|category| BudgetLine {
-                    category: category.category.clone(),
-                    title: capitalized(&category.category),
-                    spent: amount_text(category.spent),
-                    budget: category.budget.map(amount_text),
-                    share: category
-                        .budget
-                        .filter(|budget| !budget.is_zero())
-                        .map(|budget| plain(category.spent) / plain(budget)),
-                    is_over: category.is_over(),
-                })
-                .collect(),
-            left_per_day: money.budget_left_per_day.map(|left| in_main(left.round_dp(0))),
-            month_passed: money.month_passed,
-            untracked: (!money.untracked.is_zero()).then(|| in_main(money.untracked)),
             bills: money
                 .bills
                 .iter()
@@ -164,43 +87,25 @@ impl MoneyPage {
                     reference: bill.reference.clone(),
                     title: bill.title.clone(),
                     amount: format!("{} {}", amount_text(bill.amount), bill.currency),
-                    often: every_text(bill.every).to_owned(),
                     next: bill.next,
                     days_left: days_between(today, bill.next),
-                })
-                .collect(),
-            recent: money
-                .recent
-                .iter()
-                .map(|transaction| {
-                    let amount = amount_text(transaction.amount);
-                    let (flow, sign) = match transaction.transaction_type {
-                        TransactionType::Expense => (MoneyFlow::Expense, ""),
-                        TransactionType::Income => (MoneyFlow::Income, "+"),
-                        TransactionType::Transfer => (MoneyFlow::Transfer, ""),
-                    };
-                    TransactionLine {
-                        reference: transaction.reference.clone(),
-                        flow,
-                        text: transaction.text.clone(),
-                        amount: format!("{sign}{amount} {}", transaction.currency),
-                        day: transaction.day,
-                        category: transaction.category.as_deref().map(capitalized),
-                    }
                 })
                 .collect(),
         }
     }
 }
 
+fn in_currency(amount: Decimal, money: &Money) -> String {
+    format!("{} {}", amount_text(amount), money.currency)
+}
+
 impl MoneyFigure {
     fn of(money: &Money, today: Date) -> Self {
-        let in_main = |amount: Decimal| format!("{} {}", amount_text(amount), money.currency);
         let Some(left) = money.budget_left else {
             let spent = money.this_month().map(|month| month.spent).unwrap_or_default();
             return Self {
                 title: "Spent this month".to_owned(),
-                value: in_main(spent),
+                value: in_currency(spent, money),
                 told: "spent this month".to_owned(),
             };
         };
@@ -209,7 +114,7 @@ impl MoneyFigure {
         let per_day = money.budget_left_per_day.unwrap_or_default().trunc();
         Self {
             title: "Left this month".to_owned(),
-            value: in_main(left),
+            value: in_currency(left, money),
             told: format!("left for {days}, {} a day", amount_text(per_day)),
         }
     }

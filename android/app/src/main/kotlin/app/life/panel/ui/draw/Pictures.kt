@@ -16,7 +16,7 @@ import app.life.core.drawings
 import app.life.panel.ui.theme.Palette
 
 private const val TALLNESS = 4f / 3f
-private const val OVERLAP = 0.3f
+private const val OVERLAP = 0.6f
 private const val DOT = '#'
 private const val EMPTY = '.'
 

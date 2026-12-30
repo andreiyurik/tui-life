@@ -1,6 +1,6 @@
 use crate::birth::{ASKED, Birth, BirthQuestion, Born};
 use crate::moment::{Moment, NowPage, PlaceFound, Sky};
-use crate::panel::{DayPage, Panel, Shelf};
+use crate::panel::{DayPage, EntryLine, Panel, Shelf};
 use crate::typing::{Understanding, is_unfinished_command, understand, whole};
 use jiff::Zoned;
 use jiff::civil::Date;
@@ -351,11 +351,21 @@ impl Life {
         Ok(said)
     }
 
-    pub fn finish_or_reopen(&self, reference: String, today: Date) -> Said {
+    pub fn entry(&self, reference: String, today: Date) -> Result<EntryLine, LifeError> {
         let mut desk = self.desk();
         desk.data(today)?;
         let entry = desk.entry(&reference)?;
-        let changes = action::finish_or_reopen(&entry, today);
+        Ok(EntryLine::of(&entry, desk.data(today)?))
+    }
+
+    pub fn finish_or_reopen(&self, reference: String, today: Date) -> Said {
+        let mut desk = self.desk();
+        let is_left_over = desk.data(today)?.today.leftovers.iter().any(|left| left.reference == reference);
+        let entry = desk.entry(&reference)?;
+        let changes = match is_left_over {
+            true => action::finish_leftover(&entry, today),
+            false => action::finish_or_reopen(&entry, today),
+        };
         if changes.is_empty() && action::is_too_early(&entry, today) {
             return Err(LifeError::new("This one can be finished on its day"));
         }
@@ -365,14 +375,6 @@ impl Life {
         let is_done = entry.state == life_core::today::EntryState::Done;
         desk.save(changes)?;
         Ok(format!("{}: {}", if is_done { "Open again" } else { "Finished" }, entry.text))
-    }
-
-    pub fn finish_leftover(&self, reference: String, today: Date) -> Said {
-        let mut desk = self.desk();
-        desk.data(today)?;
-        let entry = desk.entry(&reference)?;
-        desk.save(action::finish_leftover(&entry, today))?;
-        Ok(format!("Finished: {}", entry.text))
     }
 
     pub fn move_entry(&self, reference: String, day: Date, today: Date) -> Said {
@@ -406,22 +408,6 @@ impl Life {
         let changes = action::let_go(&desk.store, &entry);
         desk.save(changes)?;
         Ok(format!("Dropped: {}", entry.text))
-    }
-
-    pub fn check_or_uncheck(&self, habit: String, today: Date) -> Said {
-        let mut desk = self.desk();
-        let habits = &desk.data(today)?.today.habits;
-        let habit = habits
-            .iter()
-            .find(|known| known.reference == habit)
-            .cloned()
-            .ok_or_else(|| LifeError::new("This habit is no longer here"))?;
-        let changes = action::check_or_uncheck(&desk.store, &habit, today);
-        if changes.is_empty() {
-            return Ok(format!("Done with focus time: {}", habit.title));
-        }
-        desk.save(changes)?;
-        Ok(format!("{}: {}", if habit.done_today { "Not done today" } else { "Done today" }, habit.title))
     }
 
     pub fn press_habit(&self, habit: String, today: Date) -> Said {
