@@ -1,17 +1,22 @@
+use crate::birth::{ASKED, Birth, BirthQuestion, Born};
+use crate::moment::{Moment, NowPage, PlaceFound, Sky};
 use crate::panel::{DayPage, Panel, Shelf};
 use crate::typing::{Understanding, is_unfinished_command, understand, whole};
 use jiff::Zoned;
 use jiff::civil::Date;
 use life_core::action;
+use life_core::big_goal::{BIG_GOAL, BigGoal, Draft, Question, finish_milestone};
 use life_core::capture::{CaptureKind, Target, parse_for, parse_into, refusal};
 use life_core::event::Value;
 use life_core::health::Alarm;
 use life_core::journal::Journal;
 use life_core::money::capitalized;
+use life_core::place::{Cities, NOTHING_FOUND, Place};
 use life_core::store::Reverted;
 use life_core::today::{Entry, find_entry};
-use life_core::{Author, Change, Snapshot, Store, demo, fields};
+use life_core::{Author, Change, Snapshot, Store, demo, fields, habit, one_thing};
 use std::fmt;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 #[derive(Debug, PartialEq, uniffi::Error)]
@@ -40,6 +45,8 @@ impl From<life_core::Error> for LifeError {
     }
 }
 
+const NEEDS_A_NAME: &str = "A name with a letter or a digit is enough";
+
 type Said = Result<String, LifeError>;
 
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
@@ -57,6 +64,9 @@ struct Desk {
     store: Store,
     today: Date,
     seen: Option<(Date, Snapshot)>,
+    state: PathBuf,
+    sky: Sky,
+    draft: Draft,
 }
 
 impl Desk {
@@ -73,6 +83,38 @@ impl Desk {
     fn save(&mut self, changes: Vec<Change>) -> Result<(), LifeError> {
         self.store.commit(Author::Me, changes)?;
         self.seen = None;
+        Ok(())
+    }
+
+    fn big_goal(&mut self, reference: &str, today: Date) -> Result<BigGoal, LifeError> {
+        let goal = self.data(today)?.big_goals.get(reference).cloned();
+        goal.ok_or_else(|| LifeError::new("This goal is no longer here"))
+    }
+
+    fn birth(&mut self, today: Date) -> Result<Birth, LifeError> {
+        let draft = self.draft.clone();
+        Ok(Birth::of(&draft, self.data(today)?))
+    }
+
+    fn refuse_in_the_birth(&mut self, question: Question, problem: Option<String>) -> Result<(), LifeError> {
+        let Some(problem) = problem else { return Ok(()) };
+        self.draft.go_to(question);
+        Err(LifeError::new(problem))
+    }
+
+    fn check_the_birth(&mut self, today: Date, questions: &[Question]) -> Result<(), LifeError> {
+        for question in questions {
+            let problem = match question {
+                Question::What if !self.draft.has_a_name() => Some(NEEDS_A_NAME.to_owned()),
+                Question::ByWhen => self.draft.unclear_day(today),
+                Question::FirstStep => {
+                    let draft = self.draft.clone();
+                    draft.unclear_step(&self.data(today)?.known, today)
+                }
+                _ => None,
+            };
+            self.refuse_in_the_birth(*question, problem)?;
+        }
         Ok(())
     }
 
@@ -115,7 +157,22 @@ impl Life {
     #[uniffi::constructor]
     pub fn open(folder: String, device: String) -> Result<Arc<Self>, LifeError> {
         let store = Store::open(folder, &device)?;
-        Ok(Arc::new(Self { desk: Mutex::new(Desk { store, today: Zoned::now().date(), seen: None }) }))
+        let desk = Desk {
+            store,
+            today: Zoned::now().date(),
+            seen: None,
+            state: PathBuf::new(),
+            sky: Sky::default(),
+            draft: Draft::default(),
+        };
+        Ok(Arc::new(Self { desk: Mutex::new(desk) }))
+    }
+
+    pub fn keep_state_in(&self, folder: String, table_of_zones: String, old_zones: String) {
+        let mut desk = self.desk();
+        desk.state = PathBuf::from(folder);
+        desk.sky = Sky { cities: Cities::read(&table_of_zones, &old_zones), typed: Place::load(&desk.state) };
+        desk.draft = Draft::kept_in(&desk.state);
     }
 
     pub fn fill_with_samples(&self, today: Date) -> Result<(), LifeError> {
@@ -135,11 +192,141 @@ impl Life {
         Ok(Panel::of(desk.data(today)?, unreadable, is_empty))
     }
 
-    pub fn day(&self, day: Date, today: Date) -> Result<DayPage, LifeError> {
+    pub fn now(&self, moment: Moment) -> Result<NowPage, LifeError> {
         let mut desk = self.desk();
+        desk.data(moment.day)?;
+        let Desk { seen, sky, .. } = &*desk;
+        let data = seen.as_ref().map(|(_, data)| data);
+        data.map(|data| NowPage::of(&moment, sky, data)).ok_or_else(|| LifeError::new("Nothing is read yet"))
+    }
+
+    pub fn day(&self, day: Date, moment: Moment) -> Result<DayPage, LifeError> {
+        let mut desk = self.desk();
+        let today = moment.day;
         desk.data(today)?;
         let journal = Journal::of(&desk.store, day, today);
-        Ok(DayPage::of(day, &journal.entries, desk.data(today)?))
+        let golden = desk.sky.golden_hours_on(day, &moment);
+        Ok(DayPage::of(day, &journal.entries, golden, desk.data(today)?))
+    }
+
+    pub fn find_places(&self, typed: String) -> Vec<PlaceFound> {
+        self.desk().sky.cities.find(&typed).into_iter().map(PlaceFound::from).collect()
+    }
+
+    pub fn choose_place(&self, typed: String) -> Said {
+        let mut desk = self.desk();
+        let found = desk.sky.cities.find(&typed).into_iter().next();
+        let place = found.map(|found| found.place).ok_or_else(|| LifeError::new(NOTHING_FOUND))?;
+        Place::keep(&desk.state, Some(&place))?;
+        let said = format!("Sun times for {place}");
+        desk.sky.typed = Some(place);
+        Ok(said)
+    }
+
+    pub fn choose_one_thing(&self, reference: String, today: Date) -> Said {
+        let mut desk = self.desk();
+        let main = desk.data(today)?.today.main_thing().filter(|main| main.is_open_task());
+        let before = main.map(|main| main.reference.clone()).filter(|main| *main != reference);
+        let entry = desk.entry(&reference)?;
+        let mut changes = one_thing::choose(&entry, today, today);
+        changes.extend(before.map(|main| Change::set("entry", main, fields! { "top": false })));
+        desk.save(changes)?;
+        Ok(format!("The one thing: {}", entry.text))
+    }
+
+    pub fn finish_milestone(&self, goal: String, milestone: String, today: Date) -> Said {
+        let mut desk = self.desk();
+        let goal = desk.big_goal(&goal, today)?;
+        let milestone = goal
+            .milestones
+            .iter()
+            .find(|known| known.reference == milestone && !known.is_passed_by_itself)
+            .ok_or_else(|| LifeError::new("The number passes this one by itself"))?;
+        desk.save(vec![finish_milestone(milestone, !milestone.is_done)])?;
+        Ok(format!("{}: {}", if milestone.is_done { "Open again" } else { "Passed" }, milestone.title))
+    }
+
+    pub fn add_step(&self, goal: String, text: String, today: Date) -> Said {
+        let mut desk = self.desk();
+        let goal = desk.big_goal(&goal, today)?;
+        let data = desk.data(today)?;
+        let step = Target { is_a_step: true, ..Target::default() };
+        let capture = parse_into(&text, &step, today, &data.known)
+            .filter(|_| !is_unfinished_command(&text))
+            .ok_or_else(|| LifeError::new("Type the smallest thing you can do"))?;
+        let steps = goal
+            .with_steps(capture.changes, data)
+            .ok_or_else(|| LifeError::new("This step has no place yet. Rename the goal"))?;
+        desk.save(steps.changes)?;
+        Ok(match steps.go_elsewhere {
+            true => format!("Added, in a list that does not lead to {}", goal.title),
+            false => format!("Next step: {}", capture.summary),
+        })
+    }
+
+    pub fn birth(&self, today: Date) -> Result<Birth, LifeError> {
+        self.desk().birth(today)
+    }
+
+    pub fn answer_birth(
+        &self,
+        question: BirthQuestion,
+        text: String,
+        today: Date,
+    ) -> Result<Birth, LifeError> {
+        let mut desk = self.desk();
+        desk.draft.answer(question.into(), &text);
+        desk.birth(today)
+    }
+
+    pub fn choose_sign(&self, sign: String, today: Date) -> Result<Birth, LifeError> {
+        let mut desk = self.desk();
+        desk.draft.sign = Some(sign);
+        desk.birth(today)
+    }
+
+    pub fn go_on_with_birth(&self, today: Date) -> Result<Birth, LifeError> {
+        let mut desk = self.desk();
+        let at = desk.draft.at;
+        desk.check_the_birth(today, &[at])?;
+        desk.draft.goes_on(&ASKED, today);
+        desk.draft.keep_in(&desk.state)?;
+        desk.birth(today)
+    }
+
+    pub fn go_back_in_birth(&self, today: Date) -> Result<Option<Birth>, LifeError> {
+        let mut desk = self.desk();
+        let Some(before) = desk.draft.at.before(&ASKED) else {
+            desk.draft.keep_in(&desk.state)?;
+            return Ok(None);
+        };
+        desk.draft.go_to(before);
+        desk.draft.keep_in(&desk.state)?;
+        desk.birth(today).map(Some)
+    }
+
+    pub fn keep_birth(&self) -> Result<(), LifeError> {
+        let desk = self.desk();
+        Ok(desk.draft.keep_in(&desk.state)?)
+    }
+
+    pub fn begin_big_goal(&self, today: Date) -> Result<Born, LifeError> {
+        let mut desk = self.desk();
+        desk.check_the_birth(today, &ASKED)?;
+        let draft = desk.draft.clone();
+        let changes = draft
+            .changes(desk.data(today)?)
+            .ok_or_else(|| LifeError::new("This goal could not be read. Change its name"))?;
+        let made = changes.iter().find_map(|change| match change {
+            Change::Set { kind, reference, .. } if kind == BIG_GOAL => reference.clone(),
+            _ => None,
+        });
+        let goal = made.ok_or_else(|| LifeError::new(NEEDS_A_NAME))?;
+        desk.save(changes)?;
+        desk.draft = Draft::default();
+        Draft::forget_in(&desk.state)?;
+        let title = desk.big_goal(&goal, today)?.title;
+        Ok(Born { goal, said: format!("New goal: {title}") })
     }
 
     pub fn understand(&self, text: String, planned: Date, today: Date) -> Result<Understanding, LifeError> {
@@ -235,6 +422,23 @@ impl Life {
         }
         desk.save(changes)?;
         Ok(format!("{}: {}", if habit.done_today { "Not done today" } else { "Done today" }, habit.title))
+    }
+
+    pub fn press_habit(&self, habit: String, today: Date) -> Said {
+        let mut desk = self.desk();
+        let find = |data: &Snapshot| data.today.habit(&habit).cloned();
+        let gone = || LifeError::new("This habit is no longer here");
+        let pressed = find(desk.data(today)?).ok_or_else(gone)?;
+        let changes = habit::press(&desk.store, &pressed, today);
+        if changes.is_empty() {
+            return Ok(format!("Done with focus time: {}", pressed.title));
+        }
+        desk.save(changes)?;
+        let now = find(desk.data(today)?).ok_or_else(gone)?;
+        Ok(match now.progress_on(today) {
+            Some(progress) => format!("{}: {progress}", now.title),
+            None => format!("{}: {}", if now.done_today { "Done" } else { "Not done" }, now.title),
+        })
     }
 
     pub fn reach_goal(&self, goal: String, today: Date) -> Said {

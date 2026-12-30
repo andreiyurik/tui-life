@@ -134,7 +134,7 @@ private val NeedLine.verb: String
     get() = when (care) {
         is Care.Pay -> "Paid"
         is Care.Type -> "Add"
-        Care.Measure -> "Measure"
+        is Care.Measure -> "Measure"
         Care.Review -> "Write"
         Care.Money -> "Look"
         is Care.Reached -> "Done"

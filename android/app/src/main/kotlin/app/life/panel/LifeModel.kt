@@ -7,11 +7,13 @@ import androidx.lifecycle.viewModelScope
 import app.life.core.DayPage
 import app.life.core.Life
 import app.life.core.LifeException
+import app.life.core.Moment
 import app.life.core.Panel
 import app.life.core.Understanding
 import app.life.panel.data.ReminderChoice
 import app.life.panel.reminder.Reminders
 import java.time.LocalDate
+import java.time.ZoneId
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
@@ -124,7 +126,7 @@ class LifeModel(app: Application, private val saved: SavedStateHandle) : Android
             val showsSamples = life.settings.showsSamples
             val screen = Screen(showsSamples = showsSamples, reminder = life.settings.reminder)
             try {
-                screen.copy(panel = current().panel(today), day = current().day(chosen, today))
+                screen.copy(panel = current().panel(today), day = current().day(chosen, Moment(today, 0, ZoneId.systemDefault().id, 0)))
             } catch (error: LifeException.Refused) {
                 screen.copy(failure = error.reason)
             }
