@@ -1,4 +1,4 @@
-use crate::birth::{Birth, CHOICES, Look, OnBirth, title_of_the_tied};
+use crate::birth::{Birth, Look, OnBirth, title_of_the_tied};
 use crate::canvas::{Area, Canvas, Ink};
 use crate::keys::Act;
 use crate::panel::wrapped;
@@ -9,7 +9,7 @@ use crate::raster::{Drawing, Size};
 use crate::screen::{Hit, Screen};
 use crate::theme::Rgb;
 use jiff::civil::Date;
-use life_core::big_goal::{Question, by_told, name_of_sign};
+use life_core::big_goal::{DAY_OFFERS, Question, by_told, name_of_sign};
 use life_core::series::days_between;
 
 const ROOMY_FROM: i32 = 30;
@@ -108,7 +108,7 @@ impl Parts {
 }
 
 fn width_of_choices() -> i32 {
-    CHOICES.iter().map(|choice| choice.len() as i32 + 3).sum()
+    DAY_OFFERS.iter().map(|choice| choice.len() as i32 + 3).sum()
 }
 
 pub fn placeholder(birth: &Birth, today: Date) -> String {
@@ -430,7 +430,7 @@ fn buttons_of(birth: &Birth) -> Vec<Button> {
 fn paint_choices(canvas: &mut Canvas<'_, '_>, parts: &Parts, screen: &Screen, birth: &Birth) {
     let palette = canvas.palette;
     let (mut x, y) = parts.choices();
-    for (at, choice) in CHOICES.into_iter().enumerate() {
+    for (at, choice) in DAY_OFFERS.into_iter().enumerate() {
         let is_chosen = birth.choice == Some(at);
         let place = Area::new(x, y, choice.len() as i32 + 2, 1);
         let paper = if is_chosen { palette.selection } else { palette.raised.mix(palette.text, 0.06) };

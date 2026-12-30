@@ -9,6 +9,7 @@ pub mod clock;
 pub mod complete;
 pub mod context;
 pub mod countdown;
+pub mod day_left;
 mod day_words;
 pub mod daylight;
 pub mod demo;

@@ -525,6 +525,8 @@ pub struct Money {
     pub without_rate: Vec<String>,
     pub oldest_count: Option<Date>,
     #[serde(skip)]
+    pub budget_left: Option<Decimal>,
+    #[serde(skip)]
     pub history: Vec<Point>,
     #[serde(skip)]
     pub rivers: BTreeMap<Date, River>,
@@ -602,6 +604,8 @@ impl Money {
         let rivers: BTreeMap<Date, River> =
             sums.into_iter().map(|(month, sums)| (month, sums.river(&budgets))).collect();
         let categories = rivers.get(&month).map(|river| river.categories.clone()).unwrap_or_default();
+        let budget_left = left_in_budgets(&categories);
+        let days_left = Decimal::from(i32::from(today.days_in_month()) - i32::from(today.day()) + 1);
         let month_days = f64::from(today.days_in_month());
         let net_worth = book.net_worth_on(today);
         let history_start = today.saturating_sub(HISTORY_DAYS.days());
@@ -612,7 +616,8 @@ impl Money {
             oldest_count: accounts.iter().filter_map(|account| account.counted_on).min(),
             accounts,
             months,
-            budget_left_per_day: left_per_day(&categories, today),
+            budget_left_per_day: budget_left.map(|left| left / days_left),
+            budget_left,
             categories,
             month_passed: f64::from(today.day()) / month_days,
             untracked: untracked(book, month, today),
@@ -687,12 +692,10 @@ fn categories(budgets: &[(String, Decimal)], mut spent: BTreeMap<String, Decimal
     categories
 }
 
-fn left_per_day(categories: &[CategoryNow], today: Date) -> Option<Decimal> {
+fn left_in_budgets(categories: &[CategoryNow]) -> Option<Decimal> {
     let budgeted: Vec<Decimal> =
         categories.iter().filter_map(|category| Some(category.budget? - category.spent)).collect();
-    let days_left = i64::from(today.days_in_month()) - i64::from(today.day()) + 1;
-    (!budgeted.is_empty())
-        .then(|| budgeted.into_iter().sum::<Decimal>().max(Decimal::ZERO) / Decimal::from(days_left))
+    (!budgeted.is_empty()).then(|| budgeted.into_iter().sum::<Decimal>().max(Decimal::ZERO))
 }
 
 fn untracked(book: &Book, month: Date, today: Date) -> Decimal {

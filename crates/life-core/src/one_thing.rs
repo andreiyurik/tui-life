@@ -3,6 +3,7 @@ use crate::event::Change;
 use crate::fields;
 use crate::goal::GoalNow;
 use crate::series::days_between;
+use crate::snapshot::Snapshot;
 use crate::today::{Entry, Priority};
 use jiff::civil::Date;
 use std::cmp::Reverse;
@@ -37,7 +38,36 @@ pub struct Candidate {
     pub reason: Reason,
 }
 
-pub fn candidates(
+impl Candidate {
+    pub fn told(&self, data: &Snapshot, day: Date) -> String {
+        let title = self.task.goal.as_deref().and_then(|goal| data.today.goal_title(goal));
+        let goal = title.map(|title| format!("→ {title}"));
+        let planned = self.task.day.filter(|planned| *planned > day);
+        let planned = planned.map(|day| day.strftime("planned for %-d %b").to_string());
+        let why = match self.reason {
+            Reason::Due if day > data.today.day => Some("planned for tomorrow".to_owned()),
+            Reason::Due => Some("planned for today".to_owned()),
+            Reason::Late(days) => Some(late_told(days)),
+            Reason::StepOfALateGoal => Some("goes slower".to_owned()),
+            Reason::StepOfAStillGoal => {
+                data.big_goals.of_task(&self.task).map(|goal| format!("a step to {}", goal.title))
+            }
+            Reason::Step => None,
+            Reason::Waiting => Some("no day yet".to_owned()),
+        };
+        goal.into_iter().chain(planned).chain(why).collect::<Vec<_>>().join(", ")
+    }
+}
+
+pub fn late_told(days: i64) -> String {
+    if days == 1 { "from yesterday".to_owned() } else { format!("from {days} days ago") }
+}
+
+pub fn offered(data: &Snapshot, day: Date, set_aside: Option<&str>) -> Vec<Candidate> {
+    candidates(&data.tasks.open, &data.today.goals, &data.big_goals.still_steps(), day, set_aside)
+}
+
+fn candidates(
     open: &[Entry],
     goals: &[GoalNow],
     still_steps: &[&str],
@@ -102,7 +132,6 @@ pub fn choose(task: &Entry, day: Date, today: Date) -> Vec<Change> {
 mod tests {
     use super::*;
     use crate::event::Author;
-    use crate::snapshot::Snapshot;
     use crate::store::Store;
     use jiff::civil::date;
 
@@ -131,10 +160,8 @@ mod tests {
         Change::set("entry", text, fields)
     }
 
-    fn offered(store: &Store, day: Date, set_aside: Option<&str>) -> Vec<(String, Reason)> {
-        let data = Snapshot::of(store, TODAY, TODAY);
-        let found =
-            candidates(&data.tasks.open, &data.today.goals, &data.big_goals.still_steps(), day, set_aside);
+    fn texts_offered(store: &Store, day: Date, set_aside: Option<&str>) -> Vec<(String, Reason)> {
+        let found = offered(&Snapshot::of(store, TODAY, TODAY), day, set_aside);
         found.into_iter().map(|one| (one.task.text, one.reason)).collect()
     }
 
@@ -148,7 +175,7 @@ mod tests {
             task("late step", fields! { "goal": "behind", "priority": "high" }),
             task("late", fields! { "day": date(2026, 12, 24) }),
         ]);
-        let shown = offered(&store, TODAY, None);
+        let shown = texts_offered(&store, TODAY, None);
         let wanted =
             [("late", Reason::Late(3)), ("late step", Reason::StepOfALateGoal), ("a step", Reason::Step)];
         assert_eq!(shown, wanted.map(|(text, reason)| (text.to_owned(), reason)));
@@ -158,7 +185,7 @@ mod tests {
     fn at_most_three_are_offered_and_the_one_put_aside_comes_last() {
         let names = ["one", "two", "three", "four"];
         let (_folder, store) = stage(names.iter().map(|name| task(name, fields! { "day": TODAY })).collect());
-        let shown = offered(&store, TODAY, Some("one"));
+        let shown = texts_offered(&store, TODAY, Some("one"));
         assert_eq!(shown.len(), MOST_OFFERED);
         assert!(shown.iter().all(|(text, reason)| text != "one" && *reason == Reason::Due));
     }
@@ -170,7 +197,8 @@ mod tests {
             task("yesterday", fields! { "day": date(2026, 12, 26) }),
             task("today", fields! { "day": TODAY }),
         ]);
-        let shown: Vec<String> = offered(&store, TODAY, None).into_iter().map(|(text, _)| text).collect();
+        let shown: Vec<String> =
+            texts_offered(&store, TODAY, None).into_iter().map(|(text, _)| text).collect();
         assert_eq!(shown, ["today", "yesterday", "ancient"]);
     }
 

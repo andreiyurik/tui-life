@@ -1,10 +1,24 @@
-use crate::daylight::{A_DAY, Daylight, Light, Parts, Span, Sun, moment_at};
+use crate::day_left::{DAY_ENDS, DAY_STARTS};
+use crate::daylight::{
+    A_DAY, Daylight, Light, Parts, Span, Sun, TOP_OF_BLUE, TOP_OF_GOLD, TOP_OF_NIGHT, moment_at,
+};
 use crate::hours::clock_time;
 use crate::place::{Cities, Place};
 use crate::text::short_length;
 use jiff::Timestamp;
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
+
+const ONLY_EMBER: f64 = -1.0;
+const ONLY_GOLD: f64 = 4.0;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Piece {
+    pub span: Span,
+    pub light: Light,
+    pub warmth: [f32; 2],
+    pub is_past: bool,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Voice {
@@ -111,6 +125,32 @@ impl LightOfDay {
         self.golden_hour_after(minute).filter(|golden| golden.when == When::Now).map(|golden| golden.span)
     }
 
+    pub fn pieces(&self, now: i32) -> Vec<Piece> {
+        let running = self.golden_hour_at(now);
+        let heights = [TOP_OF_NIGHT, TOP_OF_BLUE, ONLY_EMBER, ONLY_GOLD, TOP_OF_GOLD];
+        let turns = heights.into_iter().flat_map(|height| self.daylight.turns_at(height));
+        let mut cuts: Vec<i32> = turns.map(|turn| turn.at).chain([DAY_STARTS, now, DAY_ENDS]).collect();
+        cuts.retain(|at| (DAY_STARTS..=DAY_ENDS).contains(at));
+        cuts.sort_unstable();
+        cuts.dedup();
+        let warmth_at = |minute: i32| {
+            let way = (self.daylight.height_at(minute) - ONLY_EMBER) / (ONLY_GOLD - ONLY_EMBER);
+            way.clamp(0.0, 1.0) as f32
+        };
+        let piece = |pair: &[i32]| {
+            let (from, to) = (pair[0], pair[1]);
+            let middle = from.midpoint(to);
+            let is_running = running.is_some_and(|span| (span.from..span.to).contains(&middle));
+            Piece {
+                span: Span { from, to },
+                light: Light::at_height(self.daylight.height_at(middle)),
+                warmth: [from, to].map(warmth_at),
+                is_past: middle < now && !is_running,
+            }
+        };
+        cuts.windows(2).map(piece).collect()
+    }
+
     fn time_until(&self, now: Timestamp, minute: i32) -> String {
         let minutes_since_1970 = |moment: Timestamp| moment.as_second().div_euclid(60);
         let then = moment_at(self.daylight.day, minute, &self.zone);
@@ -157,17 +197,17 @@ impl LightOfDay {
             title: "Light of today",
             halves: ["morning", "evening"],
             rows: [
-                Row {
-                    subject: Subject::GoldenHour,
-                    name: "golden hour",
-                    told: self.parts_told(Light::Golden),
-                },
+                Row { subject: Subject::GoldenHour, name: "golden hour", told: self.golden_hours() },
                 Row { subject: Subject::Sun, name: "sun", told: self.turns_told() },
                 Row { subject: Subject::BlueHour, name: "blue hour", told: self.parts_told(Light::Blue) },
             ],
             length: self.length_told(),
             place_from_long_to_short: self.place_told(),
         }
+    }
+
+    pub fn golden_hours(&self) -> Told {
+        self.parts_told(Light::Golden)
     }
 
     fn parts_told(&self, light: Light) -> Told {

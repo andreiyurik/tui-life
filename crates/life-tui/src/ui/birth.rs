@@ -1,7 +1,5 @@
 use super::{Typing, Ui};
-use crate::birth::{
-    Birth, Born, CHANGES_IN, CHOICES, LONG, Look, OnBirth, text_of_choice, title_of_the_tied,
-};
+use crate::birth::{Birth, Born, CHANGES_IN, LONG, Look, OnBirth, title_of_the_tied};
 use crate::canvas::Area;
 use crate::keys::{Act, on_us_layout};
 use crate::page::Page;
@@ -9,7 +7,7 @@ use crate::pages::goals::birth::{Parts, placeholder};
 use crate::screen::{Hit, RowId, Screen};
 use crate::theme::Palette;
 use life_core::Change;
-use life_core::big_goal::{Draft, Question};
+use life_core::big_goal::{DAY_OFFERS, Draft, Question, text_of_offer};
 use life_core::today::Entry;
 use life_core::views::GoalsView;
 use opentui::prelude::*;
@@ -112,8 +110,8 @@ impl Ui {
             return;
         };
         let is_about_the_day = self.in_the_birth(|birth| birth.draft.at) == Some(Question::ByWhen);
-        let is_chosen = |choice: &usize| !text.is_empty() && text_of_choice(*choice, today) == text;
-        let choice = (0..CHOICES.len()).find(is_chosen).filter(|_| is_about_the_day);
+        let is_chosen = |choice: &usize| !text.is_empty() && text_of_offer(*choice, today) == text;
+        let choice = (0..DAY_OFFERS.len()).find(is_chosen).filter(|_| is_about_the_day);
         self.change_the_birth(|birth| {
             birth.choice = choice;
             birth.problem = None;
@@ -206,7 +204,7 @@ impl Ui {
 
     fn choose_years(&self, by: isize) {
         let now = self.in_the_birth(|birth| birth.choice).flatten();
-        let last = CHOICES.len() - 1;
+        let last = DAY_OFFERS.len() - 1;
         let next = match (now, by) {
             (None, 1..) => 0,
             (None, _) => last,
@@ -216,7 +214,7 @@ impl Ui {
     }
 
     fn choose_the_years(&self, choice: usize) {
-        let text = text_of_choice(choice, self.today());
+        let text = text_of_offer(choice, self.today());
         self.change_the_birth(|birth| {
             birth.choice = Some(choice);
             birth.problem = None;
@@ -266,7 +264,7 @@ impl Ui {
         }
         let today = self.today();
         let mut has_more = false;
-        self.change_the_birth(|birth| has_more = birth.draft.goes_on(today));
+        self.change_the_birth(|birth| has_more = birth.draft.goes_on(&Question::ALL, today));
         if has_more {
             self.keep_the_draft();
             self.ask_the_question();
@@ -276,7 +274,7 @@ impl Ui {
     }
 
     fn go_back_in_the_birth(&self) {
-        if let Some(before) = self.in_the_birth(|birth| birth.draft.at.before()).flatten() {
+        if let Some(before) = self.in_the_birth(|birth| birth.draft.at.before(&Question::ALL)).flatten() {
             self.turn_to_the_question(before);
         }
     }
