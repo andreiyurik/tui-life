@@ -1,8 +1,7 @@
+use super::days::{BEFORE_A_DAY, MOST_WORDS_OF_A_DAY, by_from_text, is_a_time};
 use super::{BIG_GOAL, MILESTONE, State, sign_for};
 use crate::big_goal::free_look;
-use crate::calendar::month_named;
-use crate::capture::{Known, day_from_text, is_known_currency, with_symbol};
-use crate::day_words;
+use crate::capture::{Known, is_known_currency, with_symbol};
 use crate::event::{Change, Fields, Value};
 use crate::fields;
 use crate::money::{parse_amount, plain};
@@ -11,49 +10,44 @@ use crate::schema::slug;
 use crate::text::{one_line, value_text, with_capital};
 use jiff::civil::Date;
 
-const BEFORE_A_DAY: [&str; 4] = ["by", "до", "к", "until"];
-const MOST_WORDS_OF_A_DAY: usize = 3;
-const FURTHEST_YEARS: i16 = 80;
-
-pub fn by_from_text(text: &str, today: Date) -> Option<Date> {
-    let text = one_line(text).to_lowercase();
-    let text =
-        BEFORE_A_DAY.iter().find_map(|word| text.strip_prefix(word)?.strip_prefix(' ')).unwrap_or(&text);
-    let text = text.strip_prefix('@').unwrap_or(text);
-    let year = |word: &str| {
-        let is_year = word.len() == 4 && word.bytes().all(|byte| byte.is_ascii_digit());
-        word.parse::<i16>().ok().filter(|_| is_year)
-    };
-    let last_of = |year: i16, month: i8| Date::new(year, month, 1).ok().map(Date::last_of_month);
-    let words: Vec<&str> = text.split(' ').collect();
-    let day = match words.as_slice() {
-        [one] => year(one).and_then(|year| last_of(year, 12)).or_else(|| {
-            let (year_word, month) = one.split_once('-')?;
-            last_of(year(year_word)?, month.parse().ok()?)
-        }),
-        [month, other] => {
-            month_in_words(month).zip(year(other)).and_then(|(month, year)| last_of(year, month))
-        }
-        _ => None,
-    };
-    let alone = || {
-        let [month] = words.as_slice() else { return None };
-        let month = month_in_words(month)?;
-        (today.year()..=today.year() + 1).filter_map(|year| last_of(year, month)).find(|day| *day > today)
-    };
-    let day = day.or_else(alone).or_else(|| day_from_text(text, today))?;
-    (day > today && day.year() <= today.year() + FURTHEST_YEARS).then_some(day)
-}
-
-fn month_in_words(word: &str) -> Option<i8> {
-    const RUSSIAN: [&str; 12] =
-        ["янв", "фев", "мар", "апр", "ма", "июн", "июл", "авг", "сен", "окт", "ноя", "дек"];
-    let word = word.trim_end_matches(['.', ',']);
-    let is_word = word.chars().count() >= 3 && word.chars().all(char::is_alphabetic);
-    let russian = || RUSSIAN.iter().position(|month| word.starts_with(month));
-    let named = month_named(word).or_else(|| day_words::month(word));
-    named.or_else(|| i8::try_from(russian()? + 1).ok()).filter(|_| is_word)
-}
+pub const MOST_TO_REACH: f64 = 1e12;
+const CURRENCIES_IN_WORDS: [(&str, &[&str]); 4] = [
+    ("USD", &["dollar", "dollars", "доллар", "доллара", "долларов"]),
+    ("EUR", &["euro", "euros", "евро"]),
+    ("GBP", &["pound", "pounds"]),
+    ("UAH", &["hryvnia", "hryvnias", "гривна", "гривны", "гривен"]),
+];
+const GOES_ON: [&str; 26] = [
+    "a", "across", "and", "around", "at", "by", "for", "from", "in", "is", "of", "on", "or", "over", "per",
+    "the", "through", "to", "with", "without", "в", "за", "и", "на", "по", "с",
+];
+const NEVER_BEFORE_AN_AIM: [&str; 24] = [
+    "after",
+    "at",
+    "before",
+    "chapter",
+    "every",
+    "for",
+    "from",
+    "in",
+    "level",
+    "no",
+    "number",
+    "of",
+    "part",
+    "phase",
+    "season",
+    "top",
+    "under",
+    "version",
+    "with",
+    "within",
+    "в",
+    "за",
+    "с",
+    "через",
+];
+const NO_NUMBER: [&str; 6] = ["no number", "no", "none", "-", "нет", "без числа"];
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Aim {
@@ -71,6 +65,7 @@ pub struct Plan {
     pub obstacle: Option<String>,
     pub why: Option<String>,
     pub accounts: Vec<String>,
+    whole_title: String,
 }
 
 fn amount_at(words: &[&str], from: usize) -> Option<(f64, usize)> {
@@ -96,29 +91,83 @@ fn amount_at(words: &[&str], from: usize) -> Option<(f64, usize)> {
     Some((amount * times, used)).filter(|(amount, _)| *amount > 0.0)
 }
 
-pub fn aim_in(text: &str) -> Option<(Aim, String)> {
-    let words: Vec<&str> = text.split_whitespace().collect();
-    let without = |at: usize, used: usize| {
-        let kept = words.iter().enumerate().filter(|(index, _)| !(at..at + used).contains(index));
-        kept.map(|(_, word)| *word).collect::<Vec<_>>().join(" ")
-    };
-    for (at, word) in words.iter().enumerate() {
-        if let Some((amount, currency)) = with_symbol(word) {
-            let aim = Aim { amount: plain(amount), unit: currency, is_money: true };
-            return Some((aim, without(at, 1)));
-        }
-        let Some((amount, used)) = amount_at(&words, at) else { continue };
-        let Some(unit) = words.get(at + used).filter(|unit| unit.starts_with(char::is_alphabetic)) else {
-            continue;
-        };
-        if is_known_currency(unit) {
-            let aim = Aim { amount, unit: unit.to_uppercase(), is_money: true };
-            return Some((aim, without(at, used + 1)));
-        }
-        let unit = unit.trim_end_matches([',', '.']).to_lowercase();
-        return Some((Aim { amount, unit, is_money: false }, words.join(" ")));
+fn currency_named(word: &str) -> Option<String> {
+    if is_known_currency(word) {
+        return Some(word.to_uppercase());
     }
-    None
+    let word = word.to_lowercase();
+    let named = CURRENCIES_IN_WORDS.iter().find(|(_, names)| names.contains(&word.as_str()));
+    named.map(|(code, _)| (*code).to_owned())
+}
+
+struct Found {
+    aim: Aim,
+    at: usize,
+    used: usize,
+}
+
+fn aims(words: &[&str]) -> Vec<Found> {
+    let mut found = Vec::new();
+    let mut at = 0;
+    while at < words.len() {
+        let next = aim_at(words, at);
+        at += next.as_ref().map_or(1, |(_, used)| *used);
+        found.extend(next.map(|(aim, used)| Found { aim, at: at - used, used }));
+    }
+    found.retain(|one| one.aim.amount <= MOST_TO_REACH);
+    found
+}
+
+fn aim_at(words: &[&str], at: usize) -> Option<(Aim, usize)> {
+    if let Some((amount, unit)) = with_symbol(words[at]) {
+        return Some((Aim { amount: plain(amount), unit, is_money: true }, 1));
+    }
+    let (amount, used) = amount_at(words, at)?;
+    let unit = words.get(at + used)?.trim_end_matches([',', '.', ';']);
+    if let Some(unit) = currency_named(unit) {
+        return Some((Aim { amount, unit, is_money: true }, used + 1));
+    }
+    let unit = unit.to_lowercase();
+    let is_word = unit.starts_with(char::is_alphabetic) && !GOES_ON.contains(&unit.as_str());
+    (is_word && !is_a_time(&[&unit])).then_some((Aim { amount, unit, is_money: false }, used + 1))
+}
+
+fn is_sure(words: &[&str], found: &Found) -> bool {
+    let is_one_of = |at: Option<usize>, known: &[&str]| {
+        at.is_some_and(|at| known.contains(&words[at].to_lowercase().as_str()))
+    };
+    let end = found.at + found.used;
+    let is_named_before = !found.aim.is_money && is_one_of(found.at.checked_sub(1), &NEVER_BEFORE_AN_AIM);
+    let is_whole =
+        end == words.len() || words[end - 1].ends_with([',', ';']) || is_one_of(Some(end), &GOES_ON);
+    is_whole && !is_named_before
+}
+
+pub fn aim_in(text: &str) -> Option<Aim> {
+    let words: Vec<&str> = text.split_whitespace().collect();
+    aims(&words).into_iter().find(|found| is_sure(&words, found)).map(|found| found.aim)
+}
+
+pub fn aim_typed(text: &str) -> Option<Aim> {
+    let words: Vec<&str> = text.split_whitespace().collect();
+    if let Some((aim, used)) = words.first().and_then(|_| aim_at(&words, 0)) {
+        return (used == words.len() && aim.amount <= MOST_TO_REACH).then_some(aim);
+    }
+    let (amount, used) = amount_at(&words, 0)?;
+    (used == words.len() && amount <= MOST_TO_REACH).then(|| Aim { amount, ..Aim::default() })
+}
+
+fn aim_of_a_title(title: &str) -> Option<(Aim, String)> {
+    let words: Vec<&str> = title.split_whitespace().collect();
+    let is_at_an_end = |found: &Found| found.at == 0 || found.at + found.used == words.len();
+    let found = aims(&words).into_iter().find(|found| is_at_an_end(found) && is_sure(&words, found))?;
+    let is_cut_off = found.aim.is_money && found.at > 1;
+    let title = if is_cut_off { words[..found.at].join(" ") } else { words.join(" ") };
+    Some((found.aim, title))
+}
+
+pub fn offered_by_a_title(title: &str) -> Option<String> {
+    aim_of_a_title(title).map(|(aim, _)| value_text(aim.amount, &aim.unit))
 }
 
 impl Plan {
@@ -138,19 +187,21 @@ impl Plan {
             Some((at, by)) => (words[..at].join(" "), Some(by)),
             None => (text.clone(), None),
         };
-        let (aim, title) = match aim_in(&title) {
-            Some((aim, rest)) if !rest.is_empty() => (Some(aim), rest),
-            _ => (None, title),
-        };
-        Self { title: with_capital(&title), aim, by, ..Self::default() }
+        let whole_title = with_capital(&title);
+        let (aim, title) = aim_of_a_title(&title).map_or((None, title), |(aim, title)| (Some(aim), title));
+        Self { title: with_capital(&title), aim, by, whole_title, ..Self::default() }
     }
 
     pub fn finish_line(&mut self, typed: &str) {
         let typed = one_line(typed);
-        self.done_when = (!typed.is_empty()).then(|| typed.clone());
-        if let Some((aim, _)) = aim_in(&typed) {
-            self.aim = Some(aim);
+        if typed.is_empty() {
+            return;
         }
+        self.aim = aim_in(&typed);
+        if self.aim.is_none() {
+            self.title.clone_from(&self.whole_title);
+        }
+        self.done_when = Some(typed).filter(|typed| !NO_NUMBER.contains(&typed.to_lowercase().as_str()));
     }
 
     pub fn take_the_only_account(&mut self, known: &Known) {
@@ -161,9 +212,9 @@ impl Plan {
         }
     }
 
-    pub fn measure(&self) -> Option<String> {
+    pub fn measure(&self, known: &Known) -> Option<String> {
         let aim = self.aim.as_ref().filter(|_| self.accounts.is_empty())?;
-        Some(slug(if aim.is_money { &self.title } else { &aim.unit }))
+        Some(known.free_measure(&self.title, &aim.unit))
     }
 
     pub fn told_aim(&self) -> Option<String> {
@@ -194,7 +245,7 @@ impl Plan {
         if let Some(aim) = &self.aim {
             fields.extend(self.counted(aim, known));
         }
-        let is_free = |name: &String| known.big_goals.iter().all(|goal| goal.reference != *name);
+        let is_free = |name: &String| !known.names_of_big_goals.contains(name);
         let numbered = (2..).map(|number| format!("{}-{number}", slug(&title)));
         let reference = std::iter::once(slug(&title)).chain(numbered).find(is_free)?;
         Some(Change::set(BIG_GOAL, reference, fields))
@@ -202,19 +253,9 @@ impl Plan {
 
     fn counted(&self, aim: &Aim, known: &Known) -> Fields {
         let mut fields = fields! { "target": aim.amount, "unit": aim.unit };
-        let now = match self.measure() {
-            Some(measure) => {
-                let now = known.measures.get(&measure).and_then(|known| known.latest);
-                fields.extend(fields! { "measure": measure });
-                now
-            }
-            None => {
-                fields.extend(fields! { "accounts": self.accounts });
-                None
-            }
-        };
-        if let Some(now) = now.filter(|now| *now > aim.amount) {
-            fields.extend(fields! { "start": now });
+        match self.measure(known) {
+            Some(measure) => fields.extend(fields! { "measure": measure }),
+            None => fields.extend(fields! { "accounts": self.accounts }),
         }
         fields
     }
@@ -223,10 +264,11 @@ impl Plan {
 pub fn milestones_from_text(typed: &str, big_goal: &str, after: Option<&str>, today: Date) -> Vec<Change> {
     let mut titles: Vec<String> = Vec::new();
     for part in typed.split(',') {
+        let is_close = part.starts_with(|letter: char| !letter.is_whitespace());
         let part = one_line(part);
-        let continues = part.len() == 3 && part.bytes().all(|byte| byte.is_ascii_digit());
+        let continues = part.bytes().take_while(u8::is_ascii_digit).count() == 3;
         match titles.last_mut() {
-            Some(last) if continues && last.ends_with(|letter: char| letter.is_ascii_digit()) => {
+            Some(last) if is_close && continues && last.ends_with(|letter: char| letter.is_ascii_digit()) => {
                 *last = format!("{last} {part}");
             }
             _ if part.is_empty() => {}

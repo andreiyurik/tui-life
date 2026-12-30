@@ -1,21 +1,20 @@
 use super::{Typing, Ui};
-use crate::choices::{Choice, Pick, Tied as Tying};
+use crate::choices::{Choice, Maker, Pick, Tied as Tying};
 use crate::keys::Act;
 use crate::mountains::OnBigGoal;
 use crate::page::Page;
 use crate::range::hue_of;
 use crate::screen::{RowId, Screen, counted};
 use life_core::big_goal::{
-    BIG_GOAL, BigGoal, MILESTONE, MOST_IN_FRONT, State, Tied, Way, finish_milestone, milestones_from_text,
-    put_in_state, tie, untie,
+    BIG_GOAL, BigGoal, LetGo, MILESTONE, MOST_IN_FRONT, State, Tied, Way, finish_milestone,
+    milestones_from_text, put_in_state, take_up_again, tie, untie,
 };
-use life_core::capture::Capture;
+use life_core::capture::{self, Capture};
 use life_core::event::Value;
 use life_core::link::{self, ADDRESS_WANTED, LINK, MOST_LINKS, Owner};
 use life_core::lists::beside;
 use life_core::money::capitalized;
 use life_core::private::Private;
-use life_core::schema::slug;
 use life_core::text::value_text;
 use life_core::views::GoalsView;
 use life_core::{Change, fields};
@@ -131,7 +130,7 @@ impl Ui {
             _ if !self.is_on_mountains() => return false,
             _ => {}
         }
-        if self.0.screen.with(|screen| screen.mountains.shows_peaks) {
+        if self.0.screen.with(Screen::shows_peaks) {
             return self.act_on_peaks(act);
         }
         let Some(goal) = self.shown_big_goal() else {
@@ -157,6 +156,9 @@ impl Ui {
             Act::AddSubtask => self.open_capture(Typing::Milestones(goal.reference), ""),
             Act::TakeBreak => self.choose_what_leads_to(&goal.reference, None),
             Act::PickUp => self.wait_or_go_on(&goal),
+            Act::Finish if !matches!(selected, Some(RowId::BigGoal(_)) | None) => {
+                self.ask_about_the_top(&goal);
+            }
             Act::Finish => self.reach(&goal),
             Act::Fold => self.show_peaks(true),
             Act::ShowInList if !matches!(selected, Some(RowId::Entry(_))) => {
@@ -210,6 +212,7 @@ impl Ui {
             act("Change", "i", Act::Edit),
             act("Links", "gx", Act::OpenLink),
             act("Let it go", "dd", Act::Drop),
+            act("New big goal", "O", Act::AddFilter),
         ]
     }
 
@@ -219,7 +222,7 @@ impl Ui {
             Act::TakeBreak | Act::PickUp | Act::Finish | Act::Drop | Act::Edit | Act::EditAll => {
                 self.say("Make a big goal first: press O");
             }
-            Act::Fold if self.has_peaks() => self.show_peaks(true),
+            Act::Fold => self.show_peaks(true),
             _ => return false,
         }
         true
@@ -232,6 +235,12 @@ impl Ui {
             Act::First => self.step_among_big_goals(isize::MIN / 2),
             Act::Last => self.step_among_big_goals(isize::MAX / 2),
             Act::Close if self.0.screen.with(|screen| screen.message.is_some()) => return false,
+            Act::Fold | Act::Close if self.0.screen.with(Screen::has_only_peaks) => {
+                if act == Act::Close {
+                    return false;
+                }
+                self.say("Every big goal is reached. O starts a new one");
+            }
             Act::Fold | Act::Close => self.show_peaks(false),
             Act::Open | Act::Toggle => {
                 if let Some(goal) = self.shown_big_goal() {
@@ -262,7 +271,9 @@ impl Ui {
 
     pub(super) fn show_peaks(&self, is_shown: bool) {
         if is_shown && !self.has_peaks() {
-            self.say("No peak is reached yet. D marks a goal reached");
+            if !self.choose_what_was_let_go() {
+                self.say("No peak is reached yet. D marks a goal reached");
+            }
             return;
         }
         self.0.screen.update(|screen| {
@@ -317,7 +328,7 @@ impl Ui {
 
     fn advance_big_goal(&self, goal: &BigGoal) {
         match goal.way {
-            _ if goal.is_at_its_target() => self.reach(goal),
+            _ if goal.is_at_its_target() && goal.way != Way::Milestones => self.reach(goal),
             _ if goal.state == State::Waiting => self.wait_or_go_on(goal),
             Way::Number => {
                 if let Some(measure) = &goal.measure {
@@ -331,6 +342,7 @@ impl Ui {
                 self.select(row.filter(|id| self.shows(id)));
                 self.remember_where_from(from);
             }
+            Way::Milestones if goal.next_milestone().is_none() => self.ask_about_the_top(goal),
             Way::Milestones => {
                 let next = goal.next_milestone().or(goal.milestones.last());
                 self.select(next.map(|next| RowId::Milestone(next.reference.clone())));
@@ -353,16 +365,16 @@ impl Ui {
         let is_done = !milestone.is_done;
         let left = goal.milestones.len() - goal.milestones_done() - usize::from(is_done);
         let is_the_last = is_done && left == 0 && goal.way == Way::Milestones;
-        let mut changes = vec![finish_milestone(&milestone, is_done)];
-        if is_the_last {
-            changes.push(put_in_state(&goal, State::Reached, self.today()));
-        }
-        if self.commit(changes).is_none() {
+        if self.commit(vec![finish_milestone(&milestone, is_done)]).is_none() {
             return;
         }
         match () {
             () if !is_done => self.say(&format!("Open again: {}. Press u to undo", milestone.title)),
-            () if is_the_last => self.celebrate(&goal.reference),
+            () if is_the_last => {
+                self.say(&format!("{}. Every milestone is done. Press u to undo", milestone.title));
+                self.light_the_lamp(&goal);
+                self.ask_about_the_top(&goal);
+            }
             () => {
                 self.say(&format!(
                     "{}. {} to go. Press u to undo",
@@ -372,6 +384,18 @@ impl Ui {
                 self.light_the_lamp(&goal);
             }
         }
+    }
+
+    fn ask_about_the_top(&self, goal: &BigGoal) {
+        let has_some_ahead =
+            self.big_goal(&goal.reference).is_some_and(|goal| goal.next_milestone().is_some());
+        let not_yet = match has_some_ahead {
+            true => Choice::new("Not yet, go on", Pick::Nothing),
+            false => Choice::new("Not yet, add another milestone", Pick::Act(Act::AddSubtask)),
+        };
+        let choices = vec![not_yet, Choice::new("Yes, on the top", Pick::Act(Act::Finish))];
+        self.select(Some(RowId::BigGoal(goal.reference.clone())));
+        self.choose(&format!("{}: is this the top?", goal.title), Vec::new(), choices, None);
     }
 
     pub(super) fn reach(&self, goal: &BigGoal) {
@@ -394,7 +418,7 @@ impl Ui {
             return;
         }
         let row = RowId::BigGoal(goal.reference.clone());
-        self.select(Some(row).filter(|id| self.shows(id)));
+        self.select(Some(row).filter(|id| self.is_on_mountains() && self.shows(id)));
         let in_front = self.0.screen.with(|screen| screen.data.big_goals.in_front().count());
         self.say(&match state {
             State::Waiting => {
@@ -497,7 +521,8 @@ impl Ui {
                 let title = self.big_goal(goal).map(|goal| goal.title).unwrap_or_default();
                 format!("Milestones of {title}, several with commas: Bike rented, Route drawn by May 2027")
             }
-            count => format!("{}. Enter adds them, u takes them back", counted(count, "milestone")),
+            1 => format!("1 milestone: {}. Enter adds it", titles_of(&changes)),
+            count => format!("{count} milestones: {}. Enter adds them", titles_of(&changes)),
         }
     }
 
@@ -614,12 +639,74 @@ impl Ui {
             );
             (screen.big_goal(goal).map(|goal| goal.title.clone()).unwrap_or_default(), choices)
         });
-        if choices.is_empty() {
-            self.say("There is no project or list yet. o adds a step and makes a list");
-            return;
-        }
         self.choose_what_to_turn(&format!("What leads to {title}"), choices, stand_on);
+        let make: Maker = Box::new(|typed| {
+            let title = capitalized(typed);
+            let label = format!("Make the project {title}");
+            vec![Choice::new(label, Pick::TieANewProject(title)).aside("new")]
+        });
+        self.make_in_chooser(make);
         self.aim_the_chooser_at(goal);
+    }
+
+    pub(super) fn tie_a_new_project(&self, title: &str, targets: &[String]) {
+        let Some(goal) = targets.first() else { return };
+        let made = self.0.screen.with(|screen| {
+            capture::parse(&format!("project {title}"), screen.data.today.day, &screen.data.known)
+        });
+        let changes = made.map(|made| made.changes).unwrap_or_default();
+        let list = changes.iter().find_map(|change| match change {
+            Change::Set { kind, reference, .. } if kind == "list" => reference.clone(),
+            _ => None,
+        });
+        let Some(list) = list else {
+            return self.complain("A project needs a name with letters, like Website");
+        };
+        let tied = tie(Tied::List(&list), goal);
+        if self.commit(changes.into_iter().chain(once(tied)).collect()).is_some() {
+            let to = self.big_goal(goal).map(|goal| goal.title).unwrap_or_default();
+            self.say(&format!("New project {title} leads to {to}. Press u to undo"));
+        }
+    }
+
+    pub(super) fn choose_what_was_let_go(&self) -> bool {
+        let choices: Vec<Choice> = self.0.screen.with(|screen| {
+            let choice = |gone: &LetGo| {
+                let day = gone.since.map(|day| day.strftime("let go on %-d %b %Y").to_string());
+                Choice::new(&gone.title, Pick::TakeUpAgain(gone.reference.clone()))
+                    .aside(day.unwrap_or_default())
+            };
+            screen.data.big_goals.let_go.iter().map(choice).collect()
+        });
+        let has_some = !choices.is_empty();
+        if has_some {
+            self.choose("Take up again", Vec::new(), choices, None);
+        }
+        has_some
+    }
+
+    pub(super) fn is_let_go(&self, goal: &str) -> bool {
+        self.0.screen.with(|screen| screen.data.big_goals.let_go.iter().any(|gone| gone.reference == goal))
+    }
+
+    pub(super) fn choose_what_was_let_go_from(&self, goal: &str) {
+        self.choose_what_was_let_go();
+        self.stand_in_chooser(&Pick::TakeUpAgain(goal.to_owned()));
+    }
+
+    pub(super) fn take_up_again(&self, goal: &str) {
+        let change = self.0.screen.with(|screen| {
+            screen.data.big_goals.let_go.iter().find(|gone| gone.reference == goal).map(take_up_again)
+        });
+        if let Some(change) = change
+            && self.commit(vec![change]).is_some()
+        {
+            self.go(Page::Goals);
+            self.show_goals_view(GoalsView::Mountains);
+            self.select(Some(RowId::BigGoal(goal.to_owned())));
+            let title = self.big_goal(goal).map(|goal| goal.title).unwrap_or_default();
+            self.say(&format!("In front of you again: {title}. Press u to undo"));
+        }
     }
 
     pub(super) fn turn_a_tie(&self, tied: &Tying, targets: &[String]) {
@@ -673,8 +760,9 @@ impl Ui {
             accounts.push(account.to_owned());
         }
         let nothing = Value::Null;
+        let measure = || self.0.screen.with(|screen| screen.data.known.free_measure(&goal.title, &goal.unit));
         let fields = match accounts.is_empty() {
-            true => fields! { "accounts": nothing, "measure": slug(&goal.title) },
+            true => fields! { "accounts": nothing, "measure": measure() },
             false => fields! { "accounts": accounts, "measure": nothing },
         };
         self.commit(vec![Change::set(BIG_GOAL, &goal.reference, fields)]);
@@ -764,8 +852,7 @@ impl Ui {
             }
             OnBigGoal::OpenLink(address) => self.open_address(&address),
             OnBigGoal::There(act) => {
-                self.do_on_big_goal(OnBigGoal::Look, goal);
-                self.perform(act);
+                self.answer_about(goal, act);
             }
             OnBigGoal::Look => {
                 let from = self.standing();
@@ -779,6 +866,14 @@ impl Ui {
             }
         }
     }
+}
+
+fn titles_of(changes: &[Change]) -> String {
+    let title = |change: &Change| match change {
+        Change::Set { fields, .. } => fields.get("title")?.as_str().map(str::to_owned),
+        Change::Drop { .. } => None,
+    };
+    changes.iter().filter_map(title).collect::<Vec<_>>().join(" · ")
 }
 
 fn crowded(in_front: usize) -> String {

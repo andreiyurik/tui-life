@@ -496,6 +496,9 @@ impl Ui {
                 self.show_goals_view(view);
             }
             Doing::Links => self.choose_link(),
+            Doing::TakeUpAgain => {
+                self.choose_what_was_let_go();
+            }
             Doing::TieToABigGoal => self.perform(Act::TakeBreak),
             Doing::Calm(is_calm) => {
                 self.0.screen.update(|screen| screen.tasks.views.move_calmly(is_calm));
@@ -583,6 +586,10 @@ impl Ui {
             }
             What::Journal(day) => {
                 self.open_day(*day);
+                true
+            }
+            What::BigGoal(goal) if self.is_let_go(goal) => {
+                self.choose_what_was_let_go_from(goal);
                 true
             }
             What::Goal(_) | What::BigGoal(_) | What::Milestone { .. } => self.show_on(Page::Goals, what),

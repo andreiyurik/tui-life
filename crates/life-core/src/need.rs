@@ -124,7 +124,7 @@ pub fn needs(
         needs.push(Need::new(NeedType::Budget, &category.category, text));
     }
     for goal in goals.iter().filter(|goal| !goal.on_track() && goal.days_left > DEADLINE_NOTICE_DAYS) {
-        let text = format!("{} is behind its pace", goal.title);
+        let text = format!("{} goes slower", goal.title);
         needs.push(Need::new(NeedType::Behind, &goal.reference, text));
     }
     needs

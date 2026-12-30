@@ -1,3 +1,4 @@
+mod days;
 mod look;
 mod typed;
 
@@ -18,13 +19,14 @@ use crate::store::{Record, Store};
 use crate::tasks::Tasks;
 use crate::text::value_text;
 use crate::today::{Entry, EntryState, EntryType};
+pub use days::{DAY_WANTED, by_from_text, unclear_day, unclear_day_at_the_end};
 use jiff::ToSpan;
 use jiff::civil::Date;
 pub use look::{HUES, SHAPES, SIGNS, free_look, number_of, sign_for};
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
-pub use typed::{Aim, Plan, aim_in, by_from_text, milestones_from_text};
+pub use typed::{Aim, MOST_TO_REACH, Plan, aim_in, aim_typed, milestones_from_text, offered_by_a_title};
 
 pub const BIG_GOAL: &str = "big_goal";
 pub const MILESTONE: &str = "milestone";
@@ -114,6 +116,8 @@ pub struct BigGoal {
     pub per_week: Option<f64>,
     pub reaches_on: Option<Date>,
     pub links: Vec<Link>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub not_counted: Option<String>,
     #[serde(skip)]
     pub order: String,
     #[serde(skip)]
@@ -223,9 +227,17 @@ impl Leads {
     }
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct LetGo {
+    pub reference: String,
+    pub title: String,
+    pub since: Option<Date>,
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct BigGoals {
     pub all: Vec<BigGoal>,
+    pub let_go: Vec<LetGo>,
     pub leads: Leads,
 }
 
@@ -297,7 +309,22 @@ fn balance_of(sources: &Sources<'_>, accounts: &[String], unit: &str, day: Date)
         let account = book.account(name)?;
         book.convert(account.balance_on(day), &account.currency, unit, day)
     };
-    accounts.iter().map(balance).sum()
+    let counted: Vec<Decimal> = accounts.iter().filter_map(balance).collect();
+    (!counted.is_empty()).then(|| counted.into_iter().sum())
+}
+
+fn why_not_counted(sources: &Sources<'_>, accounts: &[String], unit: &str) -> Option<String> {
+    let book = sources.book;
+    let reason = |name: &String| {
+        let Some(account) = book.account(name) else {
+            return Some(format!("The account {name} is not there any more, so it is not counted"));
+        };
+        let is_counted = book.convert(Decimal::ONE, &account.currency, unit, sources.today).is_some();
+        let (from, to) = (account.currency.to_lowercase(), unit.to_lowercase());
+        (!is_counted)
+            .then(|| format!("{} is not counted: type the rate, like rate {from} 1.08 {to}", account.title))
+    };
+    accounts.iter().find_map(reason)
 }
 
 fn points_of(sources: &Sources<'_>, record: &BigGoalRecord) -> Vec<Point> {
@@ -385,6 +412,9 @@ fn next_of(sources: &Sources<'_>, leads: &Leads, reference: &str, lists: &[Strin
 }
 
 fn share_between(value: f64, start: f64, target: f64) -> f64 {
+    if start == target {
+        return if value >= target { 1.0 } else { 0.0 };
+    }
     ((value - start) / (target - start)).clamp(0.0, 1.0)
 }
 
@@ -406,7 +436,15 @@ impl BigGoals {
         };
         let mut all: Vec<BigGoal> = sources.store.records(BIG_GOAL).filter_map(read).collect();
         all.sort_by(|one, other| one.order.cmp(&other.order));
-        Self { all, leads }
+        let is_let_go = |record: &&Record| record.fields.get("state").is_some_and(|state| state == "dropped");
+        let let_go = |record: &Record| LetGo {
+            reference: record.reference.clone(),
+            title: record.fields.get("title").and_then(Value::as_str).unwrap_or_default().to_owned(),
+            since: record.state_changed.as_ref().unwrap_or(&record.changed).day(),
+        };
+        let mut let_go: Vec<LetGo> = sources.store.records(BIG_GOAL).filter(is_let_go).map(let_go).collect();
+        let_go.sort_by_key(|goal| std::cmp::Reverse(goal.since));
+        Self { all, let_go, leads }
     }
 
     pub fn get(&self, reference: &str) -> Option<&BigGoal> {
@@ -464,6 +502,8 @@ impl BigGoals {
                 title: text("title").to_owned(),
                 shape: shape_of(record.reference.as_str(), text("shape")),
                 hue: hue_of(&record.reference, record.fields.get("hue").and_then(Value::as_f64)),
+                measure: Some(text("measure")).filter(|name| !name.is_empty()).map(str::to_owned),
+                unit: text("unit").to_owned(),
                 is_ahead: ["active", "waiting"].contains(&text("state")),
             }
         };
@@ -537,6 +577,7 @@ impl BigGoal {
             .filter(|list| sources.tasks.list(list).is_some())
             .collect();
         let unit = own.unit.unwrap_or_default();
+        let not_counted = own.target.and_then(|_| why_not_counted(sources, &own.accounts, &unit));
         let is_about_the_body = own.measure.as_ref().is_some_and(|measure| is_health(store, measure, &unit));
         Self {
             next: next_of(sources, leads, &record.reference, &lists),
@@ -575,6 +616,7 @@ impl BigGoal {
             per_week,
             reaches_on,
             links,
+            not_counted,
             order: own.order.unwrap_or_else(|| rank::of_creation(&record.created)),
             points,
             is_about_the_body,
@@ -764,6 +806,24 @@ pub fn put_in_state(big_goal: &BigGoal, state: State, today: Date) -> Change {
         fields.insert("ask_on".to_owned(), ask_on);
     }
     Change::set(BIG_GOAL, &big_goal.reference, fields)
+}
+
+pub fn take_up_again(let_go: &LetGo) -> Change {
+    Change::set(BIG_GOAL, &let_go.reference, fields! { "state": State::Active })
+}
+
+pub fn unclear_accounts(fields: &Fields, is_an_account: impl Fn(&str) -> bool) -> Option<String> {
+    let names = fields.get("accounts").and_then(Value::as_array)?.iter().filter_map(Value::as_str);
+    let unknown = names.into_iter().find(|name| !is_an_account(name))?;
+    Some(format!("big_goal.accounts: there is no account \"{unknown}\""))
+}
+
+pub fn unclear_size(fields: &Fields) -> Option<String> {
+    let is_too_big = |name: &&str| {
+        fields.get(*name).and_then(Value::as_f64).is_some_and(|number| number.abs() > MOST_TO_REACH)
+    };
+    let name = ["target", "start"].into_iter().find(|name| is_too_big(name))?;
+    Some(format!("big_goal.{name} is too big: 1 000 000 000 000 is the most"))
 }
 
 pub fn save_number(big_goal: &BigGoal, value: f64, today: Date) -> Option<Change> {

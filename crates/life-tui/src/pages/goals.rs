@@ -3,7 +3,7 @@ mod habit;
 mod mountains;
 mod path;
 
-pub use self::mountains::time_told;
+pub use self::mountains::{sign_of, time_told};
 
 use self::habit::Beside;
 use super::{TWO_COLUMNS_FROM, side_by_side, stacked};
@@ -11,6 +11,7 @@ use crate::canvas::{Area, Canvas, Ink};
 use crate::chart::{self, Plot};
 use crate::goals::{color_of, color_of_forecast, distance_told};
 use crate::habits::Shelf;
+use crate::keys::Act;
 use crate::list::{self, Item, shelf_item};
 use crate::panel::{LABEL, PANEL_FRAME, card, panel, told_fact, wrapped};
 use crate::road::Road;
@@ -19,6 +20,7 @@ use jiff::civil::Date;
 use life_core::goal::{GoalNow, Reached};
 use life_core::series::days_between;
 use life_core::text::value_text;
+use life_core::views::GoalsView;
 
 const ADD_A_GOAL: &str = "Press a: goal Spanish 0..500 words @06-01";
 const LEAST_GOALS: i32 = 5;
@@ -37,6 +39,33 @@ const FIRST_STEPS: [(&str, &str); 4] = [
     ("2", "Press i on the goal to add why it matters and a plan: \"If it is 8:00, I learn 5 words\"."),
     ("3", "Add a habit that moves it forward: habit Learn words, after coffee"),
 ];
+
+const ROOM_FOR_THE_PAGES: i32 = 20;
+
+pub fn paint_switch(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
+    let palette = canvas.palette;
+    let now = screen.goals_view();
+    let sides = [(GoalsView::Mountains, "Big goals"), (GoalsView::Goals, "Small goals and habits")];
+    let width: i32 = sides.iter().map(|(_, words)| canvas.width_of(words) + 2).sum::<i32>() + 3;
+    if width > area.width - ROOM_FOR_THE_PAGES {
+        return;
+    }
+    let mut x = area.right() - width;
+    for (view, words) in sides {
+        let place = Area::new(x, area.y, canvas.width_of(words) + 2, 1);
+        if view == now {
+            canvas.fill(place, palette.selection);
+        }
+        let before = canvas.legible_on(Some(if view == now { palette.selection } else { palette.base }));
+        let ink = if view == now { Ink::new(palette.bright).bold() } else { Ink::new(palette.accent) };
+        canvas.text(x + 1, area.y, words, ink);
+        canvas.legible_on(before);
+        screen.mark(place, Hit::GoalsView(view));
+        x = place.right();
+    }
+    canvas.text(x + 1, area.y, "v", Ink::new(palette.muted));
+    canvas.press(Area::new(x, area.y, 3, 1), Act::NextView);
+}
 
 pub fn paint(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
     if screen.is_on_mountains() {
@@ -276,7 +305,11 @@ fn paint_lists(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
 }
 
 fn paint_start(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
-    let inner = panel(canvas, area, "Your first goal", "", false);
+    let mut inner = panel(canvas, area, "Your first goal", "", false);
+    if screen.data.big_goals.all.is_empty() {
+        let used = offer_a_big_goal(canvas, inner) - inner.y;
+        inner = Area { y: inner.y + used, height: inner.height - used, ..inner };
+    }
     let lines = FIRST_STEPS.iter().map(|(_, text)| wrapped(canvas, text, inner.width - LABEL).len() as i32);
     let texts: i32 = lines.sum();
     let gaps = FIRST_STEPS.len() as i32;
@@ -287,6 +320,20 @@ fn paint_start(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
     for (label, text) in FIRST_STEPS {
         y = told_fact(canvas, inner, y, label, text) + gap;
     }
+}
+
+fn offer_a_big_goal(canvas: &mut Canvas<'_, '_>, area: Area) -> i32 {
+    let palette = canvas.palette;
+    let end = canvas.text(area.x, area.y, "O", Ink::new(palette.accent).bold());
+    let end = canvas.text(end + 1, area.y, "Your first big goal", Ink::new(palette.bright).bold());
+    canvas.press(Area::new(area.x, area.y, end - area.x, 1), Act::AddFilter);
+    let example = canvas.fit("Buy a house, ride across all Japan", area.right() - end - 3);
+    canvas.text(end + 3, area.y, &example, Ink::new(palette.muted));
+    if area.height > 1 {
+        let small = canvas.fit("Or a small one, for the coming months:", area.width);
+        canvas.text(area.x, area.y + 1, &small, Ink::new(palette.muted));
+    }
+    area.y + if area.height > 12 { 3 } else { 2 }
 }
 
 fn paint_habit_list(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen, items: &[Item<'_>]) {
@@ -327,6 +374,6 @@ pub fn forecast(reaches_on: Option<Date>, due: Date) -> String {
         early @ 1.. => {
             format!("At this pace: {shown}, {} early", counted(early as usize, "day"))
         }
-        late => format!("At this pace: {shown}, {} late", counted(-late as usize, "day")),
+        late => format!("At this pace: {shown}, {} later", counted(-late as usize, "day")),
     }
 }

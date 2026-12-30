@@ -1,7 +1,8 @@
+use crate::big_goal::{BIG_GOAL, unclear_accounts, unclear_size};
 use crate::clock::{Stamp, is_device_name};
 use crate::error::{Error, Result};
 use crate::event::{Action, Author, Change, Event, Fields, Origin};
-use crate::link::{LINK, MOST_LINKS, TOO_MANY};
+use crate::link::{LINK, MOST_LINKS, TOO_MANY, host_of};
 use crate::location::locked;
 use crate::matrix::Quarter;
 use crate::occurrence::{Spelled, series_and_day, spelled_out};
@@ -168,6 +169,10 @@ impl Store {
 
     pub fn records(&self, kind: &str) -> impl Iterator<Item = &Record> {
         self.records.get(kind).into_iter().flat_map(BTreeMap::values).filter(|record| !record.dropped)
+    }
+
+    pub fn names_ever_used(&self, kind: &str) -> impl Iterator<Item = &str> {
+        self.records.get(kind).into_iter().flat_map(BTreeMap::keys).map(String::as_str)
     }
 
     pub fn record(&self, kind: &str, reference: &str) -> Option<&Record> {
@@ -485,8 +490,8 @@ impl Store {
                 tied.unwrap_or_else(|| reference.to_owned())
             }
             "link" => {
-                let url = || self.once_known(kind, reference)?.fields.get("url")?.as_str();
-                title(kind, reference).or_else(|| url().map(str::to_owned)).unwrap_or(reference.to_owned())
+                let host = || host_of(self.once_known(kind, reference)?.fields.get("url")?.as_str()?);
+                title(kind, reference).or_else(host).unwrap_or(reference.to_owned())
             }
             _ => title(kind, reference).unwrap_or_else(|| reference.to_owned()),
         };
@@ -536,6 +541,24 @@ impl Store {
                     _ => format!("{kind_name}.{}: there is no {target} \"{reference}\"", field.name),
                 });
             }
+        }
+        problems.extend(self.unclear_big_goals(pending));
+        problems
+    }
+
+    fn unclear_big_goals(&self, pending: &BTreeMap<(String, String), Option<Fields>>) -> Vec<String> {
+        let is_an_account = |name: &str| match pending.get(&("account".to_owned(), name.to_owned())) {
+            Some(fields) => fields.is_some(),
+            None => self.record("account", name).is_some(),
+        };
+        let goals = pending.iter().filter(|((kind, _), _)| kind == BIG_GOAL);
+        let mut problems = Vec::new();
+        for ((_, reference), fields) in goals {
+            let Some(fields) = fields else { continue };
+            let had = self.record(BIG_GOAL, reference).and_then(|record| record.fields.get("accounts"));
+            let is_changed = fields.get("accounts") != had;
+            problems.extend(unclear_accounts(fields, is_an_account).filter(|_| is_changed));
+            problems.extend(unclear_size(fields));
         }
         problems
     }

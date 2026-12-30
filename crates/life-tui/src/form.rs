@@ -1,6 +1,8 @@
 use crate::theme::Palette;
 use jiff::civil::Date;
-use life_core::big_goal::{BIG_GOAL, MILESTONE, Plan, SIGNS, by_from_text, by_told};
+use life_core::big_goal::{
+    BIG_GOAL, MILESTONE, Plan, SIGNS, aim_in, aim_typed, by_from_text, by_told, unclear_day,
+};
 use life_core::capture::{Known, day_from_text, day_of_countdown, trimmed};
 use life_core::countdown::CountdownType;
 use life_core::event::json;
@@ -23,7 +25,6 @@ const WIDTH: i32 = 84;
 const LABEL_WIDTH: u32 = 24;
 const KEYS: &str = "Tab next, Enter save, Esc cancel";
 const KEYS_TO_NEXT: &str = "Enter next, Esc cancel";
-const KEYS_TO_WHY: &str = "Enter save, Tab adds why, Esc cancel";
 const KEYS_AT_THE_END: &str = "Enter save, Esc cancel";
 const KEYS_FOR_A_SERIES: &str = "Tab next, Enter save every one";
 const ONLY_THIS_ONE: &str = "Ctrl+o saves only this one";
@@ -49,6 +50,7 @@ pub struct Form {
     kind: &'static str,
     reference: Option<String>,
     defaults: Fields,
+    values: Fields,
     at: Cell<usize>,
     categories: Vec<String>,
     offers: Vec<Text>,
@@ -134,16 +136,17 @@ fn label(kind: &str, field: &str) -> String {
 pub fn help(kind: &str, field: &Field) -> String {
     match (kind, field.name) {
         (BIG_GOAL, "title") => "Like: Buy a house, Ride across all Japan".to_owned(),
-        (BIG_GOAL, "done_when") => "60000 usd, 100000 subscribers, or in words. Empty: skip".to_owned(),
-        (BIG_GOAL, "by") => "2031, Sep 2028 or a day. Empty: no day".to_owned(),
+        (BIG_GOAL, "done_when") => "60000 usd, 100000 subscribers, or in words".to_owned(),
+        (BIG_GOAL, "by") => "2031, summer 2029, in 3 years. Empty: no day".to_owned(),
         (BIG_GOAL, "obstacle") => "The one thing most likely to stop you. Empty: skip".to_owned(),
         (BIG_GOAL, "why") => "In your own words. You see it again on the top".to_owned(),
+        (BIG_GOAL, "target") => "Like 5000 km or 60000 usd. Empty: no number".to_owned(),
         (BIG_GOAL, "start") => "Only for a number that has to fall, like a debt".to_owned(),
         (BIG_GOAL, "unit") => "A currency, or what is counted: subscribers, km".to_owned(),
         (BIG_GOAL, "accounts") => "Names with commas. Their sum is how far you are".to_owned(),
         (BIG_GOAL, "sign") => SIGNS.join(", "),
         (MILESTONE, "title") => "A number like 10 000 closes by itself".to_owned(),
-        (MILESTONE, "by") => "2031, Sep 2028 or a day. Empty: no day".to_owned(),
+        (MILESTONE, "by") => "2031, summer 2029, in 3 years. Empty: no day".to_owned(),
         ("goal", "plan") => "If it is 8:00, I open the editor before the mail".to_owned(),
         ("habit", "cue") => "Something that already happens, like: after coffee".to_owned(),
         ("habit", "amount") => "Like 8 glasses or 30 min. Empty: done or not".to_owned(),
@@ -313,6 +316,7 @@ impl Form {
             kind,
             reference,
             defaults,
+            values,
             at: Cell::new(0),
             categories,
             offers,
@@ -446,7 +450,6 @@ impl Form {
 
     fn keys(&self) -> &'static str {
         match () {
-            () if self.makes_a_big_goal() && self.at.get() + 2 == self.lines.len() => KEYS_TO_WHY,
             () if self.asks_in_turn() && self.at.get() + 1 < self.lines.len() => KEYS_TO_NEXT,
             () if self.asks_in_turn() => KEYS_AT_THE_END,
             () if self.is_series => KEYS_FOR_A_SERIES,
@@ -484,13 +487,20 @@ impl Form {
         if self.kind != BIG_GOAL {
             return None;
         }
-        let by = || by_from_text(&self.typed("by"), context.today).map(by_told).map(|by| capitalized(&by));
         match field {
-            "by" => by(),
+            "by" => {
+                let day = by_from_text(&self.typed("by"), context.today);
+                day.map(by_told).map(|by| capitalized(&by)).or_else(|| self.unclear_by(context))
+            }
             "done_when" | "title" if self.makes_a_big_goal() => {
                 let plan = self.plan(context);
-                let aim = plan.told_aim()?;
-                let counted = match (plan.accounts.first(), plan.measure()) {
+                let typed = self.typed("done_when");
+                let Some(aim) = plan.told_aim() else {
+                    return (!typed.is_empty())
+                        .then(|| "No number is counted, milestones show the way".to_owned());
+                };
+                let aim = if typed.is_empty() { format!("From the name: {aim}") } else { aim };
+                let counted = match (plan.accounts.first(), plan.measure(context.known)) {
                     (Some(account), _) => {
                         let known = context.known.account(account)?;
                         let now = value_text(known.balance, &known.currency);
@@ -499,15 +509,32 @@ impl Form {
                     (None, Some(measure)) => format!("you type its number, {}", measure.replace('-', " ")),
                     (None, None) => return None,
                 };
-                Some(format!("{aim}, {counted}"))
+                let is_offered = field == "done_when" && typed.is_empty();
+                let other = if is_offered { ". Type \"no number\" to leave it out" } else { "" };
+                Some(format!("{aim}, {counted}{other}"))
             }
             _ => None,
         }
     }
 
+    fn unclear_by(&self, context: &Context<'_>) -> Option<String> {
+        let is_asked = matches!(self.kind, BIG_GOAL | MILESTONE);
+        let is_the_same = |line: &&Line| line.field.name == "by" && line.input.value().trim() == line.before;
+        let is_asked = is_asked && !self.lines.iter().any(|line| is_the_same(&line));
+        unclear_day(&self.typed("by"), context.today).filter(|_| is_asked)
+    }
+
+    pub fn refuses_the_day(&self, asked: Option<usize>, context: &Context<'_>) -> bool {
+        let at = self.lines.iter().position(|line| line.field.name == "by");
+        let at = at.filter(|at| asked.is_none_or(|asked| asked == *at));
+        let Some((at, reason)) = at.zip(self.unclear_by(context)) else { return false };
+        self.focus(at);
+        self.explain(&reason);
+        true
+    }
+
     pub fn asks_the_next_after(&self, index: usize) -> bool {
-        let last = if self.makes_a_big_goal() { self.lines.len() - 1 } else { self.lines.len() };
-        let has_next = self.asks_in_turn() && index + 1 < last;
+        let has_next = self.asks_in_turn() && index + 1 < self.lines.len();
         if has_next {
             self.focus(index + 1);
         }
@@ -582,6 +609,27 @@ impl Form {
                     }
                     list
                 }
+                _ if self.kind == BIG_GOAL && line.field.name == "target" && !text.is_empty() => {
+                    match aim_typed(&text) {
+                        Some(aim) => {
+                            if !aim.unit.is_empty() {
+                                fields.insert("unit".to_owned(), json!(aim.unit));
+                            }
+                            json!(aim.amount)
+                        }
+                        None => json!(text),
+                    }
+                }
+                _ if self.kind == BIG_GOAL && line.field.name == "accounts" && !text.is_empty() => {
+                    let names = text.split(',').map(str::trim).filter(|name| !name.is_empty());
+                    let known = |name: &str| {
+                        context
+                            .known
+                            .account(name)
+                            .map_or_else(|| name.to_owned(), |known| known.name.clone())
+                    };
+                    json!(names.map(known).collect::<Vec<_>>())
+                }
                 FieldType::Day if line.field.name == "by" && !text.is_empty() => {
                     by_from_text(&text, context.today).map_or_else(|| json!(text), |day| json!(day))
                 }
@@ -607,6 +655,9 @@ impl Form {
         }
         if self.kind == "habit" {
             self.split_the_amount(&mut fields);
+        }
+        if self.kind == BIG_GOAL {
+            self.count_what_was_typed(&mut fields, context);
         }
         if let Some(repeat) = fields.get("repeat").and_then(|repeat| repeat.as_str()).and_then(Repeat::parse)
             && self.is_empty("day")
@@ -640,6 +691,68 @@ impl Form {
         let typed = typed.map(|line| line.input.value().trim().to_lowercase()).unwrap_or_default();
         let named = CountdownType::ALL.into_iter().find(|one| one.name() == typed);
         named.unwrap_or(CountdownType::Day)
+    }
+
+    fn count_what_was_typed(&self, fields: &mut Fields, context: &Context<'_>) {
+        const OF_A_NUMBER: [&str; 5] = ["target", "unit", "start", "accounts", "measure"];
+        let known = context.known;
+        let before = |name: &str| self.values.get(name).filter(|value| !value.is_null());
+        if let Some(done_when) = fields.get("done_when").filter(|_| !fields.contains_key("target")) {
+            let old = before("done_when").and_then(|words| aim_in(words.as_str()?));
+            let was_said =
+                old.is_some_and(|old| before("target").and_then(|now| now.as_f64()) == Some(old.amount));
+            match done_when.as_str().and_then(aim_in) {
+                Some(aim) => fields.extend(fields! { "target": aim.amount, "unit": aim.unit }),
+                None if was_said => fields.extend(fields! { "target": life_core::event::Value::Null }),
+                None => {}
+            }
+        }
+        if !OF_A_NUMBER.iter().any(|name| fields.contains_key(*name)) {
+            return;
+        }
+        let now = |fields: &Fields, name: &str| {
+            let value = fields.get(name).or(self.values.get(name)).filter(|value| !value.is_null());
+            value.cloned()
+        };
+        let text = |fields: &Fields, name: &str| {
+            now(fields, name).and_then(|value| value.as_str().map(str::to_owned)).unwrap_or_default()
+        };
+        if now(fields, "target").is_none() {
+            if fields.contains_key("target") || before("target").is_some() {
+                let nothing = life_core::event::Value::Null;
+                let known = OF_A_NUMBER.iter().filter(|name| before(name).is_some());
+                fields.retain(|name, _| !OF_A_NUMBER.contains(&name.as_str()));
+                fields.extend(known.map(|name| ((*name).to_owned(), nothing.clone())));
+            }
+            return;
+        }
+        let unit = text(fields, "unit");
+        let mut accounts =
+            now(fields, "accounts").and_then(|all| all.as_array().cloned()).unwrap_or_default();
+        let measure = before("measure").and_then(|name| name.as_str());
+        if accounts.is_empty() && measure.is_none() && !fields.contains_key("accounts") {
+            let mut savings = known.savings_in(&unit);
+            if let (Some(only), None) = (savings.next(), savings.next()) {
+                accounts = vec![json!(only.name)];
+                fields.insert("accounts".to_owned(), json!(accounts));
+            }
+        }
+        if let Some(first) = accounts.first().and_then(|name| name.as_str()) {
+            if measure.is_some() {
+                fields.insert("measure".to_owned(), life_core::event::Value::Null);
+            }
+            if let Some(account) = known.account(first).filter(|_| unit.is_empty()) {
+                fields.insert("unit".to_owned(), json!(account.currency));
+            }
+            return;
+        }
+        let has_values = |name: &str| known.measures.get(name).is_some_and(|measure| measure.day.is_some());
+        let unit_before = before("unit").and_then(|unit| unit.as_str()).unwrap_or_default();
+        let still_fits = measure.is_some_and(|name| unit_before == unit || !has_values(name));
+        if !still_fits {
+            let measure = known.free_measure(&text(fields, "title"), &unit);
+            fields.insert("measure".to_owned(), json!(measure));
+        }
     }
 
     fn split_the_amount(&self, fields: &mut Fields) {

@@ -756,10 +756,32 @@ fn an_assistant_sees_the_name_and_the_host_of_a_link_and_never_its_address() {
     for text in texts {
         assert!(text.contains("docs.example.com") && !text.contains("secret"), "{text}");
     }
+    for words in ["secret", "secret-key", "token"] {
+        let found = exchange::find(&life.store, &snapshot, words, 9).told(TODAY, Caller::Command);
+        assert!(!found.contains("(list work)"), "{found}");
+    }
     for words in ["secret", "secret-key", "example"] {
         let found = exchange::find(&life.store, &snapshot, words, 9).told(TODAY, Caller::Command);
         assert!(!found.contains("/d/secret"), "{found}");
     }
+}
+
+#[test]
+fn find_tells_no_sum_of_a_big_goal_about_money() {
+    let mut life = Life::demo();
+    let goal = fields! {
+        "title": "Buy a boat", "state": "active", "begin": TODAY, "done_when": "61 000 USD are saved",
+        "target": 61_000, "unit": "USD", "measure": "buy-a-boat",
+    };
+    let milestone = fields! { "big_goal": "boat", "title": "Half of 61 000 USD", "state": "open" };
+    let changes = vec![Change::set("big_goal", "boat", goal), Change::set("milestone", "half", milestone)];
+    life.store.commit(Author::Me, changes).unwrap();
+    let snapshot = Snapshot::of(&life.store, TODAY, TODAY);
+    let found = exchange::find(&life.store, &snapshot, "61", 9);
+    let told = found.told(TODAY, Caller::Command);
+    assert!(told.contains("Buy a boat") && told.contains("Sums about money are left out"), "{told}");
+    let json = serde_json::to_string(&found).unwrap().replace("\"words\":\"61\"", "");
+    assert!(!told.replace("\"61\"", "").contains("61") && !json.contains("61 000"), "{told} {json}");
 }
 
 #[test]

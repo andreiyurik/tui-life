@@ -4,6 +4,7 @@ use jiff::Timestamp;
 use jiff::civil::Date;
 use life_core::action::one_star_a_day;
 use life_core::caller::Caller;
+use life_core::link;
 use life_core::need::counted;
 use life_core::store::Reverted;
 use life_core::text::{one_line, shortened};
@@ -25,6 +26,10 @@ const MOST_LINES_OF_EACH: usize = 2;
 
 pub fn told(changes: &[Change], store: &Store) -> Vec<String> {
     changes.iter().map(|change| describe(change, store)).collect()
+}
+
+pub fn told_to_an_assistant(changes: &[Change], store: &Store) -> Vec<String> {
+    changes.iter().map(|change| link::told_to_an_assistant(change, &describe(change, store))).collect()
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -107,8 +112,9 @@ pub fn waits_instead(
 pub fn told_that_it_waits(taken: &Taken, caller: Caller) -> String {
     let question = &taken.question;
     let references = question.references();
-    let last = question.told.len().saturating_sub(references.len());
-    let lines = question.told.iter().enumerate().map(|(at, told)| {
+    let told = question.told_to_an_assistant();
+    let last = told.len().saturating_sub(references.len());
+    let lines = told.iter().enumerate().map(|(at, told)| {
         let reference = at.checked_sub(last).and_then(|at| references.get(at));
         let makes = at.checked_sub(last).is_some_and(|at| question.is_new(at));
         match reference {
@@ -169,9 +175,9 @@ pub fn became(question: &Question, store: &Store, now: Timestamp) -> String {
 }
 
 pub fn with_what_was_asked(question: &Question, most: usize) -> String {
-    let lines =
-        question.told.iter().take(most).map(|line| format!("- {}", shortened(line, LETTERS_OF_A_LINE)));
-    let more = question.told.len().saturating_sub(most);
+    let told = question.told_to_an_assistant();
+    let lines = told.iter().take(most).map(|line| format!("- {}", shortened(line, LETTERS_OF_A_LINE)));
+    let more = told.len().saturating_sub(most);
     let more = (more > 0).then(|| format!("- and {more} more"));
     lines.chain(more).collect::<Vec<_>>().join("\n")
 }

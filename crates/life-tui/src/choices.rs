@@ -98,6 +98,10 @@ pub enum Pick {
     TieTo(Option<String>),
     TieToANewOne,
     TieHere(Tied),
+    TieANewProject(String),
+    TakeUpAgain(String),
+    LineToSave(String),
+    Nothing,
     CountAccount(String),
     OpenLink(String),
     DropLink(String),
@@ -194,6 +198,12 @@ impl ChoiceList {
         self.says_when_empty = NOTHING_FOUND;
         self.narrow("");
         self.at = self.shown.iter().position(|choice| choice.is_current).unwrap_or(0);
+    }
+
+    pub fn make_with(&mut self, maker: Maker) {
+        self.has_numbers = false;
+        self.says_when_empty = "Type a name to make a new project";
+        self.maker = Some(maker);
     }
 
     pub fn search_with(&mut self, search: Maker, says_when_empty: &'static str) {

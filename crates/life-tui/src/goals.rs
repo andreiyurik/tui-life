@@ -64,7 +64,7 @@ pub fn distance_told(goal: &GoalNow) -> String {
     match days_between(day, goal.due) {
         0 => "on time".to_owned(),
         early @ 1.. => format!("{} early", counted(early as usize, "day")),
-        late => format!("{} late", counted(-late as usize, "day")),
+        late => format!("{} later", counted(-late as usize, "day")),
     }
 }
 
@@ -146,7 +146,7 @@ impl Screen {
             [only] => Some(only.reference.clone()),
             _ => None,
         };
-        Target { goal: Some(goal.to_owned()), list, ..Target::default() }
+        Target { goal: Some(goal.to_owned()), list, is_a_step: true, ..Target::default() }
     }
 
     pub fn goal_rows(&self) -> Vec<RowId> {
@@ -204,15 +204,11 @@ impl Screen {
             if !self.step_rows().is_empty() {
                 hints.extend([("l", "its steps"), ("gl", "its list")]);
             }
-            hints.extend([("A", "next step"), ("Enter", "edit"), ("dd", "drop"), ("Tab", "next panel")]);
+            hints.extend([("o", "next step"), ("Enter", "edit"), ("dd", "drop"), ("Tab", "next panel")]);
             hints.push(("u", "undo"));
         }
         hints.push(("c", "ask"));
         hints
-    }
-
-    pub fn key_for_a_step(&self) -> &'static str {
-        if matches!(self.selected(), Some(RowId::Goal(_)) | None) { "A" } else { "o" }
     }
 }
 

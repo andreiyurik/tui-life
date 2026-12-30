@@ -346,22 +346,28 @@ A big goal is what the smaller ones are for: buy a house, ride across a country,
 
 Press `O`, or type `big goal Buy a house 60000 usd by 2031` on any page. Only the name is needed. How far it is comes from the accounts you choose, from a number you type, or from milestones.
 
+- "Done when?" decides about the number: `5000 km`, `60000 usd`, or plain words for no number. A number at the start or the end of the name is only offered. `i` adds, changes or removes it at any time.
+- Every goal has a number of its own. `Space` on the page gives it to this goal. When a typed `km 700` fits several goals, Life asks which.
+- A day can be `2031`, `Sep 2028`, `summer 2029`, `end of 2030`, `Q3 2027` or `in 3 years`. If Life does not understand a day, it says so and keeps what you typed.
+
+"Big goals" and "Small goals and habits" at the top of the page show where you are. A click or `v` turns to the other side.
+
 | Key | What it does |
 | --- | --- |
 | `h` `l`, the wheel | The goal beside |
 | `j`, `Enter` | Into the goal: milestones, next steps, projects. `Esc` goes back up |
 | `Space` | A new number, or a milestone done |
-| `o` | The next step. It goes to the project that leads there, or makes a list |
+| `o` | The next step, always a task, whatever its first word. It goes to the project that leads there, or makes a list |
 | `A` | Milestones, several with commas |
-| `b` | Which projects, lists and small goals lead there. On Projects, Tasks and a small goal `b` chooses the big goal |
+| `b` | Which projects, lists and small goals lead there. A new name makes a new project. On Projects, Tasks and a small goal `b` chooses the big goal |
 | `w` | Lets it wait until the next quarter, or brings it back |
-| `D` | Reached |
-| `z` | The peaks you reached. `Enter` shows the day again |
+| `D` | Reached. After the last milestone Life asks "is this the top?", because there may be one more |
+| `z` | The peaks you reached. `Enter` shows the day again. "Take up a big goal again" in `/` brings back one you let go |
 | `gx` | Opens its link, or adds one |
 | `J` `K`, `i`, `dd` | Order, edit, let it go |
 | `v` | Your small goals, habits and days that matter |
 
-Three to five in front are enough: with more, Life asks once whether one could wait. The Cockpit names the big goal of your main task, and the Review shows the time each one got and asks about two that stand still.
+Three to five in front are enough: with more, Life asks once whether one could wait. The Cockpit names the big goal of your main task, and the Review shows the time each one got and asks about two that stand still: `O` or `Tab` goes there, `o` adds a step, `w` lets it wait, `dd` lets it go.
 
 A project or a big goal keeps up to 3 links, such as a channel or a sheet: choose it and paste the address. `gx` or a click opens it. Life never asks the internet about them, and an assistant sees only the name and the site, not the full address.
 
@@ -369,7 +375,7 @@ A project or a big goal keeps up to 3 links, such as a channel or a sheet: choos
 
 ## Small goals
 
-`v` on the Goals page shows them. The chosen goal is a path to its flag. The mark is you, the post is today, and a dot is a week. When the weeks do not fit, the dots are months with their names. When you are behind, the way between you and today is dim. The line below says when you arrive at this pace. Green is on time, amber is more than 3 days late.
+`v` on the Goals page shows them. The chosen goal is a path to its flag. The mark is you, the post is today, and a dot is a week. When the weeks do not fit, the dots are months with their names. When the post is ahead of you, the way between you and it is dim. The line below says when you arrive at this pace. Green is on time, amber is more than 3 days after the day you chose.
 
 `goal Spanish 0..500 words @06-01` adds a goal from any page. When the day is missing, `Enter` opens the form with what you typed.
 
@@ -378,7 +384,7 @@ Under it stand the next steps, the tasks linked to the goal, and the lists they 
 | Key | What it does |
 | --- | --- |
 | `l`, `h` | Into the next steps, and back to the goal |
-| `A` on a goal, `o` anywhere here | Adds the next step. It has no day until you give it one |
+| `o` | Adds the next step. It has no day until you give it one |
 | `Space`, `t`, `!` on a step | Done, today, the main task today |
 | `gl` | The list of the step, or of the goal. `Esc` comes back |
 | `Space` on a goal, or a click on your mark | A new value. When the target is there, it calls the goal reached |

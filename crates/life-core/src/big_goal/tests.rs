@@ -102,7 +102,7 @@ fn done_when_decides_between_money_a_number_and_milestones() {
     assert_eq!((house.title.as_str(), house.aim.clone()), ("Buy a house", Some(aim)));
     let channel = read("100 000 subscribers on YouTube by 2029");
     assert_eq!(channel.title, "100 000 subscribers on YouTube");
-    assert_eq!(channel.measure().as_deref(), Some("subscribers"));
+    assert_eq!(channel.measure(&crate::capture::Known::default()).as_deref(), Some("subscribers"));
     assert_eq!(read("Save $1500").aim.unwrap().amount, 1500.0);
     assert_eq!(read("Reach 100k followers").aim.unwrap().amount, 100_000.0);
     let mut plan = read("Speak Spanish freely");
@@ -124,12 +124,32 @@ fn a_year_is_its_last_day_and_is_told_as_a_year() {
         ("may", date(2027, 5, 31), "by May 2027"),
         ("2028-09-14", date(2028, 9, 14), "by 14 Sep 2028"),
         ("14 Sep 2028", date(2028, 9, 14), "by 14 Sep 2028"),
+        ("summer 2029", date(2029, 8, 31), "by Aug 2029"),
+        ("by the end of summer 2029", date(2029, 8, 31), "by Aug 2029"),
+        ("летом 2028", date(2028, 8, 31), "by Aug 2028"),
+        ("winter 2028", date(2029, 2, 28), "by Feb 2029"),
+        ("next spring", date(2027, 5, 31), "by May 2027"),
+        ("end of 2029", date(2029, 12, 31), "by 2029"),
+        ("к концу 2029 года", date(2029, 12, 31), "by 2029"),
+        ("end of the year", date(2026, 12, 31), "by 2026"),
+        ("end of next year", date(2027, 12, 31), "by 2027"),
+        ("early 2029", date(2029, 3, 31), "by Mar 2029"),
+        ("middle of 2029", date(2029, 6, 30), "by Jun 2029"),
+        ("Q3 2029", date(2029, 9, 30), "by Sep 2029"),
+        ("in 3 years", date(2029, 12, 29), "by 29 Dec 2029"),
+        ("in a year", date(2027, 12, 29), "by 29 Dec 2027"),
+        ("через 3 года", date(2029, 12, 29), "by 29 Dec 2029"),
+        ("18 months", date(2028, 6, 29), "by 29 Jun 2028"),
+        ("09.2028", date(2028, 9, 30), "by Sep 2028"),
+        ("2028 sep", date(2028, 9, 30), "by Sep 2028"),
     ] {
         let read = by_from_text(typed, TODAY);
         assert_eq!(read, Some(day), "{typed}");
         assert_eq!(by_told(day), told);
     }
-    for wrong in ["", "2020", "soon", "Sep 2020", "march on"] {
+    for wrong in
+        ["", "2020", "soon", "Sep 2020", "march on", "sumer 2029", "end of soon", "0 years", "2029 2030"]
+    {
         assert_eq!(by_from_text(wrong, TODAY), None, "{wrong}");
     }
 }
@@ -462,5 +482,229 @@ fn a_search_finds_a_big_goal_its_milestones_and_its_links() {
     {
         let (_, matches) = index.find(typed, 5);
         assert!(matches.best.iter().any(|(_, thing)| thing.sort == sort), "{typed}");
+    }
+}
+
+fn refused(home: &Home, line: &str) -> String {
+    let known = home.on(TODAY).known;
+    assert!(parse(line, TODAY, &known).is_none(), "{line}");
+    refusal(line, TODAY, &known).unwrap()
+}
+
+#[test]
+fn must_2_two_goals_in_km_have_two_numbers_and_a_line_for_both_is_asked_about() {
+    let mut home = Home::new();
+    home.type_in("big goal Run 1000 km by 2030");
+    home.type_in("km 100");
+    home.type_in("big goal Ride 5000 km by 2031");
+    let current = |home: &Home, name: &str| home.goal_on(name, TODAY).current;
+    assert_eq!((current(&home, "run-1000-km"), current(&home, "ride-5000-km")), (Some(100.0), Some(0.0)));
+    let told = refused(&home, "km 700");
+    assert!(told.contains("Ride 5000 km, Run 1000 km") && told.contains("ride-km 700 or km 700"), "{told}");
+    home.type_in("ride-km 700");
+    assert_eq!((current(&home, "run-1000-km"), current(&home, "ride-5000-km")), (Some(100.0), Some(700.0)));
+    let goal = home.goal_on("run-1000-km", TODAY);
+    home.save(vec![put_in_state(&goal, State::Reached, TODAY)]);
+    home.type_in("km 900");
+    assert_eq!((current(&home, "run-1000-km"), current(&home, "ride-5000-km")), (Some(100.0), Some(900.0)));
+}
+
+#[test]
+fn must_2_two_goals_added_in_one_command_have_two_numbers() {
+    let home = Home::new();
+    let lines = ["big goal Run 1000 km by 2030", "big goal Ride 5000 km by 2031"];
+    let read = crate::capture::parse_lines(lines, TODAY, home.on(TODAY).known);
+    let names: Vec<Value> = read
+        .captures
+        .iter()
+        .filter_map(|capture| match &capture.changes[0] {
+            Change::Set { fields, .. } => fields.get("measure").cloned(),
+            Change::Drop { .. } => None,
+        })
+        .collect();
+    assert_eq!(names, ["km", "ride-km"]);
+}
+
+#[test]
+fn must_2_a_measure_that_was_there_is_never_taken_over() {
+    let mut home = Home::new();
+    let pages = fields! { "name": "pages", "day": date(2026, 12, 1), "value": 40 };
+    home.save(vec![Change::create("measure", pages)]);
+    for (line, name, measure) in [
+        ("big goal Read 5000 pages", "read-5000-pages", "read-pages"),
+        ("big goal Walk 1000000 steps", "walk-1000000-steps", "walk-steps"),
+        ("big goal Lift 200 kg", "lift-200-kg", "kg"),
+        ("big goal Do 100 focus", "do-100-focus", "do-focus"),
+        ("big goal Pages 900 pages", "pages-900-pages", "pages-pages"),
+    ] {
+        home.type_in(line);
+        let goal = home.goal_on(name, TODAY);
+        assert_eq!((goal.measure.as_deref(), goal.current), (Some(measure), Some(0.0)), "{line}");
+    }
+    home.type_in("pages 50");
+    assert_eq!(home.goal_on("read-5000-pages", TODAY).current, Some(0.0));
+}
+
+#[test]
+fn must_2_the_number_of_a_goal_let_go_is_not_taken_by_a_new_one() {
+    let mut home = Home::new();
+    home.type_in("big goal Run 1000 km");
+    let goal = home.goal_on("run-1000-km", TODAY);
+    home.save(vec![put_in_state(&goal, State::Dropped, TODAY)]);
+    home.type_in("big goal Ride 5000 km");
+    home.type_in("km 700");
+    assert_eq!(home.goal_on("ride-5000-km", TODAY).current, Some(700.0));
+    let let_go = home.on(TODAY).big_goals.let_go;
+    assert_eq!(let_go.iter().map(|goal| goal.title.as_str()).collect::<Vec<_>>(), ["Run 1000 km"]);
+    home.save(vec![take_up_again(&let_go[0])]);
+    assert_eq!(home.goal_on("run-1000-km", TODAY).current, Some(0.0));
+}
+
+#[test]
+fn must_3_a_title_gives_a_number_only_when_it_is_sure() {
+    let read = |typed: &str| Plan::read(typed, TODAY);
+    let aim = |typed: &str| read(typed).aim.map(|aim| (aim.amount, aim.unit));
+    for (typed, amount, unit) in [
+        ("100 000 subscribers on YouTube", 100_000.0, "subscribers"),
+        ("Save 60 000 USD", 60_000.0, "USD"),
+        ("Save 60000 dollars", 60_000.0, "USD"),
+        ("Climb 7 summits", 7.0, "summits"),
+        ("Run 1 500 km by 2029", 1500.0, "km"),
+    ] {
+        assert_eq!(aim(typed), Some((amount, unit.to_owned())), "{typed}");
+    }
+    for typed in [
+        "Buy a 3 room flat",
+        "3 room flat in Kyiv",
+        "Launch version 2 of the app",
+        "Be number 1 in sales",
+        "Speak Spanish in 6 months",
+        "Move to Berlin 2028 spring",
+        "Buy a flat with 3 rooms",
+        "Drive Route 66",
+        "Write 1984 again and again",
+        "Save 9999999999999999 USD",
+    ] {
+        assert_eq!(aim(typed), None, "{typed}");
+        assert_eq!(read(typed).title, typed);
+    }
+    assert_eq!(read("Save 60 000 USD").title, "Save 60 000 USD");
+}
+
+#[test]
+fn must_3_done_when_decides_and_the_title_only_offers() {
+    let mut plan = Plan::read("Buy a house 60 000 usd", TODAY);
+    plan.finish_line("");
+    assert_eq!((plan.title.as_str(), plan.told_aim().as_deref()), ("Buy a house", Some("60 000 USD")));
+    plan.finish_line("The keys of a 3 room flat are in my hand");
+    assert_eq!((plan.title.as_str(), plan.aim.clone()), ("Buy a house 60 000 usd", None));
+    plan.finish_line("I have 70 000 usd on the account");
+    assert_eq!(plan.told_aim().as_deref(), Some("70 000 USD"));
+    plan.finish_line("no number");
+    assert_eq!((plan.aim, plan.done_when), (None, None));
+}
+
+#[test]
+fn a_day_that_is_not_understood_is_told() {
+    let home = Home::new();
+    for (typed, told) in [
+        ("sumer 2029", "The day \"sumer 2029\" is not clear"),
+        ("2020", "\"2020\" is over already"),
+        ("2190", "\"2190\" is too far away"),
+    ] {
+        assert!(unclear_day(typed, TODAY).unwrap().starts_with(told), "{typed}");
+    }
+    assert_eq!(unclear_day("", TODAY), None);
+    let capture = parse("big goal Buy a house by sumer 2029", TODAY, &home.on(TODAY).known).unwrap();
+    assert!(capture.notes[0].contains("sumer 2029"), "{:?}", capture.notes);
+    for fine in ["big goal Stand by me", "big goal Be led by 2 friends", "big goal Buy a house by 2029"] {
+        assert!(parse(fine, TODAY, &home.on(TODAY).known).unwrap().notes.is_empty(), "{fine}");
+    }
+}
+
+#[test]
+fn milestones_that_are_round_numbers_stay_apart() {
+    let titles = |typed: &str| {
+        let changes = milestones_from_text(typed, "japan", None, TODAY);
+        let title = |change: &Change| match change {
+            Change::Set { fields, .. } => fields["title"].as_str().unwrap().to_owned(),
+            Change::Drop { .. } => String::new(),
+        };
+        changes.iter().map(title).collect::<Vec<_>>()
+    };
+    assert_eq!(titles("10, 100, 500"), ["10", "100", "500"]);
+    assert_eq!(titles("10,000, 25,000"), ["10 000", "25 000"]);
+}
+
+#[test]
+fn an_account_that_cannot_be_counted_is_named_and_the_others_still_count() {
+    let mut home = Home::with(savings("mono").into());
+    let house = fields! { "target": 60_000, "unit": "USD", "accounts": ["mono", "euros"] };
+    let unknown = home.store.commit(Author::Me, vec![goal("house", house.clone())]).unwrap_err().to_string();
+    assert!(unknown.contains("there is no account \"euros\""), "{unknown}");
+    let euros =
+        fields! { "name": "euros", "title": "Euros", "type": "savings", "currency": "EUR", "state": "open" };
+    let balance = fields! { "account": "euros", "day": date(2026, 12, 1), "amount": "1000" };
+    home.save(vec![
+        Change::create("account", euros),
+        Change::create("balance", balance),
+        goal("house", house),
+    ]);
+    let house = home.goal_on("house", TODAY);
+    assert_eq!(house.current, Some(14_000.0));
+    assert_eq!(
+        house.not_counted.as_deref(),
+        Some("Euros is not counted: type the rate, like rate eur 1.08 usd")
+    );
+    home.type_in("rate eur 1.5 usd");
+    let house = home.goal_on("house", TODAY);
+    assert_eq!((house.current, house.not_counted), (Some(15_500.0), None));
+}
+
+#[test]
+fn a_new_goal_with_an_old_name_begins_anew() {
+    let mut home = Home::new();
+    home.type_in("big goal Run 1000 km");
+    home.save(vec![Change::drop(BIG_GOAL, "run-1000-km")]);
+    home.type_in("big goal Run 1000 km");
+    let all = home.on(TODAY).big_goals.all;
+    assert_eq!(all.iter().map(|goal| goal.reference.as_str()).collect::<Vec<_>>(), ["run-1000-km-2"]);
+}
+
+#[test]
+fn a_number_that_is_too_big_is_refused_and_an_equal_start_gives_a_share() {
+    let mut home = Home::new();
+    let huge = fields! { "target": 1e300, "measure": "stars" };
+    assert!(home.store.commit(Author::Me, vec![goal("stars", huge)]).is_err());
+    assert_eq!((share_between(5.0, 7.0, 7.0), share_between(7.0, 7.0, 7.0)), (0.0, 1.0));
+}
+
+#[test]
+fn a_step_is_always_a_task() {
+    let home = Home::with(savings("mono").into());
+    let step = crate::capture::Target { is_a_step: true, ..Default::default() };
+    for typed in [
+        "book a hotel @fri",
+        "find out what 3 rooms cost",
+        "coffee 4 usd",
+        "km 5",
+        "weight 80 kg",
+        "goal Speak Spanish",
+        "habit Read 20 min",
+        "decision: one page first",
+        "project Studio",
+        "list Work",
+        "8:00 call Anna",
+        "since Monday",
+        "big goal Buy a house",
+        "balance mono 12000 usd",
+        "born 1990-05-31",
+    ] {
+        let known = home.on(TODAY).known;
+        let capture = crate::capture::parse_into(typed, &step, TODAY, &known).expect(typed);
+        assert_eq!((capture.kind, capture.changes.len()), (CaptureKind::Task, 1), "{typed}");
+        let Change::Set { kind, fields, .. } = &capture.changes[0] else { panic!("{typed}") };
+        assert_eq!((kind.as_str(), &fields["type"]), ("entry", &Value::from("task")), "{typed}");
+        home.store.validate(&capture.changes).expect(typed);
     }
 }

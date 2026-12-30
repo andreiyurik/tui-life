@@ -206,7 +206,7 @@ pub fn reason_told(screen: &Screen, candidate: &Candidate) -> String {
         Reason::Due => Some("planned for today".to_owned()),
         Reason::Late(1) => Some("from yesterday".to_owned()),
         Reason::Late(days) => Some(format!("from {days} days ago")),
-        Reason::StepOfALateGoal => Some("behind its pace".to_owned()),
+        Reason::StepOfALateGoal => Some("goes slower".to_owned()),
         Reason::StepOfAStillGoal => {
             screen.data.big_goals.of_task(&candidate.task).map(|goal| format!("a step to {}", goal.title))
         }

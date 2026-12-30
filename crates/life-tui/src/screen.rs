@@ -1882,7 +1882,10 @@ impl Component for Screen {
                 Page::Tasks => pages::tasks::paint(&mut canvas, body, self),
                 Page::Calendar => pages::calendar::paint(&mut canvas, body, self),
                 Page::Journal => pages::journal::paint(&mut canvas, body, self),
-                Page::Goals => pages::goals::paint(&mut canvas, body, self),
+                Page::Goals => {
+                    pages::goals::paint_switch(&mut canvas, Area { y: body.y - 1, height: 1, ..body }, self);
+                    pages::goals::paint(&mut canvas, body, self);
+                }
                 Page::Health => pages::health::paint(&mut canvas, body, self),
                 Page::Money => pages::money::paint(&mut canvas, body, self),
                 Page::Library => pages::library::paint(&mut canvas, body, self),

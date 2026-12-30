@@ -114,6 +114,7 @@ impl Snapshot {
         known.habits = habits(&today);
         known.projects = Projects::recorded(store);
         known.big_goals = BigGoals::known(store);
+        known.names_of_big_goals = store.names_ever_used(big_goal::BIG_GOAL).map(str::to_owned).collect();
         known.learn_the_numbers_of(&big_goals);
         Self {
             needs: needs(&today.goals, &projects, &health, &money, &review, day),

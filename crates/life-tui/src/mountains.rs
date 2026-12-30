@@ -99,8 +99,16 @@ impl Screen {
         row.iter().find(|goal| Some(goal.reference.as_str()) == shown).or(row.first()).copied()
     }
 
+    pub fn has_only_peaks(&self) -> bool {
+        self.data.big_goals.ahead().is_empty() && !self.data.big_goals.reached().is_empty()
+    }
+
+    pub fn shows_peaks(&self) -> bool {
+        self.mountains.shows_peaks || self.has_only_peaks()
+    }
+
     pub fn big_goals_shown(&self) -> Vec<&BigGoal> {
-        if self.mountains.shows_peaks { self.data.big_goals.reached() } else { self.data.big_goals.ahead() }
+        if self.shows_peaks() { self.data.big_goals.reached() } else { self.data.big_goals.ahead() }
     }
 
     pub fn learn_shown_big_goal(&mut self, id: &RowId) {
@@ -164,7 +172,7 @@ impl Screen {
     pub fn panes_on_mountains(&self) -> Vec<Vec<RowId>> {
         let row = |goal: &&BigGoal| RowId::BigGoal(goal.reference.clone());
         let mut panes = vec![self.big_goals_shown().iter().map(row).collect()];
-        if let Some(goal) = self.shown_big_goal().filter(|_| !self.mountains.shows_peaks) {
+        if let Some(goal) = self.shown_big_goal().filter(|_| !self.shows_peaks()) {
             panes.extend(self.rows_inside(goal));
         }
         panes
@@ -172,7 +180,7 @@ impl Screen {
 
     pub fn target_of_a_big_step(&self, big_goal: &str) -> Target {
         let list = self.big_goal(big_goal).and_then(|goal| goal.project_moved_last(&self.data.projects));
-        Target { list: list.map(|project| project.list.clone()), ..Target::default() }
+        Target { list: list.map(|project| project.list.clone()), is_a_step: true, ..Target::default() }
     }
 
     pub fn list_under_the_cursor(&self) -> Option<String> {
@@ -204,7 +212,8 @@ impl Screen {
     pub fn space_does_on_a_big_goal(&self, goal: &BigGoal) -> &'static str {
         match goal.way {
             _ if goal.state == State::Reached => "see the day again",
-            _ if goal.is_at_its_target() => "reached",
+            _ if goal.is_at_its_target() && goal.way == Way::Milestones => "is it the top?",
+            _ if goal.is_at_its_target() => "plant the flag",
             _ if goal.state == State::Waiting => "to the front",
             Way::Number => "new number",
             Way::Money => "see the account",
@@ -214,14 +223,11 @@ impl Screen {
     }
 
     pub fn hints_on_mountains(&self) -> Vec<(&'static str, &'static str)> {
-        if self.mountains.shows_peaks {
-            return vec![
-                ("?", "all keys"),
-                ("h l", "another peak"),
-                ("Enter", "see the day again"),
-                ("z", "goals ahead"),
-                ("dd", "let go"),
-            ];
+        if self.shows_peaks() {
+            let mut hints = vec![("?", "all keys"), ("h l", "another peak"), ("Enter", "see the day again")];
+            hints.push(if self.has_only_peaks() { ("O", "a new big goal") } else { ("z", "goals ahead") });
+            hints.extend([("v", "small goals, habits"), ("dd", "let go")]);
+            return hints;
         }
         let mut hints = vec![("?", "all keys")];
         let Some(goal) = self.shown_big_goal() else {
@@ -236,7 +242,8 @@ impl Screen {
                 Some(RowId::Project(_) | RowId::Goal(_)) => vec![("Enter", "open"), ("b", "untie")],
                 _ => Vec::new(),
             });
-            hints.extend([("o", "next step"), ("A", "milestones"), ("Esc", "back up"), ("u", "undo")]);
+            hints.extend([("o", "next step"), ("A", "milestones"), ("Esc", "back up")]);
+            hints.extend([("D", "the goal is reached"), ("u", "undo")]);
             return hints;
         }
         hints.extend([("h l", "another goal"), ("Space", self.space_does()), ("o", "next step")]);

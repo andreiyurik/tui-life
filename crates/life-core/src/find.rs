@@ -287,7 +287,13 @@ fn entries(snapshot: &Snapshot) -> impl Iterator<Item = Thing> {
     })
 }
 
-fn places_of_tasks(snapshot: &Snapshot) -> Vec<Thing> {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Reader {
+    Person,
+    Assistant,
+}
+
+fn places_of_tasks(snapshot: &Snapshot, reader: Reader) -> Vec<Thing> {
     let tasks = &snapshot.tasks;
     let filter = |filter: Filter, sort: &'static str| {
         let title = filter.title(tasks);
@@ -300,7 +306,9 @@ fn places_of_tasks(snapshot: &Snapshot) -> Vec<Thing> {
         let place = folder.map(|folder| format!("in {folder}")).unwrap_or_default();
         things.push(
             filter(Filter::List(list.reference.clone()), "list")
-                .with_body([Some(links_told(snapshot.links.on(Owner::List(&list.reference))).as_str())])
+                .with_body([Some(
+                    links_told(snapshot.links.on(Owner::List(&list.reference)), reader).as_str(),
+                )])
                 .placed(place)
                 .closed_when(!list.is_active(), "archived"),
         );
@@ -321,12 +329,15 @@ fn places_of_tasks(snapshot: &Snapshot) -> Vec<Thing> {
     things
 }
 
-fn links_told(links: &[Link]) -> String {
-    let told = links.iter().map(|link| format!("{} {}", link.name.as_deref().unwrap_or_default(), link.url));
+fn links_told(links: &[Link], reader: Reader) -> String {
+    let told = links.iter().map(|link| match reader {
+        Reader::Person => format!("{} {}", link.name.as_deref().unwrap_or_default(), link.url),
+        Reader::Assistant => link.told(),
+    });
     told.collect::<Vec<_>>().join("\n")
 }
 
-fn records_of(store: &Store, snapshot: &Snapshot) -> Vec<Thing> {
+fn records_of(store: &Store, snapshot: &Snapshot, reader: Reader) -> Vec<Thing> {
     let today = snapshot.today.day;
     let mut things = Vec::new();
     for record in store.records("goal") {
@@ -339,9 +350,15 @@ fn records_of(store: &Store, snapshot: &Snapshot) -> Vec<Thing> {
                 .on(day_of(record, "due"), today),
         );
     }
+    let let_go = snapshot.big_goals.let_go.iter();
+    things.extend(let_go.map(|goal| {
+        Thing::new(What::BigGoal(goal.reference.clone()), "big goal", &goal.title)
+            .closed_when(true, "let go")
+            .on(goal.since, today)
+    }));
     for goal in &snapshot.big_goals.all {
         let words = [&goal.done_when, &goal.obstacle, &goal.why].map(Option::as_deref);
-        let links = links_told(snapshot.links.on(Owner::BigGoal(&goal.reference)));
+        let links = links_told(snapshot.links.on(Owner::BigGoal(&goal.reference)), reader);
         things.push(
             Thing::new(What::BigGoal(goal.reference.clone()), "big goal", &goal.title)
                 .with_body(words.into_iter().chain([Some(links.as_str())]))
@@ -466,7 +483,16 @@ fn amount_of(record: &Record) -> String {
 
 impl Index {
     pub fn of(store: &Store, snapshot: &Snapshot) -> Self {
-        let places = places_of_tasks(snapshot).into_iter().chain(records_of(store, snapshot));
+        Self::read_by(Reader::Person, store, snapshot)
+    }
+
+    pub fn for_an_assistant(store: &Store, snapshot: &Snapshot) -> Self {
+        Self::read_by(Reader::Assistant, store, snapshot)
+    }
+
+    fn read_by(reader: Reader, store: &Store, snapshot: &Snapshot) -> Self {
+        let places = places_of_tasks(snapshot, reader).into_iter();
+        let places = places.chain(records_of(store, snapshot, reader));
         let things = places.map(|thing| thing.searched_with("")).chain(entries(snapshot)).collect();
         Self { things, vocabulary: OnceCell::new() }
     }

@@ -1,4 +1,4 @@
-use crate::big_goal::{BIG_GOAL, BigGoals, Plan, by_told};
+use crate::big_goal::{BIG_GOAL, BigGoals, Plan, by_told, unclear_day_at_the_end};
 use crate::calendar::month_named;
 use crate::countdown::CountdownType;
 use crate::day_words;
@@ -256,10 +256,19 @@ fn refusal_for(input: &str, target: Option<&Target>, today: Date, known: &Known)
         return Some(BIRTH_DATE_WANTED.to_owned());
     }
     let context = Context { today, planned: today, known, parent: None, target };
+    if context.is_a_step() {
+        return None;
+    }
     let input = input.split_whitespace().collect::<Vec<_>>().join(" ");
     if let note::Read::Refused(reason) = note::read(&input, context) {
         return Some(reason);
     }
+    let counts = context.goals_it_counts_for(&input);
+    let input = match counts.as_slice() {
+        [] => input,
+        [only] => only.line.clone(),
+        several => return Some(told_to_choose(several)),
+    };
     let line = Line::read(after_a_ready_word(&input, context), context);
     let is_goal_unfinished = is_goal(&line) && command(&line, context).is_none();
     if is_big_goal(&input) {
@@ -369,7 +378,9 @@ fn big_goal(input: &str, today: Date, known: &Known) -> Option<Capture> {
     let by = plan.by.map(by_told);
     let parts: Vec<String> = [Some(plan.title.clone()), counts, by].into_iter().flatten().collect();
     let capture = Capture::one(CaptureKind::BigGoal, parts.join(", "), None, change);
-    Some(capture.with_parts(parts.into_iter().map(Part::new).collect()))
+    let mut capture = capture.with_parts(parts.into_iter().map(Part::new).collect());
+    capture.notes.extend(plan.by.is_none().then(|| unclear_day_at_the_end(input, today)).flatten());
+    Some(capture)
 }
 
 const COMMANDS: &[&str] = &[
@@ -503,6 +514,8 @@ pub struct KnownBigGoal {
     pub title: String,
     pub shape: String,
     pub hue: usize,
+    pub measure: Option<String>,
+    pub unit: String,
     pub is_ahead: bool,
 }
 
@@ -544,6 +557,7 @@ pub struct Known {
     pub habits: Vec<KnownHabit>,
     pub projects: BTreeSet<String>,
     pub big_goals: Vec<KnownBigGoal>,
+    pub names_of_big_goals: BTreeSet<String>,
     pub now: Option<Time>,
     pub(crate) spending: BTreeMap<String, Used>,
     last_account: BTreeMap<String, String>,
@@ -564,6 +578,7 @@ impl Default for Known {
             habits: Vec::new(),
             projects: BTreeSet::new(),
             big_goals: Vec::new(),
+            names_of_big_goals: BTreeSet::new(),
             now: None,
             spending: BTreeMap::new(),
             last_account: BTreeMap::new(),
@@ -663,9 +678,48 @@ impl Known {
     fn learn_big_goal(&mut self, reference: String, fields: &Fields) {
         let text = |name: &str| fields.get(name).and_then(Value::as_str).unwrap_or_default().to_owned();
         let hue = fields.get("hue").and_then(Value::as_f64).unwrap_or_default() as usize;
-        let goal =
-            KnownBigGoal { reference, title: text("title"), shape: text("shape"), hue, is_ahead: true };
-        self.big_goals.push(goal);
+        self.names_of_big_goals.insert(reference.clone());
+        self.big_goals.push(KnownBigGoal {
+            reference,
+            title: text("title"),
+            shape: text("shape"),
+            hue,
+            measure: Some(text("measure")).filter(|name| !name.is_empty()),
+            unit: text("unit"),
+            is_ahead: true,
+        });
+    }
+
+    fn is_measure_taken(&self, name: &str) -> bool {
+        name.is_empty()
+            || name == NET_WORTH
+            || name == PROJECT
+            || COMMANDS.contains(&name)
+            || Vital::typed(name).is_some()
+            || is_from_the_watch(name)
+            || self.measures.contains_key(name)
+            || self.accounts.iter().any(|account| account.name == name)
+            || self.big_goals.iter().any(|goal| goal.measure.as_deref() == Some(name))
+    }
+
+    pub fn free_measure(&self, title: &str, unit: &str) -> String {
+        let (whole, unit) = (slug(title), (!is_known_currency(unit)).then(|| slug(unit)));
+        let first = whole.split('-').next().unwrap_or_default();
+        let short = unit.as_ref().filter(|unit| !unit.is_empty()).map(|unit| format!("{first}-{unit}"));
+        let numbered = (2..).map(|number| format!("{whole}-{number}"));
+        let mut names = unit.into_iter().chain(short).chain([whole.clone()]).chain(numbered);
+        names.find(|name| !self.is_measure_taken(name)).unwrap_or_default()
+    }
+
+    fn goals_counted_in(&self, word: &str) -> Vec<&KnownBigGoal> {
+        let word = slug(word);
+        let is_owned = |goal: &KnownBigGoal| goal.measure.as_ref() == Some(&word);
+        let is_of_something_else = self.measures.contains_key(&word) && !self.big_goals.iter().any(is_owned);
+        if word.is_empty() || is_of_something_else || measured::is_a_body_word(&word) {
+            return Vec::new();
+        }
+        let ahead = self.big_goals.iter().filter(|goal| goal.is_ahead && goal.measure.is_some());
+        ahead.filter(|goal| is_owned(goal) || slug(&goal.unit) == word).collect()
     }
 
     pub fn savings_in<'a>(&'a self, currency: &'a str) -> impl Iterator<Item = &'a KnownAccount> {
@@ -729,6 +783,7 @@ impl Known {
         self.accounts
             .iter()
             .find(|account| account.name == typed)
+            .or_else(|| self.accounts.iter().find(|account| slug(&account.title) == typed))
             .or_else(|| starting.next().filter(|_| starting.next().is_none()))
     }
 
@@ -805,6 +860,8 @@ pub struct Target {
     pub is_about_projects: bool,
     pub is_about_health: bool,
     pub is_corrected: bool,
+    pub is_a_step: bool,
+    pub names_its_measure: bool,
     pub now: Option<Time>,
     pub stage: Option<Stage>,
 }
@@ -829,6 +886,15 @@ impl<'a> Context<'a> {
 
     fn gives_no_day(self) -> bool {
         self.parent.is_some() || self.target.is_some_and(|target| target.day.is_none())
+    }
+
+    fn is_a_step(self) -> bool {
+        self.target.is_some_and(|target| target.is_a_step)
+    }
+
+    fn goals_it_counts_for(self, input: &str) -> Vec<CountsFor> {
+        let is_sure = self.parent.is_some() || self.target.is_some_and(|target| target.names_its_measure);
+        if is_sure { Vec::new() } else { goals_it_counts_for(input, self.known) }
     }
 
     fn is_about_money(self) -> bool {
@@ -998,8 +1064,45 @@ pub fn parse_several<'a>(
     task::several(lines, Context::into_target(target, today, known))
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CountsFor {
+    pub title: String,
+    pub line: String,
+}
+
+pub fn goals_it_counts_for(input: &str, known: &Known) -> Vec<CountsFor> {
+    let words: Vec<&str> = input.split_whitespace().collect();
+    let (Some(word), Some(value)) = (words.first(), words.get(1)) else { return Vec::new() };
+    let is_short = words.iter().filter(|word| !word.starts_with('@')).count() <= 3;
+    let value = value.trim_end_matches(char::is_alphabetic);
+    if !is_short || number(value).is_none() || COMMANDS.contains(&word.to_lowercase().as_str()) {
+        return Vec::new();
+    }
+    let line = |goal: &KnownBigGoal| {
+        let measure = goal.measure.as_deref().unwrap_or_default();
+        [&[measure], &words[1..]].concat().join(" ")
+    };
+    let goals = known.goals_counted_in(word).into_iter();
+    goals.map(|goal| CountsFor { title: goal.title.clone(), line: line(goal) }).collect()
+}
+
+fn told_to_choose(counts: &[CountsFor]) -> String {
+    let titles: Vec<&str> = counts.iter().map(|one| one.title.as_str()).collect();
+    let lines: Vec<&str> = counts.iter().map(|one| one.line.as_str()).collect();
+    format!(
+        "This number fits {} big goals: {}. Say which one: {}",
+        counts.len(),
+        titles.join(", "),
+        lines.join(" or ")
+    )
+}
+
 fn parse_in(input: &str, context: Context<'_>) -> Option<Capture> {
     let today = context.today;
+    if context.is_a_step() {
+        let input = input.split_whitespace().collect::<Vec<_>>().join(" ");
+        return task_or_event(&Line::read(&input, context), context);
+    }
     if let Some(project) = project::with_a_place(input, context) {
         return Some(project);
     }
@@ -1018,6 +1121,11 @@ fn parse_in(input: &str, context: Context<'_>) -> Option<Capture> {
     if is_big_goal(&input) {
         return big_goal(&input, today, context.known);
     }
+    let input = match context.goals_it_counts_for(&input).as_slice() {
+        [] => input,
+        [only] => only.line.clone(),
+        _ => return None,
+    };
     let input = after_a_ready_word(&input, context);
     let line = Line::read(input, context);
     if measured::refusal(&line, context).is_some() {

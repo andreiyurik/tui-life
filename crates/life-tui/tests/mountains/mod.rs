@@ -10,6 +10,7 @@ const TUBE: &str = "100 000 on YouTube";
 const JAPAN: &str = "Ride across all Japan";
 const WINDOWS: [(u16, u16); 5] = [(60, 20), (80, 24), (100, 30), (130, 40), (200, 55)];
 const ODD_WINDOWS: [(u16, u16); 7] = [(24, 8), (40, 12), (60, 16), (100, 9), (118, 30), (91, 18), (300, 80)];
+const FRAMES_WITH_A_NEW_SKY: usize = 12;
 const THE_SHOW: Duration = Duration::from_secs(8);
 
 fn big(reference: &str, title: &str, more: life_core::Fields) -> Change {
@@ -53,13 +54,13 @@ impl Stage {
 }
 
 #[test]
-fn goals_without_a_big_goal_look_as_before() {
+fn goals_without_a_big_goal_offer_both_kinds() {
     let stage = Stage::with_big_goals(
         (130, 40),
         vec![Change::create("list", fields! { "title": "Old", "state": "active" })],
     );
     assert_eq!(stage.goals_view(), GoalsView::Goals);
-    assert!(stage.shows("Your first goal"), "{}", stage.app.text());
+    assert!(stage.shows("Your first goal") && stage.shows("Your first big goal"), "{}", stage.app.text());
 }
 
 #[test]
@@ -118,11 +119,11 @@ fn every_key_of_the_mountains_works_on_a_russian_layout() {
 }
 
 #[test]
-fn a_goal_is_made_with_a_name_and_three_empty_enters() {
+fn a_goal_is_made_with_a_name_and_only_empty_enters() {
     let stage = Stage::empty(Page::Goals);
     stage.press(&["O"]);
     stage.app.type_text("Buy a boat");
-    stage.press(&["enter", "enter", "enter", "enter"]);
+    stage.press(&["enter", "enter", "enter", "enter", "enter"]);
     let goal = stage.big("Buy a boat");
     assert_eq!((goal.state, goal.by, goal.why), (State::Active, None, None));
     assert_eq!(stage.goals_view(), GoalsView::Mountains);
@@ -244,7 +245,7 @@ fn the_victory_ends_after_seven_seconds_and_then_nothing_repaints() {
 }
 
 #[test]
-fn any_key_ends_the_victory_and_still_does_its_work() {
+fn a_key_that_only_looks_ends_the_victory_and_does_its_work() {
     let stage = Stage::mountains((80, 24));
     stage.press(&["D"]);
     assert_eq!(stage.big(PRODUCT).state, State::Reached);
@@ -292,21 +293,21 @@ fn a_goal_reached_elsewhere_waits_with_a_quiet_line() {
 }
 
 #[test]
-fn a_frame_of_the_victory_changes_less_than_a_third_of_the_cells() {
+fn few_frames_of_the_victory_change_more_than_a_third_of_the_letters_and_colours() {
     let stage = Stage::mountains((130, 40));
     stage.app.press("D");
-    let mut before = stage.app.text();
+    let mut before = cells_of(&stage);
+    let mut large = 0;
     for frame in 0..130 {
         stage.app.advance(Duration::from_millis(50));
-        let now = stage.app.text();
+        let now = cells_of(&stage);
+        let changed = before.iter().zip(&now).filter(|(one, other)| one != other).count();
         if frame > 0 {
-            let cells =
-                before.lines().zip(now.lines()).flat_map(|(one, other)| one.chars().zip(other.chars()));
-            let changed = cells.filter(|(one, other)| one != other).count();
-            assert!(changed * 3 < 130 * 40, "{frame} {changed}");
+            large += usize::from(changed * 3 > now.len());
         }
         before = now;
     }
+    assert!(large <= FRAMES_WITH_A_NEW_SKY, "{large}");
 }
 
 #[test]
@@ -418,10 +419,20 @@ fn a_project_shows_its_links_and_its_big_goal() {
 
 fn mountains_stay_whole_in(width: u16, height: u16) {
     let stage = Stage::mountains((width, height));
-    stage.press(&["l", "j", "k", "z", "D"]);
+    let is_readable = width >= 60 && height >= 16;
+    stage.press(&["l"]);
+    let text = stage.app.text();
+    if is_readable {
+        let state = stage.big(HOUSE).told_state();
+        assert!(text.contains(HOUSE) && text.contains(&state), "{text}");
+        assert!(text.contains("Big goals") && text.contains("Small goals and habits"), "{text}");
+    }
+    assert!(!text.contains('\u{fffd}'), "{text}");
+    stage.press(&["j", "k", "z", "D"]);
     stage.app.idle(THE_SHOW);
     stage.press(&["enter", "l", "escape", "escape"]);
     assert_eq!(stage.app.size(), (width, height));
+    assert!(!stage.is_celebrating() && !stage.ui.is_typing(), "{}", stage.app.text());
 }
 
 macro_rules! mountains_stay_whole {
@@ -456,16 +467,346 @@ mountains_stay_whole! {
     mountains_stay_whole_in_300_by_80: 300 by 80,
 }
 
+fn cells_of(stage: &Stage) -> Vec<String> {
+    let (columns, rows) = stage.app.size();
+    let drawn = stage.app.render();
+    let places = (0..rows).flat_map(|row| (0..columns).map(move |column| (column, row)));
+    places.map(|(column, row)| format!("{:?}", drawn.cell(column.into(), row.into()))).collect()
+}
+
+fn typed_goal(stage: &Stage, name: &str, done_when: &str) {
+    stage.press(&["O"]);
+    stage.app.type_text(name);
+    stage.press(&["enter", "enter"]);
+    stage.app.type_text(done_when);
+    stage.press(&["enter"]);
+}
+
 #[test]
-fn the_last_milestone_reaches_the_goal_in_the_same_step() {
+fn must_2_space_gives_a_number_to_the_goal_on_the_page_and_a_typed_line_asks_which() {
+    let far = |reference: &str, title: &str, measure: &str| {
+        big(reference, title, fields! { "target": 5000, "unit": "km", "measure": measure })
+    };
+    let stage =
+        Stage::with_big_goals((130, 40), vec![far("ride", "Ride", "km"), far("run", "Run", "run-km")]);
+    stage.choose_mountain("Run");
+    stage.press(&["space"]);
+    stage.app.type_text("700");
+    stage.press(&["enter"]);
+    assert_eq!((stage.big("Run").current, stage.big("Ride").current), (Some(700.0), Some(0.0)));
+    stage.press(&["a"]);
+    stage.app.type_text("km 900");
+    stage.press(&["enter"]);
+    assert!(stage.shows("Which goal is this number for?"), "{}", stage.app.text());
+    assert_eq!(stage.ui.offered(), ["Ride", "Run"]);
+    stage.press(&["1"]);
+    assert_eq!((stage.big("Run").current, stage.big("Ride").current), (Some(700.0), Some(900.0)));
+}
+
+#[test]
+fn must_2_two_new_goals_with_one_unit_never_share_a_number() {
+    let stage = Stage::empty(Page::Goals);
+    for name in ["Ride the coast", "Walk to Santiago"] {
+        typed_goal(&stage, name, "5000 km");
+        stage.press(&["enter", "enter"]);
+        assert!(!stage.ui.is_typing(), "{}", stage.app.text());
+    }
+    let measures = ["Ride the coast", "Walk to Santiago"].map(|title| stage.big(title).measure);
+    assert!(measures[0].is_some() && measures[0] != measures[1], "{measures:?}");
+}
+
+#[test]
+fn must_3_a_number_is_added_changed_and_removed_in_the_form() {
+    let stage = Stage::with_big_goals((130, 40), vec![big("ride", "Ride", fields! {})]);
+    let change = |text: &str| {
+        stage.press(&["i"]);
+        for _ in 0..20 {
+            if stage.ui.form_hint().is_some_and(|hint| hint.contains("Empty: no number")) {
+                break;
+            }
+            stage.press(&["down"]);
+        }
+        stage.press(&["ctrl+u"]);
+        stage.app.type_text(text);
+        stage.press(&["enter"]);
+        let goal = stage.big("Ride");
+        (goal.target, goal.unit, goal.measure.is_some())
+    };
+    assert_eq!(change("5000 km"), (Some(5000.0), "km".to_owned(), true), "{}", stage.app.text());
+    assert_eq!(change("6000"), (Some(6000.0), "km".to_owned(), true));
+    let (target, _, has_a_measure) = change("");
+    assert_eq!((target, has_a_measure), (None, false));
+}
+
+#[test]
+fn a_money_goal_is_tied_to_an_account_by_its_title_and_tells_what_is_not_counted() {
+    let account = |name: &str, title: &str, currency: &str| {
+        let fields = fields! { "name": name, "title": title, "type": "savings", "currency": currency, "state": "open" };
+        Change::set("account", name, fields)
+    };
+    let goal = big("house", "House", fields! { "target": 60000, "unit": "USD", "measure": "house-usd" });
+    let changes = vec![goal, account("nest", "The nest", "USD"), account("coins", "Old coins", "CHF")];
+    let stage = Stage::with_big_goals((130, 40), changes);
+    let form = |accounts: &str| {
+        stage.press(&["i"]);
+        for _ in 0..20 {
+            if stage.ui.form_hint().is_some_and(|hint| hint.contains("Names with commas")) {
+                break;
+            }
+            stage.press(&["down"]);
+        }
+        stage.press(&["ctrl+u"]);
+        stage.app.type_text(accounts);
+        stage.press(&["enter"]);
+        let goal = stage.big("House");
+        (goal.accounts, goal.measure)
+    };
+    assert_eq!(form("The nest"), (vec!["nest".to_owned()], None), "{}", stage.app.text());
+    assert_eq!(form("The nest, Old coins").0, ["nest", "coins"], "{}", stage.app.text());
+    assert!(stage.shows("Old coins is not counted"), "{}", stage.app.text());
+}
+
+#[test]
+fn must_3_a_number_inside_a_title_is_no_target() {
+    let stage = Stage::empty(Page::Goals);
+    typed_goal(&stage, "Buy a 3 room flat", "");
+    stage.press(&["enter", "enter"]);
+    assert_eq!(stage.big("Buy a 3 room flat").target, None);
+}
+
+#[test]
+fn an_unclear_day_is_told_at_its_field_and_the_words_stay() {
+    let stage = Stage::empty(Page::Goals);
+    stage.press(&["O"]);
+    stage.app.type_text("Buy a boat");
+    stage.press(&["enter"]);
+    stage.app.type_text("someday maybe");
+    stage.press(&["enter"]);
+    assert!(stage.ui.is_typing() && stage.shows("someday maybe"), "{}", stage.app.text());
+    assert!(stage.saved().big_goals.all.is_empty());
+    stage.press(&["ctrl+u"]);
+    stage.app.type_text("summer 2029");
+    stage.press(&["enter", "enter", "enter", "enter"]);
+    assert!(stage.big("Buy a boat").by.is_some(), "{}", stage.app.text());
+}
+
+#[test]
+fn u_must_1_a_next_step_is_a_task_whatever_its_first_word() {
+    for text in ["goal", "habit", "goal of the trip", "event Dentist", "weight 80", "km 700", "project Boat"]
+    {
+        for page in [Page::Goals, Page::Review] {
+            let changes = vec![big("sail", "Sail", fields! { "begin": "2026-10-01" })];
+            let folder = TempDir::new().unwrap();
+            let mut store = Store::open(folder.path(), "desktop").unwrap().with_clock(long_ago);
+            store.commit(Author::Me, changes).unwrap();
+            let stage = Stage::with(folder, store, (130, 60), page, false);
+            stage.press(if page == Page::Review { &["O", "o"] } else { &["o"] });
+            stage.app.type_text(text);
+            stage.press(&["enter"]);
+            let saved = stage.saved();
+            let step = saved.tasks.open.iter().find(|entry| entry.text.eq_ignore_ascii_case(text));
+            assert!(step.is_some(), "{text}\n{}", stage.app.text());
+            assert_eq!(saved.big_goals.of_task(step.unwrap()).unwrap().title, "Sail");
+            assert_eq!((stage.page(), saved.big_goals.all.len()), (page, 1));
+        }
+    }
+}
+
+#[test]
+fn u_must_3_every_size_has_a_switch_in_words_that_can_be_clicked() {
+    for size in WINDOWS {
+        for has_goals in [true, false] {
+            let stage = if has_goals {
+                Stage::mountains(size)
+            } else {
+                Stage::with_big_goals(
+                    size,
+                    vec![Change::create("list", fields! { "title": "Old", "state": "active" })],
+                )
+            };
+            let now = stage.goals_view();
+            for (view, title) in
+                [(GoalsView::Mountains, "Big goals"), (GoalsView::Goals, "Small goals and habits")]
+            {
+                assert!(stage.shows(title), "{size:?}\n{}", stage.app.text());
+                stage.click(&Hit::GoalsView(view));
+                assert_eq!(stage.goals_view(), view, "{size:?} {now:?}");
+            }
+            assert!(stage.shows("Your first big goal") != has_goals, "{size:?}\n{}", stage.app.text());
+            stage.press(&["O"]);
+            assert!(stage.ui.is_typing());
+        }
+    }
+}
+
+#[test]
+fn the_first_big_goal_is_offered_by_click_on_both_empty_sides() {
+    for keys in [&[][..], &["v"][..]] {
+        let stage = Stage::empty(Page::Goals);
+        stage.press(keys);
+        stage.click(&Hit::Key(Act::AddFilter));
+        assert!(stage.ui.is_typing(), "{}", stage.app.text());
+    }
+}
+
+#[test]
+fn a_big_goal_typed_after_the_ready_word_is_a_big_goal() {
+    let stage = Stage::empty(Page::Goals);
+    stage.press(&["a"]);
+    stage.app.type_text("big goal Buy a boat by 2030");
+    stage.press(&["enter"]);
+    assert_eq!(stage.big("Buy a boat").by.map(|day| day.year()), Some(2030), "{}", stage.app.text());
+}
+
+#[test]
+fn during_the_victory_keys_that_change_data_only_end_the_show() {
+    for key in ["D", "space", "w", "d", "!", "J", "o", "a", "x"] {
+        let stage = Stage::mountains((130, 40));
+        stage.press(&["D"]);
+        let before = stage.saved();
+        stage.press(&[key]);
+        assert!(!stage.is_celebrating() && !stage.ui.is_typing(), "{key}");
+        assert_eq!(stage.saved(), before, "{key}");
+    }
+    let stage = Stage::mountains((130, 40));
+    stage.press(&["D", "0"]);
+    assert_eq!(stage.page(), Page::Projects);
+}
+
+#[test]
+fn enter_after_another_message_opens_no_show() {
+    let stage = Stage::mountains((130, 40));
+    let japan = stage.big(JAPAN);
+    stage.commit(vec![life_core::big_goal::put_in_state(&japan, State::Reached, TODAY)]);
+    stage.press(&["4", "5", "w", "enter"]);
+    assert!(!stage.is_celebrating(), "{}", stage.app.text());
+}
+
+#[test]
+fn a_goal_let_go_can_be_taken_up_again() {
+    let stage = Stage::with_big_goals((130, 40), vec![big("sail", "Sail", fields! {})]);
+    stage.press(&["d", "d"]);
+    assert!(stage.saved().big_goals.all.is_empty());
+    stage.press(&["v", "z"]);
+    assert_eq!(stage.ui.offered(), ["Sail"], "{}", stage.app.text());
+    stage.press(&["enter"]);
+    assert_eq!(stage.big("Sail").state, State::Active);
+    assert_eq!(stage.selected_title(), "Sail");
+}
+
+#[test]
+fn a_goal_with_every_peak_reached_opens_the_panorama_and_offers_a_new_one() {
+    let stage = Stage::with_big_goals((130, 40), vec![big("sail", "Sail", fields! { "state": "reached" })]);
+    assert!(stage.shows("1 peak") && stage.shows("O a new big goal"), "{}", stage.app.text());
+    stage.press(&["O"]);
+    assert!(stage.ui.is_typing());
+}
+
+#[test]
+fn twelve_peaks_tell_how_many_stand_to_the_left() {
+    let names = ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l"];
+    let peaks = names.map(|name| big(name, name, fields! { "state": "reached" }));
+    let stage = Stage::with_big_goals((130, 40), peaks.into());
+    stage.press(&["G"]);
+    assert!(stage.shows("← 7 more"), "{}", stage.app.text());
+}
+
+#[test]
+fn at_its_number_the_goal_offers_the_flag_and_no_pace() {
+    let far = fields! { "target": 100, "unit": "km", "measure": "ride-km" };
+    let stage = Stage::with_big_goals((130, 40), vec![big("ride", "Ride", far)]);
+    for (day, value) in [("2026-12-05", 40), ("2026-12-26", 100)] {
+        stage.commit(vec![Change::create(
+            "measure",
+            fields! { "name": "ride-km", "value": value, "day": day },
+        )]);
+    }
+    assert!(stage.shows("The top is reached. Space plants the flag"), "{}", stage.app.text());
+    assert!(!stage.shows("Pace"));
+    stage.press(&["space"]);
+    assert_eq!(stage.big("Ride").state, State::Reached);
+}
+
+#[test]
+fn a_new_name_in_what_leads_there_makes_a_project() {
+    let stage = Stage::with_big_goals((130, 40), vec![big("sail", "Sail", fields! {})]);
+    stage.press(&["b"]);
+    stage.app.type_text("boat school");
+    assert_eq!(stage.ui.offered(), ["Make the project Boat school"], "{}", stage.app.text());
+    stage.press(&["enter"]);
+    assert_eq!(stage.big("Sail").lists.len(), 1, "{}", stage.app.text());
+    stage.press(&["u"]);
+    assert!(stage.big("Sail").lists.is_empty() && stage.saved().projects.all.is_empty());
+}
+
+#[test]
+fn milestones_are_told_by_name_before_they_are_saved() {
+    let stage = Stage::mountains((130, 40));
+    stage.press(&["A"]);
+    stage.app.type_text("Buy 10,000 bricks, Lay the floor");
+    assert!(stage.shows("2 milestones: Buy 10 000 bricks · Lay the floor"), "{}", stage.app.text());
+}
+
+#[test]
+fn reached_on_a_row_inside_asks_first() {
+    let stage = Stage::mountains((130, 40));
+    stage.press(&["enter", "D"]);
+    assert!(!stage.is_celebrating() && stage.shows("is this the top?"), "{}", stage.app.text());
+    stage.press(&["2"]);
+    assert!(stage.is_celebrating());
+}
+
+fn review_with_a_still_goal() -> Stage {
+    let folder = TempDir::new().unwrap();
+    let mut store = Store::open(folder.path(), "desktop").unwrap().with_clock(long_ago);
+    store.commit(Author::Me, vec![big("sail", "Sail", fields! { "begin": "2026-10-01" })]).unwrap();
+    Stage::with(folder, store, (130, 60), Page::Review, false)
+}
+
+#[test]
+fn the_review_is_answered_about_a_still_goal_by_keyboard_and_stays() {
+    let reach: [&[&str]; 3] = [&["O"], &["shift+tab"], &["tab", "tab", "tab", "tab"]];
+    for keys in reach {
+        for (answer, is_done) in [
+            (&["w"][..], (|stage: &Stage| stage.big("Sail").state == State::Waiting) as fn(&Stage) -> bool),
+            (&["d", "d"][..], |stage| stage.saved().big_goals.all.is_empty()),
+            (&["o"][..], |stage| stage.ui.is_typing()),
+        ] {
+            let stage = review_with_a_still_goal();
+            stage.press(keys);
+            stage.press(answer);
+            assert!(is_done(&stage), "{keys:?} {answer:?}\n{}", stage.app.text());
+            assert_eq!(stage.page(), Page::Review);
+        }
+    }
+}
+
+#[test]
+fn a_still_goal_in_the_review_has_the_sign_of_a_tent() {
+    let stage = review_with_a_still_goal();
+    assert!(stage.shows("■ Sail") && !stage.shows("▲ Sail"), "{}", stage.app.text());
+}
+
+#[test]
+fn u_must_2_the_last_milestone_asks_whether_this_is_the_top() {
     let changes = vec![big("sail", "Sail", fields! {}), milestone("one", "sail", "Cross the lake")];
     let stage = Stage::with_big_goals((80, 24), changes);
     stage.press(&["enter", "space"]);
-    assert_eq!(stage.big("Sail").state, State::Reached);
+    let state = |stage: &Stage| (stage.big("Sail").state, stage.big("Sail").milestones_done());
+    assert_eq!(state(&stage), (State::Active, 1));
+    assert!(stage.shows("Sail: is this the top?") && !stage.is_celebrating(), "{}", stage.app.text());
+    assert!(stage.ui.offered_now().unwrap().contains("add another milestone"));
+    stage.press(&["enter"]);
+    stage.app.type_text("Cross the sea");
+    stage.press(&["enter"]);
+    assert_eq!((state(&stage), stage.big("Sail").milestones.len()), ((State::Active, 1), 2));
+    stage.press(&["u", "escape", "space"]);
+    assert!(stage.shows("Sail: is this the top?"), "{}", stage.app.text());
+    stage.press(&["2"]);
     assert!(stage.is_celebrating());
+    assert_eq!(state(&stage), (State::Reached, 1));
     stage.press(&["u"]);
-    let goal = stage.big("Sail");
-    assert_eq!((goal.state, goal.milestones_done()), (State::Active, 0));
+    assert_eq!(state(&stage), (State::Active, 1));
 }
 
 #[test]

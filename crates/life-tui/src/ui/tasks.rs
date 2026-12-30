@@ -669,6 +669,10 @@ impl Ui {
             Pick::TieTo(goal) => self.tie_what_was_asked(targets, goal.as_deref()),
             Pick::TieToANewOne => self.make_a_big_goal_for(targets),
             Pick::TieHere(tied) => self.turn_a_tie(&tied, targets),
+            Pick::TieANewProject(title) => self.tie_a_new_project(&title, targets),
+            Pick::Nothing => {}
+            Pick::TakeUpAgain(goal) => self.take_up_again(&goal),
+            Pick::LineToSave(line) => self.save_the_chosen_line(&line),
             Pick::CountAccount(account) => self.turn_an_account(&account, targets),
             Pick::OpenLink(address) => self.open_address(&address),
             Pick::DropLink(link) => self.drop_link(&link),

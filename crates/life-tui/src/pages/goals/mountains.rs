@@ -59,7 +59,7 @@ fn state_ink(canvas: &Canvas<'_, '_>, goal: &BigGoal) -> Ink {
     }
 }
 
-fn sign_of(goal: &BigGoal) -> &'static str {
+pub fn sign_of(goal: &BigGoal) -> &'static str {
     match goal.state {
         State::Active if goal.is_still() => "■",
         State::Active | State::Reached => "▲",
@@ -111,7 +111,7 @@ pub fn paint(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
     let at = goals.iter().position(|goal| goal.reference == chosen.reference).unwrap_or_default();
     let heights = Heights::of(area);
     let part = part_shown(goals.len(), at, fitting(area.width + EDGE * 2));
-    screen.mountains.is_a_list.set(heights.labels != ROWS_OF_LABELS && !screen.mountains.shows_peaks);
+    screen.mountains.is_a_list.set(heights.labels != ROWS_OF_LABELS && !screen.shows_peaks());
     let picture = Area::new(area.x - EDGE, area.y, area.width + EDGE * 2, heights.picture);
     if heights.picture > 0 {
         paint_range(canvas, picture, screen, (&goals, part.clone(), at));
@@ -124,8 +124,8 @@ pub fn paint(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
     }
     let under = Area::new(area.x, y, area.width, area.bottom() - y);
     match () {
-        () if screen.mountains.shows_peaks => {
-            paint_peak(canvas, under, &goals, (chosen, heights.labels == ROWS_OF_LABELS))
+        () if screen.shows_peaks() => {
+            paint_peak(canvas, under, screen, &goals, (chosen, heights.labels == ROWS_OF_LABELS))
         }
         () if heights.labels == ROWS_OF_LABELS => {
             let rest = goals.len() - shown.len();
@@ -144,6 +144,7 @@ fn paint_range(
     screen: &Screen,
     (goals, part, at): (&[&BigGoal], std::ops::Range<usize>, usize),
 ) {
+    let (hidden_before, hidden_after) = (part.start, goals.len() - part.end);
     let today = screen.data.today.day;
     let lit = screen.mountains.lit.as_ref();
     let shown_of = |goal: &&BigGoal| {
@@ -159,13 +160,12 @@ fn paint_range(
     };
     let shown: Vec<Shown> = goals[part.clone()].iter().map(shown_of).collect();
     let hidden = goals.iter().enumerate().filter(|(at, _)| !part.contains(at)).map(|(_, goal)| goal);
-    let haze: Vec<Shown> =
-        if screen.mountains.shows_peaks { Vec::new() } else { hidden.map(shown_of).collect() };
+    let haze: Vec<Shown> = if screen.shows_peaks() { Vec::new() } else { hidden.map(shown_of).collect() };
     let rays = lit.and_then(|lit| {
         let over = goals[part.clone()].iter().position(|goal| goal.reference == lit.goal)?;
         Some(Rays { over, step: lit.ray().filter(|step| *step < RAYS)? })
     });
-    let sky = match screen.mountains.shows_peaks {
+    let sky = match screen.shows_peaks() {
         true if goals.len() >= LIGHTS_FROM => Sky::Lights,
         true => Sky::Dawn,
         false => Sky::Night,
@@ -190,6 +190,15 @@ fn paint_range(
         screen.mark_row(place, RowId::BigGoal(goal.reference.clone()));
     }
     range.paint(canvas, area, &screen.mountains.ranges);
+    if screen.shows_peaks() {
+        let muted = Ink::new(canvas.palette.muted);
+        if hidden_before > 0 {
+            canvas.text(area.x + EDGE, area.y, &format!("← {hidden_before} more"), muted);
+        }
+        if hidden_after > 0 {
+            canvas.right(area.right() - EDGE, area.y, &format!("{hidden_after} more →"), muted);
+        }
+    }
 }
 
 fn paint_labels(
@@ -409,7 +418,18 @@ fn what_leads<'a>(screen: &'a Screen, goal: &'a BigGoal) -> Vec<Item<'a>> {
     items
 }
 
+fn told_at_the_top(goal: &BigGoal) -> Option<&'static str> {
+    let is_ahead = goal.state == State::Active || goal.state == State::Waiting;
+    (is_ahead && goal.is_at_its_target()).then_some(match goal.way {
+        Way::Milestones => "All milestones done. Space: is it the top?",
+        _ => "The top is reached. Space plants the flag",
+    })
+}
+
 fn pace_of(goal: &BigGoal) -> Option<String> {
+    if goal.is_at_its_target() {
+        return None;
+    }
     let per_week = goal.per_week.filter(|_| matches!(goal.way, Way::Money | Way::Number))?;
     let month = |day: Date| day.strftime("%b %Y").to_string();
     let sign = if per_week > 0.0 { "+" } else { "" };
@@ -430,6 +450,10 @@ fn pace_of(goal: &BigGoal) -> Option<String> {
 fn paint_about(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen, goal: &BigGoal) {
     let palette = canvas.palette;
     let mut y = area.y;
+    if let Some(told) = told_at_the_top(goal) {
+        canvas.hint(area.x, y, &canvas.fit(told, area.width), Ink::new(palette.good).bold());
+        y += 1;
+    }
     let work = (goal.minutes_in_all > 0).then(|| {
         let week = goal.minutes_this_week;
         let week = if week > 0 { format!("{} this week, ", short_length(week)) } else { String::new() };
@@ -439,10 +463,16 @@ fn paint_about(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen, goal: &
         ("Done when", goal.done_when.clone()),
         ("In the way", goal.obstacle.clone()),
         ("Pace", pace_of(goal)),
+        ("Not counted", goal.not_counted.clone()),
         ("Work", work.clone()),
         ("Why", goal.why.clone()),
     ];
-    let missing = goal.why.is_none() || goal.obstacle.is_none();
+    let missing = match (&goal.why, &goal.obstacle) {
+        (None, None) => Some("i adds why it matters and what may stop you"),
+        (None, Some(_)) => Some("i adds why it matters"),
+        (Some(_), None) => Some("i adds what may stop you"),
+        (Some(_), Some(_)) => None,
+    };
     for (label, text) in facts {
         let Some(text) = text else { continue };
         if y >= area.bottom() {
@@ -465,8 +495,8 @@ fn paint_about(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen, goal: &
         paint_links(canvas, Area::new(area.x + LABEL, y, area.width - LABEL, 1), screen, goal);
         y += 1;
     }
-    if missing && y < area.bottom() {
-        let hint = canvas.fit("i adds why it matters and what may stop you", area.width);
+    if let Some(missing) = missing.filter(|_| y < area.bottom()) {
+        let hint = canvas.fit(missing, area.width);
         canvas.hint(area.x, y, &hint, Ink::new(palette.muted));
     }
 }
@@ -518,7 +548,8 @@ fn paint_inside(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen, goal: 
 fn facts_height(goal: &BigGoal) -> i32 {
     let facts =
         [goal.done_when.is_some(), goal.obstacle.is_some(), pace_of(goal).is_some(), goal.why.is_some()];
-    2 * facts.into_iter().map(i32::from).sum::<i32>() + 3
+    let more = [goal.not_counted.is_some(), told_at_the_top(goal).is_some()];
+    2 * facts.into_iter().chain(more).map(i32::from).sum::<i32>() + 3
 }
 
 fn paint_small_list(
@@ -542,8 +573,12 @@ fn paint_small_list(
     list::paint(canvas, room, screen, &rows);
     if has_a_foot {
         let next = chosen.next_milestone().map(|next| format!("   next {}", next.title)).unwrap_or_default();
-        let told = canvas.fit(&format!("{}{next}", number_and_day(chosen)), room.width);
-        canvas.text(room.x, area.bottom() - 1, &told, Ink::new(canvas.palette.muted));
+        let told = match told_at_the_top(chosen) {
+            Some(told) => told.to_owned(),
+            None => chosen.not_counted.clone().unwrap_or(format!("{}{next}", number_and_day(chosen))),
+        };
+        let told = canvas.fit(&told, room.width);
+        canvas.hint(room.x, area.bottom() - 1, &told, Ink::new(canvas.palette.muted));
     }
 }
 
@@ -595,6 +630,7 @@ pub fn time_told(days: i64) -> String {
 fn paint_peak(
     canvas: &mut Canvas<'_, '_>,
     area: Area,
+    screen: &Screen,
     goals: &[&BigGoal],
     (chosen, is_told): (&BigGoal, bool),
 ) {
@@ -619,30 +655,31 @@ fn paint_peak(
     let total = format!("{}{since}{hours}", counted(goals.len(), "peak"));
     y = line(total, y + i32::from(area.height > 6), Ink::new(palette.bright), canvas);
     if y < area.bottom() {
-        let act = Area::new(area.x + 1, y, area.width - 2, 1);
-        canvas.hint(
-            act.x,
-            y,
-            &canvas.fit("Enter shows the day again, z goes back", act.width),
-            Ink::new(palette.muted),
-        );
+        let hint = match screen.has_only_peaks() {
+            true => "O a new big goal. Enter shows the day again",
+            false => "Enter shows the day again, z goes back",
+        };
+        canvas.hint(area.x + 1, y, &canvas.fit(hint, area.width - 2), Ink::new(palette.muted));
     }
 }
 
 fn paint_start(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
     let inner = crate::panel::panel(canvas, area, "Big goals", "", true);
-    let before = canvas.legible_on(Some(canvas.palette.raised));
-    let mut y = inner.y;
+    let palette = canvas.palette;
+    let before = canvas.legible_on(Some(palette.raised));
+    let end = canvas.text(inner.x, inner.y, "O", Ink::new(palette.accent).bold());
+    let end = canvas.text(end + 1, inner.y, "Your first big goal", Ink::new(palette.bright).bold());
+    canvas.press(Area::new(inner.x, inner.y, end - inner.x, 1), Act::AddFilter);
+    let mut y = inner.y + 2;
     for (label, text) in [
         ("What", "The few things of years: Buy a house, Ride across all Japan, 100 000 on YouTube"),
-        ("Start", "Press O. Only the name is asked for, the rest may stay empty"),
+        ("How", "Only the name is asked for, the rest may stay empty"),
         ("Then", "o adds the first step, b ties a project, A adds milestones"),
-        ("Others", "v shows small goals, habits and countdowns"),
     ] {
         y = told_fact(canvas, inner, y, label, text) + i32::from(inner.height > 10);
     }
-    if !screen.data.big_goals.reached().is_empty() {
-        told_fact(canvas, inner, y, "Peaks", "z shows what you reached");
+    if !screen.data.big_goals.let_go.is_empty() {
+        told_fact(canvas, inner, y, "Let go", "z shows what you let go, to take it up again");
     }
     canvas.legible_on(before);
 }

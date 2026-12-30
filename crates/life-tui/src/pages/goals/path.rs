@@ -321,7 +321,7 @@ pub fn step_items<'a>(screen: &'a Screen, goal: &GoalNow) -> Vec<Item<'a>> {
 }
 
 fn paint_add_a_step(canvas: &mut Canvas<'_, '_>, line: Area, screen: &Screen, goal: &GoalNow, room: i32) {
-    let key = screen.key_for_a_step();
+    let key = "o";
     let start = line.right() - canvas.width_of(key) - 1 - canvas.width_of(ADD_A_STEP);
     if screen.reached(&goal.reference).is_some() || line.right() - start > room {
         return;

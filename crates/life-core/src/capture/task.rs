@@ -339,6 +339,8 @@ pub(super) fn task_or_event(line: &Line<'_>, context: Context<'_>) -> Option<Cap
         let meant = context.known.goals.iter().find(|goal| Some(&goal.reference) == target.goal.as_ref());
         parts.goal = parts.goal.or(meant);
     }
+    let is_a_step = context.is_a_step();
+    parts.is_event &= !is_a_step;
     let is_at_a_chosen_time = context.parent.is_none()
         && parts.time.is_none()
         && context.target.is_some_and(|target| target.time.is_some());
@@ -373,7 +375,11 @@ pub(super) fn task_or_event(line: &Line<'_>, context: Context<'_>) -> Option<Cap
         when = Some(first);
     } else if let Some(month) = month_chosen.filter(|_| day.is_none()) {
         fields.extend(fields! { "month": month });
-    } else if day.is_some() || parts.is_event || !(line.is_undated || context.gives_no_day()) {
+    } else if day.is_some()
+        || parts.is_event
+        || is_a_step && parts.time.is_some()
+        || !(line.is_undated || context.gives_no_day())
+    {
         let planned = day.unwrap_or(context.planned);
         fields.extend(fields! { "day": planned });
         when = Some(planned);

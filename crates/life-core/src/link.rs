@@ -99,6 +99,21 @@ pub fn host_of(url: &str) -> Option<String> {
     (!host.is_empty()).then_some(host)
 }
 
+pub fn told_to_an_assistant(change: &Change, told: &str) -> String {
+    if change.kind() == LINK { without_addresses(told) } else { told.to_owned() }
+}
+
+fn without_addresses(line: &str) -> String {
+    let hidden = |word: &str| {
+        let plain = word.trim_end_matches([',', ';', '.', ')']);
+        let begins = plain.find("https://").or_else(|| plain.find("http://"))?;
+        let host = host_of(&plain[begins..])?;
+        Some(format!("{}{host}{}", &plain[..begins], &word[plain.len()..]))
+    };
+    let words = line.split(' ').map(|word| hidden(word).unwrap_or_else(|| word.to_owned()));
+    words.collect::<Vec<_>>().join(" ")
+}
+
 pub fn read(typed: &str) -> Option<(String, Option<String>)> {
     let typed = one_line(typed);
     let (urls, name): (Vec<&str>, Vec<&str>) = typed.split(' ').partition(|word| is_web_address(word));

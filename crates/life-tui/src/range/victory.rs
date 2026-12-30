@@ -24,6 +24,8 @@ const FROM_SHARE: f32 = 0.62;
 const TINY_BELOW: i32 = 23;
 const SMALL_BELOW: i32 = 30;
 const FAINTEST: u8 = 4;
+const MOST_VIVID: f32 = 238.0;
+const LIGHT_YELLOW: Rgb = Rgb(255, 208, 74);
 const SEED_OF_SPARKS: usize = 8;
 const SEED_OF_STARS: usize = 3;
 
@@ -218,8 +220,22 @@ impl Stage {
         if self.palette.is_dark() { WHITE } else { self.palette.bright }
     }
 
+    fn vivid(&self, ink: Rgb) -> Rgb {
+        let Rgb(red, green, blue) = ink;
+        let most = f32::from(red.max(green).max(blue).max(1));
+        let brighter = |part: u8| (f32::from(part) * MOST_VIVID / most).round() as u8;
+        if self.palette.is_dark() { ink } else { Rgb(brighter(red), brighter(green), brighter(blue)) }
+    }
+
+    fn heart_of(&self, ink: Rgb) -> Rgb {
+        if self.palette.is_dark() { ink.mix(WHITE, 0.7) } else { ink.mix(WHITE, 0.35) }
+    }
+
     fn warm(&self) -> Rgb {
-        self.palette.warn.mix(self.light(), if self.palette.is_dark() { 0.3 } else { 0.0 })
+        match self.palette.is_dark() {
+            true => self.palette.warn.mix(WHITE, 0.3),
+            false => self.vivid(self.palette.warn).mix(LIGHT_YELLOW, 0.3),
+        }
     }
 }
 
@@ -322,7 +338,7 @@ impl Victory {
         dots.art(art, (x - width / 2, feet - height), 1, |letter| clothes(palette, letter));
         if moving.has_a_sign {
             let (art, x, y) = self.sign_place(stage);
-            let hue = hue_of(palette, self.goal.hue);
+            let hue = stage.vivid(hue_of(palette, self.goal.hue));
             dots.squares(art, (x, y), stage.sign_scale(), hue);
         }
         scene.put(dots);
@@ -489,8 +505,8 @@ impl Victory {
         time: f32,
     ) -> BTreeMap<(i32, i32), (u8, u8, Rgb)> {
         let palette = stage.palette;
-        let hue = hue_of(palette, self.goal.hue);
-        let third = if palette.is_dark() { hue.mix(WHITE, 0.55) } else { palette.accent };
+        let hue = stage.vivid(hue_of(palette, self.goal.hue));
+        let third = if palette.is_dark() { hue.mix(WHITE, 0.55) } else { stage.vivid(palette.accent) };
         let inks = [hue, stage.warm(), third];
         let mut dots: BTreeMap<(i32, i32), (u8, u8, Rgb)> = BTreeMap::new();
         for Spark { at: (x, y), ink, level } in self.sparks(stage, time) {
@@ -500,7 +516,7 @@ impl Victory {
                 continue;
             };
             let color = match level {
-                0 => inks[ink].mix(stage.light(), 0.7),
+                0 => stage.heart_of(inks[ink]),
                 1 => inks[ink],
                 2 => inks[ink].mix(paper, 0.3),
                 3 => inks[ink].mix(paper, 0.55),
@@ -666,6 +682,17 @@ mod tests {
         };
         let stage = Stage { size: Size { columns, rows }, palette: Palette::default(), is_plain: false };
         (Victory { goal, others: Vec::new(), told: Told::default() }, stage)
+    }
+
+    #[test]
+    fn on_light_paper_the_fireworks_begin_bright_and_never_as_dark_balls() {
+        let (_, stage) = victory(130, 40);
+        let palette = Palette { base: Rgb(239, 241, 245), text: Rgb(76, 79, 105), ..Palette::default() };
+        let stage = Stage { palette, ..stage };
+        for brown in [Rgb(163, 117, 58), Rgb(60, 90, 40), Rgb(30, 102, 245)] {
+            let Rgb(red, green, blue) = stage.heart_of(stage.vivid(brown));
+            assert!(red.max(green).max(blue) >= 220, "{brown:?}");
+        }
     }
 
     #[test]

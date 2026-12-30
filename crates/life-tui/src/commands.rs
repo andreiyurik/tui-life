@@ -34,6 +34,7 @@ pub enum Doing {
     GoalsView(GoalsView),
     Links,
     TieToABigGoal,
+    TakeUpAgain,
     Calm(bool),
     CalendarView(CalendarView),
     Group(Grouping),
@@ -348,6 +349,11 @@ pub fn commands(screen: &Screen, history: History) -> Vec<Command> {
     let ties = screen.list_under_the_cursor().map(|_| {
         Command::new("Tie to a big goal", Doing::TieToABigGoal).about("what it leads to").with_key("b")
     });
+    let taken_up = (!screen.data.big_goals.let_go.is_empty()).then(|| {
+        Command::new("Take up a big goal again", Doing::TakeUpAgain)
+            .about("one of those you let go")
+            .also_found_by("restore bring back dropped let go")
+    });
     let is_calm = screen.tasks.views.is_calm();
     let calm = match is_calm {
         true => Command::new("Motion again", Doing::Calm(false)).about("animations play"),
@@ -403,6 +409,7 @@ pub fn commands(screen: &Screen, history: History) -> Vec<Command> {
         .chain(mountains)
         .chain(links)
         .chain(ties)
+        .chain(taken_up)
         .chain([calm])
         .chain(statistics)
         .chain([list])

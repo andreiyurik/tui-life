@@ -345,7 +345,7 @@ fn run(command: Command, author: Author, wants_json: bool) -> Result<ExitCode, B
             let now = Timestamp::now();
             let all = all_that_waits(&store, reference.as_deref(), now)?;
             if wants_json {
-                say_json(&serde_json::to_value(&all)?);
+                say_json(&all.iter().map(exchange::question).collect());
             } else if let Some(told) = told_of_waiting(&store, reference.as_deref(), now)? {
                 say_as_it_is_laid_out(told + "\n");
                 if all.iter().any(|question| question.is_open(now)) {

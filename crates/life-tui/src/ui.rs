@@ -35,6 +35,7 @@ mod window;
 mod writing;
 
 use crate::bookcase::Thought;
+use crate::choices::{Choice, Pick};
 use crate::form::{Context, Form};
 use crate::history::{History, Turn};
 use crate::keys::{SHORTCUTS, on_us_layout};
@@ -767,6 +768,7 @@ impl Ui {
         };
         let is_a_value = matches!(&*self.0.typing.borrow(), Typing::Value(_));
         let target = Target {
+            names_its_measure: is_a_value,
             is_about_health: is_a_value || (screen.is_on_health() && !screen.is_focused),
             now: Some(self.now().time()),
             ..target
@@ -814,7 +816,15 @@ impl Ui {
         })
     }
 
+    fn meant<'a>(&self, text: &'a str) -> &'a str {
+        let words = self.0.screen.with(Screen::first_words);
+        let is_new = *self.0.typing.borrow() == Typing::New && !words.is_empty();
+        let own = text.strip_prefix(words).filter(|own| is_new && own.trim_start().starts_with("big goal "));
+        own.unwrap_or(text)
+    }
+
     fn show_preview(&self, text: &str) {
+        let text = self.meant(text);
         let preview = match &*self.0.typing.borrow() {
             Typing::Editing(_) => "Enter saves the new text, Esc leaves it as it was".to_owned(),
             Typing::GoToDay => self.told_day(text),
@@ -952,8 +962,12 @@ impl Ui {
         example.to_owned()
     }
 
+    fn is_typing_a_step(&self) -> bool {
+        matches!(*self.0.typing.borrow(), Typing::Step(_) | Typing::BigStep(_))
+    }
+
     fn preview_of(&self, text: &str) -> String {
-        let recipe = recipe_for(text);
+        let recipe = recipe_for(text).filter(|_| !self.is_typing_a_step());
         let is_bare = text.split_whitespace().count() == 1;
         if let Some(recipe) = recipe.filter(|_| is_bare) {
             return match recipe.form {
@@ -1041,6 +1055,7 @@ impl Ui {
     }
 
     fn save_line(&self, text: &str) {
+        let text = self.meant(text);
         if let Some(known) = self.unfinished_goal(text) {
             self.close_capture();
             self.open_form_with("goal", None, Some(known));
@@ -1084,7 +1099,9 @@ impl Ui {
             }
             Typing::Amount(habit, day) => self.log_amount(&text, habit, day),
             Typing::Naming(naming) => self.give_name(naming, &text),
-            Typing::New | Typing::Step(_) => self.add(understood, &text),
+            Typing::New if self.asks_which_goal(&text) => {}
+            Typing::New => self.add(understood, &text),
+            Typing::Step(_) => self.add_a_step(understood),
             Typing::BigStep(goal) => self.add_big_step(&goal, understood, &text),
             Typing::Milestones(goal) => self.add_milestones(&goal, &text),
             Typing::Link(owner) => self.save_link(&owner, &text),
@@ -1124,7 +1141,44 @@ impl Ui {
             self.complain(&format!("Not saved. {reason}"));
             return;
         }
-        let Some(mut capture) = understood else { return };
+        if let Some(capture) = understood {
+            self.keep_new(capture);
+        }
+    }
+
+    fn add_a_step(&self, understood: Option<Capture>) {
+        match understood {
+            Some(capture) => self.keep_new(capture),
+            None => {
+                self.0.is_unsaved.set(true);
+                self.complain("Not saved. Type what to do, like Call Anna tomorrow");
+            }
+        }
+    }
+
+    fn asks_which_goal(&self, text: &str) -> bool {
+        let fits = self.0.screen.with(|screen| capture::goals_it_counts_for(text, &screen.data.known));
+        if fits.len() < 2 {
+            return false;
+        }
+        let choice = |fit: &capture::CountsFor| {
+            Choice::new(&fit.title, Pick::LineToSave(fit.line.clone())).aside(&fit.line)
+        };
+        self.choose("Which goal is this number for?", Vec::new(), fits.iter().map(choice).collect(), None);
+        true
+    }
+
+    pub(super) fn save_the_chosen_line(&self, line: &str) {
+        let capture = self.0.screen.with(|screen| {
+            let target = Target { names_its_measure: true, ..Target::default() };
+            capture::parse_into(line, &target, screen.data.today.day, &screen.data.known)
+        });
+        if let Some(capture) = capture {
+            self.keep_new(capture);
+        }
+    }
+
+    fn keep_new(&self, mut capture: Capture) {
         if is_the_one_thing(&capture) {
             let earlier = self.0.screen.with(Screen::replaced);
             capture
@@ -1218,6 +1272,12 @@ impl Ui {
             });
             let ui = self.clone();
             input.on_submit(move |_, _| {
+                let is_refused = ui.0.form.borrow().as_ref().is_some_and(|form| {
+                    ui.0.screen.with(|screen| form.refuses_the_day(Some(index), &form_context(screen)))
+                });
+                if is_refused {
+                    return;
+                }
                 let asks_more =
                     ui.0.form.borrow().as_ref().is_some_and(|form| form.asks_the_next_after(index));
                 if !asks_more {
@@ -1279,6 +1339,9 @@ impl Ui {
 
     fn save_form(&self, is_only_this_one: bool) {
         let Some(form) = self.0.form.borrow().clone() else { return };
+        if self.0.screen.with(|screen| form.refuses_the_day(None, &form_context(screen))) {
+            return;
+        }
         let changes = self.0.screen.with(|screen| form.changes(&form_context(screen)));
         let Some((changes, change)) =
             changes.and_then(|changes| Some((changes.clone(), changes.last()?.clone())))

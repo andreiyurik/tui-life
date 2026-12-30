@@ -1,4 +1,5 @@
 use super::Ui;
+use crate::keys::{Act, SHORTCUTS};
 use crate::mountains::{LAMP_IS_LIT_AFTER, Lit};
 use crate::pages::goals::time_told;
 use crate::range::victory::{LONG, Showing, Told, Victory};
@@ -7,6 +8,7 @@ use crate::screen::{RowId, Screen, counted};
 use life_core::big_goal::{BigGoal, State, Way};
 use life_core::series::days_between;
 use life_core::text::value_text;
+use opentui::input::Shortcut;
 use opentui::prelude::*;
 use std::time::Duration;
 
@@ -38,6 +40,22 @@ fn told_of(goal: &BigGoal) -> Told {
         when: day.map(|day| format!("{day}, {took}")).unwrap_or(took),
         sums: [hours, steps, reached].into_iter().flatten().collect::<Vec<_>>().join("   "),
     }
+}
+
+fn leaves_everything_as_it_is(key: &KeyEvent) -> bool {
+    let act = SHORTCUTS
+        .iter()
+        .find(|one| one.keys.iter().filter_map(|own| Shortcut::parse(own)).any(|own| key.matches(own)))
+        .map(|one| one.act);
+    act.is_some_and(|act| match act {
+        Act::MoveDown | Act::MoveUp | Act::Longer | Act::Shorter | Act::Close => false,
+        Act::Undo | Act::Go(_) | Act::StopTimer | Act::NextView | Act::Help | Act::Quit => true,
+        act => act.is_a_step(),
+    })
+}
+
+fn told_news(title: &str) -> String {
+    format!("{title} is reached. Enter to see")
 }
 
 impl Ui {
@@ -120,7 +138,7 @@ impl Ui {
             self.show_goals_view(life_core::views::GoalsView::Mountains);
             self.show_peaks(true);
         }
-        is_enter || key.matches("escape")
+        is_enter || !leaves_everything_as_it_is(key)
     }
 
     pub(super) fn light_the_lamp(&self, before: &BigGoal) {
@@ -175,14 +193,15 @@ impl Ui {
         });
         if let Some((goal, title)) = news {
             self.0.screen.update(|screen| screen.mountains.news = Some(goal));
-            self.say(&format!("{title} is reached. Enter to see"));
+            self.say(&told_news(&title));
         }
     }
 
     pub(super) fn see_the_news(&self) -> bool {
         let goal = self.0.screen.with(|screen| {
-            let is_told = screen.message.is_some();
-            screen.big_goal(screen.mountains.news.as_deref()?).filter(|_| is_told).cloned()
+            let told = screen.message.as_ref().map(|message| message.text.as_str());
+            let goal = screen.big_goal(screen.mountains.news.as_deref()?)?;
+            Some(goal).filter(|goal| told == Some(told_news(&goal.title).as_str())).cloned()
         });
         self.0.screen.update(|screen| screen.mountains.news = None);
         if let Some(goal) = &goal {

@@ -1,3 +1,4 @@
+use super::goals::sign_of;
 use super::stacked;
 use crate::canvas::{Area, Canvas, Ink, Mosaic};
 use crate::details::wrap;
@@ -9,7 +10,8 @@ use crate::range::hue_of;
 use crate::screen::{Hit, RowId, Screen, counted};
 use crate::theme::{Palette, Rgb};
 use crate::weeks::{
-    Life, LifeGrid, OnReview, Steps, WEEKS_A_YEAR, WeekOfLife, YearGrid, weeks_of_year, year_of,
+    Life, LifeGrid, MOST_STILL_ASKED, OnReview, Steps, WEEKS_A_YEAR, WeekOfLife, YearGrid, weeks_of_year,
+    year_of,
 };
 use jiff::civil::Date;
 use life_core::big_goal::BigGoal;
@@ -446,13 +448,11 @@ fn paint_list(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen, items: &
     list::paint(canvas, area, screen, items);
 }
 
-const MOST_STILL_ASKED: usize = 2;
-
 type Measure<'a> = &'a dyn Fn(&str) -> i32;
 
 struct Pane<'a> {
     items: Vec<Item<'a>>,
-    questions: [(i32, i32); 3],
+    questions: Vec<(i32, i32)>,
     bars: i32,
 }
 
@@ -491,7 +491,7 @@ fn bring_into_view(
     let sides = Sides::of(area, screen);
     let place = list_of(&sides);
     let pane = pane_of(measure, place, screen, review, sides.below.is_none());
-    let block = pane.questions[question];
+    let Some(block) = pane.questions.get(question).copied() else { return 0 };
     block.0 - list::bring_into_view(screen, place, block, list::height(&pane.items))
 }
 
@@ -517,15 +517,21 @@ fn pane_of<'a>(
         let is_ahead = review.week > screen.data.weeks.running;
         let text = if is_ahead { "This week is still ahead" } else { "Nothing was written that week" };
         items.extend(told_in_lines(measure, text, area.width, Paper::Muted));
-        return Pane { items, questions: [(0, 1); 3], bars: 0 };
+        return Pane { items, questions: Vec::new(), bars: 0 };
     }
     let mut effort = effort_items(measure, area.width, screen, review);
-    effort.extend(big_goal_items(screen, review));
+    let (goals, asked_goals) = big_goal_items(screen, review);
     let questions = question_items(measure, area.width, screen, review);
     let below = if has_lists { ROWS_LEFT_FOR_THE_SUMMARY } else { 0 };
     let asked: i32 = questions.iter().map(|question| list::height(std::slice::from_ref(question))).sum();
     let (gaps, names_of_days) = (5, 1);
-    let taken = list::height(&effort) + asked + gaps + names_of_days + below;
+    let around = asked + gaps + names_of_days + below;
+    if !goals.is_empty() && list::height(&effort) + list::height(&goals) + around < area.height {
+        effort.push(Item::Gap);
+    }
+    let first_goal = effort.len();
+    effort.extend(goals);
+    let taken = list::height(&effort) + around;
     let bars = match &screen.review.answering {
         Some(_) => screen.review.bars.get(),
         None if review.effort.is_empty() => 0,
@@ -537,14 +543,21 @@ fn pane_of<'a>(
         items.push(Item::block(bars + 1, |canvas, area| paint_columns(canvas, area, &review.effort)));
         items.push(Item::Gap);
     }
+    let above = list::height(&items);
+    let place_of = |at: usize| {
+        let [top, end] = [at, at + 1].map(|to| above + list::height(&effort[..first_goal + to]));
+        (top, end)
+    };
+    let places_of_goals: Vec<(i32, i32)> = asked_goals.into_iter().map(place_of).collect();
     items.extend(effort);
-    let mut places = [(0, 1); 3];
-    for (question, place) in questions.into_iter().zip(&mut places) {
+    let mut places = Vec::new();
+    for question in questions {
         items.push(Item::Gap);
         let top = list::height(&items);
         items.push(question);
-        *place = (top, list::height(&items));
+        places.push((top, list::height(&items)));
     }
+    places.extend(places_of_goals);
     if has_lists {
         items.push(Item::Gap);
         items.extend(summary_items(screen, review));
@@ -644,14 +657,17 @@ fn effort_told(effort: &Effort) -> (String, &'static str, String) {
 fn without_told(effort: &Effort, has_goals: bool, is_running: bool) -> Option<String> {
     let what = match effort.counted_in {
         CountedIn::Minutes => "time",
-        CountedIn::Tasks => "finished task",
+        CountedIn::Tasks => "a finished task",
     };
-    let no = if is_running { format!("No {what} yet for") } else { format!("No {what} for") };
+    let without = if is_running { "Waiting for" } else { "Without" };
     match &effort.goals_without[..] {
-        [] if has_goals => Some(format!("Every goal had {}", if what == "time" { "time" } else { "a task" })),
+        [] if has_goals => Some(format!(
+            "Every goal had {}",
+            if effort.counted_in == CountedIn::Minutes { "time" } else { "a task" }
+        )),
         [] => None,
-        [one] => Some(format!("{no} {one}")),
-        [first @ .., last] => Some(format!("{no} {} and {last}", first.join(", "))),
+        [one] => Some(format!("{without} {what}: {one}")),
+        [first @ .., last] => Some(format!("{without} {what}: {} and {last}", first.join(", "))),
     }
 }
 
@@ -694,18 +710,49 @@ fn effort_items<'a>(measure: Measure<'_>, width: i32, screen: &Screen, review: &
 }
 
 fn asked_about<'a>(goal: &'a BigGoal, told: String, screen: &'a Screen) -> Item<'a> {
-    Item::block(2, move |canvas, line| {
+    Item::block(2, move |canvas, line| paint_asked_about(canvas, line, goal, &told, screen))
+}
+
+fn paint_asked_about(canvas: &mut Canvas<'_, '_>, line: Area, goal: &BigGoal, told: &str, screen: &Screen) {
+    let palette = canvas.palette;
+    let title = canvas.fit(&format!("{} {}", sign_of(goal), goal.title), line.width);
+    canvas.text(line.x, line.y, &title, Ink::new(palette.text));
+    canvas.text(line.x + 2, line.y + 1, &canvas.fit(told, line.width - 2), Ink::new(palette.muted));
+    let place = Area { height: 2, ..line };
+    screen.mark(place, Hit::OnBigGoal(OnBigGoal::Look, goal.reference.clone()));
+}
+
+fn question_about<'a>(goal: &'a BigGoal, screen: &'a Screen) -> Item<'a> {
+    let is_chosen = screen.goal_asked_about().is_some_and(|chosen| chosen.reference == goal.reference);
+    Item::block(3, move |canvas, area| {
         let palette = canvas.palette;
-        let title = canvas.fit(&format!("▲ {}", goal.title), line.width);
-        canvas.text(line.x, line.y, &title, Ink::new(palette.text));
-        canvas.text(line.x + 2, line.y + 1, &canvas.fit(&told, line.width - 2), Ink::new(palette.muted));
-        screen.mark(line, Hit::OnBigGoal(OnBigGoal::Look, goal.reference.clone()));
+        let before = canvas.legible_on(Some(if is_chosen { palette.selection } else { palette.base }));
+        if is_chosen {
+            let around = Area::new(area.x - 1, area.y, area.width + 2, area.height);
+            canvas.fill(around, palette.selection);
+            for y in around.y..around.bottom() {
+                canvas.text(around.x, y, "▏", Ink::new(palette.accent));
+            }
+        }
+        paint_asked_about(canvas, area, goal, &goal.told_state(), screen);
+        let answers =
+            [("o", "a step", Act::AddList), ("w", "wait", Act::PickUp), ("dd", "let go", Act::Drop)];
+        let widths = answers.map(|(key, words, _)| canvas.width_of(key) + 1 + canvas.width_of(words));
+        let is_narrow = widths.iter().sum::<i32>() + 8 > area.width;
+        let mut x = area.x + if is_narrow { 0 } else { 2 };
+        for (key, words, act) in answers {
+            let after = canvas.text(x, area.y + 2, key, Ink::new(palette.muted)) + 1;
+            let end = canvas.text(after, area.y + 2, words, Ink::new(palette.accent));
+            let does = Hit::OnBigGoal(OnBigGoal::There(act), goal.reference.clone());
+            screen.mark(Area::new(x, area.y + 2, end - x, 1), does);
+            x = end + if is_narrow { 2 } else { 3 };
+        }
+        canvas.legible_on(before);
     })
 }
 
-fn big_goal_items<'a>(screen: &'a Screen, review: &'a Review) -> Vec<Item<'a>> {
+fn big_goal_items<'a>(screen: &'a Screen, review: &'a Review) -> (Vec<Item<'a>>, Vec<usize>) {
     let goals = &screen.data.big_goals;
-    let is_the_last = review.week >= screen.data.weeks.under_review;
     let amount = |amount: u32| match review.effort.counted_in {
         CountedIn::Minutes => short(amount),
         CountedIn::Tasks => counted(amount as usize, "task"),
@@ -729,32 +776,20 @@ fn big_goal_items<'a>(screen: &'a Screen, review: &'a Review) -> Vec<Item<'a>> {
             let bar = ((spent * widest as u32).div_ceil(most) as i32).max(1);
             let ink = Ink::new(hue_of(palette, goal.hue));
             canvas.text(end - widest, line.y, &"▀".repeat(bar as usize), ink);
-            let title =
-                canvas.fit(&format!("▲ {}", goal.title), line.width - widest - (line.right() - end) - 2);
+            let title = canvas.fit(
+                &format!("{} {}", sign_of(goal), goal.title),
+                line.width - widest - (line.right() - end) - 2,
+            );
             canvas.text(line.x, line.y, &title, Ink::new(palette.text));
             screen.mark(line, look(goal));
         }));
     }
-    if !is_the_last {
-        return items;
+    if !screen.asks_about_goals(review.week) {
+        return (items, Vec::new());
     }
-    let still: Vec<&BigGoal> = goals.still().into_iter().take(MOST_STILL_ASKED).collect();
-    for goal in still.iter().copied() {
-        items.push(asked_about(goal, goal.told_state(), screen));
-        let acts = [("a step", Act::AddList), ("wait", Act::PickUp), ("let go", Act::Drop)];
-        items.push(Item::block(1, move |canvas, line| {
-            let mut x = line.x + 2;
-            for (words, act) in acts {
-                if x + canvas.width_of(words) > line.right() {
-                    break;
-                }
-                let end = canvas.text(x, line.y, words, Ink::new(canvas.palette.accent));
-                let does = Hit::OnBigGoal(OnBigGoal::There(act), goal.reference.clone());
-                screen.mark(Area::new(x, line.y, end - x, 1), does);
-                x = end + 3;
-            }
-        }));
-    }
+    let still = screen.goals_asked_about();
+    let asked = (items.len()..items.len() + still.len()).collect();
+    items.extend(still.iter().map(|goal| question_about(goal, screen)));
     let is_told = |goal: &&BigGoal| still.iter().any(|still| still.reference == goal.reference);
     for goal in goals.with_an_old_number().filter(|goal| !is_told(goal)).take(MOST_STILL_ASKED) {
         let day = goal.points.last().map(|(day, _)| day.strftime("number from %-d %b").to_string());
@@ -771,7 +806,7 @@ fn big_goal_items<'a>(screen: &'a Screen, review: &'a Review) -> Vec<Item<'a>> {
             screen,
         ));
     }
-    items
+    (items, asked)
 }
 
 fn tone_of_rest(palette: Palette) -> Rgb {

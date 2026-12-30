@@ -182,7 +182,7 @@ fn goals(screen: &Screen) -> Meter {
     let share = |count: usize| count as f32 / goals.len() as f32;
     Meter {
         value: format!("{on_track}/{}", goals.len()),
-        notes: alone([if behind == 0 { "on track".to_owned() } else { format!("{behind} behind") }]),
+        notes: alone([if behind == 0 { "on track".to_owned() } else { format!("{behind} slower") }]),
         is_good: Some(behind == 0),
         good: share(on_track),
         behind: share(behind),

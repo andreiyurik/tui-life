@@ -372,14 +372,14 @@ fn late_is_never_green() {
         let color = stage.app.render().cell(x as u32, y as u32).unwrap().fg;
         Rgb(color.r, color.g, color.b)
     };
-    assert_ne!(days("2 days late"), days("8 days early"));
-    assert_eq!(days("116 days late"), palette.warn);
+    assert_ne!(days("2 days later"), days("8 days early"));
+    assert_eq!(days("116 days later"), palette.warn);
 }
 
 #[test]
 fn in_a_small_window_every_goal_tells_how_it_goes_and_the_dots_are_explained_once() {
     let stage = Stage::demo_goals((80, 24));
-    for text in ["2 days late", "8 days early", "116 days late"] {
+    for text in ["2 days later", "8 days early", "116 days later"] {
         assert!(stage.shows(text), "{text}\n{}", stage.app.text());
     }
     assert_eq!(stage.app.text().matches("dot").count(), 1);

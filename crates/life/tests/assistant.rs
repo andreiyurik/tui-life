@@ -242,3 +242,109 @@ fn the_guide_has_topics_and_a_refused_change_names_one() {
     assert!(refused(folder, &[&wrong[..], &["--llm"]].concat()).contains("life guide habits"));
     assert!(!refused(folder, &wrong).contains("life guide"));
 }
+
+const NEVER_TOLD: &str = "SECRETKEY";
+
+fn never_told(what: &[&str], output: &Output) {
+    for stream in [&output.stdout, &output.stderr] {
+        let told = String::from_utf8_lossy(stream);
+        assert!(!told.contains(NEVER_TOLD) && !told.contains("token=1"), "{what:?}: {told}");
+    }
+}
+
+#[test]
+fn must_1_no_command_tells_an_assistant_the_address_of_a_link() {
+    const NEED_ANOTHER_DEVICE_OR_THE_NET: [&str; 4] = ["sync", "devices", "garmin", "mcp"];
+    let folder = TempDir::new().unwrap();
+    let folder = folder.path();
+    said(folder, &["add", "project Site", "big goal Buy a house"]);
+    let address = |name: &str| format!("url=https://docs.example.com/d/{NEVER_TOLD}{name}?token=1");
+    let (bare, named, of_goal) = (address("1"), address("2"), address("3"));
+    said(folder, &["set", "link", "one", "list=site", &bare]);
+    said(folder, &["set", "link", "two", "list=site", "name=Plan", &named]);
+    said(folder, &["set", "link", "three", "big_goal=buy-a-house", &of_goal]);
+    let asked: &[&[&str]] = &[
+        &["set", "link", "one", "name=X"],
+        &["set", "link", "two", "url=https://docs.example.com/x"],
+        &["set", "link", "two", "url=wrong"],
+        &["set", "link", "two", "list=nowhere"],
+        &["set", "link", "new", "list=site", "url=https://docs.example.com/y"],
+        &["set", "link", "newer", "list=site", "url=https://docs.example.com/z"],
+        &["drop", "link", "one"],
+        &["drop", "link", "three"],
+        &["drop", "link", "nothing"],
+        &["add", "SECRETS are safe"],
+        &["today"],
+        &["today", "--json"],
+        &["context"],
+        &["context", "large", "money", "health"],
+        &["context", "large", "--json"],
+        &["show", "site"],
+        &["show", "one"],
+        &["show", "two", "--json"],
+        &["show", "buy-a-house"],
+        &["show", "buy-a-house", "--json"],
+        &["show", "project", "site", "all"],
+        &["show", "project", "site", "--json"],
+        &["show", "projects", "--json"],
+        &["show", "big-goals", "all"],
+        &["show", "big-goals", "--json"],
+        &["show", "review", "--json"],
+        &["show", "needs", "--json"],
+        &["find", "docs"],
+        &["find", "docs", "--json"],
+        &["find", "plan", "--json"],
+        &["status"],
+        &["due"],
+        &["remind", "--once"],
+        &["list", "link"],
+        &["list", "big_goal"],
+        &["waiting"],
+        &["waiting", "--json"],
+        &["undo"],
+        &["undo", "word"],
+        &["redo"],
+        &["check"],
+        &["schema"],
+        &["ledger"],
+        &["guide"],
+        &["help"],
+    ];
+    for arguments in asked {
+        never_told(arguments, &life(folder, &[*arguments, &["--llm"]].concat()));
+    }
+    for (address, line) in [
+        ("\"docs.example.com\"", "{\"do\":\"drop\",\"kind\":\"link\",\"ref\":\"two\"}"),
+        ("a wrong line", "{\"do\":\"set\",\"kind\":\"link\",\"ref\":\"two\",\"fields\":{\"url\":7}}"),
+    ] {
+        let mut apply = command(folder, &["apply", "--llm"]);
+        let apply = apply.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn();
+        let mut apply = apply.unwrap();
+        apply.stdin.take().unwrap().write_all(line.as_bytes()).unwrap();
+        never_told(&["apply", address], &apply.wait_with_output().unwrap());
+    }
+    let every: Value = serde_json::from_str(&said(folder, &["waiting", "--json"])).unwrap();
+    assert!(every.as_array().unwrap().len() >= 5, "{every}");
+    assert!(every.to_string().contains("docs.example.com"), "{every}");
+    for question in every.as_array().unwrap() {
+        let reference = question["ref"].as_str().unwrap();
+        for more in [&[][..], &["--json"][..]] {
+            let arguments = [&["waiting", reference], more].concat();
+            never_told(&arguments, &life(folder, &arguments));
+        }
+        never_told(&["undo", reference], &life(folder, &["undo", reference, "--llm"]));
+    }
+    let yes_or_no = |words: &str| said(folder, &["find", words, "--llm"]).contains("(list site)");
+    assert!(yes_or_no("docs.example") && !yes_or_no("SECRETKEY1") && !yes_or_no("token=1"));
+    said(folder, &["drop", "link", "one"]);
+    never_told(&["undo"], &life(folder, &["undo"]));
+    let help = said(folder, &["help"]);
+    let known = help.lines().filter_map(|line| line.strip_prefix("life ")?.split(' ').next());
+    let known = known.filter(|word| word.chars().all(char::is_alphabetic) && !word.is_empty());
+    let left_out = known.filter(|word| {
+        !NEED_ANOTHER_DEVICE_OR_THE_NET.contains(word)
+            && *word != "apply"
+            && asked.iter().all(|asked| asked[0] != *word)
+    });
+    assert_eq!(left_out.collect::<Vec<_>>(), Vec::<&str>::new());
+}

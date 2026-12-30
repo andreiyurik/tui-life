@@ -357,3 +357,76 @@ fn marks_of_direction_in_a_title_reach_no_agent_as_they_are() {
         assert!(told.contains("Evil") && !told.contains('\u{202e}'), "{tool}: {told}");
     }
 }
+
+fn with_secret_links(home: &Home) {
+    let link = |on: &str, owner: &str, name: Option<&str>, key: &str| {
+        let mut fields = fields! { "url": format!("https://docs.example.com/d/SECRETKEY{key}?token=1") };
+        fields.insert(on.to_owned(), json!(owner));
+        fields.extend(name.map(|name| ("name".to_owned(), json!(name))));
+        Change::set("link", key, fields)
+    };
+    let goal = home.store().records("big_goal").next().unwrap().reference.clone();
+    let links = vec![
+        link("list", "work", None, "one"),
+        link("list", "work", Some("Plan"), "two"),
+        link("big_goal", &goal, None, "three"),
+    ];
+    home.store().commit(Author::Me, links).unwrap();
+}
+
+fn every_call(tool: &str) -> Vec<Value> {
+    match tool {
+        "context" => vec![json!({}), json!({ "size": "large", "with": ["money", "health"] })],
+        "show" => {
+            let areas = life_core::exchange::AREAS.iter().map(|area| json!({ "area": area }));
+            let which = areas.clone().map(|area| json!({ "area": area["area"], "which": "all" }));
+            let refs = ["one", "two", "three", "work"].map(|reference| json!({ "ref": reference }));
+            let project = json!({ "area": "project", "which": "work" });
+            areas.chain(which).chain(refs).chain([project]).collect()
+        }
+        "find" => ["docs", "plan", "secretkey", "token"].map(|words| json!({ "words": words })).into(),
+        "list" => vec![
+            json!({ "kind": "link" }),
+            json!({ "kind": "link", "text": "secretkey" }),
+            json!({ "kind": "big_goal" }),
+        ],
+        "schema" => vec![json!({ "kind": "link" })],
+        "guide" => vec![json!({}), json!({ "topic": "projects" })],
+        "add" => vec![json!({ "lines": ["Look at the plan"] })],
+        "change" => vec![
+            json!({ "changes": [{ "do": "set", "kind": "link", "ref": "one", "fields": { "name": "X" } }] }),
+            json!({ "changes": [{ "do": "set", "kind": "link", "ref": "two", "fields": { "url": "https://a.example" } }] }),
+            json!({ "changes": [{ "do": "set", "kind": "link", "ref": "two", "fields": { "url": "wrong" } }] }),
+            json!({ "changes": [{ "do": "drop", "kind": "link", "ref": "three" }] }),
+        ],
+        "undo" => vec![json!({}), json!({ "change": "word" })],
+        "waiting" => vec![json!({}), json!({ "ref": "nothing" })],
+        other => panic!("say how {other} is asked, it may tell an address"),
+    }
+}
+
+#[test]
+fn must_1_no_tool_tells_an_assistant_the_address_of_a_link() {
+    let outside = home();
+    let (agreed, _desk, notes) = Home::answering(Answer::Saved(vec!["one".to_owned()]));
+    let (refused, _other_desk, _inbox) = Home::answering(Answer::Refused("not now".to_owned()));
+    for home in [&outside, &agreed, &refused] {
+        with_secret_links(home);
+        for tool in home.tools.offered() {
+            for given in every_call(tool.name) {
+                let told = home.tools.call(tool.name, &given);
+                let text = format!("{told:?}");
+                assert!(!text.contains("SECRETKEY") && !text.contains("token=1"), "{}: {text}", tool.name);
+                let finds = given["text"] == "secretkey" || given["words"] == "secretkey";
+                assert!(!finds || !text.contains("example"), "{}: {text}", tool.name);
+            }
+        }
+    }
+    let waiting = outside.tools.call("waiting", &json!({})).unwrap();
+    assert!(waiting.contains("docs.example.com"), "{waiting}");
+    let shown = notes.try_iter().filter_map(|note| match note {
+        Note::Asks { told, .. } => Some(told.join("\n")),
+        _ => None,
+    });
+    assert!(shown.collect::<String>().contains("SECRETKEYone"), "the person sees the whole address");
+}

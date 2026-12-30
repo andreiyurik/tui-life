@@ -166,6 +166,10 @@ impl Ui {
         self.place_chooser();
     }
 
+    pub(super) fn make_in_chooser(&self, maker: Maker) {
+        self.0.chooser.list.update(|list| list.make_with(maker));
+    }
+
     pub(super) fn aim_the_chooser_at(&self, target: &str) {
         *self.0.chooser.targets.borrow_mut() = vec![target.to_owned()];
     }

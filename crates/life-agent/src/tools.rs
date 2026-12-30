@@ -1,5 +1,4 @@
 use crate::consent::{needs_consent, never_from_an_assistant};
-use crate::describe::describe;
 use crate::desk::{self, Answer, Note};
 use crate::outside::{self, Client, IN_THE_CHAT};
 use crate::preferences::Preferences;
@@ -8,7 +7,7 @@ use jiff::civil::Date;
 use life_core::action::{as_meant_or_told, one_star_a_day};
 use life_core::caller::Caller;
 use life_core::context::{Asked, Context, LARGE};
-use life_core::event::{Origin, Value};
+use life_core::event::{Fields, Origin, Value};
 use life_core::guide;
 use life_core::location::{Location, state_folder};
 use life_core::need::counted;
@@ -446,9 +445,10 @@ impl Tools {
             let holds = |wanted: &String| {
                 let has =
                     |value: &Value| value.as_str().is_some_and(|text| text.to_lowercase().contains(wanted));
-                record
-                    .fields
-                    .values()
+                let shown = exchange::record(record);
+                let shown = shown.as_object().into_iter().flat_map(Fields::iter);
+                shown
+                    .map(|(_, value)| value)
                     .any(|value| has(value) || value.as_array().is_some_and(|all| all.iter().any(has)))
             };
             let day = day_of(record);
@@ -491,9 +491,10 @@ impl Tools {
         if !self.asks_always() && !needs_consent(&changes, store) {
             return self.commit(store, client, changes);
         }
-        let told = outside::told(&changes, store);
-        let answer =
-            desk::ask(socket, changes, told.clone()).map_err(|error| format!("{NOBODY_TO_ASK} ({error})"))?;
+        let told = outside::told_to_an_assistant(&changes, store);
+        let told_to_the_person = outside::told(&changes, store);
+        let answer = desk::ask(socket, changes, told_to_the_person)
+            .map_err(|error| format!("{NOBODY_TO_ASK} ({error})"))?;
         match answer {
             Answer::Saved(references) => Ok(receipt("The person agreed. Saved", &told, &references)),
             Answer::Refused(said) if said.is_empty() => {
@@ -505,7 +506,7 @@ impl Tools {
     }
 
     fn commit(&self, store: &mut Store, client: Client<'_>, changes: Vec<Change>) -> Result<String, String> {
-        let told: Vec<String> = changes.iter().map(|change| describe(change, store)).collect();
+        let told = outside::told_to_an_assistant(&changes, store);
         let references = store
             .commit_from(Author::Llm, Some(Origin::of(client.name)), |_| Ok(changes))
             .map_err(|error| error.to_string())?;

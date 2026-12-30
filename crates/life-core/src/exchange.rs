@@ -1,8 +1,9 @@
 use crate::arrange::{Arrangement, Group, GroupKey, Grouping, columns, groups};
+use crate::big_goal::BigGoal;
 use crate::brief;
 use crate::calendar::{Plan, day_to_go, period_from_text};
 use crate::caller::Caller;
-use crate::event::Fields;
+use crate::event::{Change, Fields};
 use crate::filter::Filter;
 use crate::find::{DayTyped, Index, State, Thing, What, day_told};
 use crate::focus::{Period, Share};
@@ -26,6 +27,7 @@ use crate::tasks::Tasks;
 use crate::text::{length_text, one_line, shortened};
 use crate::today::Entry;
 use crate::views::TasksView;
+use crate::waiting::Question;
 use jiff::civil::{Date, DateTime, Time};
 use jiff::{ToSpan, Zoned};
 use serde::Serialize;
@@ -528,19 +530,23 @@ pub struct Findings {
     pub things: Vec<Found>,
 }
 
-fn is_an_address(thing: &Thing, line: &str) -> bool {
-    let shown = line.trim_start_matches('…');
-    let may_have_links = !["entry", "item"].contains(&thing.what.kind());
-    may_have_links && thing.body.lines().any(|own| own.contains("://") && own.contains(shown))
-}
-
 pub fn find(store: &Store, snapshot: &Snapshot, words: &str, most: usize) -> Findings {
-    let index = Index::of(store, snapshot);
+    let index = Index::for_an_assistant(store, snapshot);
     let (typed, matches) = index.find(words, most);
+    let private_big_goal = |thing: &Thing| match &thing.what {
+        What::BigGoal(goal) | What::Milestone { big_goal: goal, .. } => {
+            snapshot.big_goals.get(goal).and_then(BigGoal::private)
+        }
+        _ => None,
+    };
+    let is_about_a_big_sum = |thing: &Thing| private_big_goal(thing).is_some();
     let found = |thing: &Thing| Found {
         kind: thing.what.kind(),
         reference: thing.what.reference(),
-        title: thing.title.clone(),
+        title: match thing.what {
+            What::Milestone { .. } if is_about_a_big_sum(thing) => "A milestone".to_owned(),
+            _ => thing.title.clone(),
+        },
         sort: thing.sort,
         state: match thing.state {
             State::Open => None,
@@ -548,9 +554,10 @@ pub fn find(store: &Store, snapshot: &Snapshot, words: &str, most: usize) -> Fin
         },
         place: thing.place.clone(),
         day: thing.day,
-        line: thing.line_found(&typed).map(|(line, _)| line).filter(|line| !is_an_address(thing, line)),
+        line: thing.line_found(&typed).map(|(line, _)| line).filter(|_| !is_about_a_big_sum(thing)),
         private: match &thing.what {
             What::Goal(reference) => snapshot.private_goals.get(reference).copied(),
+            What::BigGoal(_) | What::Milestone { .. } => private_big_goal(thing),
             what => Private::of_kind(what.kind()),
         },
     };
@@ -639,12 +646,32 @@ pub fn record(record: &Record) -> Value {
     let mut fields = Fields::new();
     fields.insert("ref".to_owned(), json!(record.reference));
     fields.extend(record.fields.clone());
-    if let Some(address) = fields.get("url").and_then(Value::as_str) {
-        let host = host_of(address).unwrap_or_default();
-        fields.remove("url");
+    Value::Object(without_its_address(fields))
+}
+
+fn without_its_address(mut fields: Fields) -> Fields {
+    if let Some(address) = fields.remove("url") {
+        let host = address.as_str().and_then(host_of).unwrap_or_default();
         fields.insert("host".to_owned(), json!(host));
     }
-    Value::Object(fields)
+    fields
+}
+
+fn change(change: &Change) -> Value {
+    let mut change = change.clone();
+    if let Change::Set { fields, .. } = &mut change {
+        *fields = without_its_address(std::mem::take(fields));
+    }
+    as_json(&change)
+}
+
+pub fn question(question: &Question) -> Value {
+    let mut told = as_json(question);
+    let before = question.before().iter().cloned();
+    told["changes"] = question.changes.iter().map(change).collect();
+    told["told"] = json!(question.told_to_an_assistant());
+    told["before"] = before.map(|fields| json!(fields.map(without_its_address))).collect();
+    told
 }
 
 fn as_json(view: &impl Serialize) -> Value {

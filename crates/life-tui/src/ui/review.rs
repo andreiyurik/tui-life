@@ -20,7 +20,17 @@ impl Ui {
         if !self.is_on_review() {
             return false;
         }
-        let question = self.0.screen.with(|screen| screen.review.question);
+        let (question, last) =
+            self.0.screen.with(|screen| (screen.stop_of_review(), screen.stops_of_review() - 1));
+        let asked = self.0.screen.with(|screen| screen.goal_asked_about().map(|goal| goal.reference.clone()));
+        if let Some(goal) = &asked {
+            match act {
+                Act::Toggle => return self.answer_about(goal, Act::AddList),
+                Act::AddList | Act::PickUp | Act::Drop | Act::Open => return self.answer_about(goal, act),
+                Act::Edit | Act::EditAll => return self.answer_about(goal, Act::Open),
+                _ => {}
+            }
+        }
         match act {
             Act::Down if question.is_some() => self.step_question(1),
             Act::Up if question.is_some() => self.step_question(-1),
@@ -34,10 +44,10 @@ impl Ui {
                 self.jump();
                 self.go_to_week(self.today());
             }
-            Act::NextPane if question == Some(QUESTIONS.len() - 1) => self.leave_questions(),
+            Act::NextPane if question == Some(last) => self.leave_questions(),
             Act::PreviousPane if question == Some(0) => self.leave_questions(),
             Act::NextPane => self.step_question(1),
-            Act::PreviousPane if question.is_none() => self.choose_question(QUESTIONS.len() - 1),
+            Act::PreviousPane if question.is_none() => self.choose_question(last),
             Act::PreviousPane => self.step_question(-1),
             Act::TakeBreak => self.choose_days_value(DaysPart::Born),
             Act::AddList => self.plan_the_answer(),
@@ -50,14 +60,25 @@ impl Ui {
     }
 
     fn look_at_a_still_goal(&self) {
-        let still = self
-            .0
-            .screen
-            .with(|screen| screen.data.big_goals.still().first().map(|goal| goal.reference.clone()));
-        match still {
-            Some(goal) => self.do_on_big_goal(OnBigGoal::Look, &goal),
-            None => self.say("Every big goal moved lately"),
+        if self.0.screen.with(|screen| screen.data.big_goals.still().is_empty()) {
+            self.say("Every big goal moved lately");
+            return;
         }
+        if self.0.screen.with(|screen| screen.goals_asked_about().is_empty()) {
+            self.go_to_week(self.today());
+        }
+        self.choose_question(QUESTIONS.len());
+    }
+
+    pub(super) fn answer_about(&self, goal: &str, act: Act) -> bool {
+        let Some(goal) = self.0.screen.with(|screen| screen.big_goal(goal).cloned()) else { return false };
+        match act {
+            Act::AddList => self.start_a_big_step(&goal),
+            Act::PickUp => self.wait_or_go_on(&goal),
+            Act::Drop => self.let_big_goal_go(&goal),
+            _ => self.do_on_big_goal(OnBigGoal::Look, &goal.reference),
+        }
+        true
     }
 
     fn step_weeks(&self, act: Act) {
@@ -91,10 +112,10 @@ impl Ui {
     }
 
     fn step_question(&self, by: isize) {
-        let now = self.0.screen.with(|screen| screen.review.question);
+        let (now, stops) = self.0.screen.with(|screen| (screen.stop_of_review(), screen.stops_of_review()));
         match now {
             None => self.choose_question(self.asked_question()),
-            Some(now) if by > 0 && now + 1 == QUESTIONS.len() => self.scroll_the_week(LINES_A_STEP),
+            Some(now) if by > 0 && now + 1 == stops => self.scroll_the_week(LINES_A_STEP),
             Some(now) => self.choose_question(now.saturating_add_signed(by)),
         }
     }

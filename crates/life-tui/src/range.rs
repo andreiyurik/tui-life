@@ -243,19 +243,19 @@ impl Range {
 
     fn with_lights(&self, sky: Rgb, column: i32, row: i32) -> Rgb {
         let (x, y, rows) = (column as f32 + 0.5, row as f32 + 0.5, self.rows());
-        let curtains = [(0.13, self.palette.good, 0.062), (0.25, hue_of(self.palette, 2), 0.047)];
+        let curtains = [(0.16, self.palette.good, 0.031), (0.3, hue_of(self.palette, 2), 0.023)];
         let lit = |sky: Rgb, (at, (base, tone, speed)): (usize, (f32, Rgb, f32))| {
             let turn = x * speed;
             let middle =
                 rows * (base + 0.07 * (turn + at as f32 * 2.0).sin() + 0.035 * (turn * 2.7 + 1.0).sin());
-            let ray = ((x / 1.5 + at as f32).floor() * 7.0).rem_euclid(5.0) / 5.0 * 0.35;
-            let up = (middle - y) / (rows * 0.2) / (1.0 - ray);
-            match up {
-                0.0..0.3 => sky.mix(tone, 0.3),
-                0.3..0.65 => sky.mix(tone, 0.2),
-                0.65..1.0 => sky.mix(tone, 0.1),
-                _ => sky,
-            }
+            let ray = 0.16 * (1.0 + (x * 0.19 + at as f32 * 1.7).sin());
+            let up = (middle - y) / (rows * 0.26) / (1.0 - ray);
+            let light = match up {
+                -0.12..0.0 => 1.0 + up / 0.12,
+                0.0..1.0 => (1.0 - up).powf(1.4),
+                _ => 0.0,
+            };
+            sky.mix(tone, (light * 8.0).round() / 8.0 * 0.26)
         };
         curtains.into_iter().enumerate().fold(sky, lit)
     }

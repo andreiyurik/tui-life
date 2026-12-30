@@ -3,6 +3,7 @@ use crate::page::Page;
 use crate::screen::{RowId, Screen};
 use jiff::ToSpan;
 use jiff::civil::Date;
+use life_core::big_goal::BigGoal;
 use life_core::review::{Review, ReviewNote, Weeks, monday_of};
 use life_core::series::days_between;
 use std::cell::{Cell, RefCell};
@@ -11,6 +12,7 @@ pub const QUESTIONS: [&str; 3] = ["What went well?", "What will you change?", "W
 const QUESTIONS_THEN: [&str; 3] = ["What went well?", "What did you want to change?", "What mattered next?"];
 pub const WEEKS_A_YEAR: i32 = 52;
 pub const YEARS_BETWEEN_GAPS: i32 = 10;
+pub const MOST_STILL_ASKED: usize = 2;
 const DAYS_A_WEEK: i64 = 7;
 const QUARTER: i32 = 13;
 const LONGEST_YEAR: i32 = 53;
@@ -214,7 +216,31 @@ impl Screen {
     }
 
     pub fn question(&self, review: &Review) -> Option<usize> {
-        self.review.question.or_else(|| Self::answers_of(review).iter().position(Option::is_none))
+        let chosen = self.review.question.filter(|question| *question < QUESTIONS.len());
+        chosen.or_else(|| Self::answers_of(review).iter().position(Option::is_none))
+    }
+
+    pub fn asks_about_goals(&self, week: Date) -> bool {
+        week >= self.data.weeks.under_review
+    }
+
+    pub fn goals_asked_about(&self) -> Vec<&BigGoal> {
+        let mut still = self.data.big_goals.still();
+        still.truncate(if self.asks_about_goals(self.shown_week()) { MOST_STILL_ASKED } else { 0 });
+        still
+    }
+
+    pub fn stops_of_review(&self) -> usize {
+        QUESTIONS.len() + self.goals_asked_about().len()
+    }
+
+    pub fn stop_of_review(&self) -> Option<usize> {
+        self.review.question.filter(|stop| *stop < self.stops_of_review())
+    }
+
+    pub fn goal_asked_about(&self) -> Option<&BigGoal> {
+        let at = self.stop_of_review()?.checked_sub(QUESTIONS.len())?;
+        self.goals_asked_about().get(at).copied()
     }
 
     pub fn questions(&self, week: Date) -> [&'static str; 3] {
@@ -251,6 +277,11 @@ impl Screen {
             return vec![("Enter", "save, next question"), ("Tab", "next"), ("Esc", "leave")];
         }
         let mut hints = vec![("?", "all keys")];
+        if self.goal_asked_about().is_some() {
+            hints.extend([("o", "a step"), ("w", "let it wait"), ("dd", "let it go"), ("Enter", "the goal")]);
+            hints.extend([("j k", "question"), ("Esc", "the weeks"), ("u", "undo")]);
+            return hints;
+        }
         if self.review.question.is_some() {
             hints.extend([("j k", "question"), ("Esc", "the weeks")]);
         } else {

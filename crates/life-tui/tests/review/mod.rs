@@ -114,7 +114,7 @@ fn the_time_on_goals_comes_from_focus_through_tasks_subtasks_and_habits() {
     let effort = stage.saved().review.effort;
     assert_eq!(effort.counted_in, CountedIn::Minutes);
     assert_eq!(effort.goals_without, ["Weigh 78 kg", "Save 12 000 USD"]);
-    assert!(stage.shows("on goals") && stage.shows("No time yet for Weigh 78 kg"));
+    assert!(stage.shows("on goals") && stage.shows("Waiting for time: Weigh"));
 }
 
 #[test]

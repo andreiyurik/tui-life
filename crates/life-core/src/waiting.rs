@@ -2,6 +2,7 @@ use crate::caller::Caller;
 use crate::clock::Stamp;
 use crate::error::{Error, Result};
 use crate::event::{Action, Author, Change, Fields, Origin, Value};
+use crate::link::told_to_an_assistant;
 use crate::location::{locked, replace_file};
 use crate::need::counted;
 use crate::private::Private;
@@ -163,6 +164,16 @@ impl Question {
         }
     }
 
+    pub fn told_to_an_assistant(&self) -> Vec<String> {
+        let taken_stars = self.told.len().saturating_sub(self.changes.len());
+        let own = self.told_with_its_change().map(|(change, told)| told_to_an_assistant(change, told));
+        self.told.iter().take(taken_stars).cloned().chain(own).collect()
+    }
+
+    pub(crate) fn before(&self) -> &[Option<Fields>] {
+        &self.before
+    }
+
     pub fn in_short(&self) -> String {
         let count = counted(self.changes.len() as i64, "change");
         format!("{} wants to save {count}", self.quoted_asker())
@@ -249,7 +260,7 @@ pub fn in_one_line(all: &[Question], caller: Caller) -> Option<String> {
     let is_open = |change: &Change| Private::of_kind(change.kind()).is_none() && change.kind() != "goal";
     let open: Vec<String> = every()
         .filter(|(change, _)| is_open(change))
-        .map(|(_, told)| shortened(told, LETTERS_IN_ONE_LINE))
+        .map(|(change, told)| shortened(&told_to_an_assistant(change, told), LETTERS_IN_ONE_LINE))
         .collect();
     let more = open.len().saturating_sub(MOST_IN_ONE_LINE);
     let more = (more > 0).then(|| format!("{more} more"));

@@ -15,6 +15,7 @@ use life_core::event::Value;
 use life_core::layout::us_key;
 use life_core::project::Project;
 use life_core::repeat::Repeat;
+use life_core::views::GoalsView;
 use opentui::prelude::*;
 use std::time::{Duration, Instant};
 
@@ -483,7 +484,12 @@ impl Ui {
             Hit::ShowTask(task) => self.show_in_list_of(&task),
             Hit::OnGoal(what, goal) => self.do_on_goal(what, &goal),
             Hit::OnBigGoal(what, goal) => self.do_on_big_goal(what, &goal),
-            Hit::GoalsView(view) => self.show_goals_view(view),
+            Hit::GoalsView(view) => {
+                self.show_goals_view(view);
+                if view == GoalsView::Mountains && self.0.screen.with(|screen| screen.mountains.shows_peaks) {
+                    self.show_peaks(false);
+                }
+            }
             Hit::OnCockpit(what) => self.do_on_cockpit(what),
             Hit::OnReview(what) => self.do_on_review(what),
             Hit::OnMoney(what) => self.do_on_money(what),
