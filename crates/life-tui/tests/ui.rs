@@ -54,11 +54,16 @@ mod waiting;
 mod window;
 
 use obvious::{DENTIST, PRICING};
-const SOME_CITIES: &str = "GB\t+513030-0000731\tEurope/London\nAU\t-3352+15113\tAustralia/Sydney";
+const SOME_CITIES: &str = "GB\t+513030-0000731\tEurope/London\n\
+    AU\t-3352+15113\tAustralia/Sydney\n\
+    UA\t+5026+03031\tEurope/Kyiv\n\
+    AQ\t-6640+14001\tAntarctica/DumontDUrville\n\
+    AR\t-3436-05827\tAmerica/Argentina/Buenos_Aires";
 const TODAY: Date = date(2026, 12, 27);
 
 thread_local! {
     static PALETTE: Cell<Palette> = Cell::new(Palette::default());
+    static ZONE: RefCell<TimeZone> = const { RefCell::new(TimeZone::UTC) };
 }
 
 fn long_ago() -> Timestamp {
@@ -87,7 +92,7 @@ fn outside(home: PathBuf, shown: Rc<RefCell<Vec<String>>>) -> Outside {
             shown.borrow_mut().push(format!("{} {}", manager.program, words.collect::<Vec<_>>().join(" ")));
             Ok(())
         }),
-        cities: Cities::read(SOME_CITIES),
+        cities: Cities::read(SOME_CITIES, "L Europe/Kyiv Europe/Kiev"),
         ..Outside::untouched(home)
     }
 }
@@ -114,7 +119,7 @@ impl Stage {
         let outside = outside(home, shown_folders.clone());
         let (shown, links, sent) = (clock.clone(), opened.clone(), notified.clone());
         let options = Options {
-            clock: Box::new(move || shown.get().to_zoned(TimeZone::UTC).unwrap()),
+            clock: Box::new(move || shown.get().to_zoned(ZONE.with_borrow(Clone::clone)).unwrap()),
             palette: Box::new(|| PALETTE.get()),
             open_link: Box::new(move |link| {
                 links.borrow_mut().push(link.to_owned());

@@ -91,13 +91,14 @@ fn height_of_the_sun(place: &Place, moment: Timestamp) -> f64 {
     sine.clamp(-1.0, 1.0).asin().to_degrees()
 }
 
+pub fn moment_at(day: Date, minute: i32, zone: &TimeZone) -> Timestamp {
+    let clock = day.at(0, 0, 0, 0).saturating_add(i64::from(minute).minutes());
+    zone.to_timestamp(clock).unwrap_or(Timestamp::MAX)
+}
+
 impl Daylight {
     pub fn of(place: &Place, day: Date, zone: &TimeZone) -> Self {
-        let height = |sample: i32| {
-            let clock = day.at(0, 0, 0, 0).saturating_add(i64::from(sample * STEP).minutes());
-            let moment = zone.to_timestamp(clock).unwrap_or(Timestamp::MAX);
-            height_of_the_sun(place, moment)
-        };
+        let height = |sample: i32| height_of_the_sun(place, moment_at(day, sample * STEP, zone));
         Self { day, heights: (0..=SAMPLES).map(height).collect() }
     }
 

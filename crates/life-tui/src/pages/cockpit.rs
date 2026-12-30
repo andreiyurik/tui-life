@@ -54,7 +54,6 @@ fn paint_page(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
     let has_meters = body.width >= WIDTH_FOR_METERS && body.height >= HEIGHT_FOR_A_LARGE_DIAL;
     screen.cockpit.shows_the_one_thing.set(has_dial);
     let whole = body.height;
-    let has_sky = screen.cockpit.sky.is_some();
     let mut is_light_told = !screen.is_light_open();
     let mut take = |height: i32, gap: i32| {
         let height = height.min(body.height);
@@ -85,17 +84,14 @@ fn paint_page(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
         } else {
             hero::paint(canvas, hero, screen, false);
         }
-        if has_sky {
-            let has_air = whole >= HEIGHT_FOR_AIR_AROUND_THE_LIGHT;
-            let line = take(1, i32::from(has_air));
-            light::paint_line(canvas, Area::new(line.x + 1, line.y, line.width - 2, 1), screen, None);
-        }
+        let line = take(1, i32::from(whole >= HEIGHT_FOR_AIR_AROUND_THE_LIGHT));
+        light::paint_line(canvas, Area::new(line.x + 1, line.y, line.width - 2, 1), screen, None);
         meters::paint_line(canvas, take(1, 1), screen);
     } else {
         if whole >= 3 {
             day::paint_line(canvas, take(1, 0), screen);
         }
-        if has_sky && whole >= HEIGHT_FOR_THE_LIGHT_ALONE {
+        if whole >= HEIGHT_FOR_THE_LIGHT_ALONE {
             let line = take(1, 0);
             light::paint_line(canvas, Area::new(line.x + 2, line.y, line.width - 4, 1), screen, None);
         }

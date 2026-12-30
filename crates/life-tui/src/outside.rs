@@ -1,12 +1,15 @@
 use crate::managers::{Manager, Managers, Shown};
 use crate::obsidian::{Vault, vaults};
 use life_core::place::Cities;
+use std::fs;
 use std::io::{self, IsTerminal};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
+
+const ZONES: &str = "/usr/share/zoneinfo";
 
 type Show = dyn Fn(&Manager, &Shown) -> io::Result<()>;
 
@@ -42,6 +45,12 @@ fn wait_while(mut command: Command, is_shown: impl Fn() -> bool) -> io::Result<(
     Ok(())
 }
 
+fn cities_of_this_computer() -> Cities {
+    let read = |name: &str| fs::read_to_string(Path::new(ZONES).join(name)).ok();
+    let table = read("zone.tab").or_else(|| read("zone1970.tab")).unwrap_or_default();
+    Cities::read(&table, &read("tzdata.zi").unwrap_or_default())
+}
+
 impl Outside {
     pub fn of_this_computer(home: PathBuf, config: PathBuf) -> Self {
         Self {
@@ -52,7 +61,7 @@ impl Outside {
                 let command = manager.command(shown);
                 if manager.is_in_terminal { run_in_our_place(command) } else { start_apart(command) }
             }),
-            cities: Cities::of_this_computer(),
+            cities: cities_of_this_computer(),
         }
     }
 

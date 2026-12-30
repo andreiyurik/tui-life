@@ -2,10 +2,10 @@ use crate::dial::Dial;
 use crate::page::Page;
 use crate::raster::Gallery;
 use crate::screen::{RowId, Screen};
-use crate::sky::Sky;
-use jiff::ToSpan;
 use jiff::civil::{Date, Time};
+use jiff::{Timestamp, ToSpan};
 use life_core::goal::GoalNow;
+use life_core::light_of_day::LightOfDay;
 use life_core::one_thing::{self, Candidate, Reason};
 use life_core::text::short_length;
 use life_core::today::{Entry, EntryState, EntryType};
@@ -37,7 +37,8 @@ pub struct CockpitPage {
     pub closed_on: Option<Date>,
     pub set_aside: Option<(Date, String)>,
     pub shows_the_one_thing: Cell<bool>,
-    pub sky: Option<Sky>,
+    pub light: Option<LightOfDay>,
+    pub moment: Timestamp,
     pub is_light_open: bool,
 }
 
@@ -239,7 +240,7 @@ impl Screen {
     }
 
     pub fn is_light_open(&self) -> bool {
-        self.is_on_cockpit() && self.cockpit.is_light_open && self.cockpit.sky.is_some()
+        self.is_on_cockpit() && self.cockpit.is_light_open && self.cockpit.light.is_some()
     }
 
     pub fn main_thing(&self) -> Option<&Entry> {

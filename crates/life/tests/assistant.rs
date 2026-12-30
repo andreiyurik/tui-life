@@ -398,7 +398,8 @@ fn must_1_no_tool_over_mcp_tells_the_place_of_the_person() {
     never_told(&["mcp"], &output);
     let told = text(&output);
     assert_eq!(told.lines().count(), calls.len() + 2, "{told}");
-    let tools: Value = serde_json::from_str(told.lines().nth(1).unwrap()).unwrap();
+    let mut answers = told.lines().map(|answer| serde_json::from_str::<Value>(answer).unwrap());
+    let tools = answers.find(|answer| answer["id"] == 2).unwrap();
     for tool in tools["result"]["tools"].as_array().unwrap() {
         assert!(calls.iter().any(|(name, _)| tool["name"] == *name), "ask {tool} too");
     }

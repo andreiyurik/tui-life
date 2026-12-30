@@ -2,14 +2,18 @@ use crate::error::{Error, Result};
 use crate::layout::on_us_layout;
 use crate::location::replace_file;
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::fmt;
 use std::fs;
+use std::iter;
 use std::path::Path;
 
 const FILE: &str = "place.json";
-const TABLES: [&str; 2] = ["/usr/share/zoneinfo/zone.tab", "/usr/share/zoneinfo/zone1970.tab"];
 const STEPS_IN_A_DEGREE: f64 = 10.0;
 const MOST_FOUND: usize = 8;
+const MOST_LINKS_IN_A_ROW: usize = 4;
+pub const ASKED_FOR: &str = "A large city, or 48.9 2.4";
+pub const NOTHING_FOUND: &str = "Not in the list. Type coordinates, like 48.9 2.4";
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(try_from = "Written")]
@@ -132,11 +136,17 @@ impl fmt::Display for Place {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct City {
-    pub place: Place,
-    pub name: String,
-    pub part_of_the_world: String,
+struct City {
+    place: Place,
+    name: String,
+    part_of_the_world: String,
     zone: String,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Found {
+    pub place: Place,
+    pub aside: String,
 }
 
 impl City {
@@ -154,27 +164,46 @@ impl City {
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct Cities(Vec<City>);
+pub struct Cities {
+    cities: Vec<City>,
+    zones_by_old_name: HashMap<String, String>,
+}
+
+fn read_link(line: &str) -> Option<(String, String)> {
+    let mut words = line.strip_prefix("L ")?.split_whitespace();
+    let (zone, old_name) = (words.next()?, words.next()?);
+    Some((old_name.to_owned(), zone.to_owned()))
+}
 
 fn plain(name: &str) -> String {
     name.to_lowercase().replace(['-', '_', '\''], " ").trim().to_owned()
 }
 
 impl Cities {
-    pub fn read(table: &str) -> Self {
-        Self(table.lines().filter(|line| !line.starts_with('#')).filter_map(City::read).collect())
-    }
-
-    pub fn of_this_computer() -> Self {
-        let table = TABLES.into_iter().find_map(|path| fs::read_to_string(path).ok());
-        table.map(|table| Self::read(&table)).unwrap_or_default()
+    pub fn read(table_of_zones: &str, links: &str) -> Self {
+        let lines = table_of_zones.lines().filter(|line| !line.starts_with('#'));
+        Self {
+            cities: lines.filter_map(City::read).collect(),
+            zones_by_old_name: links.lines().filter_map(read_link).collect(),
+        }
     }
 
     pub fn of_the_zone(&self, zone: &str) -> Option<&Place> {
-        self.0.iter().find(|city| city.zone == zone).map(|city| &city.place)
+        let newer = |name: &&str| self.zones_by_old_name.get(*name).map(String::as_str);
+        let mut names = iter::successors(Some(zone), newer).take(MOST_LINKS_IN_A_ROW);
+        names.find_map(|name| self.cities.iter().find(|city| city.zone == name)).map(|city| &city.place)
     }
 
-    pub fn find(&self, typed: &str) -> Vec<&City> {
+    pub fn find(&self, typed: &str) -> Vec<Found> {
+        let typed_place =
+            Place::read(typed).map(|place| Found { place, aside: "these coordinates".to_owned() });
+        let cities = self.cities_called(typed).into_iter();
+        let cities =
+            cities.map(|city| Found { place: city.place.clone(), aside: city.part_of_the_world.clone() });
+        typed_place.into_iter().chain(cities).collect()
+    }
+
+    fn cities_called(&self, typed: &str) -> Vec<&City> {
         let as_typed = self.named(&plain(typed));
         if as_typed.is_empty() { self.named(&plain(&on_us_layout(typed))) } else { as_typed }
     }
@@ -184,7 +213,7 @@ impl Cities {
             return Vec::new();
         }
         let has_it = |city: &&City| plain(&city.name).contains(wanted);
-        let mut found: Vec<&City> = self.0.iter().filter(has_it).collect();
+        let mut found: Vec<&City> = self.cities.iter().filter(has_it).collect();
         found.sort_by_key(|city| !plain(&city.name).starts_with(wanted));
         found.truncate(MOST_FOUND);
         found
@@ -202,13 +231,21 @@ mod tests {
         CA\t+4906-11631\tAmerica/Creston\n\
         XX\tnot a place\tEurope/Nowhere\n";
 
+    const LINKS: &str = "# version 2026b\n\
+        Z Europe/London -0:1:15 - LMT 1847 D\n\
+        L Europe/London GB\n\
+        L GB GB-Eire\n\
+        L Asia/Ho_Chi_Minh Asia/Saigon\n\
+        L Round/About About/Round\n\
+        L About/Round Round/About\n";
+
     fn coordinates(place: &Place) -> (f64, f64) {
         (place.latitude(), place.longitude())
     }
 
     #[test]
     fn a_time_zone_names_a_city_and_about_where_it_is() {
-        let cities = Cities::read(TABLE);
+        let cities = Cities::read(TABLE, LINKS);
         let place = |zone: &str| cities.of_the_zone(zone).map(coordinates);
         assert_eq!(place("Europe/London"), Some((51.5, -0.1)));
         assert_eq!(place("Australia/Sydney"), Some((-33.9, 151.2)));
@@ -217,13 +254,26 @@ mod tests {
     }
 
     #[test]
+    fn an_old_name_of_a_time_zone_leads_to_the_place_of_the_new_one() {
+        let cities = Cities::read(TABLE, LINKS);
+        let name = |zone: &str| cities.of_the_zone(zone).map(ToString::to_string);
+        assert_eq!(name("GB").as_deref(), Some("London"));
+        assert_eq!(name("GB-Eire").as_deref(), Some("London"));
+        assert_eq!(name("Asia/Saigon").as_deref(), Some("Ho Chi Minh"));
+        assert_eq!([name("About/Round"), name("UTC")], [None, None]);
+    }
+
+    #[test]
     fn a_city_is_found_by_a_part_of_its_name_on_both_layouts() {
-        let cities = Cities::read(TABLE);
-        let names = |typed: &str| cities.find(typed).iter().map(|city| city.name.clone()).collect::<Vec<_>>();
+        let cities = Cities::read(TABLE, LINKS);
+        let names =
+            |typed: &str| cities.find(typed).iter().map(|found| found.place.to_string()).collect::<Vec<_>>();
         assert_eq!(names("lon"), ["London"]);
         assert_eq!(names("дщтвщт"), ["London"]);
         assert_eq!(names("ho-chi"), ["Ho Chi Minh"]);
         assert_eq!(names("on"), ["London", "Creston"]);
+        assert_eq!(cities.find("lon")[0].aside, "Europe");
+        assert_eq!(names("48.9 2.4"), ["48.9 N 2.4 E"]);
         assert!(names("Atlantis").is_empty() && names("  ").is_empty());
     }
 
@@ -250,7 +300,7 @@ mod tests {
     #[test]
     fn a_kept_place_is_read_back_and_a_broken_file_is_no_place() {
         let folder = tempfile::tempdir().unwrap();
-        let london = Cities::read(TABLE).of_the_zone("Europe/London").unwrap().clone();
+        let london = Cities::read(TABLE, LINKS).of_the_zone("Europe/London").unwrap().clone();
         Place::keep(folder.path(), Some(&london)).unwrap();
         assert_eq!(Place::load(folder.path()), Some(london));
         Place::keep(folder.path(), None).unwrap();
