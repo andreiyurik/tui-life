@@ -32,11 +32,14 @@ class ReminderWorkerTest {
             InstrumentationRegistry.getInstrumentation().uiAutomation
                 .grantRuntimePermission(phone.app.packageName, Manifest.permission.POST_NOTIFICATIONS)
         }
-        manager.cancelAll()
+        clear()
     }
 
     @After
-    fun clear() = manager.cancelAll()
+    fun clear() {
+        manager.cancelAll()
+        phone.wait("no notification") { manager.activeNotifications.isEmpty() }
+    }
 
     private fun work() = runBlocking {
         val worker = TestListenableWorkerBuilder<ReminderWorker>(phone.app).build()
@@ -59,10 +62,10 @@ class ReminderWorkerTest {
         work()
         assertEquals("Rent is due in 2 days, 800 USD", shown())
         assertEquals(phone.today, phone.app.settings.remindedOn)
-        manager.cancelAll()
+        clear()
         work()
         assertNull(shown())
-        phone.app.today = { phone.today.plusDays(1) }
+        phone.setClock(phone.today.plusDays(1), 12)
         work()
         assertEquals("Rent is due tomorrow, 800 USD", shown())
     }

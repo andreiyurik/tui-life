@@ -67,8 +67,9 @@ class LifeDesk(
     fun act(
         onDone: () -> Unit = {},
         onRefused: (String) -> Unit = ::tell,
+        isQuiet: Boolean = false,
         work: (Life, LocalDate) -> String,
-    ) = run(StepBack.Undo, onDone, onRefused, work)
+    ) = run(StepBack.Undo, onDone, onRefused, isQuiet, work)
 
     fun undo(onDone: () -> Unit = {}) = run(StepBack.Redo, onDone) { life, _ -> life.undo() }
 
@@ -98,13 +99,14 @@ class LifeDesk(
         stepBack: StepBack,
         onDone: () -> Unit = {},
         onRefused: (String) -> Unit = ::tell,
+        isQuiet: Boolean = false,
         work: (Life, LocalDate) -> String?,
     ) {
         scope.launch {
             try {
                 val said = ask { life, moment -> work(life, moment.day) }
                 load()
-                told.send(if (said == null) Notice("Nothing to change") else Notice(said, stepBack))
+                if (!isQuiet) told.send(if (said == null) Notice("Nothing to change") else Notice(said, stepBack))
                 onDone()
             } catch (error: LifeException.Refused) {
                 load()

@@ -27,6 +27,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.min
 import app.life.core.Band
+import app.life.core.HourMark
 import app.life.core.LightKind
 import app.life.core.NowPage
 import app.life.panel.ui.theme.LifeTheme
@@ -39,6 +40,8 @@ import kotlin.math.cos
 import kotlin.math.sin
 
 private const val HALF_CIRCLE = 180f
+private const val SEAM = 0.003f
+private val RoomBesideTheFigure = 0.25f..0.75f
 private const val SMALL_WINDOW = 380
 
 private class Arc(val middle: Offset, val radius: Float, val thickness: Float) {
@@ -76,7 +79,8 @@ fun DayArc(now: NowPage, inside: @Composable BoxScope.() -> Unit) {
                 val arc = Arc(Offset(size.width / 2, (radius + 8.dp).toPx()), radius.toPx(), thickness.toPx())
                 drawLight(now, arc, palette)
                 drawEvents(now, arc, palette)
-                if (!isLargeText) drawHours(now, arc, palette, measurer)
+                val shownHours = if (isSmall) now.hours.filter { it.at in RoomBesideTheFigure } else now.hours
+                if (!isLargeText) drawHours(shownHours, arc, palette, measurer)
                 drawNeedle(now, arc, palette)
             }
             inside()
@@ -108,7 +112,7 @@ private fun DrawScope.drawLight(now: NowPage, arc: Arc, palette: Palette) = with
             turnOf(band.to) to palette.colorOf(band, band.warmthTo),
             center = arc.middle,
         )
-        stroke(band.from, band.to, middle, thickness, light, StrokeCap.Butt)
+        stroke(band.from, (band.to + SEAM).coerceAtMost(1f), middle, thickness, light, StrokeCap.Butt)
     }
 }
 
@@ -119,8 +123,8 @@ private fun DrawScope.drawEvents(now: NowPage, arc: Arc, palette: Palette) = wit
     }
 }
 
-private fun DrawScope.drawHours(now: NowPage, arc: Arc, palette: Palette, measurer: TextMeasurer) {
-    now.hours.forEach { hour ->
+private fun DrawScope.drawHours(hours: List<HourMark>, arc: Arc, palette: Palette, measurer: TextMeasurer) {
+    hours.forEach { hour ->
         val shown = measurer.measure(hour.text, Type.mark.copy(color = palette.muted))
         val at = arc.at(hour.at, arc.thickness + 27.dp.toPx())
         drawText(shown, topLeft = at - Offset(shown.size.width / 2f, shown.size.height / 2f))

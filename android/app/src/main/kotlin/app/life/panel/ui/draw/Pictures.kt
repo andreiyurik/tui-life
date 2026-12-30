@@ -14,9 +14,9 @@ import app.life.core.Drawings
 import app.life.core.MountainForm
 import app.life.core.drawings
 import app.life.panel.ui.theme.Palette
+import kotlin.math.round
 
 private const val TALLNESS = 4f / 3f
-private const val OVERLAP = 0.6f
 private const val DOT = '#'
 private const val EMPTY = '.'
 
@@ -37,11 +37,12 @@ object Pictures {
 fun DrawScope.drawPixels(rows: List<String>, left: Float, bottom: Float, pixel: Float, inkOf: (Char) -> Color?) {
     val height = pixel * TALLNESS
     val top = bottom - rows.size * height
+    fun corner(row: Int, column: Int) = Offset(round(left + column * pixel), round(top + row * height))
     rows.forEachIndexed { row, line ->
         line.forEachIndexed { column, letter ->
             val ink = if (letter == EMPTY) null else inkOf(letter)
             if (ink != null) {
-                drawRect(ink, Offset(left + column * pixel, top + row * height), Size(pixel + OVERLAP, height + OVERLAP))
+                drawRect(ink, corner(row, column), (corner(row + 1, column + 1) - corner(row, column)).let { Size(it.x, it.y) })
             }
         }
     }

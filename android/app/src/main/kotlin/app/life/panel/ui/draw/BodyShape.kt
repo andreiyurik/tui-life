@@ -70,6 +70,7 @@ private class Figure(private val middle: Float, private val top: Float, private 
     }
 }
 
+private val RoomForLabels = 98.dp
 val BodyHeight = 300.dp
 val NeckLabelAt = 56.dp
 val ChestLabelAt = 116.dp
@@ -91,10 +92,11 @@ fun BodyShape(modifier: Modifier = Modifier) {
         }
         drawPath(figure.both(Shirt), colors.shirt)
         drawPath(figure.both(Hips), colors.trousers)
+        val reach = size.width / 2 - RoomForLabels.toPx()
         fun pointer(from: Float, to: Float, down: Float) = drawPointer(figure.row(down), from, to, palette.faint)
-        pointer(-88f, -54f, CHEST_AT)
-        pointer(-88f, -34f, WAIST_AT)
-        pointer(16f, 88f, NECK_AT)
+        pointer(-reach, -54.dp.toPx(), CHEST_AT)
+        pointer(-reach, -34.dp.toPx(), WAIST_AT)
+        pointer(16.dp.toPx(), reach, NECK_AT)
         val fade = size.height - 40.dp.toPx()
         drawRect(
             Brush.verticalGradient(listOf(palette.base.copy(alpha = 0f), palette.base), fade, size.height),
@@ -105,5 +107,5 @@ fun BodyShape(modifier: Modifier = Modifier) {
 
 private fun DrawScope.drawPointer(row: Float, from: Float, to: Float, color: Color) {
     val middle = size.width / 2
-    drawLine(color, Offset(middle + from.dp.toPx(), row), Offset(middle + to.dp.toPx(), row), 1.5.dp.toPx())
+    drawLine(color, Offset(middle + from, row), Offset(middle + to, row), 1.5.dp.toPx())
 }

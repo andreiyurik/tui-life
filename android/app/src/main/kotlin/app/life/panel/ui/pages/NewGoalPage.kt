@@ -5,7 +5,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.FlowRow
@@ -27,19 +26,22 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.max
 import androidx.compose.ui.unit.min
 import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -69,8 +71,7 @@ import app.life.panel.ui.theme.Type
 
 private const val SIGNS_IN_A_ROW = 5
 private const val SHARE_FOR_THE_QUOTE = 0.4f
-private val RoomForAnswers = 260.dp
-private val LeastScene = 120.dp
+private val LeastScene = 100.dp
 private val MostScene = 400.dp
 
 private fun BirthQuestion.asked(): String = when (this) {
@@ -87,6 +88,12 @@ private fun BirthQuestion.example(): String = when (this) {
     BirthQuestion.FIRST_STEP -> "Write to three owners about rent"
 }
 
+private fun BirthQuestion.room(): Dp = when (this) {
+    BirthQuestion.WHAT -> 260.dp
+    BirthQuestion.BY_WHEN -> 310.dp
+    BirthQuestion.WHY, BirthQuestion.FIRST_STEP -> 200.dp
+}
+
 @Composable
 fun NewGoalPage(actions: LifeActions) {
     val route = actions.route
@@ -100,17 +107,19 @@ fun NewGoalPage(actions: LifeActions) {
     val birth = state.birth ?: return
     val begin = { model.begin { goal -> route.toGoals(Stop.Born(goal)) } }
     BirthHead(birth, onBack = { model.goBack(route::back) }, onSave = begin)
-    BoxWithConstraints(Modifier.fillMaxSize()) {
-        val scene = min(max(maxHeight - RoomForAnswers, LeastScene), MostScene)
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).heightIn(min = maxHeight)) {
-            Scene(birth, scene)
+    val density = LocalDensity.current
+    var room by remember { mutableStateOf(0.dp) }
+    Box(Modifier.fillMaxSize().onSizeChanged { room = with(density) { it.height.toDp() } }) {
+        val scene = min(room - birth.at.room(), MostScene)
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).heightIn(min = room)) {
+            if (scene > LeastScene) Scene(birth, scene)
             Box(Modifier.weight(1f))
             Column(
                 Modifier.padding(horizontal = Space.side, vertical = Space.gap),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Text(birth.at.asked(), style = Type.title, color = LifeTheme.palette.bright)
-                Answer(birth, model, onDone = if (birth.isLast) begin else model::goOn)
+                key(birth.at) { Answer(birth, model, onDone = if (birth.isLast) begin else model::goOn) }
                 Problem(state.problem)
                 if (birth.at == BirthQuestion.WHAT) ChangeSign(birth) { route.go(Stop.Signs) }
                 LifeButton(

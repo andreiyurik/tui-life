@@ -64,7 +64,7 @@ import app.life.panel.ui.parts.Picture
 import app.life.panel.ui.parts.Rule
 import app.life.panel.ui.parts.SectionHead
 import app.life.panel.ui.parts.TaskRow
-import app.life.panel.ui.parts.inFull
+import app.life.panel.ui.parts.brief
 import app.life.panel.ui.parts.struck
 import app.life.panel.ui.theme.LifeTheme
 import app.life.panel.ui.theme.Shape
@@ -120,7 +120,7 @@ private fun TodayHead(panel: Panel, actions: LifeActions) {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                panel.today.inFull(panel.today),
+                panel.today.brief(),
                 Modifier.weight(1f, fill = false).semantics { heading() },
                 style = Type.head,
                 color = palette.bright,

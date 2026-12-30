@@ -4,23 +4,23 @@ import android.accessibilityservice.AccessibilityService
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
-import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
-import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextReplacement
 import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
 import java.time.LocalDate
+import java.time.ZoneId
 import org.junit.rules.ExternalResource
 import org.junit.rules.RuleChain
 import org.junit.rules.TestRule
@@ -39,10 +39,14 @@ class Phone : ExternalResource() {
 
     override fun before() {
         File(app.filesDir, "life").deleteRecursively()
-        File(app.noBackupFilesDir, "sample").deleteRecursively()
+        listOf("sample", "state", "sample-state").forEach { File(app.noBackupFilesDir, it).deleteRecursively() }
         app.getSharedPreferences("settings", 0).edit().clear().commit()
         app.begin()
-        app.today = { today }
+        setClock(today, 12)
+    }
+
+    fun setClock(day: LocalDate, hour: Int) {
+        app.now = { day.atTime(hour, 0).atZone(ZoneId.of("Europe/London")) }
     }
 
     override fun after() {
@@ -51,7 +55,7 @@ class Phone : ExternalResource() {
 
     fun launch() {
         scenario = ActivityScenario.launch(MainActivity::class.java)
-        see(today.dayOfWeek.name.lowercase().replaceFirstChar(Char::uppercase))
+        see("Sun 27 December")
     }
 
     fun restart() {
@@ -74,19 +78,14 @@ class Phone : ExternalResource() {
 
     fun seeNo(text: String) = wait("no longer see $text") { !shows(hasText(text, substring = true)) }
 
-    fun reach(matcher: SemanticsMatcher): SemanticsNodeInteraction {
-        val lists = SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange)
-        if (!shows(matcher)) {
-            compose.onAllNodes(hasScrollAction().and(lists)).onFirst().performScrollToNode(matcher)
-        }
-        wait("reach ${matcher.description}") { shows(matcher) }
-        return compose.onAllNodes(matcher).onFirst()
-    }
-
     private fun press(matcher: SemanticsMatcher) {
-        val target = reach(matcher.and(hasClickAction()))
-        if (shows(matcher.and(hasClickAction()).and(hasAnyAncestor(hasScrollAction())))) target.performScrollTo()
-        waitUntilStill(matcher.and(hasClickAction()))
+        val button = matcher.and(hasClickAction())
+        fun reachable() = if (shows(isDialog())) button.and(hasAnyAncestor(isDialog())) else button
+        wait("reach ${matcher.description}") { shows(reachable()) }
+        val found = reachable()
+        val target = compose.onAllNodes(found).onFirst()
+        if (shows(found.and(hasAnyAncestor(hasScrollAction())))) target.performScrollTo()
+        waitUntilStill(found)
         target.performClick()
     }
 
@@ -113,28 +112,32 @@ class Phone : ExternalResource() {
         compose.waitForIdle()
     }
 
-    fun goBackFrom(text: String) {
+    fun closeSheet() {
+        wait("a sheet") { shows(isDialog()) }
         goBack()
-        val hasLeft = runCatching { compose.waitUntil(timeoutMillis = SHORT_WAIT) { !shows(hasText(text)) } }.isSuccess
+        val hasLeft = runCatching { compose.waitUntil(timeoutMillis = SHORT_WAIT) { !shows(isDialog()) } }.isSuccess
         if (!hasLeft) goBack()
-        seeNo(text)
+        wait("the sheet to close") { !shows(isDialog()) }
     }
 
     fun go(page: String) {
+        tapNamed("More")
+        tapExactly(page)
+    }
+
+    fun goTab(name: String) {
         val tab = SemanticsMatcher.keyIsDefined(SemanticsProperties.Selected)
-        compose.onAllNodes(hasText(page).and(tab)).onFirst().performClick()
+        press(hasText(name).and(tab))
+    }
+
+    fun showSamples() {
+        app.vault.sample(today)
+        app.settings.showsSamples = true
+        launch()
     }
 
     fun type(text: String) {
         wait("a text field") { shows(hasSetTextAction()) }
         compose.onAllNodes(hasSetTextAction()).onFirst().performTextReplacement(text)
-    }
-
-    fun add(text: String) {
-        tapNamed("Add")
-        type(text)
-        see("·")
-        tap("Save")
-        see("Added")
     }
 }
