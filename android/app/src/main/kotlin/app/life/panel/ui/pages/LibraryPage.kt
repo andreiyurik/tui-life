@@ -58,7 +58,7 @@ private const val SPINE_PALENESS = 0.3f
 fun ColumnScope.LibraryPage(library: LibraryPage, actions: LifeActions) {
     val shelves = library.items.groupBy { it.shelf }
     PageHead("Books and films", actions.route::back)
-    LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(bottom = Space.side)) {
+    LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(bottom = Space.underNotice)) {
         if (library.items.isEmpty()) {
             item { AskToWrite("What do you want to read or watch?", actions, "book ") }
         }

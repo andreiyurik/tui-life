@@ -12,6 +12,7 @@ object Space {
     val side = 20.dp
     val touch = 48.dp
     val row = 58.dp
+    val underNotice = 88.dp
     val button = 56.dp
     val line = 1.dp
     val widest = 600.dp
