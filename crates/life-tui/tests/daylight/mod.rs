@@ -198,3 +198,68 @@ fn no_window_is_too_small_for_the_light() {
         }
     }
 }
+
+fn living_in(zone: &str, size: (u16, u16)) -> Stage {
+    ZONE.set(TimeZone::get(zone).unwrap());
+    Stage::new(size.0, size.1, Page::Cockpit, true)
+}
+
+#[test]
+fn an_old_name_of_a_time_zone_finds_its_place() {
+    for size in WINDOWS {
+        let stage = living_in("Europe/Kiev", size);
+        assert!(stage.line_with("golden hour").contains("about"), "{size:?}\n{}", stage.app.text());
+        stage.press(&["z"]);
+        assert!(stage.shows("about Kyiv"), "{size:?}\n{}", stage.app.text());
+    }
+}
+
+#[test]
+fn the_name_of_a_guessed_place_is_never_cut() {
+    for (zone, told) in [
+        ("America/Argentina/Buenos_Aires", "about Buenos Aires"),
+        ("Antarctica/DumontDUrville", "about DumontDUrville"),
+    ] {
+        for size in WINDOWS {
+            let stage = living_in(zone, size);
+            stage.press(&["z"]);
+            let line = stage.line_with(told);
+            assert!(!line.contains('…'), "{size:?} {line}");
+            let is_large = size.0 >= 118;
+            assert!(!is_large || line.contains(&format!("{told}, from the time zone")), "{size:?} {line}");
+        }
+    }
+}
+
+#[test]
+fn the_line_shows_its_key_by_day_and_in_the_evening() {
+    for size in [(80, 24), (100, 30), (118, 34), (130, 40), (200, 55)] {
+        let stage = living_in("Europe/London", size);
+        for (hour, minute) in [(6, 0), (12, 20), (15, 40), (19, 27), (21, 40)] {
+            time(&stage, TODAY, hour, minute);
+            let line = stage.line_with("golden hour");
+            assert!(line.trim_end().ends_with(" z"), "{size:?} {hour}:{minute} {line}");
+        }
+    }
+}
+
+#[test]
+fn without_a_place_every_window_shows_a_way_to_choose_one() {
+    const INVITES: &str = "z your place for sunrise and golden hour";
+    for size in WINDOWS {
+        let stage = Stage::new(size.0, size.1, Page::Cockpit, true);
+        assert!(stage.shows(INVITES), "{size:?}\n{}", stage.app.text());
+        stage.click_text(INVITES);
+        assert!(is_choosing(&stage), "{size:?}\n{}", stage.app.text());
+        stage.enter("syd");
+        assert!(!stage.shows(INVITES) && stage.shows("golden hour"), "{size:?}\n{}", stage.app.text());
+    }
+}
+
+#[test]
+fn the_time_until_the_golden_hour_is_right_in_the_night_the_clocks_change() {
+    let stage = living_in("Australia/Sydney", (130, 40));
+    time(&stage, date(2026, 10, 4), 1, 50);
+    let line = stage.line_with("golden hour");
+    assert!(line.contains("06:13-") && line.contains("in 3h23m"), "{line}");
+}

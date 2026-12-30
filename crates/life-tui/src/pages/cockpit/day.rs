@@ -5,8 +5,9 @@ use crate::dial::{Arc, Band, Body, Dial, Mark, Needle, Shape, Thread};
 use crate::panel::big_number;
 use crate::pixels::Squares;
 use crate::screen::{Hit, RowId, Screen};
-use crate::sky::{Colors, Sky};
+use crate::sky::{Colors, bands};
 use crate::theme::Palette;
+use life_core::light_of_day::LightOfDay;
 
 const SWEEP: f32 = 200.0;
 const GLOW: f32 = 0.45;
@@ -54,10 +55,10 @@ fn thread_of_events(palette: Palette, day: &DayLeft, is_large: bool) -> Thread {
     Thread { bands: events.map(band).collect(), gap, thickness }
 }
 
-fn body_of(palette: Palette, sky: &Sky, now: i32, is_large: bool) -> Body {
+fn body_of(palette: Palette, light: &LightOfDay, now: i32, is_large: bool) -> Body {
     let colors = Colors::of(palette);
-    let is_golden = sky.is_golden(now);
-    let shape = if sky.light.is_up_at(now) { Shape::Sun } else { Shape::Moon };
+    let is_golden = light.golden_hour_at(now).is_some();
+    let shape = if light.daylight.is_up_at(now) { Shape::Sun } else { Shape::Moon };
     let color = match shape {
         Shape::Sun if is_golden && is_large => colors.sun_on_gold,
         Shape::Sun => colors.sun,
@@ -72,13 +73,13 @@ fn body_of(palette: Palette, sky: &Sky, now: i32, is_large: bool) -> Body {
     Body { shape, at: share_of_day(now), inside, radius, air, color }
 }
 
-fn dial_under(sky: &Sky, palette: Palette, day: &DayLeft, columns: i32, is_plain: bool) -> Dial {
+fn dial_under(light: &LightOfDay, palette: Palette, day: &DayLeft, columns: i32, is_plain: bool) -> Dial {
     let is_large = columns >= super::LARGE_DIAL;
     Dial {
         arc: arc(columns),
-        bands: sky.bands(palette, day.now),
+        bands: bands(light, palette, day.now),
         thread: Some(thread_of_events(palette, day, is_large)),
-        mark: Some(Mark::Body(body_of(palette, sky, day.now, is_large))),
+        mark: Some(Mark::Body(body_of(palette, light, day.now, is_large))),
         paper: palette.base,
         is_plain,
     }
@@ -86,8 +87,8 @@ fn dial_under(sky: &Sky, palette: Palette, day: &DayLeft, columns: i32, is_plain
 
 fn paint_dial(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen, day: &DayLeft) {
     let is_plain = screen.squares == Squares::Joined;
-    let dial = match &screen.cockpit.sky {
-        Some(sky) => dial_under(sky, canvas.palette, day, area.width, is_plain),
+    let dial = match &screen.cockpit.light {
+        Some(light) => dial_under(light, canvas.palette, day, area.width, is_plain),
         None => dial(canvas.palette, day, area.width, is_plain),
     };
     let arc = dial.arc;
@@ -182,7 +183,7 @@ pub fn paint_large(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
         let is_beside = !is_open || *hour == 15;
         is_beside && (share_of_day(hour * 60) - share_of_day(day.now)).abs() > AROUND_THE_NEEDLE
     };
-    let inside = if screen.cockpit.sky.is_some() { 3.0 } else { 2.2 };
+    let inside = if screen.cockpit.light.is_some() { 3.0 } else { 2.2 };
     for hour in HOURS_TOLD.into_iter().filter(is_clear) {
         let (column, row) = arc(area.width).cell_at(share_of_day(hour * 60), inside);
         canvas.text(area.x + column - 1, area.y + row, &format!("{hour:02}"), Ink::new(palette.muted));

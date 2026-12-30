@@ -343,7 +343,7 @@ fn the_wheel_and_the_arrow_scroll_a_list_and_a_click_does_not_move_it() {
     let hit = stage.ui.screen().with(|screen| screen.hit(i32::from(place.0), i32::from(place.1)));
     assert_eq!(hit, Some(row));
     let down = |hit: &Hit| matches!(hit, Hit::Turn(_, by) if *by > 0);
-    for _ in 0..12 {
+    for _ in 0..20 {
         let Some((place, _)) = stage.hits().into_iter().find(|(_, hit)| down(hit)) else { break };
         stage.app.click(place.0, place.1);
         stage.settle();
