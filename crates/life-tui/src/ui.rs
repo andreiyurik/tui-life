@@ -1,6 +1,7 @@
 mod act;
 mod answers;
 mod back;
+mod birth;
 mod board;
 mod calendar;
 mod carry;
@@ -25,6 +26,7 @@ mod projects;
 mod remind;
 mod review;
 mod sheet;
+mod signs;
 mod suggest;
 mod talk;
 mod tasks;
@@ -49,6 +51,7 @@ use crate::theme::Palette;
 use crate::typing_window::{self, PADDING, TypingWindow};
 use answers::Answerer;
 use back::{turn_by, turns_the_wheel};
+use birth::Midwife;
 use board::Wait;
 use choose::Chooser;
 use consent::{HOW_TO_SAY_WHY, Questions};
@@ -60,6 +63,7 @@ use jiff::{Timestamp, ToSpan, Zoned};
 use library::Rated;
 use life_agent::garmin::Garmin;
 use life_core::action;
+use life_core::big_goal::BIG_GOAL;
 use life_core::calendar::day_to_go;
 use life_core::capture::{
     self, Capture, CaptureKind, Target, kept_note_without_a_list, kept_word_without_a_colon, recipe_for,
@@ -177,6 +181,7 @@ enum Typing {
     Measuring,
     Answering,
     Finding,
+    BigGoal,
 }
 
 struct Inner {
@@ -190,6 +195,7 @@ struct Inner {
     writer: Writer,
     measurer: Measurer,
     answerer: Answerer,
+    midwife: Midwife,
     files: Files,
     typing: RefCell<Typing>,
     form: RefCell<Option<Rc<Form>>>,
@@ -201,7 +207,6 @@ struct Inner {
     wheeled_at: Cell<Option<Instant>>,
     clicked: RefCell<Option<RowId>>,
     clicked_day: Cell<Option<pointer::DayClicked>>,
-    ties_next: RefCell<Option<crate::choices::Tied>>,
     rated: RefCell<Option<Rated>>,
     opened_from: RefCell<Option<(Page, RowId)>>,
     history: RefCell<History>,
@@ -275,6 +280,7 @@ impl Ui {
         let writer = Writer::new(app);
         let measurer = Measurer::new(app);
         let answerer = Answerer::new(app);
+        let midwife = Midwife::new(app);
         app.root().add(chat.view()).add(&capture.panel);
         let chooser = Chooser::new(app, palette);
         let overlay = Overlay::new(app, palette);
@@ -292,6 +298,7 @@ impl Ui {
             writer,
             measurer,
             answerer,
+            midwife,
             files,
             typing: RefCell::new(Typing::Nothing),
             form: RefCell::new(None),
@@ -303,7 +310,6 @@ impl Ui {
             wheeled_at: Cell::new(None),
             clicked: RefCell::default(),
             clicked_day: Cell::new(None),
-            ties_next: RefCell::default(),
             rated: RefCell::default(),
             opened_from: RefCell::default(),
             history: RefCell::default(),
@@ -406,7 +412,7 @@ impl Ui {
 
         let ui = self.clone();
         app.on_key_capture(move |cx, key| {
-            if ui.end_victory_with(&on_us_layout(key)) {
+            if ui.end_the_walk() || ui.end_victory_with(&on_us_layout(key)) {
                 cx.stop_propagation();
                 cx.prevent_default();
                 return;
@@ -428,6 +434,7 @@ impl Ui {
             ui.feel(event);
             if matches!(event.kind, MouseEventKind::Down(_)) {
                 ui.end_victory();
+                ui.end_the_walk();
             }
             if let Some(turn) = turn_by(event) {
                 ui.turn(turn);
@@ -436,6 +443,11 @@ impl Ui {
         let ui = self.clone();
         app.on_key(move |cx, key| {
             ui.0.touched_at.set(Some(ui.0.app.now()));
+            if ui.steer_the_signs(key) {
+                cx.stop_propagation();
+                cx.prevent_default();
+                return;
+            }
             if ui.is_typing() {
                 return;
             }
@@ -501,6 +513,14 @@ impl Ui {
             if matches!(event.kind, MouseEventKind::Down(_)) {
                 ui.forget_half_a_command();
             }
+            if ui.is_picking_a_sign() {
+                ui.point_at_the_signs(event);
+                return;
+            }
+            if ui.is_creating() {
+                ui.point_at_the_birth(event);
+                return;
+            }
             if turns_the_wheel(event) {
                 ui.note_place();
                 ui.turn_period();
@@ -552,6 +572,7 @@ impl Ui {
         self.listen_to_writer();
         self.listen_to_measurer();
         self.listen_to_answerer();
+        self.listen_to_the_birth();
         self.listen_to_files();
         self.listen_to_the_watch();
     }
@@ -560,6 +581,7 @@ impl Ui {
         self.settle_nudges();
         self.finish_writing();
         self.finish_answer();
+        self.keep_the_draft();
         self.show_sign_of_life();
     }
 
@@ -583,6 +605,7 @@ impl Ui {
     }
 
     fn go(&self, page: Page) {
+        self.leave_the_end();
         self.forget_half_a_command();
         let is_new = self.0.screen.with(|screen| screen.page != page || screen.is_focused);
         self.0.opened_from.take();
@@ -710,6 +733,7 @@ impl Ui {
         self.0.writer.apply_palette(palette);
         self.0.measurer.apply_palette(palette);
         self.0.answerer.apply_palette(palette);
+        self.0.midwife.apply_palette(palette);
         if let Some(form) = &*self.0.form.borrow() {
             form.apply_palette(palette);
         }
@@ -726,6 +750,7 @@ impl Ui {
         if let Some(form) = &*self.0.form.borrow() {
             form.place((across.max(1) as u16, height));
         }
+        self.place_the_birth();
         self.place_sheet();
         self.place_chooser();
         self.place_finder();
@@ -1119,7 +1144,8 @@ impl Ui {
             | Typing::Writing
             | Typing::Measuring
             | Typing::Answering
-            | Typing::Finding => {}
+            | Typing::Finding
+            | Typing::BigGoal => {}
         }
     }
 
@@ -1226,6 +1252,10 @@ impl Ui {
     }
 
     fn open_form(&self, kind: &'static str, reference: Option<String>) {
+        if kind == BIG_GOAL && reference.is_none() {
+            self.begin_a_big_goal(None);
+            return;
+        }
         let values = reference.as_ref().and_then(|reference| match kind {
             "entry" => self.values_of_entry(reference),
             _ => self.0.store.borrow().record(kind, reference).map(|record| record.fields.clone()),
@@ -1275,7 +1305,7 @@ impl Ui {
                 let is_refused = ui.0.form.borrow().as_ref().is_some_and(|form| {
                     ui.0.screen.with(|screen| form.refuses_the_day(Some(index), &form_context(screen)))
                 });
-                if is_refused {
+                if is_refused || ui.pick_a_sign_in_the_form() {
                     return;
                 }
                 let asks_more =
@@ -1328,7 +1358,6 @@ impl Ui {
     }
 
     fn close_form(&self) {
-        self.0.ties_next.take();
         let form = self.0.form.borrow_mut().take();
         self.cover_the_page();
         self.0.app.blur();
@@ -1355,18 +1384,13 @@ impl Ui {
             form.explain("Every one repeats in the same way, so save this for every one");
             return;
         }
-        let own_reference = match &change {
-            Change::Set { reference: Some(own), .. } => Some(own.clone()),
-            _ => None,
-        };
-        let changes = match own_reference.as_deref().filter(|_| form.is_a_new_big_goal()) {
-            Some(goal) => changes.into_iter().chain(self.tie_asked_for(goal)).collect(),
-            None => changes,
-        };
         match self.try_commit(changes) {
             Ok(references) => {
                 self.close_form();
-                let own = own_reference.as_ref().or(references.last());
+                let own = match &change {
+                    Change::Set { reference: Some(own), .. } => Some(own),
+                    _ => references.last(),
+                };
                 let new = own.and_then(|reference| row_for(&change, reference));
                 self.select(new.filter(|id| self.shows(id)));
                 let saved = if is_only_this_one { "Saved only this one" } else { "Saved the" };
@@ -1376,9 +1400,6 @@ impl Ui {
                     form.kind().replace('_', " ")
                 };
                 self.say(&format!("{saved} {name}"));
-                if let Some(goal) = own_reference.filter(|_| form.is_a_new_big_goal()) {
-                    self.welcome_big_goal(&goal);
-                }
             }
             Err(problem) => form.complain(&problem),
         }

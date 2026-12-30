@@ -1,5 +1,6 @@
 mod alarm;
 pub mod bigtext;
+pub mod birth;
 pub mod board;
 pub mod body;
 pub mod bookcase;
@@ -48,6 +49,7 @@ mod said;
 pub mod screen;
 pub mod setup;
 pub mod sheet;
+pub mod sign_picker;
 pub mod suggestions;
 pub mod sun;
 pub mod tasks;

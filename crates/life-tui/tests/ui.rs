@@ -31,6 +31,7 @@ use std::time::Duration;
 use tempfile::TempDir;
 
 mod back;
+mod birth;
 mod cockpit;
 mod countdowns;
 mod find;
@@ -344,7 +345,7 @@ fn an_empty_app_says_how_to_start_on_every_page() {
     let stage = Stage::empty(Page::Cockpit);
     assert!(stage.shows("Press a to add the first thing") && stage.shows("Start here"));
     for (page, hint) in [
-        (Page::Goals, "goal Learn Spanish"),
+        (Page::Goals, "What do you want in the years ahead?"),
         (Page::Health, "Start with this one. A tape and one minute"),
         (Page::Money, "balance bank 1200 usd"),
         (Page::Library, "book Dune"),
@@ -359,6 +360,7 @@ fn an_empty_app_says_how_to_start_on_every_page() {
 #[test]
 fn empty_goals_say_the_next_step_in_a_small_window() {
     let stage = Stage::new(80, 24, Page::Goals, false);
+    stage.press(&["v"]);
     assert!(stage.shows("Your first goal") && stage.shows("goal Learn Spanish 0..500 words"));
     assert!(stage.shows("habit Learn words, after"), "{}", stage.app.text());
     stage.add("habit Read, in bed");
@@ -810,7 +812,7 @@ fn editing_starts_from_the_old_text() {
 #[test]
 fn a_new_goal_can_be_filled_in_as_a_form() {
     let stage = Stage::empty(Page::Goals);
-    stage.press(&["a"]);
+    stage.press(&["v", "a"]);
     stage.press(&["enter"]);
     assert!(stage.shows("New goal") && stage.shows("If-then plan"));
     stage.app.type_text("Learn Spanish");

@@ -344,9 +344,13 @@ A drag moves by the rows you see: 30 minutes in a usual window, 15 in a tall one
 
 A big goal is what the smaller ones are for: buy a house, ride across a country, live from your own work. It takes years, so it has no pace to keep and is never late. Each one is a mountain on the Goals page. The colored part is how far you are, the climber is you. When nothing moved for two weeks, the climber rests in a tent and the page says since when.
 
-Press `O`, or type `big goal Buy a house 60000 usd by 2031` on any page. Only the name is needed. How far it is comes from the accounts you choose, from a number you type, or from milestones.
+Press `O`, or type `big goal Buy a house 60000 usd by 2031` on any page. How far it is comes from the accounts you choose, from a number you type, or from milestones.
 
-- "Done when?" decides about the number: `5000 km`, `60000 usd`, or plain words for no number. A number at the start or the end of the name is only offered. `i` adds, changes or removes it at any time.
+`O` asks six short questions, and the mountain grows with every answer: what, by when, done when, why, what is in the way, and the first step. Only the name is needed. `Enter` goes on, also past an empty question, `Shift+Tab` goes back and `Ctrl+S` saves at once. What the name already says is not asked again. `Esc` closes and keeps your words for the next time, also after a restart. `u` takes back the goal, its list and its first step together.
+
+The name chooses the sign on the top. `Down` while you type the name, a click on the sign, or `Enter` on "Sign on the top" in `i` shows all 30.
+
+- "Done when?" decides about the number: `5000 km`, `60000 usd`, or plain words for no number. `i` adds, changes or removes it at any time.
 - Every goal has a number of its own. `Space` on the page gives it to this goal. When a typed `km 700` fits several goals, Life asks which.
 - A day can be `2031`, `Sep 2028`, `summer 2029`, `end of 2030`, `Q3 2027` or `in 3 years`. If Life does not understand a day, it says so and keeps what you typed.
 

@@ -1,4 +1,4 @@
-use crate::big_goal::unclear_big_goal;
+use crate::big_goal::{BIG_GOAL, unclear_big_goal, unknown_look};
 use crate::capture::clock_time;
 use crate::countdown::{Anchor, Shown};
 use crate::event::Fields;
@@ -632,6 +632,10 @@ fn rule_problems(kind: &str, fields: &Fields) -> Vec<String> {
     found
 }
 
+pub fn unknown_words(kind: &str, changed: &Fields) -> Vec<String> {
+    if kind == BIG_GOAL { unknown_look(changed) } else { Vec::new() }
+}
+
 pub fn unclear_parts(kind: &str, fields: &Fields) -> Vec<String> {
     let has = |name: &str| fields.contains_key(name);
     let unclear = |rules: &[(bool, &str)]| -> Vec<String> {
@@ -662,7 +666,7 @@ pub fn unclear_parts(kind: &str, fields: &Fields) -> Vec<String> {
     if kind == PROJECT {
         return unclear_wait(fields);
     }
-    if kind == "big_goal" {
+    if kind == BIG_GOAL {
         return unclear_big_goal(fields);
     }
     if kind != "entry" {

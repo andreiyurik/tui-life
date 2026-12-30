@@ -67,6 +67,7 @@ impl Ui {
         let holds_something = |screen: &Screen| {
             screen.help
                 || screen.picker.is_some()
+                || screen.sign_picker.is_some()
                 || screen.board.carried.is_some()
                 || screen.tasks.carrying.is_some()
                 || screen.draft.as_ref().is_some_and(|draft| !draft.is_nudged())
@@ -87,7 +88,7 @@ impl Ui {
         }
         let typing = self.0.typing.borrow().clone();
         let is_kept = match typing {
-            Typing::New => false,
+            Typing::New | Typing::BigGoal => false,
             Typing::Nothing => return self.is_picking() && self.keep_the_picker_open(),
             Typing::Choosing => return self.keep_the_chooser_open(),
             Typing::Finding => return self.keep_the_finder_open(),

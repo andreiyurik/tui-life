@@ -339,6 +339,7 @@ impl Store {
                     }
                     problems.extend(found);
                     problems.extend(schema::unclear_parts(&kind, &checked));
+                    problems.extend(schema::unknown_words(&kind, &fields));
                     if schema::fixed_reference(&kind, &merged).is_some_and(|fixed| fixed != reference) {
                         problems
                             .push(format!("{kind} \"{reference}\" cannot take the values of another {kind}"));

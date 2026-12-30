@@ -6,8 +6,8 @@ use crate::page::Page;
 use crate::range::hue_of;
 use crate::screen::{RowId, Screen, counted};
 use life_core::big_goal::{
-    BIG_GOAL, BigGoal, LetGo, MILESTONE, MOST_IN_FRONT, State, Tied, Way, finish_milestone,
-    milestones_from_text, put_in_state, take_up_again, tie, untie,
+    BIG_GOAL, BigGoal, LetGo, MILESTONE, MOST_IN_FRONT, State, Steps, Tied, Way, finish_milestone,
+    milestones_from_text, put_in_state, put_steps, take_up_again, tie, untie,
 };
 use life_core::capture::{self, Capture};
 use life_core::event::Value;
@@ -58,7 +58,7 @@ pub(super) fn told_link(text: &str) -> String {
 }
 
 impl Tying {
-    fn as_tied(&self) -> Tied<'_> {
+    pub(super) fn as_tied(&self) -> Tied<'_> {
         match self {
             Self::List(list) => Tied::List(list),
             Self::Goal(goal) => Tied::Goal(goal),
@@ -80,6 +80,7 @@ impl Ui {
     }
 
     pub(super) fn show_goals_view(&self, view: GoalsView) {
+        self.leave_the_end();
         self.0.screen.update(|screen| screen.turn_goals(view));
         self.remember_views();
     }
@@ -124,7 +125,7 @@ impl Ui {
                 return true;
             }
             Act::AddFilter => {
-                self.open_form(BIG_GOAL, None);
+                self.begin_a_big_goal(None);
                 return true;
             }
             _ if !self.is_on_mountains() => return false,
@@ -218,7 +219,7 @@ impl Ui {
 
     fn act_without_a_big_goal(&self, act: Act) -> bool {
         match act {
-            Act::Toggle | Act::Open | Act::AddList | Act::AddSubtask => self.open_form(BIG_GOAL, None),
+            Act::Toggle | Act::Open | Act::AddList | Act::AddSubtask => self.begin_a_big_goal(None),
             Act::TakeBreak | Act::PickUp | Act::Finish | Act::Drop | Act::Edit | Act::EditAll => {
                 self.say("Make a big goal first: press O");
             }
@@ -487,27 +488,11 @@ impl Ui {
             let goal = screen.big_goal(goal)?;
             goal.place_for_a_step(&screen.data.projects, &screen.data.tasks)
         });
-        let Some((list, mut changes)) = place else { return self.add(Some(capture), text) };
-        let has_a_list = |change: &Change| match change {
-            Change::Set { kind, fields, .. } => kind != "entry" || fields.contains_key("list"),
-            Change::Drop { .. } => true,
-        };
-        let goes_elsewhere = capture.changes.iter().all(has_a_list) && !changes.is_empty();
-        if goes_elsewhere {
-            changes.clear();
-        }
-        let steps = capture.changes.iter().cloned().map(|mut change| {
-            if !has_a_list(&change)
-                && let Change::Set { fields, .. } = &mut change
-            {
-                fields.extend(fields! { "list": list });
-            }
-            change
-        });
-        changes.extend(steps);
+        let Some(place) = place else { return self.add(Some(capture), text) };
+        let Steps { changes, go_elsewhere } = put_steps(capture.changes.clone(), place);
         if self.commit(changes).is_some() {
             let title = self.big_goal(goal).map(|goal| goal.title).unwrap_or_default();
-            self.say(&match goes_elsewhere {
+            self.say(&match go_elsewhere {
                 true => format!("Added, in a list that does not lead to {title}. b there ties it"),
                 false => format!("Next step to {title}: {}. Press u to undo", capture.summary),
             });
@@ -585,8 +570,7 @@ impl Ui {
     }
 
     pub(super) fn make_a_big_goal_for(&self, targets: &[String]) {
-        *self.0.ties_next.borrow_mut() = targets.first().and_then(|target| tying_of(target));
-        self.open_form(BIG_GOAL, None);
+        self.begin_a_big_goal(targets.first().and_then(|target| tying_of(target)));
     }
 
     fn tie_to(&self, tied: &Tying, big_goal: Option<&str>) {
@@ -718,17 +702,18 @@ impl Ui {
         self.choose_what_leads_to(goal, Some(&Pick::TieHere(tied.clone())));
     }
 
-    pub(super) fn tie_asked_for(&self, big_goal: &str) -> Option<Change> {
-        self.0.ties_next.borrow().as_ref().map(|tied| tie(tied.as_tied(), big_goal))
-    }
-
     pub(super) fn welcome_big_goal(&self, reference: &str) {
         self.select(Some(RowId::BigGoal(reference.to_owned())).filter(|id| self.shows(id)));
         let Some(goal) = self.big_goal(reference) else { return };
         let in_front = self.0.screen.with(|screen| screen.data.big_goals.in_front().count());
-        self.say(&match in_front > MOST_IN_FRONT {
-            true => crowded(in_front),
-            false => format!("{} is in front of you. o adds the first step", goal.title),
+        let has_a_step = self.0.screen.with(|screen| {
+            let goal_of = |task| screen.data.big_goals.of_task(task);
+            screen.data.tasks.open.iter().filter_map(goal_of).any(|goal| goal.reference == reference)
+        });
+        self.say(&match (in_front > MOST_IN_FRONT, has_a_step) {
+            (true, _) => crowded(in_front),
+            (false, true) => format!("{} is in front of you", goal.title),
+            (false, false) => format!("{} is in front of you. o adds the first step", goal.title),
         });
         let has_several = self.0.screen.with(|screen| screen.data.known.savings_in(&goal.unit).count() > 1);
         if goal.private() == Some(Private::Money) && goal.accounts.is_empty() && has_several {
@@ -863,6 +848,10 @@ impl Ui {
             OnBigGoal::OnClimber => {
                 self.select(Some(row));
                 self.greet(goal);
+            }
+            OnBigGoal::OnSign => {
+                self.select(Some(row));
+                self.pick_a_sign_for(goal);
             }
         }
     }

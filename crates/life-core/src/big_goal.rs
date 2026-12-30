@@ -1,5 +1,7 @@
 mod days;
+mod draft;
 mod look;
+mod signs;
 mod typed;
 
 use crate::capture::is_known_currency;
@@ -20,11 +22,13 @@ use crate::tasks::Tasks;
 use crate::text::value_text;
 use crate::today::{Entry, EntryState, EntryType};
 pub use days::{DAY_WANTED, by_from_text, unclear_day, unclear_day_at_the_end};
+pub use draft::{Draft, Question};
 use jiff::ToSpan;
 use jiff::civil::Date;
-pub use look::{HUES, SHAPES, SIGNS, free_look, number_of, sign_for};
+pub use look::{HUES, SHAPES, free_look, number_of};
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
+pub use signs::{SIGNS, name_of_sign, sign_for};
 use std::collections::{BTreeMap, BTreeSet};
 pub use typed::{Aim, MOST_TO_REACH, Plan, aim_in, aim_typed, milestones_from_text, offered_by_a_title};
 
@@ -585,7 +589,7 @@ impl BigGoal {
             sign: own
                 .sign
                 .filter(|sign| SIGNS.contains(&sign.as_str()))
-                .unwrap_or(sign_for(&own.title).into()),
+                .unwrap_or_else(|| sign_for(&own.title, is_known_currency(&unit)).to_owned()),
             shape: shape_of(&record.reference, own.shape.as_deref().unwrap_or_default()),
             hue: hue_of(&record.reference, own.hue),
             title: own.title,
@@ -722,6 +726,10 @@ impl BigGoal {
             .max(0)
     }
 
+    pub fn sign_from_the_name(&self) -> &'static str {
+        sign_for(&self.title, is_known_currency(&self.unit))
+    }
+
     pub fn project_moved_last<'a>(&self, projects: &'a Projects) -> Option<&'a Project> {
         let own = self.lists.iter().filter_map(|list| projects.get(list));
         let rank = |project: &&Project| match project.state {
@@ -735,13 +743,41 @@ impl BigGoal {
     }
 
     pub fn place_for_a_step(&self, projects: &Projects, tasks: &Tasks) -> Option<(String, Vec<Change>)> {
-        if let Some(project) = self.project_moved_last(projects) {
-            return Some((project.list.clone(), Vec::new()));
+        match self.project_moved_last(projects) {
+            Some(project) => Some((project.list.clone(), Vec::new())),
+            None => own_list(&self.title, &self.reference, tasks),
         }
-        let (list, mut changes) = list_named(&self.title, tasks)?;
-        changes.push(tie(Tied::List(&list), &self.reference));
-        Some((list, changes))
     }
+}
+
+fn own_list(title: &str, big_goal: &str, tasks: &Tasks) -> Option<(String, Vec<Change>)> {
+    let (list, mut changes) = list_named(title, tasks)?;
+    changes.push(tie(Tied::List(&list), big_goal));
+    Some((list, changes))
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Steps {
+    pub changes: Vec<Change>,
+    pub go_elsewhere: bool,
+}
+
+pub fn put_steps(steps: Vec<Change>, (list, made): (String, Vec<Change>)) -> Steps {
+    let has_a_list = |change: &Change| match change {
+        Change::Set { kind, fields, .. } => kind != "entry" || fields.contains_key("list"),
+        Change::Drop { .. } => true,
+    };
+    let go_elsewhere = steps.iter().all(has_a_list) && !made.is_empty();
+    let placed = steps.into_iter().map(|mut change| {
+        if !has_a_list(&change)
+            && let Change::Set { fields, .. } = &mut change
+        {
+            fields.extend(fields! { "list": list });
+        }
+        change
+    });
+    let made = if go_elsewhere { Vec::new() } else { made };
+    Steps { changes: made.into_iter().chain(placed).collect(), go_elsewhere }
 }
 
 pub fn by_told(day: Date) -> String {
@@ -868,19 +904,22 @@ pub fn unclear_big_goal(fields: &Fields) -> Vec<String> {
             "big_goal.by must be after big_goal.begin".to_owned(),
         ),
         (
-            text("sign").is_none_or(|sign| SIGNS.contains(&sign)),
-            format!("big_goal.sign must be one of {}", SIGNS.join(", ")),
-        ),
-        (
-            text("shape").is_none_or(|shape| SHAPES.contains(&shape)),
-            format!("big_goal.shape must be one of {}", SHAPES.join(", ")),
-        ),
-        (
             text("title").is_none_or(|title| !slug(title).is_empty()),
             "big_goal.title needs a letter or a digit".to_owned(),
         ),
     ];
     rules.into_iter().filter(|(is_met, _)| !is_met).map(|(_, problem)| problem).collect()
+}
+
+pub fn unknown_look(changed: &Fields) -> Vec<String> {
+    let is_unknown = |name: &str, known: &[&str]| {
+        changed.get(name).and_then(Value::as_str).is_some_and(|look| !known.contains(&look))
+    };
+    [("sign", SIGNS.as_slice()), ("shape", SHAPES.as_slice())]
+        .into_iter()
+        .filter(|(name, known)| is_unknown(name, known))
+        .map(|(name, known)| format!("big_goal.{name} must be one of {}", known.join(", ")))
+        .collect()
 }
 
 #[cfg(test)]

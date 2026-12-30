@@ -224,6 +224,13 @@ impl Ridge {
         middle + found.unwrap_or(self.lean) * half
     }
 
+    pub fn right_side_at(&self, height: f32) -> f32 {
+        let Place { middle, half, .. } = self.place;
+        let step = |at: usize| 1.0 - (1.0 - self.lean) * at as f32 / LEVEL_STEPS as f32;
+        let found = (0..=LEVEL_STEPS).map(step).find(|u| self.height(middle + u * half) >= height);
+        middle + found.unwrap_or(self.lean) * half
+    }
+
     pub fn row_of(&self, height: f32) -> f32 {
         self.place.base - height * (self.place.base - self.place.top)
     }

@@ -1,9 +1,10 @@
 use super::super::side_by_side;
+use super::birth;
 use crate::canvas::{Area, Canvas, Ink};
 use crate::keys::Act;
 use crate::list::{self, Item};
 use crate::mountains::OnBigGoal;
-use crate::panel::{card, told_fact, wrapped};
+use crate::panel::{card, wrapped};
 use crate::pixels::Squares;
 use crate::range::{EDGE, RAYS, Range, Rays, Shown, Sky, Standing, fitting, hue_of};
 use crate::raster::Size;
@@ -105,12 +106,11 @@ pub fn paint(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
     let goals = screen.big_goals_shown();
     let Some(chosen) = screen.shown_big_goal() else {
         screen.mountains.is_a_list.set(false);
-        paint_start(canvas, area, screen);
+        birth::paint_empty(canvas, area, screen);
         return;
     };
-    let at = goals.iter().position(|goal| goal.reference == chosen.reference).unwrap_or_default();
     let heights = Heights::of(area);
-    let part = part_shown(goals.len(), at, fitting(area.width + EDGE * 2));
+    let (part, at) = part_and_place(&goals, chosen, area.width + EDGE * 2);
     screen.mountains.is_a_list.set(heights.labels != ROWS_OF_LABELS && !screen.shows_peaks());
     let picture = Area::new(area.x - EDGE, area.y, area.width + EDGE * 2, heights.picture);
     if heights.picture > 0 {
@@ -138,6 +138,19 @@ pub fn paint(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
     }
 }
 
+fn part_and_place(goals: &[&BigGoal], chosen: &BigGoal, width: i32) -> (std::ops::Range<usize>, usize) {
+    let at = goals.iter().position(|goal| goal.reference == chosen.reference).unwrap_or_default();
+    (part_shown(goals.len(), at, fitting(width)), at)
+}
+
+pub fn paint_range_alone(canvas: &mut Canvas<'_, '_>, picture: Area, screen: &Screen) {
+    let goals = screen.big_goals_shown();
+    if let Some(chosen) = screen.shown_big_goal() {
+        let (part, at) = part_and_place(&goals, chosen, picture.width);
+        paint_range(canvas, picture, screen, (&goals, part, at));
+    }
+}
+
 fn paint_range(
     canvas: &mut Canvas<'_, '_>,
     area: Area,
@@ -149,6 +162,9 @@ fn paint_range(
     let lit = screen.mountains.lit.as_ref();
     let shown_of = |goal: &&BigGoal| {
         let mut shown = Shown::of(goal);
+        if let Some(tried) = screen.sign_picker.as_ref().and_then(|picker| picker.sign_of(&goal.reference)) {
+            tried.clone_into(&mut shown.sign);
+        }
         shown.has_gold = shown.standing == Standing::Reached && has_stood_a_year(goal, today);
         if let Some(lit) = lit.filter(|lit| lit.goal == goal.reference) {
             shown.share = lit.share_at_a_time(shown.share);
@@ -185,6 +201,9 @@ fn paint_range(
             let climber = Area { x: area.x + climber.x, y: area.y + climber.y, ..climber };
             screen.mark(climber, Hit::OnBigGoal(OnBigGoal::OnClimber, goal.reference.clone()));
         }
+        let sign = range.sign(slot);
+        let sign = Area { x: area.x + sign.x, y: area.y + sign.y, ..sign };
+        screen.mark(sign, Hit::OnBigGoal(OnBigGoal::OnSign, goal.reference.clone()));
         let columns = range.slot(slot);
         let place = Area::new(area.x + columns.start, area.y, columns.end - columns.start + 1, area.height);
         screen.mark_row(place, RowId::BigGoal(goal.reference.clone()));
@@ -661,25 +680,4 @@ fn paint_peak(
         };
         canvas.hint(area.x + 1, y, &canvas.fit(hint, area.width - 2), Ink::new(palette.muted));
     }
-}
-
-fn paint_start(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
-    let inner = crate::panel::panel(canvas, area, "Big goals", "", true);
-    let palette = canvas.palette;
-    let before = canvas.legible_on(Some(palette.raised));
-    let end = canvas.text(inner.x, inner.y, "O", Ink::new(palette.accent).bold());
-    let end = canvas.text(end + 1, inner.y, "Your first big goal", Ink::new(palette.bright).bold());
-    canvas.press(Area::new(inner.x, inner.y, end - inner.x, 1), Act::AddFilter);
-    let mut y = inner.y + 2;
-    for (label, text) in [
-        ("What", "The few things of years: Buy a house, Ride across all Japan, 100 000 on YouTube"),
-        ("How", "Only the name is asked for, the rest may stay empty"),
-        ("Then", "o adds the first step, b ties a project, A adds milestones"),
-    ] {
-        y = told_fact(canvas, inner, y, label, text) + i32::from(inner.height > 10);
-    }
-    if !screen.data.big_goals.let_go.is_empty() {
-        told_fact(canvas, inner, y, "Let go", "z shows what you let go, to take it up again");
-    }
-    canvas.legible_on(before);
 }

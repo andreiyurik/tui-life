@@ -1,4 +1,5 @@
 use crate::alarm;
+use crate::birth::{Birth, OnBirth};
 use crate::board::{BoardPage, OnBoard};
 use crate::body::{Asks, GARMIN, HealthPage, Place as BodyPlace, Typed};
 use crate::bookcase::{LibraryPage, OnLibrary, Thought};
@@ -22,6 +23,7 @@ use crate::projects::ProjectsPage;
 use crate::reminder::{self, Answer, Reminding};
 use crate::river::{MoneyPage, OnMoney};
 use crate::said;
+use crate::sign_picker::SignPicker;
 use crate::tasks::{Carried, Column, Scroll, Spot, TasksPage};
 use crate::theme::Palette;
 use crate::timegrid::Place;
@@ -182,6 +184,8 @@ pub enum Hit {
     Library(OnLibrary),
     OnGoal(OnGoal, String),
     OnBigGoal(OnBigGoal, String),
+    OnBirth(OnBirth),
+    Sign(usize),
     GoalsView(GoalsView),
     OnCockpit(OnCockpit),
     OnReview(OnReview),
@@ -254,6 +258,8 @@ pub struct Screen {
     pub habits: HabitsPart,
     pub goals: GoalsPage,
     pub mountains: MountainsPage,
+    pub birth: Option<Birth>,
+    pub sign_picker: Option<SignPicker>,
     pub cockpit: CockpitPage,
     pub projects: ProjectsPage,
     pub board: BoardPage,
@@ -287,6 +293,8 @@ impl Screen {
             habits: HabitsPart::default(),
             goals: GoalsPage::default(),
             mountains: MountainsPage::default(),
+            birth: None,
+            sign_picker: None,
             cockpit: CockpitPage::default(),
             projects: ProjectsPage::default(),
             board: BoardPage::default(),
@@ -1377,6 +1385,9 @@ impl Screen {
     }
 
     fn hints(&self) -> Vec<(&'static str, &'static str)> {
+        if let Some(hints) = self.hints_of_a_birth() {
+            return hints;
+        }
         if self.is_on_tasks() {
             return self.hints_on_tasks();
         }
@@ -1878,6 +1889,9 @@ impl Component for Screen {
         } else {
             self.paint_header(&mut canvas, content);
             match self.page {
+                _ if self.sign_picker.is_some() || self.birth.is_some() => {
+                    pages::goals::paint_a_birth(&mut canvas, body, self);
+                }
                 Page::Cockpit => pages::cockpit::paint(&mut canvas, body, self),
                 Page::Tasks => pages::tasks::paint(&mut canvas, body, self),
                 Page::Calendar => pages::calendar::paint(&mut canvas, body, self),

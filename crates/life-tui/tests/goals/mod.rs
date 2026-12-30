@@ -255,6 +255,7 @@ fn goals_without_values_or_with_a_day_that_passed_say_what_to_do() {
 fn an_empty_page_shows_the_path_with_its_flag_and_how_to_begin() {
     for size in WINDOWS {
         let stage = Stage::new(size.0, size.1, Page::Goals, false);
+        stage.press(&["v"]);
         for text in ["Your first goal", "you", "goal Learn Spanish 0..500 words", "habit Learn words"] {
             assert!(stage.shows(text), "{size:?} {text}\n{}", stage.app.text());
         }
@@ -325,7 +326,7 @@ fn a_goal_typed_after_the_ready_word_is_not_doubled_and_without_a_day_the_form_o
     assert_eq!(stage.goal("Learn Spanish").target, 500.0);
     for page in ["5", "1", "2"] {
         let stage = Stage::on_goals((80, 24), Vec::new());
-        stage.press(&[page]);
+        stage.press(&["v", page]);
         let text = if page == "5" { "Run 0..10 km" } else { "goal Run 0..10 km" };
         stage.press(&["a"]);
         stage.app.type_text(text);
@@ -346,7 +347,7 @@ fn a_goal_typed_after_the_ready_word_is_not_doubled_and_without_a_day_the_form_o
 #[test]
 fn a_new_goal_form_marks_what_it_needs() {
     let stage = Stage::on_goals((80, 24), Vec::new());
-    stage.press(&["a", "enter"]);
+    stage.press(&["v", "a", "enter"]);
     assert_eq!(stage.app.text().matches("needed").count(), 3, "{}", stage.app.text());
 }
 

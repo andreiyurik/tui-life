@@ -59,11 +59,11 @@ fn told_news(title: &str) -> String {
 }
 
 impl Ui {
-    fn moves_calmly(&self) -> bool {
+    pub(super) fn moves_calmly(&self) -> bool {
         self.0.screen.with(|screen| screen.tasks.views.is_calm())
     }
 
-    fn animate_until(&self, end: f32, mut show: impl FnMut(&mut Screen, f32) -> bool + 'static) {
+    pub(super) fn animate_until(&self, end: f32, mut show: impl FnMut(&mut Screen, f32) -> bool + 'static) {
         let (screen, frame) = (self.0.screen.clone(), time_of_a_frame());
         let (mut passed, mut shown) = (Duration::ZERO, Duration::ZERO);
         self.0.app.animate(move |_, step| {

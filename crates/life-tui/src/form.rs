@@ -1,8 +1,6 @@
 use crate::theme::Palette;
 use jiff::civil::Date;
-use life_core::big_goal::{
-    BIG_GOAL, MILESTONE, Plan, SIGNS, aim_in, aim_typed, by_from_text, by_told, unclear_day,
-};
+use life_core::big_goal::{BIG_GOAL, MILESTONE, aim_in, aim_typed, by_from_text, by_told, unclear_day};
 use life_core::capture::{Known, day_from_text, day_of_countdown, trimmed};
 use life_core::countdown::CountdownType;
 use life_core::event::json;
@@ -15,7 +13,7 @@ use life_core::remind::{Reminder, reminders_told};
 use life_core::repeat::Repeat;
 use life_core::schema::{self, Field, FieldType, STAGES, slug, value_from_text};
 use life_core::tasks::{INBOX, new_list};
-use life_core::text::{short_length, value_text};
+use life_core::text::short_length;
 use life_core::{Change, Fields, fields};
 use opentui::prelude::*;
 use std::cell::{Cell, RefCell};
@@ -68,8 +66,11 @@ fn is_hidden(kind: &str, field: &str, is_new: bool, is_series: bool, is_one_of_m
     match (kind, field) {
         ("entry", "last_day") => is_series || is_one_of_many,
         ("entry", "repeat") => is_one_of_many,
-        (BIG_GOAL, "title" | "done_when" | "by" | "obstacle" | "why") => false,
-        (BIG_GOAL, "target" | "unit" | "start" | "accounts" | "sign") => is_new,
+        (
+            BIG_GOAL,
+            "title" | "done_when" | "by" | "obstacle" | "why" | "target" | "unit" | "start" | "accounts"
+            | "sign",
+        ) => false,
         (BIG_GOAL, _) | (MILESTONE, "big_goal") => true,
         (_, "snooze" | "order") | ("project", "list") => true,
         ("project", "state") => false,
@@ -144,7 +145,7 @@ pub fn help(kind: &str, field: &Field) -> String {
         (BIG_GOAL, "start") => "Only for a number that has to fall, like a debt".to_owned(),
         (BIG_GOAL, "unit") => "A currency, or what is counted: subscribers, km".to_owned(),
         (BIG_GOAL, "accounts") => "Names with commas. Their sum is how far you are".to_owned(),
-        (BIG_GOAL, "sign") => SIGNS.join(", "),
+        (BIG_GOAL, "sign") => "Enter shows all signs".to_owned(),
         (MILESTONE, "title") => "A number like 10 000 closes by itself".to_owned(),
         (MILESTONE, "by") => "2031, summer 2029, in 3 years. Empty: no day".to_owned(),
         ("goal", "plan") => "If it is 8:00, I open the editor before the mail".to_owned(),
@@ -387,8 +388,16 @@ impl Form {
         completes
     }
 
-    pub fn is_a_new_big_goal(&self) -> bool {
-        self.makes_a_big_goal()
+    pub fn sign_line(&self) -> Option<(&str, String)> {
+        let line = self.lines.get(self.at.get()).filter(|line| line.field.name == "sign")?;
+        Some((self.reference.as_deref().filter(|_| self.kind == BIG_GOAL)?, line.input.value()))
+    }
+
+    pub fn take_a_sign(&self, sign: &str) {
+        let line = self.lines.iter().find(|line| line.field.name == "sign");
+        line.into_iter().for_each(|line| {
+            line.input.set_value(sign);
+        });
     }
 
     pub fn is_series(&self) -> bool {
@@ -458,29 +467,12 @@ impl Form {
     }
 
     fn asks_in_turn(&self) -> bool {
-        self.kind == "review" || self.makes_a_big_goal()
-    }
-
-    fn makes_a_big_goal(&self) -> bool {
-        self.kind == BIG_GOAL && self.reference.is_none()
+        self.kind == "review"
     }
 
     fn typed(&self, name: &str) -> String {
         let line = self.lines.iter().find(|line| line.field.name == name);
         line.map(|line| line.input.value().trim().to_owned()).unwrap_or_default()
-    }
-
-    fn plan(&self, context: &Context<'_>) -> Plan {
-        let mut plan = Plan::read(&self.typed("title"), context.today);
-        let done_when = self.typed("done_when");
-        if !done_when.is_empty() {
-            plan.finish_line(&done_when);
-        }
-        plan.by = by_from_text(&self.typed("by"), context.today).or(plan.by);
-        plan.obstacle = Some(self.typed("obstacle")).filter(|text| !text.is_empty());
-        plan.why = Some(self.typed("why")).filter(|text| !text.is_empty());
-        plan.take_the_only_account(context.known);
-        plan
     }
 
     fn told_of_the_plan(&self, field: &str, context: &Context<'_>) -> Option<String> {
@@ -491,27 +483,6 @@ impl Form {
             "by" => {
                 let day = by_from_text(&self.typed("by"), context.today);
                 day.map(by_told).map(|by| capitalized(&by)).or_else(|| self.unclear_by(context))
-            }
-            "done_when" | "title" if self.makes_a_big_goal() => {
-                let plan = self.plan(context);
-                let typed = self.typed("done_when");
-                let Some(aim) = plan.told_aim() else {
-                    return (!typed.is_empty())
-                        .then(|| "No number is counted, milestones show the way".to_owned());
-                };
-                let aim = if typed.is_empty() { format!("From the name: {aim}") } else { aim };
-                let counted = match (plan.accounts.first(), plan.measure(context.known)) {
-                    (Some(account), _) => {
-                        let known = context.known.account(account)?;
-                        let now = value_text(known.balance, &known.currency);
-                        format!("counts the account {}, {now} now", known.title)
-                    }
-                    (None, Some(measure)) => format!("you type its number, {}", measure.replace('-', " ")),
-                    (None, None) => return None,
-                };
-                let is_offered = field == "done_when" && typed.is_empty();
-                let other = if is_offered { ". Type \"no number\" to leave it out" } else { "" };
-                Some(format!("{aim}, {counted}{other}"))
             }
             _ => None,
         }
@@ -590,9 +561,6 @@ impl Form {
     }
 
     pub fn changes(&self, context: &Context<'_>) -> Option<Vec<Change>> {
-        if self.makes_a_big_goal() {
-            return self.plan(context).change(context.known, context.today).map(|change| vec![change]);
-        }
         let mut changes = Vec::new();
         let mut fields = self.defaults.clone();
         for line in &self.lines {

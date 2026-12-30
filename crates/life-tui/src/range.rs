@@ -1,3 +1,4 @@
+pub mod birth;
 pub mod ridge;
 pub mod scene;
 pub mod signs;
@@ -29,6 +30,7 @@ const LOWER_BY: [f32; 5] = [0.6, 0.0, 1.6, 0.3, 1.1];
 const FAR: [(f32, f32, f32, &str, usize); 3] =
     [(0.16, 0.3, 0.66, "alp", 4), (0.62, 0.34, 0.62, "shoulders", 8), (0.93, 0.25, 0.7, "twin", 6)];
 const LEAST_SHARE_SEEN: f32 = 0.02;
+const SEED_BEFORE_A_NAME: usize = 3;
 const EIGHTHS: f32 = 8.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -59,6 +61,20 @@ pub struct Shown {
 }
 
 impl Shown {
+    pub fn at_the_foot(shape: &str, hue: usize, sign: &str) -> Self {
+        Self {
+            shape: shape.to_owned(),
+            sign: sign.to_owned(),
+            seed: SEED_BEFORE_A_NAME,
+            hue,
+            standing: Standing::Moves,
+            share: 0.0,
+            lamps: None,
+            near: None,
+            has_gold: false,
+        }
+    }
+
     pub fn of(goal: &BigGoal) -> Self {
         let standing = match goal.state {
             State::Active if goal.is_still() => Standing::Still,
@@ -192,6 +208,14 @@ pub fn clothes(palette: Palette, letter: char) -> Option<Rgb> {
     }
 }
 
+fn walker(rows: i32, foot: usize) -> signs::Art {
+    match rows {
+        BIG_FROM.. => BIG_MAN[foot % 2],
+        TINY_BELOW.. => MAN[foot % 2],
+        _ => TINY,
+    }
+}
+
 struct Climb {
     goal: usize,
     middle: f32,
@@ -289,6 +313,10 @@ impl Range {
     }
 
     fn mountain(&self, at: usize) -> Ridge {
+        self.mountain_on(at, self.place_of(at))
+    }
+
+    fn mountain_on(&self, at: usize, place: Place) -> Ridge {
         let (goal, palette) = (&self.goals[at], self.palette);
         let filled = filled_in(palette, hue_of(palette, goal.hue), goal.standing);
         let is_later = goal.standing == Standing::Later;
@@ -299,7 +327,6 @@ impl Range {
         let light = if palette.is_dark() { WHITE } else { palette.text };
         let glow = (!is_later).then(|| filled[0].mix(light, 0.45));
         let paints = Paints { filled, rock: rock_in(palette, goal.standing), snow, glow };
-        let place = self.place_of(at);
         Ridge::new(&goal.shape, goal.seed, place, paints, Self::to_an_eighth(goal.share, place))
     }
 
@@ -358,10 +385,30 @@ impl Range {
         self.palette.warn.mix(WHITE, 0.5)
     }
 
+    fn corner_of_the_sign(&self, at: usize, mountain: &Ridge) -> (i32, i32) {
+        let (width, height) = size_of(self.sign_of(&self.goals[at]));
+        let x = (mountain.summit() * 2.0).round() as i32 - width * self.scale() / 2;
+        let y = (mountain.place().top * 3.0).round() as i32 - height * self.scale();
+        match self.is_small() || self.is_plain {
+            true => (x.div_euclid(2) * 2, (y.div_euclid(3) * 3).max(0)),
+            false => (x, y),
+        }
+    }
+
+    fn cells_of_the_sign(&self, at: usize, mountain: &Ridge) -> Area {
+        let ((width, height), scale) = (size_of(self.sign_of(&self.goals[at])), self.scale());
+        let (x, y) = self.corner_of_the_sign(at, mountain);
+        let (left, top) = (x.div_euclid(2), y.div_euclid(3).max(0));
+        let (right, bottom) = ((x + width * scale + 1).div_euclid(2), (y + height * scale + 2).div_euclid(3));
+        Area::new(left, top, right - left, bottom - top)
+    }
+
+    pub fn sign(&self, at: usize) -> Area {
+        self.cells_of_the_sign(at, &self.mountain(at))
+    }
+
     fn put_sign(&self, dots: &mut Dots, at: usize, mountain: &Ridge) {
-        let (goal, palette, scale) = (&self.goals[at], self.palette, self.scale());
-        let art = self.sign_of(goal);
-        let (width, height) = size_of(art);
+        let (goal, palette) = (&self.goals[at], self.palette);
         let hue = hue_of(palette, goal.hue);
         let ink = match goal.standing {
             Standing::Later => palette.base.mix(palette.text, 0.34),
@@ -370,12 +417,8 @@ impl Range {
             }
             _ => hue,
         };
-        let mut x = (mountain.summit() * 2.0).round() as i32 - width * scale / 2;
-        let mut y = (mountain.place().top * 3.0).round() as i32 - height * scale;
-        if self.is_small() || self.is_plain {
-            (x, y) = (x.div_euclid(2) * 2, (y.div_euclid(3) * 3).max(0));
-        }
-        dots.art(art, (x, y), scale, |letter| (letter == '#').then_some(ink));
+        let corner = self.corner_of_the_sign(at, mountain);
+        dots.art(self.sign_of(goal), corner, self.scale(), |letter| (letter == '#').then_some(ink));
     }
 
     fn put_flag(&self, dots: &mut Dots, hill: &Ridge) {
@@ -411,9 +454,8 @@ impl Range {
         let feet = (climb.row * 3.0).round() as i32;
         let x = ((climb.middle * 2.0).round() as i32).max((climb.left * 2.0) as i32 + 2);
         let (art, scale, aside) = match self.goals[climb.goal].standing {
-            Standing::Moves if rows >= BIG_FROM => (BIG_MAN[0], 1, 2),
-            Standing::Moves if rows >= TINY_BELOW => (MAN[0], 1, 1),
-            Standing::Moves => (TINY, 1, 1),
+            Standing::Moves if rows >= BIG_FROM => (walker(rows, 0), 1, 2),
+            Standing::Moves => (walker(rows, 0), 1, 1),
             _ if self.is_small() => (TENT_SMALL, 1, 0),
             _ => (TENT, self.scale(), 0),
         };
@@ -449,20 +491,20 @@ impl Range {
         let each = self.each() as f32;
         for (at, goal) in self.haze.iter().take(MOST_IN_THE_HAZE).enumerate() {
             let aside = if self.goals.len() < 7 { PLACES_IN_THE_HAZE[at] } else { at as f32 + 0.95 };
-            let place = Place {
-                middle: EDGE as f32 + each * aside,
-                half: each * 0.5,
-                top: rows * (0.3 + chance(goal.seed, 0) * 0.1),
-                base: rows,
-            };
-            let paints = Paints {
-                filled: filled_in(palette, hue_of(palette, goal.hue), Standing::Later),
-                rock: rock_in(palette, Standing::Later),
-                snow: None,
-                glow: None,
-            };
-            scene.ridge(Ridge::new(&goal.shape, goal.seed, place, paints, goal.share));
+            scene.ridge(self.in_the_haze(goal, EDGE as f32 + each * aside, each * 0.5));
         }
+    }
+
+    fn in_the_haze(&self, goal: &Shown, middle: f32, half: f32) -> Ridge {
+        let (palette, base) = (self.palette, self.rows());
+        let place = Place { middle, half, top: base * (0.3 + chance(goal.seed, 0) * 0.1), base };
+        let paints = Paints {
+            filled: filled_in(palette, hue_of(palette, goal.hue), Standing::Later),
+            rock: rock_in(palette, Standing::Later),
+            snow: None,
+            glow: None,
+        };
+        Ridge::new(&goal.shape, goal.seed, place, paints, goal.share)
     }
 
     fn climbs(&self) -> Vec<Climb> {

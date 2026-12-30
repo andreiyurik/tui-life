@@ -57,6 +57,13 @@ const fn is_turning(act: Act) -> bool {
 
 impl Ui {
     pub fn perform(&self, act: Act) {
+        if matches!(act, Act::Open | Act::Toggle | Act::Close) {
+            if self.go_to_the_mountains() {
+                return;
+            }
+        } else {
+            self.leave_the_end();
+        }
         if let Some(turn) = turn_of(act) {
             self.turn(turn);
             return;

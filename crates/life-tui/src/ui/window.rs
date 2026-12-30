@@ -137,6 +137,7 @@ impl Typing {
                 | Self::Measuring
                 | Self::Answering
                 | Self::Finding
+                | Self::BigGoal
         )
     }
 }
@@ -197,6 +198,7 @@ impl Ui {
         let is_framed = self.0.capture.window.with(|window| window.is_framed);
         let cover = match &*typing {
             Typing::Finding => Cover::Window,
+            _ if self.is_picking_a_sign() => Cover::Nothing,
             _ if self.0.form.borrow().is_some() => Cover::Window,
             typing if typing.is_a_line() && is_framed => Cover::Line,
             _ => Cover::Nothing,
