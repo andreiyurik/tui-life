@@ -1,0 +1,57 @@
+package app.life.panel.ui.parts
+
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.Icon
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.PathParser
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+
+private const val GRID = 24f
+private const val STROKE = 2f
+private const val THICK = 3.4f
+
+private fun icon(path: String, stroke: Float = STROKE): ImageVector =
+    ImageVector.Builder(defaultWidth = GRID.dp, defaultHeight = GRID.dp, viewportWidth = GRID, viewportHeight = GRID)
+        .addPath(
+            pathData = PathParser().parsePathString(path).toNodes(),
+            stroke = SolidColor(Color.Black),
+            strokeLineWidth = stroke,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round,
+        )
+        .build()
+
+object Icons {
+    val Today = icon(
+        "M12 8a4 4 0 1 0 0 8a4 4 0 0 0 0-8M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6L7 7M17 17l1.4 1.4M18.4 5.6L17 7M7 17l-1.4 1.4",
+    )
+    val Goals = icon("M3 19L9.5 7l3.5 6 2.5-4L21 19z")
+    val Pen = icon("M5 19l1-4L16 5l3 3L9 18z")
+    val Check = icon("M5 12.5l4.5 4.5L19 7.5")
+    val Plus = icon("M12 5v14M5 12h14")
+    val Back = icon("M15 5l-7 7 7 7")
+    val Next = icon("M9 6l6 6-6 6")
+    val Down = icon("M6 9l6 6 6-6")
+    val Close = icon("M6 6l12 12M18 6L6 18")
+    val More = icon("M12 5.5v.01M12 12v.01M12 18.5v.01", THICK)
+    val Days = icon("M5 6h14v13H5zM5 10h14M9 4v3M15 4v3")
+    val Money = icon("M4 8c5 0 6 3 16 1M4 12c5 0 7 3 16 3M4 8v8c6 0 8 3 16 3")
+    val Body = icon("M12 4a2.2 2.2 0 1 0 0 4.4a2.2 2.2 0 0 0 0-4.4M7 11h10M12 11v5M9.5 21l2.5-5 2.5 5")
+    val Books = icon("M6 4v16M10 4v16M14.5 4.5l4 15.5")
+    val Bell = icon("M6 17h12l-1.6-2.4V11a4.4 4.4 0 0 0-8.8 0v3.6zM10.6 20h2.8")
+    val Undo = icon("M8 5L4 9l4 4M4 9h10a5 5 0 0 1 0 10h-3")
+    val Week = icon("M5 5h14v14H5zM8 9h8M8 12h8M8 15h5")
+    val Samples = icon("M12 3l2 6.5 6.5 2.5-6.5 2.5-2 6.5-2-6.5-6.5-2.5 6.5-2.5z")
+}
+
+@Composable
+fun Picture(icon: ImageVector, tint: Color, modifier: Modifier = Modifier, size: Dp = 24.dp) {
+    Icon(icon, contentDescription = null, modifier = modifier.size(size), tint = tint)
+}
