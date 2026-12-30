@@ -660,11 +660,19 @@ impl Ui {
             RowId::Item(reference) => (Change::drop("item", reference), "Dropped"),
             RowId::Review(week) => (Change::drop("review", week.to_string()), "Dropped"),
             RowId::Measure(name) => {
-                self.drop_measure(&name, None, &format!("Dropped the last value of: {title}"));
+                let said = match self.readings_of_the_last_day(&name) {
+                    1 => format!("Dropped the last value of: {title}"),
+                    count => format!("Dropped all {count} readings of the last day of: {title}"),
+                };
+                self.drop_measure(&name, None, &said);
                 return;
             }
             RowId::MeasureDay(name, day) => {
-                self.drop_measure(&name, Some(day), &format!("Dropped: {title}"));
+                let said = match self.readings_on(&name, day) {
+                    1 => format!("Dropped: {title}"),
+                    count => format!("Dropped all {count} readings of: {title}"),
+                };
+                self.drop_measure(&name, Some(day), &said);
                 return;
             }
             RowId::Calendar => {

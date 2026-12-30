@@ -761,3 +761,49 @@ fn an_assistant_sees_the_name_and_the_host_of_a_link_and_never_its_address() {
         assert!(!found.contains("/d/secret"), "{found}");
     }
 }
+
+#[test]
+fn a_very_high_reading_before_a_lower_one_keeps_its_advice_in_the_answer() {
+    let mut life = Life::empty();
+    let measure = |name: &str, value: i64, readings: [i64; 2]| {
+        let fields =
+            fields! { "name": name, "unit": "mmHg", "day": TODAY, "value": value, "readings": readings };
+        Change::create("measure", fields)
+    };
+    let changes = vec![measure("pressure-upper", 156, [184, 128]), measure("pressure-lower", 102, [121, 82])];
+    life.store.commit(Author::Me, changes).unwrap();
+    let told = life.told("health", "");
+    assert!(told.contains("measure again this evening and tell your doctor"), "{told}");
+}
+
+#[test]
+fn goals_about_the_body_are_left_out_also_when_named_freely_or_in_russian() {
+    let mut life = Life::empty();
+    let goal = |title: &str, unit: &str| {
+        let fields = fields! {
+            "title": title, "measure": title.to_lowercase().replace(' ', "-"), "unit": unit, "start": 5,
+            "target": 8, "begin": date(2026, 11, 1), "due": date(2027, 3, 1), "state": "active",
+        };
+        Change::create("goal", fields)
+    };
+    let body = [
+        ("Resting heart rate", "beats"),
+        ("Cholesterol", "points"),
+        ("Glucose", "points"),
+        ("Похудеть", "кг"),
+        ("Снижение веса", "кг"),
+        ("Сахар в крови", "points"),
+    ];
+    let other = [("Весна", "km"), ("Heart letters", "letters")];
+    let all = body.iter().chain(&other).map(|(title, unit)| goal(title, unit)).collect();
+    life.store.commit(Author::Me, all).unwrap();
+    let context = life.context("");
+    let json = serde_json::to_value(&context).unwrap();
+    for text in
+        [context.markdown(), life.context("large").markdown(), json.to_string(), life.told("goals", "all")]
+    {
+        assert!(body.iter().all(|(title, _)| !text.contains(title)), "{text}");
+        assert!(other.iter().all(|(title, _)| text.contains(title)), "{text}");
+    }
+    assert_eq!(json["health_left_out"]["goals"], body.len());
+}

@@ -1197,11 +1197,12 @@ fn has_a_mark_of_a_task(input: &str, context: Context<'_>) -> bool {
     let has_a_day = line.day_word.is_some() || line.last_day.is_some() || line.month.is_some();
     has_a_day
         || line.is_undated
-        || line.words.iter().skip(1).any(|word| {
+        || line.words.iter().enumerate().skip(1).any(|(at, word)| {
             let begins_a_name = |mark: char| {
                 word.strip_prefix(mark).is_some_and(|name| name.starts_with(char::is_alphabetic))
             };
-            begins_a_name('~') || begins_a_name('#') || task::priority(word).is_some()
+            let is_a_tag = at > 1 && begins_a_name('#');
+            begins_a_name('~') || is_a_tag || task::priority(word).is_some()
         })
 }
 

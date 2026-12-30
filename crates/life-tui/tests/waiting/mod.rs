@@ -335,6 +335,36 @@ fn a_value_changed_meanwhile_is_told() {
 }
 
 #[test]
+fn a_waiting_reading_stands_beside_the_newer_ones_of_the_person() {
+    let stage = Stage::empty(Page::Tasks);
+    let of_the_assistant = |line: &str| {
+        let known = stage.saved().known;
+        let capture = life_core::capture::parse(line, TODAY, &known).unwrap();
+        stage.ask_and_wait(APP, &capture.changes)
+    };
+    stage.add("pressure 140/90");
+    of_the_assistant("pressure 190/125");
+    of_the_assistant("pressure 150/95");
+    of_the_assistant("cardio 20 min");
+    stage.add("pressure 160/100");
+    stage.add("cardio 30 min");
+    for _ in 0..3 {
+        stage.app.type_text("ga");
+        stage.settle();
+        stage.read();
+        stage.press(&["enter"]);
+        stage.press(&["escape"]);
+    }
+    let measures = life_core::series::measures(&stage.store());
+    let readings = |name: &str| measures[name].readings_on(TODAY);
+    let pairs: Vec<_> = readings("pressure-upper").into_iter().zip(readings("pressure-lower")).collect();
+    assert_eq!(pairs[..2], [(140.0, 90.0), (160.0, 100.0)]);
+    assert_eq!(pairs.len(), 4);
+    assert!(pairs.contains(&(190.0, 125.0)) && pairs.contains(&(150.0, 95.0)), "{pairs:?}");
+    assert_eq!(readings("cardio"), [30.0, 20.0]);
+}
+
+#[test]
 fn what_cannot_be_saved_any_more_is_told_to_both() {
     let stage = Stage::empty(Page::Tasks);
     stage.add("Water the fern");

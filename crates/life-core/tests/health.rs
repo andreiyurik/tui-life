@@ -234,3 +234,41 @@ fn the_words_of_sleep_are_true_for_what_was_typed() {
     let told = Life::with(nights.collect()).health().told(SLEEP);
     assert!(format!("{told:?}").contains("bedtime"), "{told:?}");
 }
+
+fn nights(starts: &[f64], length: f64) -> Life {
+    let all = starts.iter().zip(0..).flat_map(|(start, back)| {
+        [
+            measure("sleep", "min", back, length),
+            measure("sleep-start", "min", back, *start),
+            measure("sleep-end", "min", back, start + length),
+        ]
+    });
+    Life::with(all.collect())
+}
+
+#[test]
+fn wild_nights_are_never_called_even() {
+    let wild = nights(&[-30.0, -30.0, 120.0, -120.0, -30.0], 490.0).health().told(SLEEP);
+    assert_eq!(wild.under, "bedtime ±48m");
+    let one_of_ten = [-30.0, -30.0, -30.0, -30.0, 240.0, -30.0, -30.0, -30.0, -30.0, -30.0];
+    let hidden = nights(&one_of_ten, 490.0).health().told(SLEEP);
+    assert!(hidden.here.contains("1 night over an hour off"), "{hidden:?}");
+    for told in [wild, hidden] {
+        assert!(!told.is_good && told.next == "the same hour tonight, about 23:30", "{told:?}");
+    }
+    let even = nights(&[-30.0, -20.0, -40.0, -30.0, -30.0], 490.0).health().told(SLEEP);
+    assert!(even.is_good && even.next.contains("keep it: to bed about 23:30"), "{even:?}");
+}
+
+#[test]
+fn seven_hours_in_bed_are_not_seven_hours_of_sleep() {
+    for length in [405.0, 427.0, 479.0] {
+        let told = nights(&[-30.0; 5], length).health().told(SLEEP);
+        assert!(!told.is_good && !told.next.contains("reached") && !told.next.contains("keep"), "{told:?}");
+        assert!(!told.next.contains("only"), "{told:?}");
+    }
+    let enough = nights(&[-30.0; 5], 480.0).health().told(SLEEP);
+    assert!(enough.is_good && !enough.next.contains("reached"), "{enough:?}");
+    let typed = Life::with((0..5).map(|back| measure("sleep", "min", back, 427.0)).collect());
+    assert!(typed.health().told(SLEEP).is_good);
+}

@@ -33,8 +33,12 @@ pub struct ToldNow {
     pub is_changed_since: bool,
 }
 
+pub fn as_it_would_be_saved(question: &Question, store: &Store, today: Date) -> Vec<Change> {
+    one_star_a_day(store, question.changes_now(store), today)
+}
+
 pub fn told_now(question: &Question, store: &Store, today: Date) -> Vec<ToldNow> {
-    let all = one_star_a_day(store, question.changes.clone(), today);
+    let all = as_it_would_be_saved(question, store, today);
     let before = all.len() - question.changes.len();
     let line = |(at, change): (usize, &Change)| {
         let own = at.checked_sub(before);
@@ -78,7 +82,7 @@ pub fn told_exactly(
     today: Date,
 ) -> Option<Vec<Change>> {
     let says_the_same = told_now(question, store, today) == shown;
-    says_the_same.then(|| one_star_a_day(store, question.changes.clone(), today))
+    says_the_same.then(|| as_it_would_be_saved(question, store, today))
 }
 
 pub fn waits_instead(

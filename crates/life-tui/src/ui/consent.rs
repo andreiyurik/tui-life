@@ -7,9 +7,8 @@ use crate::keys::on_us_layout;
 use crate::screen::Hit;
 use jiff::Timestamp;
 use life_agent::describe::sum_of;
-use life_agent::outside::{told_exactly, told_now};
+use life_agent::outside::{as_it_would_be_saved, told_exactly, told_now};
 use life_core::Error;
-use life_core::action::one_star_a_day;
 use life_core::text::one_line;
 use life_core::waiting::{Answer, Answered, Question, Waiting};
 use opentui::input::{KeyCode, KeyEvent, KeyEventKind, MouseButton, MouseEvent, MouseEventKind};
@@ -88,7 +87,7 @@ impl Ui {
             asker: question.quoted_asker(),
             when: when.to_string(),
             changes: lines.len(),
-            sum: sum_of(&one_star_a_day(&store, question.changes.clone(), today), &store),
+            sum: sum_of(&as_it_would_be_saved(question, &store, today), &store),
             has_changed: false,
             lines,
             place: at + 1,

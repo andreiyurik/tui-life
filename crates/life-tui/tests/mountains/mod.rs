@@ -416,15 +416,44 @@ fn a_project_shows_its_links_and_its_big_goal() {
     assert!(stage.shows("t.me"), "{}", stage.app.text());
 }
 
-#[test]
-fn mountains_stay_whole_in_every_window() {
-    for (width, height) in WINDOWS.into_iter().chain(ODD_WINDOWS) {
-        let stage = Stage::mountains((width, height));
-        stage.press(&["l", "j", "k", "z", "D"]);
-        stage.app.idle(THE_SHOW);
-        stage.press(&["enter", "l", "escape", "escape"]);
-        assert_eq!(stage.app.size(), (width, height));
-    }
+fn mountains_stay_whole_in(width: u16, height: u16) {
+    let stage = Stage::mountains((width, height));
+    stage.press(&["l", "j", "k", "z", "D"]);
+    stage.app.idle(THE_SHOW);
+    stage.press(&["enter", "l", "escape", "escape"]);
+    assert_eq!(stage.app.size(), (width, height));
+}
+
+macro_rules! mountains_stay_whole {
+    ($($name:ident: $width:literal by $height:literal,)*) => {
+        $(
+            #[test]
+            fn $name() {
+                mountains_stay_whole_in($width, $height);
+            }
+        )*
+
+        #[test]
+        fn every_window_has_its_own_test_of_whole_mountains() {
+            let tested = [$(($width, $height)),*];
+            assert!(WINDOWS.iter().chain(&ODD_WINDOWS).all(|size| tested.contains(size)));
+        }
+    };
+}
+
+mountains_stay_whole! {
+    mountains_stay_whole_in_60_by_20: 60 by 20,
+    mountains_stay_whole_in_80_by_24: 80 by 24,
+    mountains_stay_whole_in_100_by_30: 100 by 30,
+    mountains_stay_whole_in_130_by_40: 130 by 40,
+    mountains_stay_whole_in_200_by_55: 200 by 55,
+    mountains_stay_whole_in_24_by_8: 24 by 8,
+    mountains_stay_whole_in_40_by_12: 40 by 12,
+    mountains_stay_whole_in_60_by_16: 60 by 16,
+    mountains_stay_whole_in_100_by_9: 100 by 9,
+    mountains_stay_whole_in_118_by_30: 118 by 30,
+    mountains_stay_whole_in_91_by_18: 91 by 18,
+    mountains_stay_whole_in_300_by_80: 300 by 80,
 }
 
 #[test]

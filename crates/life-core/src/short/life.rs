@@ -3,7 +3,7 @@ use crate::big_goal::{BIG_GOAL, BigGoal};
 use crate::context::BigGoalNow;
 use crate::exchange::BIG_GOALS;
 use crate::goal::GoalNow;
-use crate::health::{Health, MeasureNow};
+use crate::health::{Alarm, Health, MeasureNow};
 use crate::library::{Item, ItemState, ItemType};
 use crate::need::counted;
 use crate::private::Private;
@@ -131,8 +131,12 @@ fn told_line(health: &Health, name: &str) -> Option<String> {
     let aim = if told.aim.is_empty() { String::new() } else { format!(", aim: {}", told.aim) };
     let minutes = told.under.strip_prefix("VO2max, ").filter(|_| name == ENDURANCE);
     let under = minutes.map(|minutes| format!(", {minutes} brisk this week")).unwrap_or_default();
-    let is_very_high =
-        name == PRESSURE && health.wellbeing.pressure.is_some_and(|now| now.very_high_now.is_some());
+    let is_very_high = name == PRESSURE
+        && health.wellbeing.pressure.is_some_and(|now| {
+            let high = now.highest_today;
+            now.very_high_now.is_some()
+                || high.is_some_and(|(upper, lower)| Alarm::of(upper, lower).is_some())
+        });
     let next = if is_very_high { format!(". {}", told.next) } else { String::new() };
     Some(format!("{name}: {here}{under}{from}{aim}{next}"))
 }

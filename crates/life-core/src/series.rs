@@ -1,3 +1,4 @@
+use crate::event::Fields;
 use crate::store::{Record, Store};
 use crate::vital::Gathered;
 use jiff::ToSpan;
@@ -51,6 +52,16 @@ impl Series {
     pub fn readings_on(&self, day: Date) -> Vec<f64> {
         let single = || self.values.get(&day).map(|value| vec![*value]);
         self.readings.get(&day).cloned().or_else(single).unwrap_or_default()
+    }
+}
+
+pub fn readings_in(fields: &Fields) -> Vec<f64> {
+    let known = fields.iter().filter(|(_, value)| !value.is_null());
+    let known: Fields = known.map(|(name, value)| (name.clone(), value.clone())).collect();
+    let Ok(mut measure) = Measure::deserialize(&known) else { return Vec::new() };
+    match measure.true_readings() {
+        readings if readings.is_empty() => vec![measure.value],
+        readings => readings,
     }
 }
 

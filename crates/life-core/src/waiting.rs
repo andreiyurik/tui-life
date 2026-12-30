@@ -5,11 +5,14 @@ use crate::event::{Action, Author, Change, Fields, Origin, Value};
 use crate::location::{locked, replace_file};
 use crate::need::counted;
 use crate::private::Private;
+use crate::series::readings_in;
 use crate::store::Store;
 use crate::text::{one_line, shortened};
+use crate::vital::{Gathered, READINGS};
 use jiff::tz::TimeZone;
 use jiff::{Timestamp, ToSpan};
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::ErrorKind;
@@ -103,7 +106,38 @@ fn values_now(change: &Change, store: &Store) -> Option<Fields> {
     })
 }
 
+fn beside_the_readings_now(asked: &Change, before: Option<&Fields>, store: &Store) -> Option<Change> {
+    let Change::Set { kind, fields, .. } = asked else { return None };
+    let text = |fields: &Fields, name: &str| fields.get(name).and_then(Value::as_str).map(str::to_owned);
+    let name = text(fields, "name").filter(|_| kind == "measure")?;
+    let unit = text(fields, "unit").unwrap_or_default();
+    let gathered = Gathered::by(&name, &unit);
+    let known = &store.record(kind, &asked.reference()?)?.fields;
+    if gathered == Gathered::Last || text(known, "unit").unwrap_or_default() != unit {
+        return None;
+    }
+    let before = before.map(readings_in).unwrap_or_default();
+    let now = readings_in(known);
+    let wanted = readings_in(fields);
+    let added = wanted.strip_prefix(before.as_slice()).filter(|added| !added.is_empty())?;
+    let all = [now.as_slice(), added].concat();
+    let mut change = asked.clone();
+    if let Change::Set { fields, .. } = &mut change {
+        fields.insert("value".to_owned(), json!(gathered.of(&all)));
+        fields.insert(READINGS.to_owned(), if all.len() > 1 { json!(all) } else { Value::Null });
+    }
+    (now != before).then_some(change)
+}
+
 impl Question {
+    pub fn changes_now(&self, store: &Store) -> Vec<Change> {
+        let changes = self.changes.iter().enumerate().map(|(at, asked)| {
+            let before = self.before.get(at).and_then(Option::as_ref);
+            beside_the_readings_now(asked, before, store).unwrap_or_else(|| asked.clone())
+        });
+        changes.collect()
+    }
+
     pub fn is_open(&self, now: Timestamp) -> bool {
         self.answer.is_none() && !self.is_expired(now)
     }

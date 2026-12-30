@@ -23,6 +23,8 @@ pub const HIGH_AT_HOME: (f64, f64) = (135.0, 85.0);
 pub const HALF_OF_HEIGHT: f64 = 0.5;
 const STEPS_A_DAY: f64 = 7000.0;
 const EVEN_NIGHTS: f64 = 30.0;
+const FAR_FROM_THE_USUAL_HOUR: f64 = 60.0;
+const AWAKE_IN_BED: f64 = 60.0;
 const NIGHTS_COMPARED: i64 = 14;
 const LEAST_NIGHTS: usize = 5;
 const DAYS_OF_A_WEEK: i64 = 7;
@@ -110,6 +112,13 @@ pub struct Regularity {
     pub usual: f64,
     pub minutes: f64,
     pub nights: usize,
+    pub far_nights: usize,
+}
+
+impl Regularity {
+    fn is_even(self) -> bool {
+        self.minutes <= EVEN_NIGHTS && self.far_nights == 0
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -242,8 +251,9 @@ impl Wellbeing {
         let starts: Vec<f64> = starts.since(days_before(today, NIGHTS_COMPARED - 1)).collect();
         let nights = starts.len();
         let regularity = median(starts.clone()).filter(|_| nights >= LEAST_NIGHTS).and_then(|usual| {
-            let apart = starts.iter().map(|start| (start - usual).abs()).collect();
-            Some(Regularity { usual, minutes: median(apart)?, nights })
+            let apart = || starts.iter().map(|start| (start - usual).abs());
+            let far_nights = apart().filter(|minutes| *minutes > FAR_FROM_THE_USUAL_HOUR).count();
+            Some(Regularity { usual, minutes: mean(apart())?.0, nights, far_nights })
         });
         let (upper, lower) = (ours(PRESSURE_UPPER), ours(PRESSURE_LOWER));
         let both = upper.as_deref().zip(lower.as_deref());
@@ -535,29 +545,38 @@ impl Wellbeing {
             1 => length_of(length),
             _ => format!("{} on average, {nights} nights", length_of(length)),
         };
-        let is_even = self.regularity.is_some_and(|even| even.minutes <= EVEN_NIGHTS);
+        let is_even = self.regularity.is_some_and(Regularity::is_even);
         let since = days_before(self.today, DAYS_OF_A_WEEK - 1);
         let recent: Vec<Date> = self.sleep.values.range(since..).map(|(day, _)| *day).collect();
         let is_in_bed = !recent.is_empty() && recent.iter().all(|day| self.in_bed.contains(day));
         let here = if is_in_bed { format!("{here} in bed") } else { here };
+        let in_bed = recent.iter().filter(|day| self.in_bed.contains(day)).count();
+        let awake = AWAKE_IN_BED * in_bed as f64 / recent.len().max(1) as f64;
         let short = MINUTES_ASLEEP - length;
+        let is_enough = length - awake >= MINUTES_ASLEEP;
         let nights_left = LEAST_NIGHTS.saturating_sub(self.nights_with_times);
         let next = match self.regularity {
             _ if is_old => "type last night: sleep 23:30-7:05".to_owned(),
-            _ if short > 0.0 && short <= NEAR_IN_SLEEP => {
+            _ if short > 0.0 && short <= NEAR_IN_SLEEP && in_bed == 0 => {
                 format!("only {} short: to bed a little earlier today", length_of(short.max(1.0)))
             }
             _ if short > 0.0 => "an earlier evening today".to_owned(),
+            _ if !is_enough => "8 hours in bed leave room for 7 of sleep".to_owned(),
             Some(even) if !is_even => format!("the same hour tonight, about {}", clock_of(even.usual)),
             None if self.nights_with_times == 0 => "type both times, like sleep 23:30-7:05".to_owned(),
             None => format!(
                 "{} more with both times show how even they are",
                 counted(nights_left as i64, "night")
             ),
+            Some(even) if in_bed > 0 => {
+                format!("enough time in bed, keep it: to bed about {}", clock_of(even.usual))
+            }
             Some(even) => format!("reached, keep it: to bed about {}", clock_of(even.usual)),
         };
         let why = if is_in_bed {
-            format!("Two times tell the time in bed, sleep itself is shorter. {why}")
+            format!(
+                "Two times tell the time in bed, sleep itself is shorter: 8 hours in bed is our mark. {why}"
+            )
         } else {
             why
         };
@@ -572,7 +591,12 @@ impl Wellbeing {
             from: self.from(self.sleep.from(day), day),
             here: match self.regularity {
                 Some(even) => {
-                    format!("{here}, bedtime moves by about {} min", trimmed(even.minutes.round()))
+                    let moves = trimmed(even.minutes.round());
+                    let far = match even.far_nights {
+                        0 => String::new(),
+                        far => format!(", {} over an hour off", counted(far as i64, "night")),
+                    };
+                    format!("{here}, bedtime moves by about {moves} min{far}")
                 }
                 None => here,
             },
@@ -580,7 +604,7 @@ impl Wellbeing {
             next,
             why,
             better: String::new(),
-            is_good: !is_old && length >= MINUTES_ASLEEP && (is_even || self.regularity.is_none()),
+            is_good: !is_old && is_enough && (is_even || self.regularity.is_none()),
         }
     }
 

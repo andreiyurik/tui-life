@@ -28,6 +28,7 @@ const DAYS_BEFORE: &[&str] = &["yesterday", "вчера"];
 const GOES_ON: &[&str] =
     &["at", "by", "in", "on", "for", "to", "and", "or", "в", "к", "на", "за", "до", "от", "и", "с", "по"];
 const LEAST_BARE_MINUTES_ASLEEP: f64 = 60.0;
+const LONGEST_NAP: f64 = 3.0 * 60.0;
 const MOST_MINUTES_ASLEEP: f64 = 16.0 * 60.0;
 const MOST_WORDS_OF_A_LENGTH: usize = 4;
 const LARGEST_USUAL_STEP: f64 = 0.15;
@@ -682,9 +683,13 @@ fn day_in_words(day: Date, today: Date) -> String {
     }
 }
 
-fn beside_the_values_before(one: &Told, before: &[f64], when: &str) -> Option<(String, String)> {
+fn beside_the_values_before(
+    one: &Told,
+    before: &[f64],
+    is_the_same: bool,
+    when: &str,
+) -> Option<(String, String)> {
     let Value { name, readings: new, unit, value } = one.values.first()?;
-    let is_the_same = before.last() == Some(value) && new.len() == 1;
     let all = || before.iter().chain(new).copied().collect::<Vec<f64>>();
     let again = "The same was typed before. If that was a slip, undo takes it back";
     match Gathered::by(name, unit) {
@@ -708,8 +713,9 @@ fn beside_the_values_before(one: &Told, before: &[f64], when: &str) -> Option<(S
         Gathered::Last => {
             let was = told(name, *before.last()?, unit);
             let whole = before.last()? + value;
-            let nap = (name == SLEEP && unit == "min" && whole <= MOST_MINUTES_ASLEEP)
-                .then(|| format!(". Was it a nap? Type both together: sleep {}", length_of(whole)));
+            let nap =
+                (name == SLEEP && unit == "min" && *value <= LONGEST_NAP && whole <= MOST_MINUTES_ASLEEP)
+                    .then(|| format!(". Was it a nap? Type both together: sleep {}", length_of(whole)));
             Some((format!("replaces {was}"), format!("Replaces {was} {when}{}", nap.unwrap_or_default())))
         }
     }
@@ -735,7 +741,11 @@ pub(super) fn measure(line: &Line<'_>, context: Context<'_>) -> Option<Capture> 
         } else {
             of_name(&first)
         };
-        if let Some((part, note)) = beside_the_values_before(&one, &before, &when) {
+        let is_the_same = one
+            .values
+            .iter()
+            .all(|value| value.readings.len() == 1 && of_name(&value.name).last() == Some(&value.value));
+        if let Some((part, note)) = beside_the_values_before(&one, &before, is_the_same, &when) {
             parts.push(Part::new(one.told.clone()));
             parts.push(Part::missing(part));
             notes.push(note);
@@ -1183,6 +1193,16 @@ mod tests {
         assert_eq!(fields["readings"], crate::event::json!([150.0, 118.0]));
         assert_eq!(read.notes, ["2 readings today, all count"]);
         assert!(read_with("pressure 120/80 yesterday", &known).unwrap().notes.is_empty());
+    }
+
+    #[test]
+    fn a_pressure_is_the_same_only_when_both_numbers_are() {
+        let known = known_with(TODAY, &[("pressure-upper", &[140.0]), ("pressure-lower", &[95.0])]);
+        let note = |line: &str| read_with(line, &known).unwrap().notes.join(" ");
+        for other in ["pressure 140/121", "pressure 141/95"] {
+            assert!(!note(other).contains("The same"), "{}", note(other));
+        }
+        assert!(note("pressure 140/95").contains("The same was typed before"));
     }
 
     #[test]

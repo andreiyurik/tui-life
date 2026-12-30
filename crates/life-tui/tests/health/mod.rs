@@ -954,3 +954,17 @@ fn both_pressures_of_a_day_are_seen_and_corrected_together() {
     let pressure = stage.saved().health.wellbeing.pressure.unwrap();
     assert_eq!((pressure.upper, pressure.readings), (125.0, 1));
 }
+
+#[test]
+fn dropping_a_day_of_pressure_says_that_every_reading_goes() {
+    let stage = Stage::with_body((130, 40), Vec::new());
+    for line in ["pressure 120/70", "pressure 140/80", "pressure 130/75"] {
+        stage.add(line);
+    }
+    stage.select(row(Place::Pressure));
+    stage.press(&["d", "d"]);
+    assert!(stage.shows("Dropped all 3 readings of the last day of: "), "{}", stage.app.text());
+    assert!(stage.saved().health.wellbeing.pressure.is_none());
+    stage.press(&["u"]);
+    assert_eq!(stage.saved().health.wellbeing.pressure.unwrap().readings, 3);
+}

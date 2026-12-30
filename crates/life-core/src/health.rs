@@ -69,14 +69,34 @@ pub fn is_about_the_body(measure: &str, unit: &str) -> bool {
         "давление",
         "лпнп",
     ];
+    const BEGINNINGS: &[&str] = &[
+        "cholesterol",
+        "glucose",
+        "triglycerid",
+        "холестерин",
+        "глюкоз",
+        "триглицерид",
+        "гемоглобин",
+        "похуде",
+        "худеть",
+        "давлени",
+        "пульс",
+        "мышц",
+        "веса",
+    ];
+    const PHRASES: &[&str] = &["heart-rate", "blood-sugar", "сахар-в-крови", "сахар-крови"];
     const UNITS_OF_THE_BODY: &[&str] =
         &["mmhg", "bpm", "ml/kg/min", "mmol/l", "mmol/mol", "mg/dl", "уд/мин", "ммоль/л", "мг/дл"];
     let is_named = is_from_the_watch(measure)
         || Vital::named(measure).is_some()
         || is_a_body_word(measure)
         || Thing::named(measure).is_some();
+    let is_a_word_of_health = |word: &str| {
+        NEVER_ANYTHING_ELSE.contains(&word) || BEGINNINGS.iter().any(|begins| word.starts_with(begins))
+    };
     is_named
-        || measure.split('-').any(|word| NEVER_ANYTHING_ELSE.contains(&word))
+        || measure.split('-').any(is_a_word_of_health)
+        || PHRASES.iter().any(|phrase| measure.contains(phrase))
         || UNITS_OF_THE_BODY.contains(&unit.to_lowercase().as_str())
 }
 

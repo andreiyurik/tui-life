@@ -9,6 +9,7 @@ use jiff::civil::Date;
 use life_core::capture::{Capture, CaptureKind, Target, parse_into, trimmed};
 use life_core::health::{Alarm, MeasureNow, NEEDS_HEIGHT, NEEDS_SEX, unbelievable};
 use life_core::layout;
+use life_core::series::readings_in;
 use life_core::setup::sex_named;
 use life_core::text::value_text;
 use life_core::tracked::{Group, OwnMeasure, THINGS, Thing, own, shown};
@@ -337,6 +338,22 @@ impl Ui {
                 None
             }
         }
+    }
+
+    pub(super) fn readings_on(&self, name: &str, day: Date) -> usize {
+        let place = self.0.screen.with(|screen| screen.place_named(name));
+        let typed = place.and_then(|place| self.typed_on(place, Some(day)));
+        let store = self.0.store.borrow();
+        let count = |name: &&str| {
+            store.record("measure", &format!("{name}/{day}")).map(|record| readings_in(&record.fields).len())
+        };
+        typed.and_then(|(_, names)| names.iter().filter_map(count).max()).unwrap_or(1)
+    }
+
+    pub(super) fn readings_of_the_last_day(&self, name: &str) -> usize {
+        let place = self.0.screen.with(|screen| screen.place_named(name));
+        let last = place.and_then(|place| self.saved_for(place, None).ok());
+        last.map_or(1, |(day, _)| self.readings_on(name, day))
     }
 
     pub(super) fn drop_measure(&self, name: &str, day: Option<Date>, said: &str) {
