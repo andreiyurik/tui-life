@@ -5,6 +5,7 @@ use life_core::big_goal::{
     BigGoal, CLIMBER, Form, Next, SHAPES, SIGNS, Slope, State, TENT, by_told, name_of_sign, picture_of_sign,
 };
 use life_core::goal::GoalNow;
+use life_core::money::capitalized;
 use life_core::text::value_text;
 
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
@@ -23,7 +24,6 @@ pub struct BigGoalLine {
     pub share: f64,
     pub is_waiting: bool,
     pub is_still: bool,
-    pub state: String,
     pub step: Option<StepLine>,
     pub without_a_step: String,
     pub by: Option<String>,
@@ -76,30 +76,20 @@ pub struct MountainForm {
 
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
 pub struct GoalLine {
-    pub reference: String,
     pub title: String,
     pub current: String,
     pub target: String,
     pub progress: f64,
-    pub expected: f64,
-    pub is_on_track: bool,
-    pub is_reached: bool,
-    pub days_left: i64,
     pub care: Care,
 }
 
 impl GoalLine {
-    pub(super) fn of(goal: &GoalNow) -> Self {
+    fn of(goal: &GoalNow) -> Self {
         Self {
-            reference: goal.reference.clone(),
             title: goal.title.clone(),
             current: value_text(goal.current, ""),
             target: value_text(goal.target, &goal.unit),
             progress: goal.progress,
-            expected: goal.expected,
-            is_on_track: goal.on_track(),
-            is_reached: goal.is_reached(),
-            days_left: goal.days_left,
             care: care_for_goal(goal),
         }
     }
@@ -179,13 +169,12 @@ impl BigGoalLine {
             share: goal.share.unwrap_or_default(),
             is_waiting: goal.state == State::Waiting,
             is_still: goal.is_still(),
-            state: goal.told_state(),
             step: step.map(|step| StepLine { reference: step.reference, text: step.text }),
-            without_a_step: match waits {
+            without_a_step: capitalized(&match waits {
                 Some(waits) => waits,
                 None if is_quiet => goal.told_state(),
                 None => "no next step".to_owned(),
-            },
+            }),
             by: goal.by_told(),
             why: goal.why.clone(),
             number: goal.number_told(),

@@ -1,153 +1,167 @@
 package app.life.panel.ui.pages
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.material3.FilterChip
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import app.life.core.ItemKind
 import app.life.core.ItemLine
 import app.life.core.LibraryPage
 import app.life.core.Shelf
-import app.life.panel.ui.parts.ActionText
-import app.life.panel.ui.parts.ExampleRow
-import app.life.panel.ui.parts.Hint
-import app.life.panel.ui.parts.PageList
-import app.life.panel.ui.parts.PageTitle
-import app.life.panel.ui.parts.Panel
-import app.life.panel.ui.parts.SidePadding
-import app.life.panel.ui.parts.TouchHeight
-import app.life.panel.ui.parts.shortDay
+import app.life.panel.ui.LifeActions
+import app.life.panel.ui.Sheet
+import app.life.panel.ui.parts.AskToWrite
+import app.life.panel.ui.parts.Icons
+import app.life.panel.ui.parts.LinkButton
+import app.life.panel.ui.parts.PageHead
+import app.life.panel.ui.parts.Picture
+import app.life.panel.ui.parts.Rule
+import app.life.panel.ui.parts.SectionHead
 import app.life.panel.ui.theme.LifeTheme
+import app.life.panel.ui.theme.Shape
+import app.life.panel.ui.theme.Space
+import app.life.panel.ui.theme.TextNoLargerThan
+import app.life.panel.ui.theme.Type
+import app.life.panel.ui.theme.mix
 
-private const val MOST_STARS = 5
-
-val ItemKind.title: String
-    get() = when (this) {
-        ItemKind.BOOK -> "Book"
-        ItemKind.FILM -> "Film"
-        ItemKind.ARTICLE -> "Article"
-    }
-
-val Shelf.title: String
-    get() = when (this) {
-        Shelf.NOW -> "Now"
-        Shelf.WANT -> "Want"
-        Shelf.DONE -> "Done"
-    }
+private val SpineHeights = listOf(168, 140, 150, 160, 134, 156, 126)
+private const val SHELF_HEIGHT = 168
+private const val SPINE_PALENESS = 0.3f
 
 @Composable
-fun LibraryPage(
-    library: LibraryPage,
-    onType: (String) -> Unit,
-    onPut: (ItemLine, Shelf) -> Unit,
-    onOpen: (ItemLine) -> Unit,
-) {
-    var kind by rememberSaveable { mutableStateOf<ItemKind?>(null) }
-    val items = library.items.filter { kind == null || it.kind == kind }
-    PageList {
-        item(key = "title") {
-            val finished = library.finishedThisYear
-            PageTitle("Library", if (finished > 0) "$finished finished this year" else null)
-        }
+fun ColumnScope.LibraryPage(library: LibraryPage, actions: LifeActions) {
+    val shelves = library.items.groupBy { it.shelf }
+    PageHead("Books and films", actions.route::back)
+    LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(bottom = Space.side)) {
         if (library.items.isEmpty()) {
-            item(key = "start") { StartLibraryPanel(onType) }
-            return@PageList
+            item { AskToWrite("What do you want to read or watch?", actions, "book ") }
         }
-        item(key = "kinds") { KindChips(kind) { kind = it } }
-        Shelf.entries.forEach { shelf ->
-            item(key = shelf.name) {
-                val onShelf = items.filter { it.shelf == shelf }
-                Panel(shelf.title, aside = onShelf.size.toString()) {
-                    if (onShelf.isEmpty()) Hint("Nothing here.")
-                    onShelf.forEach { ItemRow(it, onPut) { onOpen(it) } }
-                }
-            }
-        }
+        shelf("Now", "Finish", shelves[Shelf.NOW].orEmpty(), actions) { actions.put(it, Shelf.DONE) }
+        shelf("Want", "Start", shelves[Shelf.WANT].orEmpty(), actions) { actions.put(it, Shelf.NOW) }
+        val done = shelves[Shelf.DONE].orEmpty()
+        if (done.isNotEmpty()) item(key = "done") { DoneShelf(done, library.finishedThisYear, actions) }
     }
 }
 
-@Composable
-private fun StartLibraryPanel(onType: (String) -> Unit) {
-    Panel("What do you want to read or watch?") {
-        ExampleRow("book Dune by Frank Herbert", "a book") { onType("book Dune by Frank Herbert") }
-        ExampleRow("film Arrival", "a film") { onType("film Arrival") }
-        ExampleRow("article https://", "an article, paste its address") { onType("article https://") }
-    }
-}
-
-@Composable
-private fun KindChips(chosen: ItemKind?, onChoose: (ItemKind?) -> Unit) {
-    Row(
-        Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        (listOf(null) + ItemKind.entries).forEach { kind ->
-            FilterChip(
-                selected = chosen == kind,
-                onClick = { onChoose(kind) },
-                label = { Text(kind?.let { "${it.title}s" } ?: "All", style = LifeTheme.type.labelLarge) },
-            )
+private fun LazyListScope.shelf(
+    title: String,
+    verb: String,
+    items: List<ItemLine>,
+    actions: LifeActions,
+    onPut: (ItemLine) -> Unit,
+) {
+    if (items.isEmpty()) return
+    item(key = title) { SectionHead(title) }
+    itemsIndexed(items, key = { _, item -> item.reference }) { index, item ->
+        Column(Modifier.padding(horizontal = Space.side)) {
+            if (index > 0) Rule()
+            ItemRow(item, verb, { actions.route.open(Sheet.Item(item.reference)) }) { onPut(item) }
         }
     }
 }
 
 @Composable
-private fun ItemRow(item: ItemLine, onPut: (ItemLine, Shelf) -> Unit, onOpen: () -> Unit) {
+private fun ItemRow(item: ItemLine, verb: String, onOpen: () -> Unit, onPut: () -> Unit) {
     val palette = LifeTheme.palette
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Column(
+        Row(
             Modifier
                 .weight(1f)
-                .clickable(onClickLabel = "open", role = Role.Button, onClick = onOpen)
-                .heightIn(min = TouchHeight)
-                .fillMaxWidth()
-                .padding(start = SidePadding, end = 8.dp, top = 8.dp, bottom = 8.dp),
-            verticalArrangement = Arrangement.Center,
+                .clip(Shape.field)
+                .clickable(role = Role.Button, onClick = onOpen)
+                .heightIn(min = 66.dp),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                item.title,
-                style = LifeTheme.type.bodyLarge,
-                color = if (item.shelf == Shelf.DONE) palette.muted else palette.text,
-            )
-            Text(
-                listOfNotNull(item.kind.title.lowercase(), item.by, item.finished?.shortDay()).joinToString(" · "),
-                style = LifeTheme.type.bodySmall,
-                color = palette.muted,
-            )
-            item.rating?.let { Stars(it) }
+            when (item.kind) {
+                ItemKind.FILM -> Picture(Icons.Film, palette.hue(0), size = 30.dp)
+                ItemKind.BOOK -> Picture(Icons.Book, palette.hue(1), size = 30.dp)
+                ItemKind.ARTICLE -> Picture(Icons.Article, palette.hue(2), size = 30.dp)
+            }
+            Column(Modifier.weight(1f).padding(vertical = Space.small)) {
+                Text(item.title, style = Type.strong, color = palette.bright)
+                item.by?.let { Text(it, style = Type.note, color = palette.muted) }
+            }
         }
-        when (item.shelf) {
-            Shelf.WANT -> ActionText("Start") { onPut(item, Shelf.NOW) }
-            Shelf.NOW -> ActionText("Finish") { onPut(item, Shelf.DONE) }
-            Shelf.DONE -> Unit
-        }
+        LinkButton(verb, onPut, Modifier.offset(x = 10.dp), spoken = "$verb: ${item.title}")
     }
 }
 
 @Composable
-private fun Stars(rating: Int) {
-    Text(
-        "★".repeat(rating) + "☆".repeat(MOST_STARS - rating),
-        Modifier.semantics { contentDescription = "$rating of $MOST_STARS stars" },
-        style = LifeTheme.type.bodySmall,
-        color = LifeTheme.palette.warn,
-    )
+private fun DoneShelf(items: List<ItemLine>, finishedThisYear: Int, actions: LifeActions) {
+    val palette = LifeTheme.palette
+    SectionHead("Done") {
+        if (finishedThisYear > 0) Text("$finishedThisYear this year", style = Type.note, color = palette.muted)
+    }
+    LazyRow(
+        Modifier.fillMaxWidth().padding(top = Space.small).height(SHELF_HEIGHT.dp),
+        contentPadding = PaddingValues(horizontal = Space.side),
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+        verticalAlignment = Alignment.Bottom,
+    ) {
+        itemsIndexed(items, key = { _, item -> item.reference }) { index, item ->
+            Spine(item, index) { actions.route.open(Sheet.Item(item.reference)) }
+        }
+    }
+    Box(Modifier.padding(horizontal = Space.gap).fillMaxWidth().height(7.dp).background(palette.scene.shelf))
 }
+
+@Composable
+private fun Spine(item: ItemLine, index: Int, onOpen: () -> Unit) {
+    val palette = LifeTheme.palette
+    val ground = mix(palette.hue(index), palette.base, SPINE_PALENESS)
+    Box(
+        Modifier
+            .width(Space.touch)
+            .height(SpineHeights[index % SpineHeights.size].dp)
+            .clip(RoundedCornerShape(topStart = 3.dp, topEnd = 3.dp))
+            .background(ground)
+            .clickable(role = Role.Button, onClick = onOpen),
+        contentAlignment = Alignment.Center,
+    ) {
+        TextNoLargerThan(1f) {
+            Text(
+                item.title,
+                Modifier.upright().padding(horizontal = Space.small),
+                style = Type.tab,
+                color = if (palette.isDark) palette.base else palette.bright,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+private fun Modifier.upright() = layout { measurable, constraints ->
+    val turned = Constraints(maxWidth = constraints.maxHeight, maxHeight = constraints.maxWidth)
+    val shown = measurable.measure(turned)
+    layout(shown.height, shown.width) {
+        shown.place((shown.height - shown.width) / 2, (shown.width - shown.height) / 2)
+    }
+}.rotate(-90f)

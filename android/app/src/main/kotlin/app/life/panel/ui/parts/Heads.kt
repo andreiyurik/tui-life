@@ -15,7 +15,10 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import app.life.panel.ui.theme.LifeTheme
 import app.life.panel.ui.theme.Space
+import app.life.panel.ui.theme.TextNoLargerThan
 import app.life.panel.ui.theme.Type
+
+private const val LARGEST_QUOTE = 1.15f
 
 @Composable
 fun PageHead(
@@ -54,4 +57,9 @@ fun SectionHead(text: String, trailing: @Composable RowScope.() -> Unit = {}) {
         )
         trailing()
     }
+}
+
+@Composable
+fun Quote(text: String, modifier: Modifier = Modifier) = TextNoLargerThan(LARGEST_QUOTE) {
+    Text("\u201C$text\u201D", modifier, style = Type.quote, color = LifeTheme.palette.text)
 }

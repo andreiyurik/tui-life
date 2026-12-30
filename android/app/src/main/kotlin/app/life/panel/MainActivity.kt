@@ -11,8 +11,9 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        val desk = (application as LifeApp).desk
         setContent {
-            LifeTheme { LifeScreen() }
+            LifeTheme { LifeScreen(desk) }
         }
     }
 }

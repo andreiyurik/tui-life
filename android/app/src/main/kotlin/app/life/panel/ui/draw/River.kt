@@ -12,6 +12,10 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -19,6 +23,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -54,12 +59,10 @@ private fun widthOf(stream: Stream) = max(WholeWidth * stream.share.toFloat(), 2
 fun River(
     sources: List<Stream>,
     branches: List<Stream>,
-    fontScale: Float,
-    chosen: String?,
-    onChoose: (String?) -> Unit,
 ) {
+    var chosen by rememberSaveable { mutableStateOf<String?>(null) }
     val palette = LifeTheme.palette
-    val pitch = LeastPitch * fontScale.coerceIn(1f, 1.35f)
+    val pitch = LeastPitch * LocalDensity.current.fontScale.coerceIn(1f, 1.35f)
     val fullHeight = max(
         branches.fold(Edge * 2) { height, stream -> height + max(widthOf(stream) + Space.wide, pitch) },
         sources.fold(Edge * 2) { height, stream -> height + max(widthOf(stream) + GapOfSources, pitch) },
@@ -89,7 +92,7 @@ fun River(
         outgoing.forEach { bed ->
             val isChosen = chosen == bed.stream.title
             Box(Modifier.offset(right + 14.dp, bed.from + bed.width / 2 - pitch / 2).width(maxWidth - right - 14.dp)) {
-                BranchName(bed.stream, isChosen, pitch) { onChoose(if (isChosen) null else bed.stream.title) }
+                BranchName(bed.stream, isChosen, pitch) { chosen = if (isChosen) null else bed.stream.title }
             }
         }
     }

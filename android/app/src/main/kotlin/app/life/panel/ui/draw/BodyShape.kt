@@ -5,6 +5,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.unit.dp
@@ -102,7 +103,7 @@ fun BodyShape(modifier: Modifier = Modifier) {
     }
 }
 
-private fun DrawScope.drawPointer(row: Float, from: Float, to: Float, color: androidx.compose.ui.graphics.Color) {
+private fun DrawScope.drawPointer(row: Float, from: Float, to: Float, color: Color) {
     val middle = size.width / 2
     drawLine(color, Offset(middle + from.dp.toPx(), row), Offset(middle + to.dp.toPx(), row), 1.5.dp.toPx())
 }

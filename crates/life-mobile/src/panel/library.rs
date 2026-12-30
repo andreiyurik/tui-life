@@ -44,7 +44,6 @@ pub struct ItemLine {
     pub takeaway: Option<String>,
     pub link: Option<String>,
     pub rating: Option<i32>,
-    pub finished: Option<Date>,
 }
 
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
@@ -54,7 +53,6 @@ pub struct ReviewPage {
     pub went_well: String,
     pub change: String,
     pub focus: String,
-    pub is_due: bool,
 }
 
 impl LibraryPage {
@@ -86,7 +84,6 @@ impl ItemLine {
             takeaway: item.takeaway.clone(),
             link: item.link.as_ref().filter(|link| is_web(link)).cloned(),
             rating: item.rating.map(|rating| rating.round().clamp(1.0, 5.0) as i32),
-            finished: item.finished,
         }
     }
 }
@@ -102,7 +99,6 @@ impl ReviewPage {
             went_well: answer(note.and_then(|note| note.went_well.as_ref())),
             change: answer(note.and_then(|note| note.change.as_ref())),
             focus: answer(note.and_then(|note| note.focus.as_ref())),
-            is_due: review.is_due,
         }
     }
 }

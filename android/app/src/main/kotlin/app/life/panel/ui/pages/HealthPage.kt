@@ -1,166 +1,150 @@
 package app.life.panel.ui.pages
 
-import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.life.core.HealthPage
 import app.life.core.MeasureLine
-import app.life.panel.ui.parts.ActionText
-import app.life.panel.ui.parts.ExampleRow
-import app.life.panel.ui.parts.Hint
-import app.life.panel.ui.parts.LineChart
-import app.life.panel.ui.parts.PageList
-import app.life.panel.ui.parts.PageTitle
-import app.life.panel.ui.parts.Panel
-import app.life.panel.ui.parts.SidePadding
-import app.life.panel.ui.parts.Spread
-import app.life.panel.ui.parts.TouchHeight
-import app.life.panel.ui.parts.ahead
-import app.life.panel.ui.parts.dayAndMonth
-import app.life.panel.ui.parts.shortDay
+import app.life.panel.ui.LifeActions
+import app.life.panel.ui.Sheet
+import app.life.panel.ui.draw.BodyHeight
+import app.life.panel.ui.draw.BodyShape
+import app.life.panel.ui.draw.ChestLabelAt
+import app.life.panel.ui.draw.NeckLabelAt
+import app.life.panel.ui.draw.WaistLabelAt
+import app.life.panel.ui.draw.WeightLine
+import app.life.panel.ui.parts.DecisionCard
+import app.life.panel.ui.parts.FactRow
+import app.life.panel.ui.parts.Icons
+import app.life.panel.ui.parts.LifeButton
+import app.life.panel.ui.parts.LinesOf
+import app.life.panel.ui.parts.PageBody
+import app.life.panel.ui.parts.PageHead
 import app.life.panel.ui.theme.LifeTheme
-import app.life.panel.ui.theme.Palette
-import java.time.LocalDate
+import app.life.panel.ui.theme.Shape
+import app.life.panel.ui.theme.Space
+import app.life.panel.ui.theme.TextNoLargerThan
+import app.life.panel.ui.theme.Type
 
-private const val LEAST_CHART_POINTS = 2
+private const val LARGEST_LABEL = 1.2f
+
+private data class Label(val name: String, val top: Dp, val isRight: Boolean)
+
+private val LabelsOnTheBody = listOf(
+    Label("neck", NeckLabelAt, true),
+    Label("chest", ChestLabelAt, false),
+    Label("waist", WaistLabelAt, false),
+)
 
 @Composable
-fun HealthPage(health: HealthPage, today: LocalDate, onType: (String) -> Unit, onMeasure: () -> Unit) {
-    var chosen by rememberSaveable { mutableStateOf<String?>(null) }
-    val shown = health.measures.find { it.name == chosen } ?: health.measures.firstOrNull()
-    PageList {
-        item(key = "title") {
-            PageTitle("Health") { ActionText("Measure", onClick = onMeasure) }
+fun ColumnScope.HealthPage(health: HealthPage, actions: LifeActions) {
+    val measure = { name: String -> actions.route.open(Sheet.Measure(name)) }
+    val known = health.measures.associateBy { it.name }
+    val weight = known[WEIGHT]
+    val shownOnTheBody = LabelsOnTheBody.map { it.name } + WEIGHT
+    PageHead("Health", actions.route::back)
+    PageBody {
+        if (weight == null) AskForWeight { measure(WEIGHT) }
+        Body(health, known, measure)
+        if (weight != null) WeightCard(weight) { measure(WEIGHT) }
+        LinesOf(health.facts, Modifier.padding(top = Space.small)) { FactRow(it.title, it.value) }
+        LinesOf(health.measures.filter { it.name !in shownOnTheBody }) { line ->
+            FactRow(line.title, line.value, Modifier.clickable(role = Role.Button) { measure(line.name) })
         }
-        if (shown == null) {
-            item(key = "start") { StartHealthPanel(onType) }
-            return@PageList
-        }
-        item(key = "chart") { MeasurePanel(shown, today) }
-        item(key = "body") {
-            Panel("Body", aside = "since last time") {
-                health.measures.forEach { measure ->
-                    MeasureRow(measure, measure.name == shown.name) { chosen = measure.name }
-                }
-            }
-        }
-        item(key = "next") { NextPanel(health, today, onType) }
     }
 }
 
 @Composable
-private fun StartHealthPanel(onType: (String) -> Unit) {
-    Panel("Start with your weight") {
-        ExampleRow("weight 82.4", "today's weight") { onType("weight 82.4") }
-        ExampleRow("target weight 78", "the weight you want") { onType("target weight 78") }
-        ExampleRow("waist 90", "a tape measurement, asked for again every 2 weeks") { onType("waist 90") }
-        Hint("Life calculates your body fat from your height, waist, neck and sex.")
+private fun Body(health: HealthPage, known: Map<String, MeasureLine>, onMeasure: (String) -> Unit) {
+    Box(Modifier.fillMaxWidth().height(BodyHeight)) {
+        BodyShape(Modifier.matchParentSize())
+        LabelsOnTheBody.forEach { label ->
+            val title = health.fields.find { it.name == label.name }?.title ?: label.name
+            BodyLabel(
+                title,
+                known[label.name]?.value,
+                Modifier
+                    .align(if (label.isRight) Alignment.TopEnd else Alignment.TopStart)
+                    .offset(y = label.top)
+                    .padding(horizontal = Space.small),
+                if (label.isRight) TextAlign.End else TextAlign.Start,
+            ) { onMeasure(label.name) }
+        }
     }
 }
 
-private fun MeasureLine.trendColor(palette: Palette) = when (isBetter) {
-    true -> palette.good
-    false -> palette.warn
-    null -> palette.cool
-}
-
 @Composable
-private fun MeasurePanel(measure: MeasureLine, today: LocalDate) {
+private fun BodyLabel(title: String, value: String?, modifier: Modifier, align: TextAlign, onMeasure: () -> Unit) {
     val palette = LifeTheme.palette
-    val target = measure.target
-    Panel(measure.title, aside = measure.day.ahead(today)) {
-        Column(Modifier.padding(horizontal = SidePadding), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Spread(
-                start = { Text(measure.value, style = LifeTheme.type.displaySmall, color = palette.bright) },
-                end = {
-                    if (target != null) {
-                        Text("target $target", style = LifeTheme.type.bodyMedium, color = palette.muted)
-                    }
-                },
+    TextNoLargerThan(LARGEST_LABEL) {
+        Column(
+            modifier
+                .clip(Shape.field)
+                .clickable(onClickLabel = "Measure", role = Role.Button, onClick = onMeasure)
+                .width(112.dp)
+                .heightIn(min = 52.dp)
+                .padding(horizontal = Space.small, vertical = Space.tiny),
+        ) {
+            Text(title, Modifier.fillMaxWidth(), style = Type.name, color = palette.muted, textAlign = align)
+            Text(
+                value ?: "Measure",
+                Modifier.fillMaxWidth(),
+                style = if (value == null) Type.link else Type.sum,
+                color = if (value == null) palette.accent else palette.bright,
+                textAlign = align,
             )
-            if (measure.points.size >= LEAST_CHART_POINTS) {
-                val since = measure.points.first().day.shortDay()
-                LineChart(
-                    measure.points,
-                    measure.trendColor(palette),
-                    "${measure.title} since $since, now ${measure.value}",
-                    target = measure.targetValue,
-                )
-                Spread(
-                    start = { Text(since, style = LifeTheme.type.bodySmall, color = palette.muted) },
-                    end = {
-                        Text(measure.day.shortDay(), style = LifeTheme.type.bodySmall, color = palette.muted)
-                    },
-                )
-            }
-            val pace = measure.perWeek?.let { "$it a week" }
-            val forecast = measure.reachesOn?.let { "on target by ${it.dayAndMonth(today)}" }
-            val outlook = listOfNotNull(pace, forecast ?: "on target".takeIf { measure.isOnTarget })
-            if (outlook.isNotEmpty()) {
-                Text(outlook.joinToString(" · "), style = LifeTheme.type.bodyMedium, color = palette.text)
-            }
         }
     }
 }
 
 @Composable
-private fun MeasureRow(measure: MeasureLine, isShown: Boolean, onShow: () -> Unit) {
+private fun AskForWeight(onMeasure: () -> Unit) {
+    DecisionCard(Modifier.padding(top = Space.side)) {
+        Text("What do you weigh?", style = Type.question, color = LifeTheme.palette.bright)
+        AddWeight(onMeasure)
+    }
+}
+
+@Composable
+private fun AddWeight(onMeasure: () -> Unit) =
+    LifeButton("Add weight", onMeasure, Modifier.fillMaxWidth().padding(top = Space.gap), icon = Icons.Plus)
+
+@Composable
+private fun WeightCard(weight: MeasureLine, onMeasure: () -> Unit) {
     val palette = LifeTheme.palette
-    Spread(
-        Modifier
-            .background(if (isShown) palette.selection else palette.raised)
-            .selectable(isShown, role = Role.Tab, onClick = onShow)
-            .heightIn(min = TouchHeight)
-            .padding(horizontal = SidePadding, vertical = 6.dp),
-        start = {
-            Column {
-                Text(measure.title, style = LifeTheme.type.bodyLarge, color = palette.text)
-                measure.target?.let {
-                    Text("target $it", style = LifeTheme.type.bodySmall, color = palette.muted)
-                }
-            }
-        },
-        end = {
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                measure.change?.let {
-                    val color = if (measure.isBetter == null) palette.muted else measure.trendColor(palette)
-                    Text(it, style = LifeTheme.type.bodyMedium, color = color)
-                }
-                Text(measure.value, style = LifeTheme.type.bodyLarge, color = palette.bright)
-            }
-        },
-    )
-}
-
-@Composable
-private fun NextPanel(health: HealthPage, today: LocalDate, onType: (String) -> Unit) {
-    Panel("Next") {
-        Column(Modifier.fillMaxWidth()) {
-            health.weighDue?.let { Hint("Weigh yourself ${it.dueText(today)}") }
-            health.tapeDue?.let { Hint("Measure with the tape ${it.dueText(today)}") }
-            if (health.bodyFatIsCalculated && health.bodyFatNeeds.isEmpty()) {
-                Hint("Body fat is calculated from your tape measurements")
-            }
-            health.bodyFatNeeds.forEach { need ->
-                ExampleRow(need, "body fat still needs this") { onType(need) }
+    DecisionCard {
+        Row(horizontalArrangement = Arrangement.spacedBy(Space.small)) {
+            Text(weight.title, Modifier.weight(1f), style = Type.name, color = palette.muted)
+            weight.perWeek?.let { pace ->
+                val ink = if (weight.isMovingWell == false) palette.warn else palette.good
+                Text("$pace a week", style = Type.name, color = ink)
             }
         }
+        Row(horizontalArrangement = Arrangement.spacedBy(Space.small), verticalAlignment = Alignment.Bottom) {
+            Text(weight.value, Modifier.weight(1f), style = Type.total, color = palette.bright)
+            weight.toGo?.let {
+                Text(it, Modifier.padding(bottom = 10.dp), style = Type.body, color = palette.text)
+            }
+        }
+        WeightLine(weight)
+        AddWeight(onMeasure)
     }
 }
-
-private fun LocalDate.dueText(today: LocalDate) = if (this <= today) "now" else ahead(today)

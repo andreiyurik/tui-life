@@ -10,10 +10,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathOperation
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -29,16 +32,14 @@ import app.life.core.NowPage
 import app.life.panel.ui.theme.LifeTheme
 import app.life.panel.ui.theme.Palette
 import app.life.panel.ui.theme.Type
+import app.life.panel.ui.theme.isTextLarge
 import app.life.panel.ui.theme.mix
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
 
 private const val HALF_CIRCLE = 180f
-private const val PIECES_OF_GOLD = 8
-private const val SEAM = 0.15f
 private const val SMALL_WINDOW = 380
-private const val LARGE_TEXT = 1.2f
 
 private class Arc(val middle: Offset, val radius: Float, val thickness: Float) {
     fun at(share: Float, inside: Float): Offset {
@@ -47,10 +48,10 @@ private class Arc(val middle: Offset, val radius: Float, val thickness: Float) {
         return middle + Offset((cos(angle) * reach).toFloat(), (sin(angle) * reach).toFloat())
     }
 
-    fun DrawScope.stroke(from: Float, to: Float, inside: Float, width: Float, color: Color, cap: StrokeCap) {
+    fun DrawScope.stroke(from: Float, to: Float, inside: Float, width: Float, brush: Brush, cap: StrokeCap) {
         val reach = radius - inside
         drawArc(
-            color,
+            brush,
             startAngle = HALF_CIRCLE * (1 + from),
             sweepAngle = HALF_CIRCLE * (to - from),
             useCenter = false,
@@ -62,10 +63,10 @@ private class Arc(val middle: Offset, val radius: Float, val thickness: Float) {
 }
 
 @Composable
-fun DayArc(now: NowPage, fontScale: Float, inside: @Composable BoxScope.() -> Unit) {
+fun DayArc(now: NowPage, inside: @Composable BoxScope.() -> Unit) {
     val palette = LifeTheme.palette
     val measurer = rememberTextMeasurer()
-    val isLargeText = fontScale > LARGE_TEXT
+    val isLargeText = isTextLarge()
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val isSmall = isLargeText || maxWidth < SMALL_WINDOW.dp
         val radius = if (isSmall) min(maxWidth / 2 - 26.dp, 150.dp) else min(maxWidth / 2 - 20.dp, 200.dp)
@@ -83,6 +84,8 @@ fun DayArc(now: NowPage, fontScale: Float, inside: @Composable BoxScope.() -> Un
     }
 }
 
+private fun turnOf(share: Float) = (1 + share) / 2
+
 private fun Palette.colorOf(band: Band, warmth: Float): Color {
     val color = when (band.light) {
         LightKind.NIGHT -> light.night
@@ -96,25 +99,23 @@ private fun Palette.colorOf(band: Band, warmth: Float): Color {
 private fun DrawScope.drawLight(now: NowPage, arc: Arc, palette: Palette) = with(arc) {
     val middle = thickness / 2
     if (now.bands.isEmpty()) {
-        stroke(0f, 1f, middle, thickness, palette.light.ground, StrokeCap.Butt)
-        stroke(now.nowAt, 1f, middle, thickness, palette.light.day, StrokeCap.Butt)
+        stroke(0f, 1f, middle, thickness, SolidColor(palette.light.ground), StrokeCap.Butt)
+        stroke(now.nowAt, 1f, middle, thickness, SolidColor(palette.light.day), StrokeCap.Butt)
     }
     now.bands.forEach { band ->
-        val pieces = if (band.light == LightKind.GOLDEN) PIECES_OF_GOLD else 1
-        val length = (band.to - band.from) / pieces
-        repeat(pieces) { piece ->
-            val from = band.from + piece * length
-            val to = (from + length * (1 + SEAM)).coerceAtMost(1f)
-            val warmth = band.warmthFrom + (band.warmthTo - band.warmthFrom) * (piece + 0.5f) / pieces
-            stroke(from, to, middle, thickness, palette.colorOf(band, warmth), StrokeCap.Butt)
-        }
+        val light = Brush.sweepGradient(
+            turnOf(band.from) to palette.colorOf(band, band.warmthFrom),
+            turnOf(band.to) to palette.colorOf(band, band.warmthTo),
+            center = arc.middle,
+        )
+        stroke(band.from, band.to, middle, thickness, light, StrokeCap.Butt)
     }
 }
 
 private fun DrawScope.drawEvents(now: NowPage, arc: Arc, palette: Palette) = with(arc) {
     now.events.forEach { event ->
         val color = if (event.isOver) palette.faint else palette.cool
-        stroke(event.from, event.to, thickness + 9.dp.toPx(), 5.dp.toPx(), color, StrokeCap.Round)
+        stroke(event.from, event.to, thickness + 9.dp.toPx(), 5.dp.toPx(), SolidColor(color), StrokeCap.Round)
     }
 }
 
@@ -133,9 +134,9 @@ private fun DrawScope.drawNeedle(now: NowPage, arc: Arc, palette: Palette) {
     if (now.isSunUp) {
         drawCircle(palette.light.sun, whole, at)
     } else {
-        val disc = Path().apply { addOval(androidx.compose.ui.geometry.Rect(at, whole)) }
+        val disc = Path().apply { addOval(Rect(at, whole)) }
         val shade = Path().apply {
-            addOval(androidx.compose.ui.geometry.Rect(at + Offset(whole * 0.55f, -whole * 0.35f), whole * 0.9f))
+            addOval(Rect(at + Offset(whole * 0.55f, -whole * 0.35f), whole * 0.9f))
         }
         drawPath(Path().apply { op(disc, shade, PathOperation.Difference) }, palette.light.moon)
     }

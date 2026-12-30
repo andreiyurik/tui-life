@@ -12,13 +12,18 @@ private const val DEVICE_LETTER_COUNT = 6
 class Vault(context: Context) {
     private val realFolder = File(context.filesDir, "life")
     private val sampleFolder = File(context.noBackupFilesDir, "sample")
+    private val realState = File(context.noBackupFilesDir, "state")
+    private val sampleState = File(context.noBackupFilesDir, "sample-state")
     private val deviceFile = File(context.noBackupFilesDir, "device")
+    private val assets = context.assets
+    private val zones by lazy { textOf("zone1970.tab") }
+    private val oldZones by lazy { textOf("old_zones.txt") }
 
     private var real: Life? = null
     private var sample: Life? = null
 
     @Synchronized
-    fun real(): Life = real ?: Life.open(realFolder.path, deviceName()).also { real = it }
+    fun real(): Life = real ?: open(realFolder, deviceName(), realState).also { real = it }
 
     @Synchronized
     fun sample(today: LocalDate): Life = sample ?: openSample(today).also { sample = it }
@@ -28,10 +33,16 @@ class Vault(context: Context) {
         sample?.close()
         sample = null
         sampleFolder.deleteRecursively()
+        sampleState.deleteRecursively()
     }
 
+    private fun open(folder: File, device: String, state: File): Life =
+        Life.open(folder.path, device).also { it.keepStateIn(state.path, zones, oldZones) }
+
+    private fun textOf(asset: String): String = assets.open(asset).bufferedReader().use { it.readText() }
+
     private fun openSample(today: LocalDate): Life {
-        val life = Life.open(sampleFolder.path, "sample")
+        val life = open(sampleFolder, "sample", sampleState)
         if (life.panel(today).isEmpty) {
             life.fillWithSamples(today)
         }

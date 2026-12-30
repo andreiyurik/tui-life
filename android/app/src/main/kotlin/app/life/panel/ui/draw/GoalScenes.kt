@@ -18,6 +18,8 @@ import kotlin.math.min
 
 private const val WAITING_MIST = 0.55f
 private const val CROWDED = 6
+private const val FIRST_MIST = 0.45f
+private const val SIGN_OF_A_NEW_GOAL = 4.4f
 private val TopsInTheRange = listOf(0.30f, 0.18f, 0.27f, 0.2f, 0.38f, 0.24f, 0.33f)
 
 private fun Palette.colorOf(goal: BigGoalLine): Color = if (goal.isWaiting) muted else hue(goal.hue)
@@ -69,7 +71,7 @@ fun GoalMountain(goal: BigGoalLine, modifier: Modifier = Modifier) {
         val half = min(196.dp.toPx(), size.width * 0.475f)
         val mountain = Mountain(Pictures.mountain(goal.shape), size.width / 2, half, top, base)
         drawSky(palette, base, 96.dp.toPx())
-        mountain.draw(this, palette, palette.hue(goal.hue), goal.share.toFloat(), if (goal.isWaiting) 0.45f else 0f)
+        mountain.draw(this, palette, palette.hue(goal.hue), goal.share.toFloat(), if (goal.isWaiting) FIRST_MIST else 0f)
         drawSign(goal.sign, palette.colorOf(goal), mountain.summit, top - 3.dp.toPx(), 4.dp.toPx())
         goal.milestones.forEachIndexed { index, milestone ->
             val height = (index + 1) / (goal.milestones.size + 0.6f)
@@ -81,24 +83,37 @@ fun GoalMountain(goal: BigGoalLine, modifier: Modifier = Modifier) {
 }
 
 @Composable
-fun BirthScene(birth: Birth, modifier: Modifier = Modifier, isBorn: Boolean = false) {
+fun BirthScene(birth: Birth, modifier: Modifier = Modifier) {
     val palette = LifeTheme.palette
     Canvas(modifier) {
-        val base = size.height
         val hue = palette.hue(birth.hue)
-        val half = min(200.dp.toPx(), size.width * 0.48f)
-        val top = if (birth.hasAName) min(104.dp.toPx(), base * 0.36f + 24.dp.toPx()) else base * 0.62f
-        val mountain = Mountain(Pictures.mountain(birth.shape), size.width / 2, half, top, base)
-        drawSky(palette, base, 90.dp.toPx())
-        mountain.draw(this, palette, hue, 0f, if (birth.number == 0 && !isBorn) 0.45f else 0f)
-        if (birth.hasAName) drawSign(birth.sign, hue, mountain.summit, top - 3.dp.toPx(), 4.4.dp.toPx())
-        if (!isBorn) drawMist(palette, birth.number)
-        if (isBorn) {
-            val foot = base - 12.dp.toPx()
-            if (birth.firstStep.isNotEmpty()) drawLamp(size.width * 0.38f, foot, true, 1.6f, palette)
-            drawClimber(size.width * 0.22f, foot, 2.7.dp.toPx(), palette)
-        }
+        val top = if (birth.hasAName) min(104.dp.toPx(), size.height * 0.36f + 24.dp.toPx()) else size.height * 0.62f
+        val mountain = drawNewMountain(birth.shape, hue, top, palette, if (birth.number == 0) FIRST_MIST else 0f)
+        if (birth.hasAName) drawSign(birth.sign, hue, mountain.summit, top - 3.dp.toPx(), SIGN_OF_A_NEW_GOAL.dp.toPx())
+        drawMist(palette, birth.number)
     }
+}
+
+@Composable
+fun BornScene(goal: BigGoalLine, modifier: Modifier = Modifier) {
+    val palette = LifeTheme.palette
+    Canvas(modifier) {
+        val hue = palette.hue(goal.hue)
+        val top = size.height * 0.4f
+        val mountain = drawNewMountain(goal.shape, hue, top, palette, 0f)
+        drawSign(goal.sign, hue, mountain.summit, top - 3.dp.toPx(), SIGN_OF_A_NEW_GOAL.dp.toPx())
+        val foot = size.height - 12.dp.toPx()
+        if (goal.step != null) drawLamp(size.width * 0.38f, foot, true, 1.6f, palette)
+        drawClimber(size.width * 0.22f, foot, 2.7.dp.toPx(), palette)
+    }
+}
+
+private fun DrawScope.drawNewMountain(shape: String, hue: Color, top: Float, palette: Palette, mist: Float): Mountain {
+    val half = min(200.dp.toPx(), size.width * 0.48f)
+    val mountain = Mountain(Pictures.mountain(shape), size.width / 2, half, top, size.height)
+    drawSky(palette, size.height, 90.dp.toPx())
+    mountain.draw(this, palette, hue, 0f, mist)
+    return mountain
 }
 
 private fun DrawScope.drawMist(palette: Palette, answered: Int) {

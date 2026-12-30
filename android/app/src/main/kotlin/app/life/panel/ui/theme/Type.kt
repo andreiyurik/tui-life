@@ -2,6 +2,7 @@ package app.life.panel.ui.theme
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.ExperimentalTextApi
 import androidx.compose.ui.text.TextStyle
@@ -61,3 +62,9 @@ fun TextNoLargerThan(scale: Float, content: @Composable () -> Unit) {
         content = content,
     )
 }
+
+private const val LARGE_FROM = 1.2f
+
+@Composable
+@ReadOnlyComposable
+fun isTextLarge(): Boolean = LocalDensity.current.fontScale > LARGE_FROM

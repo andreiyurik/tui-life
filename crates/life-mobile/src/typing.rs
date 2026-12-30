@@ -3,16 +3,9 @@ use life_core::capture::{CaptureKind, Known, RECIPES, parse_for, recipe_for};
 use life_core::complete::complete;
 
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
-pub struct Example {
-    pub line: String,
-    pub makes: String,
-}
-
-#[derive(Clone, Debug, PartialEq, uniffi::Record)]
 pub struct Suggested {
     pub line: String,
     pub shown: String,
-    pub about: String,
 }
 
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
@@ -29,12 +22,12 @@ pub struct Understanding {
     pub suggestions: Vec<Suggested>,
 }
 
+const KINDS_TO_BEGIN_WITH: [CaptureKind; 3] = [CaptureKind::Task, CaptureKind::Expense, CaptureKind::Measure];
+
 #[uniffi::export]
-pub fn examples() -> Vec<Example> {
-    RECIPES
-        .iter()
-        .map(|recipe| Example { line: recipe.example.to_owned(), makes: recipe.makes.to_owned() })
-        .collect()
+pub fn first_lines() -> Vec<String> {
+    let line = |kind: CaptureKind| RECIPES.iter().find(|recipe| recipe.makes == kind.name());
+    KINDS_TO_BEGIN_WITH.into_iter().filter_map(line).map(|recipe| recipe.example.to_owned()).collect()
 }
 
 pub(crate) fn is_unfinished_command(text: &str) -> bool {
@@ -48,11 +41,7 @@ pub(crate) fn whole(summary: &str) -> &str {
 pub(crate) fn understand(text: &str, planned: Date, today: Date, known: &Known) -> Understanding {
     let completion = complete(text, today, known);
     let suggestions = completion.suggestions.iter().enumerate().filter_map(|(index, suggestion)| {
-        Some(Suggested {
-            line: completion.apply(text, index)?,
-            shown: suggestion.text.clone(),
-            about: suggestion.about.clone(),
-        })
+        Some(Suggested { line: completion.apply(text, index)?, shown: suggestion.text.clone() })
     });
     let suggestions = suggestions.collect();
     let recipe = recipe_for(text);

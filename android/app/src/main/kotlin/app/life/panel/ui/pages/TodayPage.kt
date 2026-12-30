@@ -1,319 +1,383 @@
 package app.life.panel.ui.pages
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import app.life.core.Care
 import app.life.core.EntryLine
-import app.life.core.GoalLine
 import app.life.core.HabitLine
+import app.life.core.Home
 import app.life.core.NeedLine
-import app.life.core.Panel as LifePanel
-import app.life.panel.R
+import app.life.core.NextEvent
+import app.life.core.NowPage
+import app.life.core.Panel
+import app.life.core.firstLines
 import app.life.panel.data.ReminderChoice
-import app.life.panel.ui.parts.ActionText
-import app.life.panel.ui.parts.Bar
-import app.life.panel.ui.parts.CheckBox
-import app.life.panel.ui.parts.EntryRow
-import app.life.panel.ui.parts.ExampleRow
-import app.life.panel.ui.parts.Hint
-import app.life.panel.ui.parts.IconAction
-import app.life.panel.ui.parts.PageList
-import app.life.panel.ui.parts.PageTitle
-import app.life.panel.ui.parts.Panel
-import app.life.panel.ui.parts.SidePadding
-import app.life.panel.ui.parts.Spread
-import app.life.panel.ui.parts.TouchHeight
-import app.life.panel.ui.parts.dayAndMonth
-import app.life.panel.ui.parts.daysLeft
-import app.life.panel.ui.parts.weekday
+import app.life.panel.data.Shown
+import app.life.panel.ui.LifeActions
+import app.life.panel.ui.Sheet
+import app.life.panel.ui.Stop
+import app.life.panel.ui.draw.DayArc
+import app.life.panel.ui.draw.Ring
+import app.life.panel.ui.parts.ActionRow
+import app.life.panel.ui.parts.ButtonLook
+import app.life.panel.ui.parts.Buttons
+import app.life.panel.ui.parts.DecisionCard
+import app.life.panel.ui.parts.GoalName
+import app.life.panel.ui.parts.IconButton
+import app.life.panel.ui.parts.Icons
+import app.life.panel.ui.parts.LifeButton
+import app.life.panel.ui.parts.LinesOf
+import app.life.panel.ui.parts.LinkButton
+import app.life.panel.ui.parts.OfferRow
+import app.life.panel.ui.parts.PageBody
+import app.life.panel.ui.parts.Picture
+import app.life.panel.ui.parts.Rule
+import app.life.panel.ui.parts.SectionHead
+import app.life.panel.ui.parts.TaskRow
+import app.life.panel.ui.parts.inFull
+import app.life.panel.ui.parts.struck
 import app.life.panel.ui.theme.LifeTheme
-import java.time.LocalDate
-import kotlin.math.roundToInt
+import app.life.panel.ui.theme.Shape
+import app.life.panel.ui.theme.Space
+import app.life.panel.ui.theme.TextNoLargerThan
+import app.life.panel.ui.theme.Type
+import app.life.panel.ui.theme.isTextLarge
 
-private const val DAYS_SHOWN = 7
+private const val LARGEST_FIGURE = 1.2f
+private const val LARGEST_HABIT = 1.3f
+private const val HABITS_IN_A_ROW = 4
+private const val HABITS_IN_A_ROW_OF_LARGE_TEXT = 2
 
-interface TodayActions {
-    fun finish(entry: EntryLine)
-    fun finishLeftover(entry: EntryLine)
-    fun check(habit: HabitLine)
-    fun more(entry: EntryLine)
-    fun take(care: Care)
-    fun type(words: String)
-    fun showSamples()
-    fun openMore()
-    fun chooseReminder(choice: ReminderChoice)
-}
+const val WEIGHT = "weight"
 
 @Composable
-fun TodayPage(panel: LifePanel, reminder: ReminderChoice, showsSamples: Boolean, actions: TodayActions) {
-    val home = panel.home
-    PageList {
-        item(key = "title") {
-            PageTitle(panel.today.weekday(), panel.today.dayAndMonth()) {
-                IconAction(R.drawable.ic_more, "More", onClick = actions::openMore)
-            }
-        }
+fun ColumnScope.TodayPage(shown: Shown, panel: Panel, now: NowPage, actions: LifeActions) {
+    val route = actions.route
+    TodayHead(panel, actions)
+    PageBody {
+        DayArc(now) { TimeLeft(now) }
+        now.golden?.let { Golden(it) { route.open(Sheet.Place) } }
+        now.next.forEach { NextEventLine(it) { route.go(Stop.Days) } }
         if (panel.isEmpty) {
-            item(key = "start") { StartPanel(panel.firstSteps, actions) }
-            return@PageList
+            FirstLines(onTake = { route.open(Sheet.Write(it)) }, onSamples = { actions.desk.showSamples(true) })
+        } else {
+            TheOneThing(panel.home, now, actions)
+            Habits(panel.home.habits, actions::press)
+            Figures(panel, actions)
+            AlsoToday(panel.home.others, actions)
+            Needs(panel.home.needs, actions)
+            val asksAboutReminder = panel.canRemind && !shown.showsSamples && shown.reminder == ReminderChoice.Undecided
+            if (asksAboutReminder) ReminderQuestion(actions.remind)
         }
-        if (panel.unreadableLines > 0) {
-            item(key = "unreadable") { UnreadablePanel(panel.unreadableLines) }
-        }
-        if (home.needs.isNotEmpty()) {
-            item(key = "needs") { NeedsPanel(home.needs, actions) }
-        }
-        if (panel.canRemind && reminder == ReminderChoice.Undecided && !showsSamples) {
-            item(key = "reminder") { ReminderPanel(actions) }
-        }
-        item(key = "day") { DayPanel(home.entries, home.tasksDone, home.tasks, panel.today, actions) }
-        if (home.leftovers.isNotEmpty()) {
-            item(key = "leftovers") {
-                Panel("Left over", aside = "from earlier days") {
-                    home.leftovers.forEach { entry ->
-                        EntryRow(entry, panel.today, { actions.finishLeftover(entry) }, { actions.more(entry) })
-                    }
-                }
-            }
-        }
-        item(key = "habits") { HabitsPanel(home.habits, actions) }
-        item(key = "goals") { GoalsPanel(home.goals, actions) }
     }
 }
 
 @Composable
-private fun StartPanel(steps: List<String>, actions: TodayActions) {
-    Panel("Start here") {
-        Hint("Write one line and Life understands it. Tap an example, change it and save.")
-        ExampleRow("Call Anna tomorrow", "a task") { actions.type("Call Anna tomorrow") }
-        steps.forEach { step -> ExampleRow(step, aboutStep(step)) { actions.type(step) } }
-        Hint("Not sure yet? Look around with invented data. It stays apart from yours.")
-        ActionText("Try with sample data", Modifier.padding(horizontal = 4.dp), onClick = actions::showSamples)
-    }
-}
-
-private fun aboutStep(step: String): String = when (step.substringBefore(' ')) {
-    "weight" -> "a measurement"
-    "balance" -> "an account and what is on it"
-    "goal" -> "a goal with a last day"
-    "habit" -> "a habit and when you do it"
-    else -> "one line"
-}
-
-@Composable
-private fun UnreadablePanel(lines: Int) {
-    Panel("Some data could not be read") {
-        Hint("$lines damaged lines were left out. Nothing was deleted.")
-    }
-}
-
-@Composable
-private fun NeedsPanel(needs: List<NeedLine>, actions: TodayActions) {
-    Panel("Needs you", aside = needs.size.toString()) {
-        needs.forEach { need -> NeedRow(need) { actions.take(need.care) } }
-    }
-}
-
-private val NeedLine.verb: String
-    get() = when (care) {
-        is Care.Pay -> "Paid"
-        is Care.Type -> "Add"
-        is Care.Measure -> "Measure"
-        Care.Review -> "Write"
-        Care.Money -> "Look"
-        is Care.Reached -> "Done"
-    }
-
-@Composable
-private fun NeedRow(need: NeedLine, onTake: () -> Unit) {
+private fun TodayHead(panel: Panel, actions: LifeActions) {
     val palette = LifeTheme.palette
     Row(
-        Modifier
-            .fillMaxWidth()
-            .clickable(onClickLabel = need.verb, role = Role.Button, onClick = onTake)
-            .heightIn(min = TouchHeight)
-            .padding(horizontal = SidePadding, vertical = 8.dp),
+        Modifier.fillMaxWidth().padding(start = Space.gap, end = Space.small),
+        horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(
-            " ▲ ",
-            Modifier.padding(end = 10.dp).clearAndSetSemantics {},
-            style = LifeTheme.type.bodyLarge,
-            color = if (need.isUrgent) palette.warn else palette.muted,
-        )
-        Spread(
-            Modifier.weight(1f),
-            start = { Text(need.text, style = LifeTheme.type.bodyLarge, color = palette.text) },
-            end = {
-                Text(
-                    need.verb,
-                    style = LifeTheme.type.labelLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = palette.accent,
-                )
-            },
-        )
-    }
-}
-
-@Composable
-private fun ReminderPanel(actions: TodayActions) {
-    Panel("One reminder a day?") {
-        Hint("At 9:00, and only when a payment, a deadline, a measurement or your weekly review is due.")
-        Row(Modifier.padding(horizontal = 4.dp)) {
-            ActionText("Remind me") { actions.chooseReminder(ReminderChoice.On) }
-            ActionText("No, thanks") { actions.chooseReminder(ReminderChoice.Off) }
-        }
-    }
-}
-
-@Composable
-private fun DayPanel(entries: List<EntryLine>, done: Int, tasks: Int, today: LocalDate, actions: TodayActions) {
-    Panel("Today", aside = if (tasks > 0) "$done of $tasks done" else null) {
-        if (tasks > 0) {
-            Bar(
-                done.toDouble() / tasks,
-                LifeTheme.palette.good,
-                Modifier.padding(horizontal = SidePadding, vertical = 4.dp),
-            )
-        }
-        if (entries.isEmpty()) Hint("Nothing planned yet. Tap + to add the first thing.")
-        entries.forEach { entry ->
-            EntryRow(entry, today, { actions.finish(entry) }, { actions.more(entry) })
-        }
-    }
-}
-
-@Composable
-private fun HabitsPanel(habits: List<HabitLine>, actions: TodayActions) {
-    Panel("Habits", aside = if (habits.isEmpty()) null else "this week") {
-        if (habits.isEmpty()) {
-            ExampleRow("habit Read 20 pages, in bed", "adds a habit and when you do it") {
-                actions.type("habit Read 20 pages, in bed")
-            }
-        }
-        habits.forEach { habit -> HabitRow(habit) { actions.check(habit) } }
-    }
-}
-
-@Composable
-private fun HabitRow(habit: HabitLine, onCheck: () -> Unit) {
-    val palette = LifeTheme.palette
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .toggleable(value = habit.doneToday, role = Role.Checkbox) { onCheck() }
-            .heightIn(min = TouchHeight)
-            .padding(horizontal = SidePadding, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        CheckBox(habit.doneToday)
-        Spread(
-            Modifier.weight(1f),
-            start = {
-                Column {
-                    Text(
-                        habit.title,
-                        style = LifeTheme.type.bodyLarge,
-                        color = if (habit.doneToday) palette.muted else palette.text,
-                    )
-                    Text(
-                        listOfNotNull(habit.cue, habit.often).joinToString(" · "),
-                        style = LifeTheme.type.bodySmall,
-                        color = palette.muted,
-                    )
-                }
-            },
-            end = {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    HabitDays(habit.recent.takeLast(DAYS_SHOWN))
-                    Text(
-                        "${habit.doneThisWeek}/${habit.timesAWeek}",
-                        Modifier.padding(start = 10.dp).semantics {
-                            contentDescription = "${habit.doneThisWeek} of ${habit.timesAWeek} this week"
-                        },
-                        style = LifeTheme.type.bodyMedium,
-                        color = if (habit.doneThisWeek >= habit.timesAWeek) palette.good else palette.text,
-                    )
-                }
-            },
-        )
-    }
-}
-
-@Composable
-private fun HabitDays(days: List<Boolean>) {
-    val palette = LifeTheme.palette
-    Row(Modifier.clearAndSetSemantics {}, horizontalArrangement = Arrangement.spacedBy(1.dp)) {
-        days.forEach { isDone ->
+        Row(
+            Modifier
+                .weight(1f, fill = false)
+                .clip(Shape.round)
+                .clickable(onClickLabel = "Open the month", role = Role.Button) { actions.route.go(Stop.Days) }
+                .heightIn(min = Space.touch)
+                .padding(horizontal = Space.small),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             Text(
-                if (isDone) "×" else "·",
-                style = LifeTheme.type.bodyMedium,
-                color = if (isDone) palette.good else palette.muted,
+                panel.today.inFull(panel.today),
+                Modifier.weight(1f, fill = false).semantics { heading() },
+                style = Type.head,
+                color = palette.bright,
             )
+            Picture(Icons.Next, palette.muted, size = 18.dp)
         }
+        IconButton(Icons.More, "More", { actions.route.open(Sheet.Menu) })
     }
 }
 
 @Composable
-private fun GoalsPanel(goals: List<GoalLine>, actions: TodayActions) {
-    Panel("Goals", aside = if (goals.isEmpty()) null else "line shows the pace") {
-        if (goals.isEmpty()) {
-            ExampleRow("goal Spanish 0..500 words @06-01", "adds a goal with a last day") {
-                actions.type("goal Spanish 0..500 words @06-01")
-            }
-        }
-        goals.forEach { goal -> GoalRow(goal) { actions.take(goal.care) } }
-    }
-}
-
-@Composable
-private fun GoalRow(goal: GoalLine, onTake: () -> Unit) {
+private fun TimeLeft(now: NowPage) = TextNoLargerThan(LARGEST_FIGURE) {
     val palette = LifeTheme.palette
-    val color = if (goal.isOnTrack) palette.good else palette.warn
-    val label = when (goal.care) {
-        is Care.Reached -> "mark as reached"
-        Care.Money -> "open Money"
-        else -> "add progress"
-    }
     Column(
+        Modifier.semantics(mergeDescendants = true) {},
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(now.left, style = Type.figure, color = palette.bright)
+        Text(now.told, style = Type.note, color = palette.muted)
+    }
+}
+
+@Composable
+private fun Golden(told: String, onChangePlace: () -> Unit) {
+    val palette = LifeTheme.palette
+    FlowRow(
         Modifier
             .fillMaxWidth()
-            .clickable(onClickLabel = label, role = Role.Button, onClick = onTake)
-            .padding(horizontal = SidePadding, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+            .clickable(onClickLabel = "Change the place", role = Role.Button, onClick = onChangePlace)
+            .heightIn(min = Space.touch)
+            .padding(horizontal = Space.side),
+        horizontalArrangement = Arrangement.spacedBy(Space.small, Alignment.CenterHorizontally),
+        verticalArrangement = Arrangement.Center,
     ) {
-        Spread(
-            start = { Text(goal.title, style = LifeTheme.type.bodyLarge, color = palette.text) },
-            end = {
-                Text(
-                    "${goal.current} → ${goal.target}",
-                    style = LifeTheme.type.bodyMedium,
-                    color = color,
+        Text("Golden hour", style = Type.link, color = palette.goldText)
+        Text(told, style = Type.note, color = palette.text)
+    }
+}
+
+@Composable
+private fun NextEventLine(event: NextEvent, onOpen: () -> Unit) {
+    val palette = LifeTheme.palette
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clickable(onClickLabel = "Open the day", role = Role.Button, onClick = onOpen)
+            .heightIn(min = Space.touch)
+            .padding(horizontal = Space.side),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(width = 4.dp, height = 28.dp).background(palette.cool, Shape.round))
+        Text(event.time, style = Type.sum, color = palette.cool)
+        Text(event.title, Modifier.weight(1f), style = Type.strong, color = palette.bright)
+        Text(event.told, style = Type.note, color = palette.muted)
+    }
+}
+
+@Composable
+private fun FirstLines(onTake: (String) -> Unit, onSamples: () -> Unit) {
+    val palette = LifeTheme.palette
+    DecisionCard(Modifier.padding(top = Space.small)) {
+        Text("What is on your mind?", style = Type.question, color = palette.bright)
+        Text("Write one line. Life puts it in its place.", style = Type.note, color = palette.text)
+        remember { firstLines() }.forEachIndexed { index, line ->
+            if (index > 0) Rule()
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clickable(role = Role.Button) { onTake(line) }
+                    .heightIn(min = Space.button),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(line, Modifier.weight(1f), style = Type.strong, color = palette.bright)
+                Picture(Icons.Next, palette.accent, size = 20.dp)
+            }
+        }
+    }
+    Box(Modifier.fillMaxWidth().padding(top = Space.small), contentAlignment = Alignment.Center) {
+        LinkButton("Look around with sample data", onSamples)
+    }
+}
+
+@Composable
+private fun TheOneThing(home: Home, now: NowPage, actions: LifeActions) {
+    val palette = LifeTheme.palette
+    val one = home.one
+    val choose = { actions.route.open(Sheet.Choose) }
+    if (one == null) {
+        if (home.offers.isEmpty()) return
+        DecisionCard(inside = PaddingValues(start = Space.gap, end = Space.gap, top = 18.dp, bottom = 10.dp)) {
+            Text(
+                now.question,
+                Modifier.padding(horizontal = Space.small),
+                style = Type.question,
+                color = palette.bright,
+            )
+            home.offers.forEachIndexed { index, offer ->
+                if (index > 0) Rule()
+                OfferRow(offer, onChoose = { actions.chooseOne(offer.reference) })
+            }
+        }
+        return
+    }
+    DecisionCard {
+        if (one.isDone) {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(28.dp).background(palette.good, Shape.round), contentAlignment = Alignment.Center) {
+                    Picture(Icons.Check, palette.onAccent, size = 20.dp)
+                }
+                Text(one.text, style = Type.question.struck(true), color = palette.muted)
+            }
+            if (home.offers.isNotEmpty() && !now.isEvening) {
+                LifeButton(
+                    "Choose the next one",
+                    choose,
+                    Modifier.fillMaxWidth().padding(top = Space.small),
+                    ButtonLook.Soft,
                 )
-            },
-        )
-        Bar(goal.progress, color, expected = goal.expected)
+            }
+        } else {
+            Text("The one thing", style = Type.name, color = palette.muted)
+            Text(
+                one.text,
+                Modifier.clickable(onClickLabel = "Change", role = Role.Button) { actions.openEntry(one.reference) }
+                    .fillMaxWidth()
+                    .heightIn(min = Space.touch)
+                    .wrapContentHeight(Alignment.CenterVertically),
+                style = Type.large,
+                color = palette.bright,
+            )
+            one.leadsTo?.let { GoalName(it) }
+            one.late?.let { Text(it, style = Type.note, color = palette.warn) }
+            Buttons(Modifier.padding(top = Space.small)) { each ->
+                LifeButton("Done", { actions.finish(one.reference) }, each, icon = Icons.Check)
+                if (now.isEvening || home.offers.isEmpty()) {
+                    LifeButton("Tomorrow", { actions.putOff(one.reference) }, each, ButtonLook.Line)
+                } else {
+                    LifeButton("Another one", choose, each, ButtonLook.Line)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Habits(habits: List<HabitLine>, onPress: (HabitLine) -> Unit) {
+    if (habits.isEmpty()) return
+    SectionHead("Habits")
+    val inARow = if (isTextLarge()) HABITS_IN_A_ROW_OF_LARGE_TEXT else HABITS_IN_A_ROW
+    val columns = inARow.coerceAtMost(habits.size)
+    TextNoLargerThan(LARGEST_HABIT) {
+        habits.chunked(inARow).forEach { row ->
+            Row(Modifier.fillMaxWidth().padding(horizontal = Space.small)) {
+                row.forEach { habit -> Habit(habit, onPress, Modifier.weight(1f)) }
+                repeat(columns - row.size) { Box(Modifier.weight(1f)) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Habit(habit: HabitLine, onPress: (HabitLine) -> Unit, modifier: Modifier) {
+    val palette = LifeTheme.palette
+    Column(
+        modifier
+            .clip(Shape.box)
+            .toggleable(habit.doneToday, role = Role.Checkbox) { onPress(habit) }
+            .semantics {
+                contentDescription = habit.title
+                habit.progress?.let { stateDescription = it }
+            }
+            .padding(vertical = Space.small),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(Space.tiny),
+    ) {
+        Ring(habit.share.toFloat(), habit.doneToday, habit.progress?.substringBefore(' '))
         Text(
-            "${(goal.progress * 100).roundToInt()}% · ${if (goal.isReached) "reached, tap to finish" else daysLeft(goal.daysLeft)}",
-            style = LifeTheme.type.bodySmall,
-            color = palette.muted,
+            habit.title,
+            Modifier.clearAndSetSemantics {},
+            style = Type.name,
+            color = if (habit.doneToday) palette.muted else palette.text,
+            textAlign = TextAlign.Center,
         )
+    }
+}
+
+private data class Figure(val title: String, val value: String, val onOpen: () -> Unit)
+
+@Composable
+private fun Figures(panel: Panel, actions: LifeActions) {
+    val weight = panel.health.measures.find { it.name == WEIGHT }
+    val money = panel.money.figure
+    val figures = listOfNotNull(
+        Figure(money.title, money.value) { actions.route.go(Stop.Money) }.takeIf { panel.money.hasMoved },
+        weight?.let { Figure(it.title, it.value) { actions.route.open(Sheet.Measure(WEIGHT)) } },
+    )
+    if (figures.isEmpty()) return
+    val palette = LifeTheme.palette
+    Rule(Modifier.padding(top = Space.gap))
+    if (isTextLarge()) {
+        figures.forEachIndexed { index, figure ->
+            if (index > 0) Rule()
+            FigureTile(figure, Modifier.fillMaxWidth())
+        }
+    } else {
+        Row(Modifier.height(IntrinsicSize.Min)) {
+            figures.forEachIndexed { index, figure ->
+                if (index > 0) Box(Modifier.width(Space.line).fillMaxHeight().background(palette.line))
+                FigureTile(figure, Modifier.weight(1f))
+            }
+        }
+    }
+    Rule()
+}
+
+@Composable
+private fun FigureTile(figure: Figure, modifier: Modifier) {
+    val palette = LifeTheme.palette
+    Row(
+        modifier
+            .clickable(role = Role.Button, onClick = figure.onOpen)
+            .heightIn(min = 72.dp)
+            .padding(start = Space.side, end = Space.small, top = 10.dp, bottom = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(figure.title, style = Type.name, color = palette.muted)
+            Text(figure.value, style = Type.tile, color = palette.bright)
+        }
+        Picture(Icons.Next, palette.muted, size = 18.dp)
+    }
+}
+
+@Composable
+private fun AlsoToday(others: List<EntryLine>, actions: LifeActions) {
+    if (others.isEmpty()) return
+    SectionHead("Also today")
+    LinesOf(others) { TaskRow(it, actions::finish, actions::openEntry) }
+}
+
+@Composable
+private fun Needs(needs: List<NeedLine>, actions: LifeActions) {
+    if (needs.isEmpty()) return
+    SectionHead("Needs you")
+    LinesOf(needs) { need -> ActionRow(need, actions::take) }
+}
+
+@Composable
+private fun ReminderQuestion(remind: (Boolean) -> Unit) {
+    val palette = LifeTheme.palette
+    DecisionCard(Modifier.padding(top = Space.wide)) {
+        Text("One reminder a day?", style = Type.question, color = palette.bright)
+        Text("At 9:00, only when something is due.", style = Type.note, color = palette.text)
+        Buttons(Modifier.padding(top = Space.small)) { each ->
+            LifeButton("Remind me", { remind(true) }, each, icon = Icons.Bell)
+            LifeButton("No, thanks", { remind(false) }, each, ButtonLook.Line)
+        }
     }
 }
