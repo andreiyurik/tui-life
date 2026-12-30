@@ -374,6 +374,10 @@ impl Ui {
                 self.close_sheet();
                 self.choose_days(None);
             }
+            Wish::Place => {
+                self.close_sheet();
+                self.choose_a_place();
+            }
             Wish::RestartChat => {
                 self.end_trial();
                 self.start_again();

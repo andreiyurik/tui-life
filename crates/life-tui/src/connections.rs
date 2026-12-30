@@ -14,7 +14,8 @@ const CAUTION: usize = Agent::ALL.len();
 const FOCUS_TIMER: usize = CAUTION + 1;
 const FILE_MANAGER: usize = FOCUS_TIMER + 1;
 const DAYS: usize = FILE_MANAGER + 1;
-const LAST: usize = DAYS + 1;
+const PLACE: usize = DAYS + 1;
+const LAST: usize = PLACE + 1;
 const FRAMES: &[&str] = &["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -27,6 +28,7 @@ pub enum Wish {
     FocusTimer,
     FileManager,
     Days,
+    Place,
     RestartChat,
     LookForKey(String),
     ForgetKey(String),
@@ -504,6 +506,7 @@ impl Connections {
                 FOCUS_TIMER => Wish::FocusTimer,
                 FILE_MANAGER => Wish::FileManager,
                 DAYS => Wish::Days,
+                PLACE => Wish::Place,
                 _ if self.is_part_of_setup => Wish::GoOn,
                 _ => Wish::SetupAgain,
             };
@@ -522,7 +525,7 @@ impl Connections {
 
     fn step(&mut self, by: usize) {
         self.at = (self.at + by) % (LAST + 1);
-        while self.is_part_of_setup && [FOCUS_TIMER, FILE_MANAGER, DAYS].contains(&self.at) {
+        while self.is_part_of_setup && [FOCUS_TIMER, FILE_MANAGER, DAYS, PLACE].contains(&self.at) {
             self.at = (self.at + by) % (LAST + 1);
         }
     }
@@ -755,6 +758,13 @@ impl Connections {
                 name: "Days of your life".to_owned(),
                 note: "your birth date and an average day, for life status and a bar".to_owned(),
                 is_active: self.at == DAYS,
+                ..Item::default()
+            }));
+            rows.push(Row::Item(Item {
+                index: PLACE,
+                name: "Your place".to_owned(),
+                note: "for sunrise and golden hour, kept on this computer".to_owned(),
+                is_active: self.at == PLACE,
                 ..Item::default()
             }));
         }

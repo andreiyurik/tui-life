@@ -543,3 +543,23 @@ fn the_explanation_of_a_page_goes_along_once_in_a_conversation() {
     stage.press(&["escape"]);
     assert!(is_explained_on(Page::Money));
 }
+
+#[test]
+fn must_1_the_agent_is_never_told_the_place_of_the_person() {
+    let stage = Stage::new(150, 44, echo);
+    stage.press(&["z"]);
+    stage.app.type_text("-6.16 39.19");
+    stage.press(&["enter", "z"]);
+    stage.must_show(&["6.2 S 39.2 E"]);
+    for command in ["When is the golden hour here?", "/morning"] {
+        stage.press(&["c"]);
+        stage.ask(command);
+        stage.wait_for_the_end();
+        stage.press(&["escape"]);
+    }
+    let heard = format!("{:?}", stage.heard.lock().unwrap());
+    assert!(heard.contains("golden hour here"));
+    for sign in ["39.2", "39.19", "6.2 S", "place.json"] {
+        assert!(!heard.contains(sign), "{sign} in {heard}");
+    }
+}

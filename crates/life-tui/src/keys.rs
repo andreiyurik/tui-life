@@ -345,6 +345,7 @@ pub const SHORTCUTS: &[Shortcut] = &[
     on_review(Act::Today, "t", "back to this week"),
     on_review(Act::GoToDay, "gd", "go to a week"),
     told(Where::OnCockpit, shortcut(Act::CloseDay, &["shift+e"], "E", "close the day")),
+    told(Where::OnCockpit, shortcut(Act::Fold, &[], "z", "sunrise and golden hour")),
     on_mountains(Act::Right, "h l", "the goal beside"),
     on_mountains(Act::Open, "Enter", "into the goal, Esc back up"),
     on_mountains(Act::Toggle, "Space", "new number, or done"),

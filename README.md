@@ -47,6 +47,10 @@ On the Money page income flows in green into one bar, and from there every categ
 
 The dial is your day from 6 to 24. What has gone is dark, what is left is lit, events are pieces of it. In the middle stands what is left of today and how much of it is free, and below it the event that is on and the next one, also at night. A click on an event chooses it, a click anywhere else on the dial opens the Calendar.
 
+The ring also shows the light of the day: night, the blue hour, the golden hour and the day, with the sun or the moon where you are now. Events then lie on a thin line inside it. The line below tells the next golden hour and sunset or sunrise. `z`, or a click on that line, opens the light of today: morning and evening, sunrise and sunset, and how long the day is. The golden hour is when the sun stands between 6 degrees above and 4 below the horizon, the blue hour from 4 to 6 below. In the far north or south they may not come on some days, and Life says so. Everything is counted on this computer, without the internet.
+
+The place is a guess from your time zone, so the times say "about". `i` in the opened view, or "Your place" in the settings (`s`), changes it: type a large city, or coordinates such as `48.9 2.4` for any other place. They are kept to about 10 km, only on this computer, and no assistant is told. When the time zone names no place, the dial stays plain until you choose one.
+
 Beside it stands the one thing today, with its goal, its time and its buttons. They act on it, also when another line is chosen. When nothing is chosen yet, the Cockpit asks "What is the one thing today?" and offers up to three tasks: planned for today or late first, then steps of a goal that is behind. One click chooses, or `j` `k` and `!`. `a` types your own answer, and it becomes the main task. A step planned for a later day shows its date and moves to today when you choose it. `!` on the main task offers others, and it stays the main one until you choose; `Esc` keeps it. On new data the examples under "Start here" open the line with the text filled in, and a goal without a step asks for its first one.
 
 A small dial opens its page, and Habits opens your first habit. Money shows how much of this month's budgets is left, amber when less is left than the month still has, or your net worth when there are no budgets. Tasks name their goal with `→`. Subtasks are inside their task: `Enter` opens it.
@@ -756,7 +760,7 @@ An attached folder or file is an `attachment` record with its `list` and `path`.
 
 A filter is a `filter` record, such as `"title": "Work this week", "lists": ["work"], "dates": ["late", "next 7 days"]`. A task fits when it fits every part, and a part that is left out does not matter. All devices share your filters.
 
-The view of each list, how it is grouped, sorted and folded, what the Calendar shows, which smart lists stand beside your tasks, the file manager and what you opened lately from the search window, is kept on this computer in `~/.local/state/life/views.json`. Which reminders were already shown is kept on this computer in `~/.local/state/life/reminders.json`, and what the timer runs now in `~/.local/state/life/focus.json`. All three are outside the data.
+The view of each list, how it is grouped, sorted and folded, what the Calendar shows, which smart lists stand beside your tasks, the file manager and what you opened lately from the search window, is kept on this computer in `~/.local/state/life/views.json`. Which reminders were already shown is kept on this computer in `~/.local/state/life/reminders.json`, what the timer runs now in `~/.local/state/life/focus.json`, and the place you chose for the light of the day in `~/.local/state/life/place.json`. All four are outside the data, so they are not synced.
 
 ### Copy and restore
 

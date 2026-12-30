@@ -78,7 +78,7 @@ fn a_new_title_and_a_form_keep_what_was_typed_too() {
 #[test]
 fn a_value_typed_in_a_window_of_choices_stays_too() {
     let stage = Stage::small();
-    stage.press(&["s", "k", "k", "enter", "enter"]);
+    stage.press(&["s", "k", "k", "k", "enter", "enter"]);
     stage.app.type_text("01.01.1990");
     stage.block_saving();
     stage.press(&["enter"]);

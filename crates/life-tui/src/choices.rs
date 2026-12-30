@@ -11,6 +11,7 @@ use life_core::habit::HabitState;
 use life_core::layout::on_us_layout;
 use life_core::matrix::{Level, Near, Quarter};
 use life_core::own_filter::{Part, TagsMatch, When};
+use life_core::place::Place as PlaceOfLight;
 use life_core::timeline::Scale;
 use life_core::timer::{Kept, Subject};
 use life_core::today::Priority;
@@ -92,6 +93,7 @@ pub enum Pick {
     RhythmValue(RhythmPart, String),
     Days(DaysPart),
     DaysValue(DaysPart, String),
+    PlaceOfLight(Option<PlaceOfLight>),
     HabitState(HabitState),
     CountdownState(CountdownState),
     Remove(&'static str),

@@ -26,7 +26,13 @@ impl Ui {
         if !self.0.screen.with(Screen::is_on_cockpit) {
             return false;
         }
+        let is_light_open = self.0.screen.with(Screen::is_light_open);
         match (act, self.selected()) {
+            (Act::Close, _) if is_light_open => self.close_the_light(),
+            (Act::Edit, _) if is_light_open => self.choose_a_place(),
+            (Act::Fold, selected) if is_light_open || !matches!(selected, Some(RowId::Shelf(_))) => {
+                self.turn_the_light();
+            }
             (Act::Star | Act::Toggle, Some(RowId::Candidate(task))) => self.choose_the_one(&task),
             (Act::Star, Some(RowId::Entry(task))) => {
                 let closing = self.0.screen.with(Screen::closing);

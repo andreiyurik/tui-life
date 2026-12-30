@@ -1,5 +1,6 @@
 mod day;
 mod hero;
+mod light;
 mod meters;
 
 use super::TWO_COLUMNS_FROM;
@@ -29,8 +30,11 @@ const LARGEST_DIAL: i32 = 74;
 const SMALL_DIAL: i32 = 30;
 const LISTS_BELOW_A_LARGE_DIAL: i32 = 16;
 const SIDE: i32 = 2;
+const ROOM_BESIDE_A_DIAL: i32 = 5;
 const BETWEEN: i32 = 4;
 const HEIGHT_FOR_AIR: i32 = 8;
+const HEIGHT_FOR_THE_LIGHT_ALONE: i32 = 14;
+const HEIGHT_FOR_AIR_AROUND_THE_LIGHT: i32 = 22;
 
 pub fn paint(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
     let before = canvas.legible_on(Some(canvas.palette.base));
@@ -50,6 +54,8 @@ fn paint_page(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
     let has_meters = body.width >= WIDTH_FOR_METERS && body.height >= HEIGHT_FOR_A_LARGE_DIAL;
     screen.cockpit.shows_the_one_thing.set(has_dial);
     let whole = body.height;
+    let has_sky = screen.cockpit.sky.is_some();
+    let mut is_light_told = !screen.is_light_open();
     let mut take = |height: i32, gap: i32| {
         let height = height.min(body.height);
         let part = Area::new(body.x, body.y, body.width, height);
@@ -62,6 +68,9 @@ fn paint_page(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
         let rows = day::rows_of(columns);
         let top = take(rows, 3);
         day::paint_large(canvas, Area::new(top.x, top.y, columns, rows), screen);
+        let line = Area::new(top.x, top.y + rows + 1, columns + ROOM_BESIDE_A_DIAL, 1);
+        light::paint_line(canvas, line, screen, Some(top.x + columns / 2));
+        is_light_told = true;
         let hero = Area::new(top.x + columns + 7, top.y + 1, top.width - columns - 7, rows - 1);
         hero::paint(canvas, hero, screen, true);
         meters::paint(canvas, take(meters::ROWS, 2), screen);
@@ -70,15 +79,34 @@ fn paint_page(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
         let top = take(rows, 1);
         day::paint_small(canvas, Area::new(top.x, top.y, SMALL_DIAL, rows), screen);
         let hero = Area::new(top.x + SMALL_DIAL + 5, top.y + 1, top.width - SMALL_DIAL - 5, rows - 1);
-        hero::paint(canvas, hero, screen, false);
+        if !is_light_told && hero.width >= light::WIDTH {
+            light::paint_sheet(canvas, hero, screen, false);
+            is_light_told = true;
+        } else {
+            hero::paint(canvas, hero, screen, false);
+        }
+        if has_sky {
+            let has_air = whole >= HEIGHT_FOR_AIR_AROUND_THE_LIGHT;
+            let line = take(1, i32::from(has_air));
+            light::paint_line(canvas, Area::new(line.x + 1, line.y, line.width - 2, 1), screen, None);
+        }
         meters::paint_line(canvas, take(1, 1), screen);
     } else {
         if whole >= 3 {
             day::paint_line(canvas, take(1, 0), screen);
         }
+        if has_sky && whole >= HEIGHT_FOR_THE_LIGHT_ALONE {
+            let line = take(1, 0);
+            light::paint_line(canvas, Area::new(line.x + 2, line.y, line.width - 4, 1), screen, None);
+        }
         if whole >= 6 {
             meters::paint_line(canvas, take(1, 1), screen);
         }
+    }
+    if !is_light_told {
+        let sheet = take(light::ROWS, 1);
+        let sheet = Area::new(sheet.x + SIDE, sheet.y, sheet.width - 2 * SIDE, sheet.height);
+        light::paint_sheet(canvas, sheet, screen, false);
     }
     paint_lists(canvas, body, screen, has_line_of_days);
 }

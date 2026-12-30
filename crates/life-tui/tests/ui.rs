@@ -5,6 +5,7 @@ use life_agent::agent::Standing;
 use life_agent::keys::Keys;
 use life_core::capture::RECIPES;
 use life_core::library::ItemState;
+use life_core::place::Cities;
 use life_core::remind::{Snooze, Told};
 use life_core::timer::Keeper;
 use life_core::views::Views;
@@ -34,6 +35,7 @@ mod back;
 mod birth;
 mod cockpit;
 mod countdowns;
+mod daylight;
 mod find;
 mod goals;
 mod habits;
@@ -52,6 +54,7 @@ mod waiting;
 mod window;
 
 use obvious::{DENTIST, PRICING};
+const SOME_CITIES: &str = "GB\t+513030-0000731\tEurope/London\nAU\t-3352+15113\tAustralia/Sydney";
 const TODAY: Date = date(2026, 12, 27);
 
 thread_local! {
@@ -84,6 +87,7 @@ fn outside(home: PathBuf, shown: Rc<RefCell<Vec<String>>>) -> Outside {
             shown.borrow_mut().push(format!("{} {}", manager.program, words.collect::<Vec<_>>().join(" ")));
             Ok(())
         }),
+        cities: Cities::read(SOME_CITIES),
         ..Outside::untouched(home)
     }
 }
@@ -478,6 +482,10 @@ fn every_hotkey_does_the_same_on_a_russian_layout() {
         (Page::Cockpit, "E", ">", "Ю"),
         (Page::Cockpit, "!", "!", "!"),
         (Page::Cockpit, "!", "i", "ш"),
+        (Page::Cockpit, "", "z", "я"),
+        (Page::Cockpit, "", "zlon\r", "ядщт\r"),
+        (Page::Cockpit, "z51.5 -0.1\r", "z", "я"),
+        (Page::Cockpit, "z51.5 -0.1\rz", "i", "ш"),
         (Page::Health, "j", "k", "л"),
         (Page::Health, "k", "j", "о"),
         (Page::Health, "", "l", "д"),

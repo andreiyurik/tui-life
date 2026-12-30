@@ -1,5 +1,6 @@
 use crate::managers::{Manager, Managers, Shown};
 use crate::obsidian::{Vault, vaults};
+use life_core::place::Cities;
 use std::io::{self, IsTerminal};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
@@ -14,6 +15,7 @@ pub struct Outside {
     pub managers: Arc<dyn Fn() -> Managers + Send + Sync>,
     pub vaults: Box<dyn Fn() -> Vec<Vault>>,
     pub show: Box<Show>,
+    pub cities: Cities,
 }
 
 pub fn start_apart(mut command: Command) -> io::Result<()> {
@@ -50,6 +52,7 @@ impl Outside {
                 let command = manager.command(shown);
                 if manager.is_in_terminal { run_in_our_place(command) } else { start_apart(command) }
             }),
+            cities: Cities::of_this_computer(),
         }
     }
 
@@ -59,6 +62,7 @@ impl Outside {
             managers: Arc::new(|| Managers::of(Vec::new(), "")),
             vaults: Box::new(Vec::new),
             show: Box::new(|_, _| Ok(())),
+            cities: Cities::default(),
         }
     }
 }
