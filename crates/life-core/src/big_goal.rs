@@ -17,12 +17,13 @@ use crate::project::{Project, Projects, Stage, step_order};
 use crate::rank;
 use crate::schema::slug;
 use crate::series::{self, Point, Series, days_between};
+use crate::snapshot::Snapshot;
 use crate::store::{Record, Store};
 use crate::tasks::Tasks;
 use crate::text::value_text;
 use crate::today::{Entry, EntryState, EntryType};
 pub use days::{DAY_WANTED, by_from_text, unclear_day, unclear_day_at_the_end};
-pub use draft::{Draft, Question};
+pub use draft::{Draft, NO_DAY, Question};
 use jiff::ToSpan;
 use jiff::civil::Date;
 pub use look::{HUES, SHAPES, free_look, number_of};
@@ -30,7 +31,7 @@ use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 pub use signs::{SIGNS, name_of_sign, sign_for};
 use std::collections::{BTreeMap, BTreeSet};
-pub use typed::{Aim, MOST_TO_REACH, Plan, aim_in, aim_typed, milestones_from_text, offered_by_a_title};
+pub use typed::{Aim, MOST_TO_REACH, Plan, aim_in, aim_typed, milestones_from_text};
 
 pub const BIG_GOAL: &str = "big_goal";
 pub const MILESTONE: &str = "milestone";
@@ -166,7 +167,15 @@ pub enum Tied<'a> {
     Goal(&'a str),
 }
 
-impl Tied<'_> {
+impl<'a> Tied<'a> {
+    pub fn read(reference: &'a str) -> Option<Self> {
+        match reference.split_once('/')? {
+            ("list", list) => Some(Self::List(list)),
+            ("goal", goal) => Some(Self::Goal(goal)),
+            _ => None,
+        }
+    }
+
     pub fn reference(self) -> String {
         match self {
             Self::List(list) => format!("list/{list}"),
@@ -742,16 +751,23 @@ impl BigGoal {
         own.min_by_key(|project| (rank(project), project.quiet_days))
     }
 
-    pub fn place_for_a_step(&self, projects: &Projects, tasks: &Tasks) -> Option<(String, Vec<Change>)> {
-        match self.project_moved_last(projects) {
+    pub fn place_for_a_step(&self, now: &Snapshot) -> Option<(String, Vec<Change>)> {
+        match self.project_moved_last(&now.projects) {
             Some(project) => Some((project.list.clone(), Vec::new())),
-            None => own_list(&self.title, &self.reference, tasks),
+            None => own_list(&self.title, &self.reference, &now.tasks, &now.big_goals.leads),
         }
     }
 }
 
-fn own_list(title: &str, big_goal: &str, tasks: &Tasks) -> Option<(String, Vec<Change>)> {
-    let (list, mut changes) = list_named(title, tasks)?;
+fn own_list(title: &str, big_goal: &str, tasks: &Tasks, leads: &Leads) -> Option<(String, Vec<Change>)> {
+    let leads_elsewhere = |list: &str| leads.of_tied(Tied::List(list)).is_some_and(|goal| goal != big_goal);
+    let mut found = list_named(title, tasks)?;
+    let mut number = 2;
+    while leads_elsewhere(&found.0) {
+        found = list_named(&format!("{title} {number}"), tasks)?;
+        number += 1;
+    }
+    let (list, mut changes) = found;
     changes.push(tie(Tied::List(&list), big_goal));
     Some((list, changes))
 }

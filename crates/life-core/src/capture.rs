@@ -866,6 +866,7 @@ pub struct Target {
     pub is_about_health: bool,
     pub is_corrected: bool,
     pub is_a_step: bool,
+    pub keeps_its_place: bool,
     pub names_its_measure: bool,
     pub now: Option<Time>,
     pub stage: Option<Stage>,
@@ -895,6 +896,10 @@ impl<'a> Context<'a> {
 
     fn is_a_step(self) -> bool {
         self.target.is_some_and(|target| target.is_a_step)
+    }
+
+    fn keeps_its_place(self) -> bool {
+        self.target.is_some_and(|target| target.keeps_its_place)
     }
 
     fn goals_it_counts_for(self, input: &str) -> Vec<CountsFor> {

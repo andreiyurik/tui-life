@@ -6,7 +6,7 @@ use crate::range::birth::Newborn;
 use crate::range::victory::Showing;
 use crate::raster::Gallery;
 use crate::screen::{RowId, Screen};
-use life_core::big_goal::{BigGoal, Milestone, Next, State, Way};
+use life_core::big_goal::{BigGoal, Draft, Milestone, Next, State, Way};
 use life_core::capture::Target;
 use life_core::link::{Link, Owner};
 use life_core::project::step_order;
@@ -45,9 +45,22 @@ pub struct MountainsPage {
     pub shows: u32,
     pub news: Option<String>,
     pub awaited: Gallery<Newborn>,
+    pub kept: Option<String>,
+    pub cleared: Option<Draft>,
 }
 
 impl Screen {
+    pub fn learn_the_kept_draft(&mut self) {
+        self.mountains.kept = Draft::kept_in(self.tasks.views.folder()).name().map(str::to_owned);
+    }
+
+    pub fn way_to_a_big_goal(&self) -> String {
+        match &self.mountains.kept {
+            Some(name) => format!("Go on with {name}"),
+            None => "Your first big goal".to_owned(),
+        }
+    }
+
     pub fn is_on_the_goals_page(&self) -> bool {
         self.page == Page::Goals && !self.is_focused
     }

@@ -112,6 +112,7 @@ struct Setting<'a> {
     is_subtask: bool,
     is_led_by_time: bool,
     follows_a_phrase: bool,
+    keeps_its_place: bool,
 }
 
 impl<'a> Parts<'a> {
@@ -139,6 +140,7 @@ impl<'a> Parts<'a> {
             is_subtask,
             is_led_by_time,
             follows_a_phrase: false,
+            keeps_its_place: context.keeps_its_place(),
         };
         parts.take_all(&words, setting);
         if parts.words.len() > 1
@@ -264,6 +266,7 @@ impl<'a> Parts<'a> {
             return 1;
         }
         if self.place.is_none()
+            && !setting.keeps_its_place
             && let Some(place) = Place::read(word, known)
         {
             self.place = Some(place);
@@ -277,7 +280,9 @@ impl<'a> Parts<'a> {
         }
         if let Some(tag) = tag(word) {
             let goal = known.goal(&tag).filter(|_| self.goal.is_none() && !known.tags.contains_key(&tag));
-            if goal.is_some() {
+            if goal.is_some() && setting.keeps_its_place {
+                self.words.push(word);
+            } else if goal.is_some() {
                 self.goal = goal;
             } else if !self.tags.contains(&tag) {
                 self.tags.push(tag);
@@ -349,6 +354,10 @@ pub(super) fn task_or_event(line: &Line<'_>, context: Context<'_>) -> Option<Cap
         parts.is_event = true;
     }
     let day = line.day.or(parts.day);
+    if context.keeps_its_place() && parts.words.is_empty() {
+        parts.words = line.words.iter().copied().filter(|word| tag(word).is_some()).collect();
+        parts.tags.clear();
+    }
     let text = parts.words.join(" ");
     if text.is_empty() {
         return None;

@@ -1,14 +1,16 @@
 use super::{Typing, Ui};
-use crate::birth::{Birth, Born, CHANGES_IN, CHOICES, LONG, Look, OnBirth, text_of_choice};
+use crate::birth::{
+    Birth, Born, CHANGES_IN, CHOICES, LONG, Look, OnBirth, text_of_choice, title_of_the_tied,
+};
 use crate::canvas::Area;
-use crate::choices::Tied;
-use crate::keys::on_us_layout;
+use crate::keys::{Act, on_us_layout};
 use crate::page::Page;
 use crate::pages::goals::birth::{Parts, placeholder};
 use crate::screen::{Hit, RowId, Screen};
 use crate::theme::Palette;
 use life_core::Change;
 use life_core::big_goal::{Draft, Question};
+use life_core::today::Entry;
 use life_core::views::GoalsView;
 use opentui::prelude::*;
 use std::cell::Cell;
@@ -70,13 +72,34 @@ impl Ui {
         *self.0.typing.borrow() == Typing::BigGoal
     }
 
-    pub(super) fn begin_a_big_goal(&self, tied: Option<Tied>) {
+    fn kept_draft(&self) -> Draft {
+        self.0.screen.with(|screen| {
+            let mut draft = Draft::kept_in(screen.tasks.views.folder());
+            draft.tied = title_of_the_tied(&draft, &screen.data).and(draft.tied.take());
+            draft
+        })
+    }
+
+    pub(super) fn begin_a_big_goal(&self, tied: Option<String>) {
+        let mut draft = self.kept_draft();
+        draft.tied = tied.or(draft.tied);
+        self.open_the_birth(draft);
+    }
+
+    pub(super) fn go_on_with_the_name(&self, name: &str) {
+        let mut draft = self.kept_draft();
+        draft.answer(Question::What, name);
+        draft.go_to(Question::What);
+        self.open_the_birth(draft);
+        self.go_on_with_the_birth();
+    }
+
+    fn open_the_birth(&self, draft: Draft) {
         self.forget_half_a_command();
         *self.0.typing.borrow_mut() = Typing::BigGoal;
         self.0.screen.update(|screen| {
-            let draft = Draft::kept_in(screen.tasks.views.folder());
             screen.message = None;
-            screen.birth = Some(Birth::new(draft, tied, &screen.data));
+            screen.birth = Some(Birth::new(draft, &screen.data));
         });
         self.ask_the_question();
     }
@@ -171,6 +194,7 @@ impl Ui {
             () if key.matches("escape") || on_us_layout(key).matches("ctrl+c") => self.leave_the_birth(),
             () if on_us_layout(key).matches("ctrl+s") => self.save_the_birth(),
             () if key.matches("shift+tab") => self.go_back_in_the_birth(),
+            () if key.matches("tab") && question == Question::FirstStep => {}
             () if key.matches("tab") => self.go_on_with_the_birth(),
             () if key.matches("down") && question == Question::What => self.pick_a_sign_at_birth(),
             () if question == Question::ByWhen && is_empty && key.matches("right") => self.choose_years(1),
@@ -226,6 +250,15 @@ impl Ui {
         is_unclear
     }
 
+    fn has_an_unclear_step(&self) -> bool {
+        let problem = self.0.screen.with(|screen| {
+            screen.birth.as_ref()?.draft.unclear_step(&screen.data.known, screen.data.today.day)
+        });
+        let is_unclear = problem.is_some();
+        problem.into_iter().for_each(|problem| self.refuse_in_the_birth(Question::FirstStep, problem));
+        is_unclear
+    }
+
     fn go_on_with_the_birth(&self) {
         let Some(question) = self.in_the_birth(|birth| birth.draft.at) else { return };
         if self.lacks_a_name() || (question == Question::ByWhen && self.has_an_unclear_day()) {
@@ -267,6 +300,32 @@ impl Ui {
         if let Some(Err(error)) = kept {
             self.complain(&format!("Could not keep your words: {error}"));
         }
+        self.0.screen.update(Screen::learn_the_kept_draft);
+    }
+
+    fn forget_the_draft(&self) {
+        let forgotten = self.0.screen.with(|screen| Draft::forget_in(screen.tasks.views.folder()));
+        if let Err(error) = forgotten {
+            self.complain(&format!("Your words could not be cleared: {error}"));
+        }
+        self.0.screen.update(Screen::learn_the_kept_draft);
+    }
+
+    pub(super) fn clear_the_draft(&self) {
+        let (draft, cleared) =
+            (self.kept_draft(), self.0.screen.update(|screen| screen.mountains.cleared.take()));
+        if let Some(name) = draft.name() {
+            self.forget_the_draft();
+            self.say(&format!("Cleared {name}. X brings it back"));
+            self.0.screen.update(|screen| screen.mountains.cleared = Some(draft));
+        } else if let Some(cleared) = cleared {
+            self.begin_a_big_goal_again(cleared);
+        }
+    }
+
+    fn begin_a_big_goal_again(&self, draft: Draft) {
+        self.open_the_birth(draft);
+        self.leave_the_birth();
     }
 
     pub(super) fn leave_the_birth(&self) {
@@ -286,33 +345,25 @@ impl Ui {
     }
 
     fn save_the_birth(&self) {
-        if self.lacks_a_name() || self.has_an_unclear_day() {
+        if self.lacks_a_name() || self.has_an_unclear_day() || self.has_an_unclear_step() {
             return;
         }
-        let today = self.today();
-        let changes = self.0.screen.with(|screen| {
-            let birth = screen.birth.as_ref()?;
-            let tied = birth.tied.as_ref().map(Tied::as_tied);
-            birth.draft.changes(&screen.data.known, &screen.data.tasks, today, tied)
-        });
+        let changes = self.0.screen.with(|screen| screen.birth.as_ref()?.draft.changes(&screen.data));
         let Some(changes) = changes else { return };
         let own = match changes.first() {
             Some(Change::Set { reference: Some(own), .. }) => own.clone(),
             _ => return,
         };
-        if let Err(problem) = self.try_commit(changes) {
-            self.change_the_birth(|birth| birth.problem = Some(problem));
-            return;
-        }
-        let forgotten = self.0.screen.with(|screen| Draft::forget_in(screen.tasks.views.folder()));
-        if let Err(error) = forgotten {
-            self.complain(&format!("Saved, but the draft could not be forgotten: {error}"));
-        }
+        let saved = match self.try_commit(changes) {
+            Ok(saved) => saved,
+            Err(problem) => return self.change_the_birth(|birth| birth.problem = Some(problem)),
+        };
+        self.forget_the_draft();
         self.stop_listening_to_the_birth();
-        self.show_the_birth(own);
+        self.show_the_birth(own, &saved);
     }
 
-    fn show_the_birth(&self, reference: String) {
+    fn show_the_birth(&self, reference: String, saved: &[String]) {
         let from = self.standing();
         let passed = if self.moves_calmly() { LONG } else { 0.0 };
         self.go(Page::Goals);
@@ -320,8 +371,12 @@ impl Ui {
         self.select(Some(RowId::BigGoal(reference.clone())));
         self.remember_where_from(from);
         self.0.screen.update(|screen| {
-            if let Some(birth) = &mut screen.birth {
-                birth.look = birth.look_wanted();
+            let Screen { birth, data, .. } = screen;
+            if let (Some(birth), Some(goal)) = (birth, data.big_goals.get(&reference)) {
+                let is_its_step = |task: &&Entry| {
+                    saved.contains(&task.reference) && data.big_goals.leads.of_task(task) == Some(&*reference)
+                };
+                birth.tell_what_was_saved(goal, data.tasks.open.iter().find(is_its_step));
                 birth.born = Some(Born { reference, passed });
             }
         });
@@ -335,7 +390,7 @@ impl Ui {
         }
     }
 
-    fn is_born(&self) -> bool {
+    pub(super) fn is_born(&self) -> bool {
         self.in_the_birth(|birth| birth.born.is_some()).unwrap_or_default()
     }
 
@@ -349,6 +404,22 @@ impl Ui {
             });
         }
         is_moving
+    }
+
+    pub(super) fn steer_the_end(&self, key: &KeyEvent) -> bool {
+        let is_born = self.is_born();
+        if is_born {
+            match () {
+                () if ["return", "escape", "ctrl+c"].iter().any(|name| key.matches(*name)) => {
+                    self.go_to_the_mountains();
+                }
+                () if key.matches("u") => self.perform(Act::Undo),
+                () if key.matches("o") => self.perform(Act::AddList),
+                () if key.matches("shift+a") => self.perform(Act::AddSubtask),
+                () => {}
+            }
+        }
+        is_born
     }
 
     pub(super) fn leave_the_end(&self) -> Option<String> {
@@ -371,7 +442,7 @@ impl Ui {
         let hit = self.0.screen.with(|screen| screen.hit(i32::from(event.x), i32::from(event.y)));
         match hit {
             Some(Hit::OnBirth(what)) => self.do_at_the_birth(what),
-            Some(Hit::Key(crate::keys::Act::Close)) => self.leave_the_birth(),
+            Some(Hit::Key(Act::Close)) => self.leave_the_birth(),
             Some(Hit::Page(page)) => {
                 self.leave_the_birth();
                 self.go(page);

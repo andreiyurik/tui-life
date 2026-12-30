@@ -351,6 +351,7 @@ pub const SHORTCUTS: &[Shortcut] = &[
     on_mountains(Act::AddList, "o", "add the next step"),
     on_mountains(Act::AddSubtask, "A", "add milestones"),
     on_mountains(Act::AddFilter, "O", "new big goal"),
+    on_mountains(Act::Fill, "X", "clear a goal half written"),
     on_mountains(Act::TakeBreak, "b", "tie a project, or untie"),
     on_mountains(Act::PickUp, "w", "let it wait, or go on"),
     on_mountains(Act::Finish, "D", "reached"),

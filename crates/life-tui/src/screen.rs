@@ -336,6 +336,7 @@ impl Screen {
         };
         screen.go_to_now();
         screen.open(page);
+        screen.learn_the_kept_draft();
         screen
     }
 
@@ -1708,6 +1709,9 @@ impl Screen {
         }
         let line = if self.is_line_below { area } else { Area { y: area.y - 1, ..area } };
         let is_told = reminding.is_some() || self.message.is_some();
+        if !is_told {
+            pages::goals::birth::paint_what_is_kept(canvas, line, self);
+        }
         if is_told && !is_measuring {
             canvas.fill(line, palette.base);
             self.hits.borrow_mut().insert(0, (line, Hit::Nothing));

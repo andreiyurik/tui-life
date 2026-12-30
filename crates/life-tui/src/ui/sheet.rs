@@ -200,6 +200,9 @@ impl Ui {
             let locale = LOCALES.iter().find_map(|name| env::var(name).ok().filter(|text| !text.is_empty()));
             let currency = locale.as_deref().and_then(currency_of_locale);
             Answers::new(&store, &Snapshot::of(&store, now.date(), now.date()), now.date(), currency)
+                .keeping_the_big_goal(
+                    &self.0.screen.with(|screen| screen.mountains.kept.clone()).unwrap_or_default(),
+                )
         };
         let connections = Connections::new(self.preferences(), true);
         let folder = {
@@ -325,8 +328,10 @@ impl Ui {
     }
 
     fn finish_setup(&self) {
-        let changes = match &*self.0.overlay.content.borrow() {
-            Some(Content::Setup(setup)) => setup.changes(&self.0.store.borrow()),
+        let (changes, big_goal) = match &*self.0.overlay.content.borrow() {
+            Some(Content::Setup(setup)) => {
+                (setup.changes(&self.0.store.borrow()), setup.new_big_goal().map(str::to_owned))
+            }
             _ => return,
         };
         let is_empty = changes.is_empty();
@@ -340,6 +345,11 @@ impl Ui {
         }
         self.close_sheet();
         self.reload();
+        if let Some(name) = big_goal {
+            self.go(Page::Goals);
+            self.go_on_with_the_name(&name);
+            return;
+        }
         self.go(Page::Cockpit);
         self.say(if is_empty {
             "Nothing new to save. Press a to add anything"

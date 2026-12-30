@@ -1,10 +1,10 @@
 use super::{Plan, SIGNS, Tied, by_from_text, unclear_day};
-use crate::capture::{Known, Target, parse_into};
+use crate::capture::{Capture, Known, Target, parse_into};
 use crate::error::{Error, Result};
 use crate::event::Change;
 use crate::location::replace_file;
 use crate::schema::slug;
-use crate::tasks::Tasks;
+use crate::snapshot::Snapshot;
 use crate::text::one_line;
 use jiff::civil::Date;
 use serde::{Deserialize, Serialize};
@@ -13,6 +13,8 @@ use std::io::ErrorKind;
 use std::path::Path;
 
 const FILE: &str = "new-big-goal.json";
+pub const NO_DAY: &str = "not sure";
+const NEEDS_A_STEP: &str = "Say what you will do first, like: Visit the harbour";
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -41,6 +43,7 @@ pub struct Draft {
     pub at: Question,
     pub reached: Question,
     pub sign: Option<String>,
+    pub tied: Option<String>,
     answers: BTreeMap<Question, String>,
 }
 
@@ -111,7 +114,29 @@ impl Draft {
     }
 
     pub fn unclear_day(&self, today: Date) -> Option<String> {
-        unclear_day(self.answer_to(Question::ByWhen).trim(), today)
+        unclear_day(self.answer_to(Question::ByWhen).trim(), today).filter(|_| !self.has_no_day())
+    }
+
+    fn has_no_day(&self) -> bool {
+        self.answer_to(Question::ByWhen).trim().eq_ignore_ascii_case(NO_DAY)
+    }
+
+    pub fn name(&self) -> Option<&str> {
+        self.has_a_name().then(|| self.answer_to(Question::What).trim())
+    }
+
+    fn first_step(&self, known: &Known, today: Date) -> Option<Capture> {
+        let list = match self.tied.as_deref().and_then(Tied::read) {
+            Some(Tied::List(list)) => Some(list.to_owned()),
+            _ => None,
+        };
+        let target = Target { list, is_a_step: true, keeps_its_place: true, ..Target::default() };
+        parse_into(self.answer_to(Question::FirstStep), &target, today, known)
+    }
+
+    pub fn unclear_step(&self, known: &Known, today: Date) -> Option<String> {
+        let is_typed = !self.answer_to(Question::FirstStep).is_empty();
+        (is_typed && self.first_step(known, today).is_none()).then(|| NEEDS_A_STEP.to_owned())
     }
 
     pub fn plan(&self, known: &Known, today: Date) -> Plan {
@@ -120,7 +145,10 @@ impl Draft {
         if let Some(done_when) = told(Question::DoneWhen) {
             plan.finish_line(&done_when);
         }
-        plan.by = by_from_text(self.answer_to(Question::ByWhen).trim(), today).or(plan.by);
+        plan.by = match self.has_no_day() {
+            true => None,
+            false => by_from_text(self.answer_to(Question::ByWhen).trim(), today).or(plan.by),
+        };
         plan.why = told(Question::Why);
         plan.obstacle = told(Question::InTheWay);
         plan.chosen_sign.clone_from(&self.sign);
@@ -128,21 +156,13 @@ impl Draft {
         plan
     }
 
-    pub fn changes(
-        &self,
-        known: &Known,
-        tasks: &Tasks,
-        today: Date,
-        tied: Option<Tied<'_>>,
-    ) -> Option<Vec<Change>> {
-        let list = match tied {
-            Some(Tied::List(list)) => Some(list.to_owned()),
-            _ => None,
+    pub fn changes(&self, now: &Snapshot) -> Option<Vec<Change>> {
+        let today = now.today.day;
+        let steps = match self.answer_to(Question::FirstStep) {
+            "" => Vec::new(),
+            _ => self.first_step(&now.known, today)?.changes,
         };
-        let target = Target { list, is_a_step: true, ..Target::default() };
-        let step = parse_into(self.answer_to(Question::FirstStep), &target, today, known);
-        let steps = step.map(|step| step.changes).unwrap_or_default();
-        self.plan(known, today).changes(known, tasks, today, tied, steps)
+        self.plan(&now.known, today).changes(now, self.tied.as_deref().and_then(Tied::read), steps)
     }
 }
 

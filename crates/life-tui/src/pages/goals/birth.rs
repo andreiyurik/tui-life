@@ -1,4 +1,4 @@
-use crate::birth::{Birth, CHOICES, Look, OnBirth};
+use crate::birth::{Birth, CHOICES, Look, OnBirth, title_of_the_tied};
 use crate::canvas::{Area, Canvas, Ink};
 use crate::keys::Act;
 use crate::panel::wrapped;
@@ -17,13 +17,18 @@ const ROWS_OF_A_ROOMY_PANEL: i32 = 9;
 const ROWS_OF_A_TIGHT_PANEL: i32 = 7;
 const LEAST_PICTURE: i32 = 7;
 const BIG_PICTURE_FROM: i32 = 17;
+const ROOM_FOR_KEYS: i32 = 12;
 const NARROW_BELOW: i32 = 66;
 const WIDEST_FIELD: i32 = 76;
 const ROOM_BESIDE_THE_FIELD: i32 = 92;
 const LEGIBLE: f32 = 4.5;
 const MIST_OF_AN_EMPTY_PAGE: f32 = 0.74;
+const LEADS_THERE: &str = " leads there";
 const OWN_DAY: &str = "or type:";
 const ASKED_AT_FIRST: &str = "What do you want in the years ahead?";
+const SAVE: &str = "Save";
+const SAVE_NOW: &str = "Save now";
+const KEY_BACK: &str = "Shift+Tab";
 const LIKE_AT_FIRST: &str = "Buy a house, ride across all Japan, 100 000 on YouTube";
 
 struct Words {
@@ -249,23 +254,22 @@ fn paint_years(canvas: &mut Canvas<'_, '_>, line: Area, screen: &Screen, birth: 
 }
 
 fn is_answered(birth: &Birth, question: Question, today: Date) -> bool {
-    let Birth { draft, .. } = birth;
-    question <= draft.reached
-        || !draft.answer_to(question).is_empty()
-        || draft.is_said_by_the_name(question, today)
+    !birth.draft.answer_to(question).is_empty() || birth.draft.is_said_by_the_name(question, today)
 }
 
-fn paint_trail(canvas: &mut Canvas<'_, '_>, line: Area, screen: &Screen, birth: &Birth) {
+fn paint_trail(canvas: &mut Canvas<'_, '_>, line: Area, screen: &Screen, birth: &Birth) -> i32 {
     let palette = canvas.palette;
     let is_narrow = line.width < NARROW_BELOW;
     let gap = if line.width > 100 { 4 } else { 2 };
     let mut x = line.x;
     for question in Question::ALL {
         let is_here = question == birth.draft.at;
-        let is_past = !is_here && is_answered(birth, question, screen.data.today.day);
-        let (mark, ink) = match (is_here, is_past) {
-            (true, _) => ("●", Ink::new(palette.bright).bold()),
-            (_, true) => ("✓", Ink::new(palette.good)),
+        let is_answered = is_answered(birth, question, screen.data.today.day);
+        let is_past = !is_here && (is_answered || question <= birth.draft.reached);
+        let (mark, ink) = match (is_here, is_past, is_answered) {
+            (true, ..) => ("●", Ink::new(palette.bright).bold()),
+            (_, true, true) => ("✓", Ink::new(palette.good)),
+            (_, true, false) => ("·", Ink::new(palette.muted)),
             _ => ("○", Ink::new(palette.muted)),
         };
         let name = if is_narrow && !is_here { "" } else { words_of(question).name };
@@ -276,38 +280,66 @@ fn paint_trail(canvas: &mut Canvas<'_, '_>, line: Area, screen: &Screen, birth: 
         }
         x += gap;
     }
+    x
 }
 
 struct Button {
-    name: &'static str,
+    name: String,
     key: &'static str,
     hit: Hit,
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Dress {
+    Roomy,
+    Short,
+    NameOnly,
+}
+
+impl Dress {
+    fn gap(self) -> i32 {
+        if self == Self::Roomy { 2 } else { 1 }
+    }
+
+    fn name(self, name: &str) -> &str {
+        if self == Self::Short && name == SAVE_NOW { SAVE } else { name }
+    }
+
+    fn key(self, key: &'static str) -> &'static str {
+        match (self, key) {
+            (Self::NameOnly, _) => "",
+            (Self::Short, KEY_BACK) => "⇧Tab",
+            _ => key,
+        }
+    }
+}
+
 fn button(name: &'static str, key: &'static str, does: OnBirth) -> Button {
-    Button { name, key, hit: Hit::OnBirth(does) }
+    Button { name: name.to_owned(), key, hit: Hit::OnBirth(does) }
 }
 
 fn paint_buttons(canvas: &mut Canvas<'_, '_>, line: Area, screen: &Screen, buttons: Vec<Button>) {
     let palette = canvas.palette;
-    let width = |canvas: &Canvas<'_, '_>, one: &Button, has_key: bool| {
-        canvas.width_of(one.name) + 2 + if has_key { canvas.width_of(one.key) + 2 } else { 0 }
+    let width = |canvas: &Canvas<'_, '_>, one: &Button, dress: Dress| {
+        let key = canvas.width_of(dress.key(one.key));
+        canvas.width_of(dress.name(&one.name)) + 2 + if key > 0 { key + dress.gap() } else { 0 }
     };
-    let whole: i32 = buttons.iter().map(|one| width(canvas, one, true) + 2).sum();
-    let has_keys = whole - 2 <= line.width;
+    let whole = |dress: &Dress| -> i32 {
+        buttons.iter().map(|one| width(canvas, one, *dress) + dress.gap()).sum::<i32>() - dress.gap()
+    };
+    let dress = [Dress::Roomy, Dress::Short].into_iter().find(|dress| whole(dress) <= line.width);
+    let dress = dress.unwrap_or(Dress::NameOnly);
     let mut x = line.x;
     for (at, one) in buttons.into_iter().enumerate() {
-        let place = Area::new(x, line.y, width(canvas, &one, has_keys), 1);
+        let place = Area::new(x, line.y, width(canvas, &one, dress), 1);
         let paper = if at == 0 { palette.selection } else { palette.raised.mix(palette.text, 0.06) };
         canvas.fill(place, paper);
         let before = canvas.legible_on(Some(paper));
-        let end = canvas.text(x + 1, line.y, one.name, Ink::new(palette.bright).bold());
-        if has_keys {
-            canvas.text(end + 2, line.y, one.key, Ink::new(palette.muted));
-        }
+        let end = canvas.text(x + 1, line.y, dress.name(&one.name), Ink::new(palette.bright).bold());
+        canvas.text(end + dress.gap(), line.y, dress.key(one.key), Ink::new(palette.muted));
         canvas.legible_on(before);
         screen.mark(place, one.hit);
-        x = place.right() + 2;
+        x = place.right() + dress.gap();
     }
 }
 
@@ -337,10 +369,16 @@ fn paint_question(canvas: &mut Canvas<'_, '_>, parts: &Parts, screen: &Screen, b
     let palette = canvas.palette;
     let inner = parts.inner();
     let trail = Area::new(inner.x, parts.panel.y + i32::from(!parts.is_tight), inner.width, 1);
-    paint_trail(canvas, trail, screen, birth);
+    let end_of_the_trail = paint_trail(canvas, trail, screen, birth);
     let question = birth.draft.at;
     let y = parts.question_row();
-    canvas.text(inner.x, y, words_of(question).asks, Ink::new(palette.bright).bold());
+    let end = canvas.text(inner.x, y, words_of(question).asks, Ink::new(palette.bright).bold());
+    if let Some(tied) = title_of_the_tied(&birth.draft, &screen.data) {
+        let (start, y) = if parts.is_narrow() { (end_of_the_trail, trail.y) } else { (end, y) };
+        let room = inner.right() - start - 2;
+        let title = canvas.fit(&tied, room - canvas.width_of(LEADS_THERE));
+        canvas.right(inner.right(), y, &format!("{title}{LEADS_THERE}"), Ink::new(palette.accent));
+    }
     let field = parts.field(question);
     if question == Question::ByWhen {
         paint_choices(canvas, parts, screen, birth);
@@ -373,17 +411,17 @@ fn buttons_of(birth: &Birth) -> Vec<Button> {
     let mut buttons = Vec::new();
     if has_a_name || question != Question::What {
         let name = match question {
-            Question::FirstStep => "Save",
+            Question::FirstStep => SAVE,
             _ if is_empty => "Skip",
             _ => "Go on",
         };
         buttons.push(button(name, "Enter", OnBirth::GoOn));
     }
     if question != Question::What {
-        buttons.push(button("Back", "Shift+Tab", OnBirth::Back));
+        buttons.push(button("Back", KEY_BACK, OnBirth::Back));
     }
     if has_a_name && question != Question::FirstStep {
-        buttons.push(button("Save now", "Ctrl+S", OnBirth::SaveNow));
+        buttons.push(button(SAVE_NOW, "Ctrl+S", OnBirth::SaveNow));
     }
     buttons.push(button("Later", "Esc", OnBirth::Later));
     buttons
@@ -429,7 +467,7 @@ fn paint_end(canvas: &mut Canvas<'_, '_>, parts: &Parts, screen: &Screen, birth:
     }
     let buttons = vec![
         button("To the mountains", "Enter", OnBirth::ToTheMountains),
-        Button { name: "Take it all back", key: "u", hit: Hit::Key(Act::Undo) },
+        Button { name: "Take it all back".to_owned(), key: "u", hit: Hit::Key(Act::Undo) },
     ];
     paint_buttons(canvas, Area::new(inner.x, y + 3, inner.width, 1), screen, buttons);
 }
@@ -446,11 +484,19 @@ pub fn paint_empty(canvas: &mut Canvas<'_, '_>, body: Area, screen: &Screen) {
     let before = canvas.legible_on(Some(palette.raised));
     let (inner, y) = (parts.inner(), parts.panel.y + 1);
     canvas.text(inner.x, y, ASKED_AT_FIRST, Ink::new(palette.bright).bold());
-    let like = canvas.fit(LIKE_AT_FIRST, inner.width);
-    canvas.text(inner.x, y + 1, &like, Ink::new(palette.muted));
+    if screen.mountains.kept.is_some() {
+        let end = canvas.text(inner.x, y + 1, "Your words are kept.", Ink::new(palette.muted));
+        paint_the_way_to_clear(canvas, (end + 2, y + 1));
+    } else {
+        let like = canvas.fit(LIKE_AT_FIRST, inner.width);
+        canvas.text(inner.x, y + 1, &like, Ink::new(palette.muted));
+    }
+    let small = if screen.mountains.kept.is_some() { "A small goal" } else { "A small goal or a habit" };
+    let room = inner.width - canvas.width_of(small) - ROOM_FOR_KEYS;
+    let big = canvas.fit(&screen.way_to_a_big_goal(), room);
     let buttons = vec![
-        Button { name: "Your first big goal", key: "O", hit: Hit::Key(Act::AddFilter) },
-        Button { name: "A small goal or a habit", key: "v", hit: Hit::Key(Act::NextView) },
+        Button { name: big, key: "O", hit: Hit::Key(Act::AddFilter) },
+        Button { name: small.to_owned(), key: "v", hit: Hit::Key(Act::NextView) },
     ];
     paint_buttons(canvas, Area::new(inner.x, y + 3, inner.width, 1), screen, buttons);
     if !screen.data.big_goals.let_go.is_empty() {
@@ -458,4 +504,24 @@ pub fn paint_empty(canvas: &mut Canvas<'_, '_>, body: Area, screen: &Screen) {
         canvas.hint(inner.x, y + 4, &hint, Ink::new(palette.muted));
     }
     canvas.legible_on(before);
+}
+
+fn paint_the_way_to_clear(canvas: &mut Canvas<'_, '_>, (x, y): (i32, i32)) {
+    let end = canvas.text(x, y, "X", Ink::new(canvas.palette.bright));
+    let end = canvas.text(end + 1, y, "drops the draft", Ink::new(canvas.palette.muted));
+    canvas.press(Area::new(x, y, end - x, 1), Act::Fill);
+}
+
+pub fn paint_what_is_kept(canvas: &mut Canvas<'_, '_>, line: Area, screen: &Screen) {
+    let is_beside_goals = screen.is_on_mountains() && screen.shown_big_goal().is_some();
+    let is_busy = screen.birth.is_some() || screen.sign_picker.is_some() || screen.is_line_below;
+    if screen.mountains.kept.is_none() || !is_beside_goals || is_busy {
+        return;
+    }
+    let palette = canvas.palette;
+    let end = canvas.text(line.x, line.y, "O", Ink::new(palette.bright));
+    let way = canvas.fit(&screen.way_to_a_big_goal(), line.right() - end - 16);
+    let end = canvas.text(end + 1, line.y, &way, Ink::new(palette.accent));
+    canvas.press(Area::new(line.x, line.y, end - line.x, 1), Act::AddFilter);
+    paint_the_way_to_clear(canvas, (end + 2, line.y));
 }

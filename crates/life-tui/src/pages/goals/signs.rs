@@ -112,6 +112,10 @@ fn paint_signs(
     let chosen_line = picker.at as i32 / columns;
     let first = (chosen_line - shown + 1).max(0);
     let left = area.x + (area.width - columns * WIDTH_OF_ONE) / 2;
+    let below = SIGNS.len() as i32 - (first + shown) * columns;
+    let more = [(first * columns, "↑"), (below, "↓")].into_iter().filter(|(count, _)| *count > 0);
+    let more: Vec<String> = more.map(|(count, sign)| format!("{sign} {count} more")).collect();
+    canvas.right(area.right() - 2, area.y - 1, &more.join("  "), Ink::new(palette.text));
     let signs = (0..).zip(SIGNS).skip((first * columns) as usize).take((shown * columns) as usize);
     for (at, name) in signs {
         let (x, y) = (left + at % columns * WIDTH_OF_ONE, area.y + (at / columns - first) * tall);

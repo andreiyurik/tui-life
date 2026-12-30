@@ -58,7 +58,7 @@ pub(super) fn told_link(text: &str) -> String {
 }
 
 impl Tying {
-    pub(super) fn as_tied(&self) -> Tied<'_> {
+    fn as_tied(&self) -> Tied<'_> {
         match self {
             Self::List(list) => Tied::List(list),
             Self::Goal(goal) => Tied::Goal(goal),
@@ -129,6 +129,10 @@ impl Ui {
                 return true;
             }
             _ if !self.is_on_mountains() => return false,
+            Act::Fill => {
+                self.clear_the_draft();
+                return true;
+            }
             _ => {}
         }
         if self.0.screen.with(Screen::shows_peaks) {
@@ -486,7 +490,7 @@ impl Ui {
         let Some(capture) = understood else { return self.add(None, text) };
         let place = self.0.screen.with(|screen| {
             let goal = screen.big_goal(goal)?;
-            goal.place_for_a_step(&screen.data.projects, &screen.data.tasks)
+            goal.place_for_a_step(&screen.data)
         });
         let Some(place) = place else { return self.add(Some(capture), text) };
         let Steps { changes, go_elsewhere } = put_steps(capture.changes.clone(), place);
@@ -570,7 +574,7 @@ impl Ui {
     }
 
     pub(super) fn make_a_big_goal_for(&self, targets: &[String]) {
-        self.begin_a_big_goal(targets.first().and_then(|target| tying_of(target)));
+        self.begin_a_big_goal(targets.first().cloned());
     }
 
     fn tie_to(&self, tied: &Tying, big_goal: Option<&str>) {
@@ -870,10 +874,8 @@ fn crowded(in_front: usize) -> String {
 }
 
 fn tying_of(target: &str) -> Option<Tying> {
-    let (kind, reference) = target.split_once('/')?;
-    match kind {
-        "list" => Some(Tying::List(reference.to_owned())),
-        "goal" => Some(Tying::Goal(reference.to_owned())),
-        _ => None,
-    }
+    Tied::read(target).map(|tied| match tied {
+        Tied::List(list) => Tying::List(list.to_owned()),
+        Tied::Goal(goal) => Tying::Goal(goal.to_owned()),
+    })
 }

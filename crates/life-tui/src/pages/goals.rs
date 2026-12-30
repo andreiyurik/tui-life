@@ -317,7 +317,7 @@ fn paint_lists(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
 fn paint_start(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
     let mut inner = panel(canvas, area, "Your first goal", "", false);
     if screen.data.big_goals.all.is_empty() {
-        let used = offer_a_big_goal(canvas, inner) - inner.y;
+        let used = offer_a_big_goal(canvas, inner, screen) - inner.y;
         inner = Area { y: inner.y + used, height: inner.height - used, ..inner };
     }
     let lines = FIRST_STEPS.iter().map(|(_, text)| wrapped(canvas, text, inner.width - LABEL).len() as i32);
@@ -332,10 +332,11 @@ fn paint_start(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
     }
 }
 
-fn offer_a_big_goal(canvas: &mut Canvas<'_, '_>, area: Area) -> i32 {
+fn offer_a_big_goal(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) -> i32 {
     let palette = canvas.palette;
     let end = canvas.text(area.x, area.y, "O", Ink::new(palette.accent).bold());
-    let end = canvas.text(end + 1, area.y, "Your first big goal", Ink::new(palette.bright).bold());
+    let way = canvas.fit(&screen.way_to_a_big_goal(), area.right() - end - 1);
+    let end = canvas.text(end + 1, area.y, &way, Ink::new(palette.bright).bold());
     canvas.press(Area::new(area.x, area.y, end - area.x, 1), Act::AddFilter);
     let example = canvas.fit("Buy a house, ride across all Japan", area.right() - end - 3);
     canvas.text(end + 3, area.y, &example, Ink::new(palette.muted));
