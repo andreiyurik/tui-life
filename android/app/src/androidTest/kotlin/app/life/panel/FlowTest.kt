@@ -106,7 +106,7 @@ class FlowTest {
         phone.tap("Buy bred")
         phone.type("Buy bread")
         phone.tap("Save text")
-        phone.see("Saved: Buy bread")
+        phone.letNoticeLeave("Saved: Buy bread")
         phone.tap("Buy bread")
         phone.tap("Drop")
         phone.see("Dropped: Buy bread")
@@ -149,7 +149,7 @@ class FlowTest {
         phone.tap("Add weight")
         phone.type("82,4")
         phone.tap("Save")
-        phone.see("Added Weight 82.4 kg")
+        phone.letNoticeLeave("Added Weight 82.4 kg")
         phone.tap("Add weight")
         phone.tapNamed("Less")
         phone.tap("Save")
@@ -322,7 +322,9 @@ class FlowTest {
         phone.tapNamed("Add a next step")
         phone.type("Visit one of them")
         phone.tap("Save")
-        phone.wait("the next step") { panel().goals.big.single().step?.text == "Visit one of them" }
+        phone.seeNo("The smallest thing you can do")
+        phone.see("Visit one of them")
+        assertEquals("Visit one of them", panel().goals.big.single().step?.text)
     }
 
     @Test

@@ -27,6 +27,7 @@ import org.junit.rules.TestRule
 
 private const val PATIENCE = 10_000L
 private const val SHORT_WAIT = 2_000L
+private const val NOTICE_STAYS = 11_000L
 private const val STILL_FOR = 120L
 
 class Phone : ExternalResource() {
@@ -77,6 +78,12 @@ class Phone : ExternalResource() {
     fun see(text: String) = wait("see $text") { shows(hasText(text, substring = true)) }
 
     fun seeNo(text: String) = wait("no longer see $text") { !shows(hasText(text, substring = true)) }
+
+    fun letNoticeLeave(text: String) {
+        see(text)
+        compose.mainClock.advanceTimeBy(NOTICE_STAYS)
+        seeNo(text)
+    }
 
     private fun press(matcher: SemanticsMatcher) {
         val button = matcher.and(hasClickAction())
