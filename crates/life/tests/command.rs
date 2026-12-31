@@ -478,7 +478,10 @@ fn the_matrix_a_board_and_a_timeline_are_shown_and_a_rule_is_changed() {
     let board = shown(&["board", "~work", "by", "section"]);
     assert_eq!(board["columns"][0]["column"], "To do", "{board:#}");
     assert_eq!(board["columns"][1]["tasks"][0]["text"], "Write", "{board:#}");
-    assert_eq!(shown(&["timeline", "2027-01"])["tasks"][0]["days"], 3);
+    let january = shown(&["timeline", "2027-01"]);
+    let mut planned = january["tasks"].as_array().unwrap().iter();
+    let workshop = planned.find(|task| task["text"] == "Workshop").unwrap_or_else(|| panic!("{january:#}"));
+    assert_eq!(workshop["days"], 3);
     let texts = |shown: &serde_json::Value, field: usize| -> Vec<String> {
         let tasks = shown["fields"][field]["tasks"].as_array().unwrap().iter();
         tasks.map(|task| task["text"].as_str().unwrap().to_owned()).collect()
