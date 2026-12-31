@@ -114,12 +114,16 @@ pub struct Stranger {
 
 impl Stranger {
     pub async fn holding(code: &Code) -> Self {
-        let text = code.to_string();
-        let mut parts = text.strip_prefix("LIFE:").unwrap().split('/');
-        let id = EndpointId::from_z32(&parts.next().unwrap().to_ascii_lowercase()).unwrap();
-        let at = parts.skip(1).map(|part| TransportAddr::Ip(part.parse().unwrap()));
+        Self::knocking(code, code).await.unwrap()
+    }
+
+    pub async fn knocking(door: &Code, wanted: &Code) -> Option<Self> {
+        let id = EndpointId::from_z32(&part_of(wanted, 0).to_ascii_lowercase()).unwrap();
+        let text = door.to_string();
+        let parts = text.strip_prefix("LIFE:").unwrap().split('/');
+        let at = parts.skip(2).map(|part| TransportAddr::Ip(part.parse().unwrap()));
         let endpoint = Endpoint::builder(presets::Minimal).relay_mode(RelayMode::Disabled);
-        Self::reaching(endpoint.bind().await.unwrap(), EndpointAddr::from_parts(id, at)).await.unwrap()
+        Self::reaching(endpoint.bind().await.unwrap(), EndpointAddr::from_parts(id, at)).await
     }
 
     pub async fn on_a_relay_only(code: &Code) -> Self {

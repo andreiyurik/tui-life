@@ -9,7 +9,7 @@ use life_sync::{
 use serde_json::json;
 use side::{Device, OldLaptop, Stranger, days, next, task};
 use std::time::Duration;
-use tokio::time::sleep;
+use tokio::time::{sleep, timeout};
 
 fn met(name: &str, got: usize, sent: usize) -> Met {
     Met { name: name.to_owned(), got, sent, ..Met::default() }
@@ -332,4 +332,18 @@ async fn a_device_that_calls_itself_otherwise_at_every_sync_is_still_forgotten()
     assert!(desktop.state().forget("phone").unwrap());
     stranger.wait_until_cut_off().await;
     assert_eq!(desktop.state().devices().unwrap(), []);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_knock_of_an_unknown_device_is_no_trouble() {
+    let (laptop, other) = (Device::new("laptop"), Device::new("other"));
+    let (_post, mut news) = laptop.stay().await;
+    let _elsewhere = other.post().await;
+    let (code, code_of_other) = (laptop.invite().code.clone(), other.invite().code.clone());
+    assert!(Stranger::knocking(&code, &code_of_other).await.is_none());
+    let stranger = Stranger::holding(&code).await;
+    stranger.talk().await.send(b"half a word").await.unwrap();
+    drop(stranger);
+    let told = timeout(Duration::from_secs(3), news.recv()).await;
+    assert!(told.is_err(), "{told:?}");
 }

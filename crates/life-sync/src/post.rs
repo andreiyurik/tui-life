@@ -356,7 +356,7 @@ impl Post {
 
     async fn answer(&self, incoming: Incoming, news: &UnboundedSender<News>) -> Result<()> {
         let _talking = Talking::on(&self.talks);
-        let connection = incoming.await.map_err(Error::broken)?;
+        let Ok(connection) = incoming.await else { return Ok(()) };
         let id = connection.remote_id();
         let let_in = Notify::new();
         let _seat = match self.home.state.is_known(id)? {
@@ -376,8 +376,10 @@ impl Post {
             answered = self.answer_all(&connection, id, &let_in, news) => answered,
             () = async { let_in.notified().await; self.forgotten(id).await } => Err(Error::Forgotten(id.fmt_short().to_string())),
         };
-        if matches!(answered, Err(Error::Forgotten(_))) {
-            connection.close(FORGOTTEN, b"");
+        match answered {
+            Err(Error::Forgotten(_)) => connection.close(FORGOTTEN, b""),
+            Err(Error::Broken(_)) if !self.home.state.is_known(id)? => return Ok(()),
+            _ => {}
         }
         answered
     }
