@@ -58,7 +58,7 @@ private fun DrawScope.rod(color: Color, from: Offset, to: Offset, width: Float, 
 @Composable
 fun TwoScreens(tie: Tie, modifier: Modifier = Modifier) {
     val palette = LifeTheme.palette
-    Canvas(modifier.fillMaxWidth().padding(vertical = Space.side).height(120.dp)) {
+    Canvas(modifier.fillMaxWidth().padding(Space.side).height(120.dp)) {
         val unit = (size.width / WIDTH).coerceAtMost(size.height / (2 * MIDDLE))
         scale(unit, Offset(size.width / 2, 0f)) {
             drawContext.transform.translate((size.width - WIDTH) / 2, 0f)
