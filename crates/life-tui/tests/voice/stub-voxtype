@@ -1,0 +1,24 @@
+#!/bin/sh
+folder=$(dirname "$0")
+become() {
+    printf %s "$1" > "$folder/state.tmp"
+    mv "$folder/state.tmp" "$folder/state"
+}
+echo "$*" >> "$folder/asked"
+[ -e "$folder/refuses" ] && exit 1
+case $2 in
+start)
+    echo "${3#--file=}" > "$folder/file"
+    become recording
+    ;;
+stop)
+    become transcribing
+    file=$(cat "$folder/file")
+    cat "$folder/words" > "$file"
+    echo '{"status":"ok"}' > "$file.done"
+    become idle
+    ;;
+cancel)
+    become idle
+    ;;
+esac

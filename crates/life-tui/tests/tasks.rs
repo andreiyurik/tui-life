@@ -70,6 +70,7 @@ impl Stage {
             page,
             is_demo,
             watch: None,
+            voxtype: None,
             assistant: Assistant {
                 connect: Box::new(|_, _| Err("no agent in this test".to_owned())),
                 standing: Arc::new(|_| Standing::Ready("installed".to_owned())),

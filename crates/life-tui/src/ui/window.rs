@@ -380,8 +380,9 @@ impl Ui {
         let is_empty = text.trim().is_empty();
         let is_adding = matches!(*self.0.typing.borrow(), Typing::New | Typing::Step(_));
         let example = if is_empty && is_adding { self.example() } else { String::new() };
+        let is_about_the_voice = self.told_by_the_voice(text).is_some();
         let understood = match () {
-            () if !self.0.capture.window.with(|window| window.is_framed) => None,
+            () if is_about_the_voice || !self.0.capture.window.with(|window| window.is_framed) => None,
             () if matches!(*self.0.typing.borrow(), Typing::Waiting(_)) => Some(self.read_wait(text)),
             () if is_empty && is_adding => self.understand(A_WORD).map(|capture| {
                 let mut chips = self.chips_of(&capture, "");

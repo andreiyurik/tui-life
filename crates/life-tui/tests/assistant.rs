@@ -154,6 +154,7 @@ impl Stage {
             page: Page::Cockpit,
             is_demo: true,
             watch: None,
+            voxtype: None,
             assistant: Assistant {
                 connect: Box::new(move |agent, server| {
                     starts.borrow_mut().push(agent);

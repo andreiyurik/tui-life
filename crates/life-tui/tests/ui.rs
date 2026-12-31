@@ -21,6 +21,7 @@ use life_tui::reminder::Answer;
 use life_tui::screen::{Hit, RowId};
 use life_tui::theme::Palette;
 use life_tui::ui::{Assistant, Options, Ui};
+use life_tui::voxtype::Voxtype;
 use opentui::testing::TestApp;
 use std::cell::{Cell, RefCell};
 use std::num::NonZero;
@@ -50,6 +51,7 @@ mod review;
 mod saving;
 mod statistics;
 mod typed;
+mod voice;
 mod waiting;
 mod window;
 
@@ -63,6 +65,7 @@ const TODAY: Date = date(2026, 12, 27);
 
 thread_local! {
     static PALETTE: Cell<Palette> = Cell::new(Palette::default());
+    static VOXTYPE: RefCell<Option<Voxtype>> = const { RefCell::new(None) };
     static ZONE: RefCell<TimeZone> = const { RefCell::new(TimeZone::UTC) };
 }
 
@@ -134,6 +137,7 @@ impl Stage {
             page,
             is_demo: fill,
             watch: None,
+            voxtype: VOXTYPE.with_borrow(Clone::clone),
             assistant: Assistant {
                 connect: Box::new(|_, _| Err("no agent in this test".to_owned())),
                 standing: Arc::new(|_| Standing::Ready("installed".to_owned())),
@@ -195,6 +199,10 @@ impl Stage {
 
     fn saved(&self) -> Snapshot {
         Snapshot::of(&Store::open(self.folder.path(), "desktop").unwrap(), TODAY, TODAY)
+    }
+
+    fn saved_events(&self) -> usize {
+        life_core::Store::open(self.folder.path(), "reader").unwrap().event_count()
     }
 
     fn tasks(&self) -> (usize, usize) {

@@ -13,6 +13,7 @@ use life_tui::page::Page;
 use life_tui::pixels::Squares;
 use life_tui::theme::Palette;
 use life_tui::ui::{Assistant, Options, Ui};
+use life_tui::voxtype::Voxtype;
 use opentui::prelude::{App, AppOptions};
 use std::env;
 use std::error::Error;
@@ -111,6 +112,7 @@ fn run(arguments: &Arguments) -> Result<(), Box<dyn Error>> {
         is_demo: arguments.is_demo,
         assistant: assistant(state_folder())?,
         watch,
+        voxtype: Voxtype::of_this_computer(),
     };
     let ui = Ui::new(&app, store, options);
     app.run()?;

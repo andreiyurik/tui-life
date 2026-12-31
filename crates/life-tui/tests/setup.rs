@@ -71,6 +71,7 @@ impl Stage {
             page: Page::Cockpit,
             is_demo,
             watch: None,
+            voxtype: None,
             assistant: Assistant {
                 connect: Box::new(move |agent, tools| connector.connect(agent, tools)),
                 standing: Arc::new(|agent| match agent {

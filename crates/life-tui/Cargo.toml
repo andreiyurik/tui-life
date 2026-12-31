@@ -16,6 +16,7 @@ image = { version = "0.25.10", default-features = false, features = ["bmp", "gif
 jiff.workspace = true
 opentui.workspace = true
 rust_decimal.workspace = true
+rustix.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true
