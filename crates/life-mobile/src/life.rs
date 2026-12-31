@@ -6,7 +6,7 @@ use crate::typing::{Understanding, is_unfinished_command, understand, whole};
 use jiff::Zoned;
 use jiff::civil::Date;
 use life_core::action;
-use life_core::big_goal::{BIG_GOAL, BigGoal, Draft, Question, finish_milestone};
+use life_core::big_goal::{BIG_GOAL, BigGoal, Draft, Question, State, finish_milestone, put_in_state};
 use life_core::capture::{CaptureKind, Target, parse_for, parse_into, refusal};
 use life_core::event::Value;
 use life_core::health::Alarm;
@@ -301,6 +301,17 @@ impl Life {
         let verb = if is_done { "Passed" } else { "Open again" };
         let change = finish_milestone(milestone, is_done);
         desk.save(vec![change], format!("{verb}: {}", milestone.title))
+    }
+
+    pub fn reach_big_goal(&self, goal: String, today: Date) -> Answered {
+        let mut desk = self.desk();
+        let goal = desk.big_goal(&goal, today)?;
+        let text = format!("Reached: {}", goal.title);
+        let changes = match goal.state {
+            State::Reached => Vec::new(),
+            _ => vec![put_in_state(&goal, State::Reached, today)],
+        };
+        desk.save(changes, text)
     }
 
     pub fn add_step(&self, goal: String, text: String, today: Date) -> Answered {

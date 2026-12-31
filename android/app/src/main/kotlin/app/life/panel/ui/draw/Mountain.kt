@@ -131,8 +131,15 @@ private fun SlopeLine.leftAt(share: Float): Float? {
     return low.x + (high.x - low.x) * (share - low.height) / (high.height - low.height)
 }
 
-fun DrawScope.drawSky(palette: Palette, base: Float, hills: Float) {
+fun DrawScope.drawSky(
+    palette: Palette,
+    base: Float,
+    hills: Float,
+    far: Color = palette.scene.far,
+    light: DrawScope.() -> Unit = {},
+) {
     drawRect(Brush.verticalGradient(listOf(palette.base, palette.scene.sky), endY = base))
+    light()
     val step = size.width / (FarHills.size - 1)
     val path = Path().apply {
         moveTo(0f, base)
@@ -140,7 +147,7 @@ fun DrawScope.drawSky(palette: Palette, base: Float, hills: Float) {
         lineTo(size.width, base)
         close()
     }
-    drawPath(path, palette.scene.far)
+    drawPath(path, far)
 }
 
 fun DrawScope.drawLamp(middle: Float, foot: Float, isLit: Boolean, scale: Float, palette: Palette) {

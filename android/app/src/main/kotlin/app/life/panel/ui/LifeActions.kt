@@ -8,6 +8,7 @@ import app.life.core.ItemLine
 import app.life.core.Measured
 import app.life.core.MilestoneLine
 import app.life.core.Shelf
+import app.life.core.StepBack
 import app.life.panel.data.LifeDesk
 import app.life.panel.ui.pages.Answers
 import java.time.LocalDate
@@ -51,6 +52,14 @@ class LifeActions(
 
     fun finish(milestone: MilestoneLine, goal: BigGoalLine) = desk.act(milestone.reference) { life, today ->
         life.markMilestone(goal.reference, milestone.reference, !milestone.isDone, today)
+    }
+
+    fun reachTheTop(goal: BigGoalLine) = desk.carryOut(
+        Stop.Victory::class,
+        { life, today -> life.reachBigGoal(goal.reference, today) },
+        onRefused = desk::tell,
+    ) { said ->
+        route.toGoals(Stop.Victory(goal.reference, (said.back as? StepBack.Undo)?.change))
     }
 
     fun put(item: ItemLine, shelf: Shelf) =

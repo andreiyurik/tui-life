@@ -62,6 +62,7 @@ import app.life.panel.ui.pages.ScanPage
 import app.life.panel.ui.pages.SignsPage
 import app.life.panel.ui.pages.TodayPage
 import app.life.panel.ui.pages.TypeCodePage
+import app.life.panel.ui.pages.VictoryPage
 import app.life.panel.ui.parts.DecisionCard
 import app.life.panel.ui.parts.LifeBar
 import app.life.panel.ui.parts.LinkButton
@@ -162,6 +163,7 @@ private fun ColumnScope.PageAt(stop: Stop, shown: Shown, panel: Panel, now: NowP
         Stop.NewGoal -> NewGoalPage(actions)
         Stop.Signs -> SignsPage(actions)
         is Stop.Born -> BornPage(panel.goals.big.find { it.reference == stop.reference }, stop.change, actions)
+        is Stop.Victory -> VictoryPage(panel.goals, stop, actions)
         Stop.Days -> DaysPage(panel, actions)
         Stop.Money -> MoneyPage(panel.money, panel.today, actions)
         Stop.Health -> HealthPage(panel.health, actions)

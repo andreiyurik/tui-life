@@ -5,9 +5,9 @@ What the phone shows, building and signing. [All guides](README.md)
 The phone shows what matters now and takes one line at a time. It has two places and a **Write** button that is always in reach:
 
 - **Today**: the time left in the day with the light of the sun, the golden hour, the next event, the one thing to do, habits, money left and weight.
-- **Goals**: every big goal as a mountain with its sign and its next step. A new goal takes four short questions.
+- **Goals**: every big goal as a mountain with its sign and its next step. A new goal takes four short questions. When every milestone is passed, or the number is reached, the page of the goal asks for the top: `I am at the top` marks it reached and shows the climb, the flag, the fireworks and how long the way took. A goal without milestones has the same words in a quiet row at the end of its page. With animations off in the phone's settings the last picture stands at once.
 
-Days, Money and Health open with one tap from Today. Books and films, the look back at the week, the city for sun times, the daily reminder, the laptop and undo are in the menu. Every tap that changes your data can be undone.
+Days, Money and Health open with one tap from Today. Books and films, the look back at the week, the city for sun times, the daily reminder, the laptop and undo are in the menu. Every tap that changes your data can be undone: "Undo" stays for 10 seconds, and later it is in the menu.
 
 It installs on Android 9 or newer and is tested on Android 17. Your data stays on the phone until you join a laptop, and then goes only to that laptop. The camera is used only while you scan the code, and sample data is never synced. The data uses the same `events/<device>/<year-month>.jsonl` files, and data from older versions of the app opens unchanged.
 

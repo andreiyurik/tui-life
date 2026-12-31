@@ -1,13 +1,11 @@
 use super::Ui;
 use crate::keys::{Act, SHORTCUTS};
 use crate::mountains::{LAMP_IS_LIT_AFTER, Lit};
-use crate::pages::goals::time_told;
-use crate::range::victory::{LONG, Showing, Told, Victory};
+use crate::range::victory::{LONG, Showing, Victory};
 use crate::range::{Shown, Standing};
 use crate::screen::{RowId, Screen, counted};
-use life_core::big_goal::{BigGoal, State, Way};
+use life_core::big_goal::{BigGoal, State};
 use life_core::series::days_between;
-use life_core::text::value_text;
 use opentui::input::Shortcut;
 use opentui::prelude::*;
 use std::time::Duration;
@@ -20,26 +18,6 @@ const MOST_BESIDE: usize = 3;
 fn time_of_a_frame() -> Duration {
     let is_far_away = std::env::var_os("SSH_CONNECTION").is_some();
     Duration::from_secs(1) / if is_far_away { FRAMES_FAR_AWAY } else { FRAMES }
-}
-
-fn told_of(goal: &BigGoal) -> Told {
-    let day = goal.since.map(|day| format!("Reached on {}", day.strftime("%-d %B %Y")));
-    let took = format!("after {}", time_told(goal.days_it_took()));
-    let hours = (goal.minutes_in_all >= 60).then(|| counted(goal.minutes_in_all as usize / 60, "hour"));
-    let steps = (goal.steps_done > 0).then(|| counted(goal.steps_done, "step"));
-    let done = goal.milestones_done();
-    let reached = match (goal.way, goal.target) {
-        (Way::Money | Way::Number, Some(target)) => {
-            goal.is_there_by_number().then(|| value_text(target, &goal.unit))
-        }
-        _ => (done > 0).then(|| counted(done, "milestone")),
-    };
-    Told {
-        title: goal.title.clone(),
-        why: goal.why.clone().unwrap_or_default(),
-        when: day.map(|day| format!("{day}, {took}")).unwrap_or(took),
-        sums: [hours, steps, reached].into_iter().flatten().collect::<Vec<_>>().join("   "),
-    }
 }
 
 fn leaves_everything_as_it_is(key: &KeyEvent) -> bool {
@@ -94,7 +72,7 @@ impl Ui {
             others.filter(|other| other.state != State::Dropped).take(MOST_BESIDE).map(Shown::of).collect()
         });
         let shown = Shown { standing: Standing::Reached, share: 1.0, ..Shown::of(goal) };
-        let victory = Victory { goal: shown, others, told: told_of(goal) };
+        let victory = Victory { goal: shown, others, told: goal.day_of_victory() };
         let is_calm = self.moves_calmly();
         let number = self.0.screen.update(|screen| {
             screen.mountains.shows += 1;

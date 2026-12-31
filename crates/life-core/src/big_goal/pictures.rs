@@ -2,6 +2,10 @@ pub const CLIMBER: [&str; 2] = [
     "....HHH...../....HHH...../....HHH...../.BBJJJJ...../BBBJJJJJ..../BBBJJJJJJ.../BBBJJJJ.JJ../.BBJJJJ...../...JJJJ...../...LLLL...../...LL.LL..../..LL..LL..../..LL...LL.../..LLL..LLL..",
     "....HHH...../....HHH...../....HHH...../.BBJJJJ...../BBBJJJJ...../BBBJJJJJ..../BBBJJJJJ..../.BBJJJJ...../...JJJJ...../...LLLL...../....LLL...../....LLL...../...LLLL...../...LLLLL....",
 ];
+pub const CHEER: [&str; 2] = [
+    ".JJ.HHH.JJ../.JJ.HHH.JJ../..JJHHHJJ.../..JJJJJJJ.../...JJJJJ..../...JJJJJ..../...JJJJJ..../...JJJJJ..../...JJJJJ..../...LLLLL..../...LL.LL..../...LL.LL..../...LL.LL..../..LLL.LLL...",
+    "....HHH...../....HHH...../JJ..HHH..JJ./.JJJJJJJJJ../..JJJJJJJ.../...JJJJJ..../...JJJJJ..../...JJJJJ..../...JJJJJ..../...LLLLL..../...LL.LL..../...LL.LL..../...LL.LL..../..LLL.LLL...",
+];
 pub const TENT: &str = "...######../..##o#####./.##ooo####./.#ooooo####/##ooooo####";
 const PICTURES: [(&str, &str); 30] = [
     (

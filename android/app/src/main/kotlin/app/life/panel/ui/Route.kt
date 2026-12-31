@@ -17,6 +17,7 @@ sealed interface Stop : Serializable {
     data object NewGoal : Stop
     data object Signs : Stop
     data class Born(val reference: String, val change: String?) : Stop
+    data class Victory(val reference: String, val change: String?) : Stop
     data object Days : Stop
     data object Money : Stop
     data object Health : Stop
@@ -30,7 +31,7 @@ sealed interface Stop : Serializable {
 
 val Stop.isWholeScreen: Boolean
     get() = when (this) {
-        Stop.NewGoal, Stop.Signs, Stop.Review, is Stop.Born -> true
+        Stop.NewGoal, Stop.Signs, Stop.Review, is Stop.Born, is Stop.Victory -> true
         Stop.Laptop, Stop.Scan, is Stop.TypeCode, Stop.Joined -> true
         else -> false
     }

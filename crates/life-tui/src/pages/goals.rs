@@ -5,7 +5,7 @@ mod mountains;
 mod path;
 pub mod signs;
 
-pub use self::mountains::{sign_of, time_told};
+pub use self::mountains::sign_of;
 
 use self::habit::Beside;
 use super::{TWO_COLUMNS_FROM, side_by_side, stacked};
