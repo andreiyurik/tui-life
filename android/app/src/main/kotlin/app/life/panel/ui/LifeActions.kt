@@ -79,6 +79,20 @@ class LifeActions(
         route.back()
     }
 
+    fun joinByCamera() = goToTheCode(Stop.Scan)
+
+    fun joinByTyping(isWithoutCamera: Boolean = false) = goToTheCode(Stop.TypeCode(isWithoutCamera))
+
+    private fun goToTheCode(way: Stop) {
+        desk.laptops.beginJoining()
+        route.go(way)
+    }
+
+    fun forgetLaptop() {
+        route.close()
+        desk.laptops.forget()
+    }
+
     fun openEntry(reference: String) = route.open(Sheet.Entry(reference))
 
     fun take(care: Care) = when (care) {

@@ -41,7 +41,10 @@ fun KeepCurrent(desk: LifeDesk) {
         }
         val filter = IntentFilter().apply { TimeSignals.forEach(::addAction) }
         ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
-        onStopOrDispose { context.unregisterReceiver(receiver) }
+        onStopOrDispose {
+            context.unregisterReceiver(receiver)
+            desk.leave()
+        }
     }
 }
 

@@ -1,12 +1,14 @@
 package app.life.panel.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalActivity
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -37,6 +39,8 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalView
+import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.life.core.NowPage
 import app.life.core.Panel
@@ -48,12 +52,16 @@ import app.life.panel.ui.pages.DaysPage
 import app.life.panel.ui.pages.GoalPage
 import app.life.panel.ui.pages.GoalsPage
 import app.life.panel.ui.pages.HealthPage
+import app.life.panel.ui.pages.JoinedPage
+import app.life.panel.ui.pages.LaptopPage
 import app.life.panel.ui.pages.LibraryPage
 import app.life.panel.ui.pages.MoneyPage
 import app.life.panel.ui.pages.NewGoalPage
 import app.life.panel.ui.pages.ReviewPage
+import app.life.panel.ui.pages.ScanPage
 import app.life.panel.ui.pages.SignsPage
 import app.life.panel.ui.pages.TodayPage
+import app.life.panel.ui.pages.TypeCodePage
 import app.life.panel.ui.parts.DecisionCard
 import app.life.panel.ui.parts.LifeBar
 import app.life.panel.ui.parts.LinkButton
@@ -90,22 +98,37 @@ private fun DataSetScreen(desk: LifeDesk, shown: Shown, unsavedAnswers: MutableS
     val isWholeScreen = route.stop.isWholeScreen
     val edges = WindowInsets.safeDrawing
     val sides = if (isWholeScreen) edges else edges.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top)
-    Column(
-        Modifier.fillMaxSize().background(LifeTheme.palette.base).windowInsetsPadding(sides),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        if (shown.showsSamples) SampleBanner { desk.showSamples(false) }
-        Box(Modifier.weight(1f).widthIn(max = Space.widest)) {
-            val (panel, now) = shown.panel to shown.now
-            shown.failure?.let { FailurePage(it) }
-            if (panel != null && now != null) {
-                CompositionLocalProvider(LocalLeaving provides leaving) { Pages(shown, panel, now, actions) }
+    DarkWhile(route.stop == Stop.Scan) {
+        Column(
+            Modifier.fillMaxSize().background(LifeTheme.palette.base).windowInsetsPadding(sides),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            if (shown.showsSamples) SampleBanner { desk.showSamples(false) }
+            Box(Modifier.weight(1f).widthIn(max = Space.widest)) {
+                val (panel, now) = shown.panel to shown.now
+                shown.failure?.let { FailurePage(it) }
+                if (panel != null && now != null) {
+                    CompositionLocalProvider(LocalLeaving provides leaving) { Pages(shown, panel, now, actions) }
+                }
             }
+            SnackbarHost(messages, Modifier.widthIn(max = Space.widest)) { message -> Snackbar(message, shape = Shape.field) }
+            if (shown.panel != null && !isWholeScreen) LifeBar(route)
         }
-        SnackbarHost(messages, Modifier.widthIn(max = Space.widest)) { message -> Snackbar(message, shape = Shape.field) }
-        if (shown.panel != null && !isWholeScreen) LifeBar(route)
     }
     shown.panel?.let { panel -> route.sheet?.let { OpenSheet(it, panel, shown, actions) } }
+}
+
+@Composable
+private fun DarkWhile(isDarkPage: Boolean, content: @Composable () -> Unit) {
+    val isDarkPhone = isSystemInDarkTheme()
+    val window = LocalActivity.current?.window
+    val view = LocalView.current
+    LaunchedEffect(isDarkPage, isDarkPhone) {
+        val bars = window?.let { WindowCompat.getInsetsController(it, view) } ?: return@LaunchedEffect
+        bars.isAppearanceLightStatusBars = !isDarkPage && !isDarkPhone
+        bars.isAppearanceLightNavigationBars = !isDarkPage && !isDarkPhone
+    }
+    LifeTheme(isDarkPage || isDarkPhone, content)
 }
 
 @Composable
@@ -144,6 +167,10 @@ private fun ColumnScope.PageAt(stop: Stop, shown: Shown, panel: Panel, now: NowP
         Stop.Health -> HealthPage(panel.health, actions)
         Stop.Library -> LibraryPage(panel.library, actions)
         Stop.Review -> ReviewPage(panel.review, panel.today, actions)
+        Stop.Laptop -> LaptopPage(panel.healthOfData, actions)
+        Stop.Scan -> ScanPage(actions)
+        is Stop.TypeCode -> TypeCodePage(stop.isWithoutCamera, actions)
+        Stop.Joined -> JoinedPage(actions)
     }
 }
 

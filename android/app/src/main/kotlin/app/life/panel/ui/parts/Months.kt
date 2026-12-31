@@ -45,12 +45,6 @@ private const val MONTHS_EACH_WAY = 1200
 private const val LARGEST_DAY = 1.2f
 private val WEEKDAYS = listOf("M", "T", "W", "T", "F", "S", "S")
 
-private fun counted(count: Int, one: String, many: String): String? = when (count) {
-    0 -> null
-    1 -> "1 $one"
-    else -> "$count $many"
-}
-
 private fun DayMarks.told(): String = listOfNotNull(
     counted(events, "event", "events"),
     counted(dues + expectedDues, "thing due", "things due"),

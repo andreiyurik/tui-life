@@ -53,6 +53,8 @@ object Icons {
     val Bell = icon("M6 17h12l-1.6-2.4V11a4.4 4.4 0 0 0-8.8 0v3.6zM10.6 20h2.8")
     val Undo = icon("M8 5L4 9l4 4M4 9h10a5 5 0 0 1 0 10h-3")
     val Sun = icon("M4 18h16M7 18a5 5 0 0 1 10 0M12 6v3M5 10l2 2M19 10l-2 2")
+    val Laptop = icon("M6 6h12v9H6zM3.500 18.500h17")
+    val Scan = icon("M4 8V4h4M16 4h4v4M20 16v4h-4M8 20H4v-4M8.500 8.500h3v3h-3zM12.500 12.500h3v3h-3z")
     val Samples = icon("M12 3l2 6.5 6.5 2.5-6.5 2.5-2 6.5-2-6.5-6.5-2.5 6.5-2.5z")
 }
 

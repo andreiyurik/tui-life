@@ -22,11 +22,16 @@ sealed interface Stop : Serializable {
     data object Health : Stop
     data object Library : Stop
     data object Review : Stop
+    data object Laptop : Stop
+    data object Scan : Stop
+    data class TypeCode(val isWithoutCamera: Boolean = false) : Stop
+    data object Joined : Stop
 }
 
 val Stop.isWholeScreen: Boolean
     get() = when (this) {
         Stop.NewGoal, Stop.Signs, Stop.Review, is Stop.Born -> true
+        Stop.Laptop, Stop.Scan, is Stop.TypeCode, Stop.Joined -> true
         else -> false
     }
 
@@ -39,6 +44,7 @@ sealed interface Sheet : Serializable {
     data object Choose : Sheet
     data object Menu : Sheet
     data object Place : Sheet
+    data object ForgetLaptop : Sheet
 }
 
 data class Place(val depth: Int, val stop: Stop)
@@ -65,6 +71,11 @@ class Route(stops: MutableState<List<Stop>>, sheet: MutableState<Sheet?>) {
     fun toToday() {
         close()
         stops = listOf(Stop.Today)
+    }
+
+    fun toLaptop(isJustJoined: Boolean) {
+        close()
+        stops = listOf(Stop.Today, if (isJustJoined) Stop.Joined else Stop.Laptop)
     }
 
     fun toGoals(then: Stop? = null) {

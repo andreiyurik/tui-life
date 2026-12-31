@@ -75,8 +75,10 @@ fun ApplicationVariant.addRustCore() {
         sources.from(
             rustWorkspace.dir("crates/life-core/src"),
             rustWorkspace.dir("crates/life-mobile/src"),
+            rustWorkspace.dir("crates/life-sync/src"),
             rustWorkspace.file("crates/life-core/Cargo.toml"),
             rustWorkspace.file("crates/life-mobile/Cargo.toml"),
+            rustWorkspace.file("crates/life-sync/Cargo.toml"),
             rustWorkspace.file("crates/life-mobile/uniffi.toml"),
             rustWorkspace.file("Cargo.toml"),
             rustWorkspace.file("Cargo.lock"),
@@ -105,6 +107,11 @@ dependencies {
     implementation(libs.lifecycle.viewmodel)
     implementation(libs.lifecycle.runtime)
     implementation(libs.work.runtime)
+    implementation(libs.camera.core)
+    implementation(libs.camera.camera2)
+    implementation(libs.camera.lifecycle)
+    implementation(libs.camera.compose)
+    implementation(libs.zxing)
     implementation(libs.coroutines.android)
     implementation(libs.jna) {
         artifact { type = "aar" }

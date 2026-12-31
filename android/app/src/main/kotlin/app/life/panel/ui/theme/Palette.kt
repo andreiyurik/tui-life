@@ -25,6 +25,7 @@ data class Palette(
     val line: Color,
     val onAccent: Color,
     val goldText: Color,
+    val terminal: Color,
     val hues: List<Color>,
     val light: LightColors,
     val scene: SceneColors,
@@ -127,6 +128,7 @@ private fun palette(
         line = mix(base, readableText, if (isDark) 0.13f else 0.14f),
         onAccent = if (isDark) base else card,
         goldText = label(gold),
+        terminal = if (isDark) mix(base, Color.Black, 0.3f) else bright,
         hues = hues,
         light = LightColors(
             ground = mix(base, readableText, 0.13f),

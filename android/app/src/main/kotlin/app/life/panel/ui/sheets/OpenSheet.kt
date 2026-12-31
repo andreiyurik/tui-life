@@ -23,6 +23,7 @@ fun OpenSheet(sheet: Sheet, panel: Panel, shown: Shown, actions: LifeActions) {
                 panel.library.items.find { it.reference == sheet.reference }?.let { ItemSheet(it, actions) }
             Sheet.Choose -> ChooseSheet(panel.home, shown.now?.question.orEmpty(), actions)
             Sheet.Menu -> MenuSheet(shown, actions)
+            Sheet.ForgetLaptop -> ForgetLaptopSheet(actions)
             Sheet.Place -> PlaceSheet(shown.now?.place, actions)
         }
     }
