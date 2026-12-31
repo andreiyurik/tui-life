@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/life-core", "crates/life-agent", "crates/life", "crates/life-mobile", "crates/life-sync", "crates/life-tui"]
+members = ["crates/life-core", "crates/life-agent", "crates/life", "crates/life-mobile", "crates/life-sync", "crates/life-tools", "crates/life-tui"]
 
 [workspace.package]
 version = "0.1.0"
@@ -13,6 +13,7 @@ publish = false
 life-agent = { path = "crates/life-agent" }
 life-core = { path = "crates/life-core" }
 life-sync = { path = "crates/life-sync" }
+life-tools = { path = "crates/life-tools" }
 anthropic = { version = "=0.5.0", default-features = false, features = ["rustls"] }
 iroh = { version = "1.7.0", default-features = false }
 jiff = { version = "0.2", features = ["serde"] }

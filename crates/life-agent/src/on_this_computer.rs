@@ -1,7 +1,7 @@
 use crate::desk::PersonAtTheDesk;
 use crate::preferences::Preferences;
-use crate::tools::Tools;
 use life_core::location::{Location, state_folder};
+use life_tools::tools::Tools;
 use std::env;
 use std::path::PathBuf;
 

@@ -1,10 +1,10 @@
 use life_agent::on_this_computer::OnThisComputer;
-use life_agent::outside::{Client, IN_THE_CHAT};
 use life_agent::server::serve;
-use life_agent::tools::{TOOLS, Tools};
 use life_core::location::Location;
 use life_core::waiting::Waiting;
 use life_core::{Author, Change, Origin, Store, demo, fields};
+use life_tools::outside::{Client, IN_THE_CHAT};
+use life_tools::tools::{TOOLS, Tools};
 use serde_json::{Value, json};
 use std::io::{self, Read, Write};
 use std::path::Path;
@@ -179,7 +179,7 @@ fn a_cancelled_request_gets_no_answer() {
         while !*is_open {
             is_open = gate.opened.wait(is_open).unwrap();
         }
-        let _ = reply.send(&life_agent::person::Answer::Refused(String::new()));
+        let _ = reply.send(&life_tools::person::Answer::Refused(String::new()));
     })
     .unwrap();
     let call = json!({ "id": 1, "method": "tools/call", "params": { "name": "add", "arguments": { "lines": ["coffee 4 usd"] } } });

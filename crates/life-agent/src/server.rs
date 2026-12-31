@@ -1,8 +1,8 @@
-use crate::outside::{Client, own_name};
-use crate::tools::Tools;
 use jiff::Timestamp;
 use life_core::caller::Caller;
 use life_core::guide;
+use life_tools::outside::{Client, own_name};
+use life_tools::tools::Tools;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::io::{self, BufRead, Write};

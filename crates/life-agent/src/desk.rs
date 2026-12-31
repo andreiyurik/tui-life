@@ -1,5 +1,5 @@
-use crate::person::{Answer, Person};
 use life_core::Change;
+use life_tools::person::{Answer, Person};
 use serde::{Deserialize, Serialize};
 use std::io::{self, BufRead, BufReader, Write};
 use std::os::unix::net::{UnixListener, UnixStream};

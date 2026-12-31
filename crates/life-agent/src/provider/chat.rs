@@ -1,7 +1,7 @@
 use crate::provider::look::{Dialect, Found, Obstacle, Offer, read, refused};
 use crate::provider::{CUT_SHORT, Call, DONE, Outcome, Piece, Step};
-use crate::tools::in_life;
 use life_core::guide;
+use life_tools::tools::in_life;
 use reqwest::{Client, Response};
 use serde_json::{Value, json};
 

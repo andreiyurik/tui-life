@@ -8,10 +8,10 @@ publish.workspace = true
 
 [dependencies]
 life-core.workspace = true
+life-tools.workspace = true
 anthropic.workspace = true
 jiff.workspace = true
 reqwest.workspace = true
-rust_decimal.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true
@@ -19,6 +19,7 @@ tokio.workspace = true
 
 [dev-dependencies]
 anthropic = { workspace = true, features = ["test-util"] }
+rust_decimal.workspace = true
 
 [lints]
 workspace = true
