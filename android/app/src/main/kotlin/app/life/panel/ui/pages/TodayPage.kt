@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -32,6 +33,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.life.core.EntryLine
 import app.life.core.HabitLine
 import app.life.core.Home
@@ -39,6 +41,7 @@ import app.life.core.NeedLine
 import app.life.core.NextEvent
 import app.life.core.NowPage
 import app.life.core.Panel
+import app.life.panel.data.Partner
 import app.life.panel.data.ReminderChoice
 import app.life.panel.data.Shown
 import app.life.panel.ui.LifeActions
@@ -65,6 +68,7 @@ import app.life.panel.ui.parts.Rule
 import app.life.panel.ui.parts.SectionHead
 import app.life.panel.ui.parts.TaskRow
 import app.life.panel.ui.parts.brief
+import app.life.panel.ui.parts.changesWait
 import app.life.panel.ui.parts.fadedWhileLeaving
 import app.life.panel.ui.parts.struck
 import app.life.panel.ui.theme.LifeTheme
@@ -83,7 +87,8 @@ private const val HABITS_IN_A_ROW_OF_LARGE_TEXT = 2
 @Composable
 fun ColumnScope.TodayPage(shown: Shown, panel: Panel, now: NowPage, actions: LifeActions) {
     val route = actions.route
-    TodayHead(panel, actions)
+    val partner by actions.desk.laptops.partner.collectAsStateWithLifecycle()
+    TodayHead(panel, partner.takeIf { it.trouble != null && it.hasWaiting && !shown.showsSamples }, actions)
     PageBody {
         DayArc(now) { TimeLeft(now) }
         now.golden?.let {
@@ -95,7 +100,7 @@ fun ColumnScope.TodayPage(shown: Shown, panel: Panel, now: NowPage, actions: Lif
         }
         now.next.forEach { NextEventLine(it) { route.go(Stop.Days) } }
         if (panel.isEmpty) {
-            FirstLines(onTake = { route.open(Sheet.Write(it)) }, onSamples = { actions.desk.showSamples(true) })
+            FirstLines(partner.laptop == null && !shown.showsSamples, actions)
         } else {
             TheOneThing(panel.home, now, actions)
             Habits(panel.home.habits, actions::press)
@@ -109,7 +114,7 @@ fun ColumnScope.TodayPage(shown: Shown, panel: Panel, now: NowPage, actions: Lif
 }
 
 @Composable
-private fun TodayHead(panel: Panel, actions: LifeActions) {
+private fun TodayHead(panel: Panel, away: Partner?, actions: LifeActions) {
     val palette = LifeTheme.palette
     Row(
         Modifier.fillMaxWidth().padding(start = Space.gap, end = Space.small),
@@ -133,7 +138,28 @@ private fun TodayHead(panel: Panel, actions: LifeActions) {
             )
             Picture(Icons.Next, palette.muted, size = Size.smallIcon)
         }
+        away?.let { WaitingMark(it.waiting.size) { actions.route.go(Stop.Laptop) } }
         IconButton(Icons.More, "More", { actions.route.open(Sheet.Menu) })
+    }
+}
+
+@Composable
+private fun WaitingMark(count: Int, onOpen: () -> Unit) {
+    val palette = LifeTheme.palette
+    Row(
+        Modifier
+            .clip(Shape.round)
+            .clickable(role = Role.Button, onClick = onOpen)
+            .heightIn(min = Space.touch)
+            .padding(horizontal = Space.small)
+            .semantics(mergeDescendants = true) {
+                contentDescription = "Laptop not reachable, ${changesWait(count)}"
+            },
+        horizontalArrangement = Arrangement.spacedBy(Space.tight),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Picture(Icons.Laptop, palette.warn, size = Size.icon)
+        Text("$count wait", Modifier.clearAndSetSemantics {}, style = Type.link, color = palette.warn)
     }
 }
 
@@ -169,27 +195,34 @@ private fun NextEventLine(event: NextEvent, onOpen: () -> Unit) {
 }
 
 @Composable
-private fun FirstLines(onTake: (String) -> Unit, onSamples: () -> Unit) {
+private fun FirstLines(canJoin: Boolean, actions: LifeActions) {
     val palette = LifeTheme.palette
-    DecisionCard(Modifier.padding(top = Space.small)) {
-        Text("What is on your mind?", style = Type.question, color = palette.bright)
-        Text("Write one line. Life puts it in its place.", style = Type.note, color = palette.text)
-        LinesToStartWith.forEachIndexed { index, line ->
-            if (index > 0) Rule()
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .clickable(role = Role.Button) { onTake(line) }
-                    .heightIn(min = Space.button),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(line, Modifier.weight(1f), style = Type.strong, color = palette.bright)
-                Picture(Icons.Next, palette.accent, size = Size.icon)
-            }
+    if (canJoin) {
+        DecisionCard(Modifier.padding(top = Space.small)) {
+            Text("Is Life on your laptop?", style = Type.question, color = palette.bright)
+            LifeButton(
+                "Join the laptop",
+                { actions.route.go(Stop.Laptop) },
+                Modifier.fillMaxWidth().padding(top = Space.small),
+                icon = Icons.Scan,
+            )
+        }
+    }
+    SectionHead(if (canJoin) "Or write the first line" else "Write the first line")
+    LinesOf(LinesToStartWith) { line ->
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .clickable(role = Role.Button) { actions.route.open(Sheet.Write(line)) }
+                .heightIn(min = Space.button),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(line, Modifier.weight(1f), style = Type.strong, color = palette.bright)
+            Picture(Icons.Next, palette.accent, size = Size.icon)
         }
     }
     Box(Modifier.fillMaxWidth().padding(top = Space.small), contentAlignment = Alignment.Center) {
-        LinkButton("Look around with sample data", onSamples)
+        LinkButton("Look around with sample data", { actions.desk.showSamples(true) })
     }
 }
 

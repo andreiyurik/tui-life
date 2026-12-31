@@ -8,11 +8,13 @@ import app.life.core.Panel
 import app.life.core.Said
 import app.life.core.StepBack
 import app.life.panel.reminder.Reminders
+import app.life.panel.sync.Rounds
 import java.time.LocalDate
 import java.time.ZonedDateTime
 import java.time.temporal.ChronoField
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -25,6 +27,7 @@ import kotlinx.coroutines.withContext
 private const val SECONDS_IN_A_MINUTE = 60
 const val SECOND_TAP = 300L
 private const val SCREEN_FOLLOWS = 100L
+private const val AFTER_A_SAVE = 2_000L
 
 data class Shown(
     val panel: Panel? = null,
@@ -49,6 +52,7 @@ class LifeDesk(
     private val vault: Vault,
     private val settings: Settings,
     private val reminders: Reminders,
+    rounds: Rounds,
     private val clock: () -> ZonedDateTime,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -58,6 +62,9 @@ class LifeDesk(
     private val leavingNow = MutableStateFlow(emptySet<String>())
     private val beingDone = mutableSetOf<Any>()
     private var stillLeaving = 0
+    private var passingOn: Job? = null
+
+    val laptops = LaptopDesk(scope, rounds, vault::link, ::load)
 
     var visit = Visit(0, settings.showsSamples)
         private set
@@ -67,8 +74,13 @@ class LifeDesk(
     val leaving: StateFlow<Set<String>> = leavingNow.asStateFlow()
 
     fun refresh() {
-        scope.launch { load() }
+        scope.launch {
+            load()
+            if (!visit.isInSamples) laptops.meet()
+        }
     }
+
+    fun leave() = laptops.leave()
 
     suspend fun <Answer> ask(question: (Life, Moment) -> Answer): Answer = visit.let { here ->
         withContext(oneAtATime) { question(lifeOf(here), clock().toMoment()) }
@@ -112,6 +124,7 @@ class LifeDesk(
             delay(SECOND_TAP)
             stillLeaving--
             load()
+            passOn()
             if (here === visit && stillLeaving == 0) noticeNow.value = told
         }
     }
@@ -131,6 +144,7 @@ class LifeDesk(
                 { onRefused(error.reason) }
             }
             load()
+            passOn()
             if (here === visit) then()
         }
     }
@@ -173,12 +187,25 @@ class LifeDesk(
     private fun lifeOf(visit: Visit): Life =
         if (visit.isInSamples) vault.sample(clock().toLocalDate()) else vault.real()
 
+    private fun passOn() {
+        if (visit.isInSamples || !laptops.partner.value.hasWaiting) return
+        passingOn?.cancel()
+        passingOn = scope.launch {
+            delay(AFTER_A_SAVE)
+            laptops.meet()
+        }
+    }
+
     private suspend fun load() {
         if (stillLeaving > 0) return
         val here = visit
         val shown = Shown(showsSamples = here.isInSamples, reminder = settings.reminder)
         val read = try {
-            ask { life, moment -> shown.copy(panel = life.panel(moment.day), now = life.now(moment)) }
+            ask { life, moment ->
+                val panel = life.panel(moment.day)
+                if (!here.isInSamples) laptops.look(life, moment.day)
+                shown.copy(panel = panel, now = life.now(moment))
+            }
         } catch (error: LifeException.Refused) {
             shown.copy(failure = error.reason)
         }

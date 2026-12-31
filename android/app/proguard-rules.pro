@@ -1,4 +1,5 @@
 -keep class com.sun.jna.** { *; }
 -keepclassmembers class * extends com.sun.jna.** { public *; }
 -keep class app.life.core.** { *; }
+-keep class app.life.panel.data.Network { *; }
 -dontwarn java.awt.**

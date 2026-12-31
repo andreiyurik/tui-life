@@ -23,9 +23,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
-import app.life.core.Life
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.life.core.LinkException
 import app.life.core.PlaceFound
 import app.life.core.PlaceLine
+import app.life.panel.data.Partner
 import app.life.panel.data.ReminderChoice
 import app.life.panel.data.Shown
 import app.life.panel.ui.LifeActions
@@ -36,6 +38,7 @@ import app.life.panel.ui.parts.LifeField
 import app.life.panel.ui.parts.Picture
 import app.life.panel.ui.parts.Rule
 import app.life.panel.ui.parts.SheetTitle
+import app.life.panel.ui.parts.told
 import app.life.panel.ui.theme.LifeTheme
 import app.life.panel.ui.theme.Space
 import app.life.panel.ui.theme.Type
@@ -46,6 +49,7 @@ fun MenuSheet(shown: Shown, actions: LifeActions) {
     val (desk, route) = actions.desk to actions.route
     val context = LocalContext.current
     val version = remember { context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty() }
+    val partner by desk.laptops.partner.collectAsStateWithLifecycle()
     val isReminded = shown.reminder == ReminderChoice.On
     Column {
         MenuRow(Icons.Days, "Days") { route.go(Stop.Days) }
@@ -62,6 +66,16 @@ fun MenuSheet(shown: Shown, actions: LifeActions) {
             "Remind me at 9:00",
             Modifier.toggleable(isReminded, role = Role.Switch, onValueChange = actions.remind),
         ) { Switch(checked = isReminded, onCheckedChange = null) }
+        if (!shown.showsSamples) {
+            MenuRowFrame(
+                Icons.Laptop,
+                "Laptop",
+                Modifier.clickable(role = Role.Button) { route.go(Stop.Laptop) },
+            ) {
+                val color = if (partner.trouble == null) palette.muted else palette.warn
+                Text(partner.inAWord, style = Type.note, color = color)
+            }
+        }
         MenuRow(Icons.Undo, "Undo") {
             route.close()
             desk.undo()
@@ -71,13 +85,18 @@ fun MenuSheet(shown: Shown, actions: LifeActions) {
             desk.showSamples(!shown.showsSamples)
         }
     }
-    val unreadable = shown.panel?.unreadableLines ?: 0
-    if (unreadable > 0) {
-        val lines = if (unreadable == 1) "1 line" else "$unreadable lines"
-        Text("$lines of the data could not be read", style = Type.note, color = palette.warn)
-    }
-    Text("Life $version. Your data stays on this phone.", style = Type.note, color = palette.muted)
+    shown.panel?.healthOfData?.told?.forEach { Text(it, style = Type.note, color = palette.warn) }
+    val places = partner.laptop?.takeIf { !shown.showsSamples }?.let { "is on this phone and on ${it.name}" }
+    Text("Life $version. Your data ${places ?: "stays on this phone"}.", style = Type.note, color = palette.muted)
 }
+
+private val Partner.inAWord: String
+    get() = when {
+        laptop == null -> "join"
+        trouble == null -> "in sync"
+        trouble is LinkException.NotReachable -> "not reachable"
+        else -> "needs you"
+    }
 
 @Composable
 private fun MenuRow(icon: ImageVector, title: String, onOpen: () -> Unit) =

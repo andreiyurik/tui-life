@@ -49,6 +49,7 @@ object Type {
     val figure = number(42.0, 52.0)
     val total = number(38.0, 48.0)
     val tile = number(22.0, 30.0)
+    val command = number(17.0, 25.0)
     val sum = number(15.5, 23.0)
     val amount = number(13.5, 19.0, FontWeight.Normal)
     val mark = number(12.0, 16.0, FontWeight.Normal)

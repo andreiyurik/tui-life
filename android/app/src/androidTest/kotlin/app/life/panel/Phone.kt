@@ -76,6 +76,8 @@ class Phone : ExternalResource() {
         launch()
     }
 
+    fun device(): String = File(app.noBackupFilesDir, "device").readText()
+
     fun has(vararg lines: String) {
         lines.forEach { app.vault.real().add(it, today, today) }
     }

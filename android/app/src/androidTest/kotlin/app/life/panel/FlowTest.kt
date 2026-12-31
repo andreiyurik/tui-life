@@ -27,7 +27,7 @@ class FlowTest {
     @Test
     fun anEmptyAppShowsHowToBeginAndAsksForNothing() {
         phone.launch()
-        phone.see("What is on your mind?")
+        phone.see("Or write the first line")
         assertFalse(phone.shows(hasText("One reminder a day?")))
         phone.tap("weight 82.4")
         phone.see("measurement, Today")

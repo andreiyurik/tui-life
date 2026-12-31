@@ -60,6 +60,7 @@ fun LifeField(
     placeholder: String = "",
     minHeight: Dp = 58.dp,
     focusKey: Any? = Unit,
+    isExact: Boolean = false,
     onDone: (() -> Unit)? = null,
 ) {
     val palette = LifeTheme.palette
@@ -82,10 +83,11 @@ fun LifeField(
             .focusRequester(focus)
             .onFocusChanged { isFocused = it.isFocused }
             .semantics { contentDescription = label },
-        textStyle = Type.strong.copy(color = palette.bright),
+        textStyle = (if (isExact) Type.amount else Type.strong).copy(color = palette.bright),
         cursorBrush = SolidColor(palette.accent),
         keyboardOptions = KeyboardOptions(
-            KeyboardCapitalization.Sentences,
+            if (isExact) KeyboardCapitalization.None else KeyboardCapitalization.Sentences,
+            autoCorrectEnabled = !isExact,
             imeAction = if (onDone == null) ImeAction.Default else ImeAction.Done,
         ),
         keyboardActions = KeyboardActions(onDone = { onDone?.invoke() }),

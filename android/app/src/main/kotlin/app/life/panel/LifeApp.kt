@@ -5,6 +5,7 @@ import app.life.panel.data.LifeDesk
 import app.life.panel.data.Settings
 import app.life.panel.data.Vault
 import app.life.panel.reminder.Reminders
+import app.life.panel.sync.Rounds
 import app.life.panel.ui.draw.Pictures
 import app.life.panel.ui.parts.LinesToStartWith
 import java.time.LocalDate
@@ -29,7 +30,7 @@ class LifeApp : Application() {
     fun begin() {
         vault = Vault(this)
         settings = Settings(this)
-        desk = LifeDesk(vault, settings, Reminders(this)) { now() }
+        desk = LifeDesk(vault, settings, Reminders(this), Rounds(this)) { now() }
     }
 
     fun today(): LocalDate = now().toLocalDate()

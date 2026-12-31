@@ -70,8 +70,8 @@ impl FromStr for Code {
     type Err = Error;
 
     fn from_str(text: &str) -> Result<Self> {
-        let text = text.trim().to_ascii_uppercase();
-        let mut parts = text.strip_prefix(START).ok_or(Error::NotACode)?.split('/');
+        let text: String = text.to_ascii_uppercase().split_whitespace().collect();
+        let mut parts = text.split_once(START).ok_or(Error::NotACode)?.1.split('/');
         let id = parts.next().ok_or(Error::NotACode)?.to_ascii_lowercase();
         let id = EndpointId::from_z32(&id).map_err(|_| Error::NotACode)?;
         let secret = parts.next().ok_or(Error::NotACode)?.to_owned();
@@ -98,6 +98,8 @@ mod tests {
         let text = code.to_string();
         assert_eq!(text.parse::<Code>().unwrap(), code);
         assert_eq!(format!(" {}\n", text.to_lowercase()).parse::<Code>().unwrap(), code);
+        let (start, end) = text.split_at(40);
+        assert_eq!(format!("life devices join {start}\n  {end}").parse::<Code>().unwrap(), code);
     }
 
     #[test]

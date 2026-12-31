@@ -2,6 +2,7 @@ package app.life.panel.data
 
 import android.content.Context
 import app.life.core.Life
+import app.life.core.Link
 import java.io.File
 import java.security.SecureRandom
 import java.time.LocalDate
@@ -9,7 +10,7 @@ import java.time.LocalDate
 private const val DEVICE_LETTERS = "abcdefghjkmnpqrstvwxyz0123456789"
 private const val DEVICE_LETTER_COUNT = 6
 
-class Vault(context: Context) {
+class Vault(private val context: Context) {
     private val realFolder = File(context.filesDir, "life")
     private val sampleFolder = File(context.noBackupFilesDir, "sample")
     private val realState = File(context.noBackupFilesDir, "state")
@@ -21,9 +22,13 @@ class Vault(context: Context) {
 
     private var real: Life? = null
     private var sample: Life? = null
+    private var link: Link? = null
 
     @Synchronized
     fun real(): Life = real ?: open(realFolder, deviceName(), realState).also { real = it }
+
+    @Synchronized
+    fun link(): Link = link ?: openLink().also { link = it }
 
     @Synchronized
     fun sample(today: LocalDate): Life = sample ?: openSample(today).also { sample = it }
@@ -38,6 +43,12 @@ class Vault(context: Context) {
 
     private fun open(folder: File, device: String, state: File): Life =
         Life.open(folder.path, device).also { it.keepStateIn(state.path, zones, oldZones) }
+
+    private fun openLink(): Link {
+        real()
+        Network.lend(context)
+        return Link.of(realFolder.path, deviceName(), realState.path)
+    }
 
     private fun textOf(asset: String): String = assets.open(asset).bufferedReader().use { it.readText() }
 
