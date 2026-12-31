@@ -11,7 +11,7 @@ use crate::repeat::Repeat;
 use crate::schema::{self, FieldType};
 use crate::snapshot::Snapshot;
 use crate::store::{Record, Store};
-use crate::text::{one_line, shortened};
+use crate::text::{one_line, shortened, with_plain_ends};
 use crate::today::EntryState;
 use jiff::civil::Date;
 use serde_json::json;
@@ -97,22 +97,31 @@ fn field_told(store: &Store, kind: &str, name: &str, value: &Value) -> Piece {
 }
 
 pub(crate) fn line_in_full(store: &Store, kind: &str, record: &Record) -> String {
-    let text = |name: &str| record.fields.get(name)?.as_str().filter(|text| !text.contains('\n'));
-    let title = TITLES.iter().copied().find(|name| text(name).is_some());
-    let in_front = [Some("day"), title];
-    let head: Vec<String> = in_front.into_iter().flatten().filter_map(text).map(one_line).collect();
+    let as_written = |name: &str| Some(with_plain_ends(record.fields.get(name)?.as_str()?));
+    let of_one_line = |name: &str| as_written(name).filter(|text| !text.contains('\n'));
+    let title = TITLES.iter().copied().find(|name| of_one_line(name).is_some());
+    let in_front: Vec<&str> = [Some("day"), title].into_iter().flatten().collect();
+    let head: Vec<String> = in_front.iter().filter_map(|name| of_one_line(name)).collect();
     let head = if head.is_empty() { record.reference.clone() } else { head.join(" ") };
-    let is_in_front = |name: &str| in_front.contains(&Some(name)) && text(name).is_some();
-    let fields = record.fields.iter().filter(|(name, value)| !value.is_null() && !is_in_front(name));
-    let (long, short): (Vec<_>, Vec<_>) =
-        fields.partition(|(_, value)| value.as_str().is_some_and(|text| text.contains('\n')));
-    let short =
-        short.into_iter().map(|(name, value)| format!("{name}: {}", value_told(store, kind, name, value)));
-    let facts =
-        std::iter::once(format!("ref: {}", record.reference)).chain(short).collect::<Vec<_>>().join("; ");
-    let long =
-        long.into_iter().map(|(name, value)| format!("\n  {}", field_told(store, kind, name, value).told()));
-    format!("- {head} | {facts}{}", long.collect::<String>())
+    let (mut facts, mut below) = (format!("ref: {}", record.reference), String::new());
+    for (name, value) in record.fields.iter().filter(|(_, value)| !value.is_null()) {
+        let is_plain_text = name != "url" && !is_a_reference(kind, name);
+        match as_written(name).filter(|_| is_plain_text) {
+            Some(text) if text.contains('\n') => {
+                below += &format!("\n  {name}:");
+                below.extend(text.split('\n').map(|line| format!("\n    {line}")));
+            }
+            Some(_) if in_front.contains(&name.as_str()) => {}
+            Some(text) => facts += &format!("; {name}: {text}"),
+            None => facts += &format!("; {name}: {}", value_told(store, kind, name, value)),
+        }
+    }
+    format!("- {head} | {facts}{below}")
+}
+
+fn is_a_reference(kind: &str, name: &str) -> bool {
+    let mut fields = schema::kind(kind).into_iter().flat_map(|kind| kind.fields);
+    fields.any(|field| field.name == name && matches!(field.field_type, FieldType::RefTo(_)))
 }
 
 fn leads_to(tied: Tied<'_>, snapshot: &Snapshot) -> Option<String> {

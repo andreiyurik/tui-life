@@ -1,8 +1,9 @@
-use crate::backup::{name_of, refuse_inside, told};
+use crate::backup::{name_of, refuse_inside};
 use crate::brief;
 use crate::caller::Caller;
 use crate::context::{Asked, Context, Size};
 use crate::error::{Error, Result};
+use crate::files::from_home as told;
 use crate::need::counted;
 use crate::schema;
 use crate::sealed::{self, Draft, Kind};
@@ -117,6 +118,9 @@ fn may_be_written(folder: &Path) -> Result<bool> {
     };
     if !found.is_dir() {
         return Err(refused("is not a folder"));
+    }
+    if fs::read_dir(folder).is_ok_and(|mut inside| inside.next().is_none()) {
+        return Ok(false);
     }
     if !sealed::has_seal(EXPORT, folder) {
         return Err(refused("was not made by life export"));

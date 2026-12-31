@@ -1,4 +1,5 @@
 use crate::error::{Error, Result};
+use crate::parcel::in_hex;
 use serde::de::{DeserializeOwned, IgnoredAny};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -80,8 +81,7 @@ fn poured(mut from: impl Read, source: &Path, mut into: impl Write, target: &Pat
         into.write_all(&piece[..count]).map_err(Error::io(target))?;
         bytes += count as u64;
     }
-    let sha256 = hash.finalize().iter().map(|byte| format!("{byte:02x}")).collect();
-    Ok(Print { bytes, sha256 })
+    Ok(Print { bytes, sha256: in_hex(&hash.finalize()) })
 }
 
 fn private_file(path: &Path) -> std::io::Result<File> {

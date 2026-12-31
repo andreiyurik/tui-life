@@ -28,6 +28,7 @@ const CLOCK_TOLERANCE_MILLIS: i64 = 10 * 60 * 1000;
 const HALF_A_DAY_MILLIS: i64 = 12 * 60 * 60 * 1000;
 const CONFIRMED: &str = ".confirmed";
 const GONE: [&str; 3] = ["dropped", "stopped", "closed"];
+const TITLES: [&str; 3] = ["text", "title", "name"];
 const ACTIONS: &[&str] = &["set", "drop", "undo"];
 
 #[derive(Clone, Debug, PartialEq)]
@@ -120,7 +121,7 @@ struct LogFile {
     events: Vec<Event>,
     issues: Vec<Issue>,
     damaged: usize,
-    from_newer: usize,
+    from_newer: Vec<LineOfANewerLife>,
 }
 
 type Records = BTreeMap<String, BTreeMap<String, Record>>;
@@ -221,7 +222,11 @@ impl Store {
     }
 
     pub fn lines_of_a_newer_life(&self) -> usize {
-        self.files.values().map(|file| file.from_newer).sum::<usize>() + self.records_of_a_newer_life
+        self.lines_not_understood().count() + self.records_of_a_newer_life
+    }
+
+    fn lines_not_understood(&self) -> impl Iterator<Item = &LineOfANewerLife> {
+        self.files.values().flat_map(|file| &file.from_newer)
     }
 
     pub fn devices_with_a_clock_ahead(&self) -> &BTreeSet<String> {
@@ -618,54 +623,15 @@ impl Store {
             .or(changed.first())
             .copied()
             .unwrap_or(("change", ""));
-        let named = |fields: &Fields| {
-            let text = ["text", "title", "name"].iter().find_map(|name| fields.get(*name)?.as_str())?;
-            Some(text.to_owned())
-        };
-        let title = |kind: &str, reference: &str| named(&self.once_known(kind, reference)?.fields);
-        let written_title = || {
+        let written = |name: &str| {
             self.events.range(subject.clone()..).find_map(|(_, event)| match &event.action {
-                Action::Set { reference: known, fields, .. } if known == reference => named(fields),
+                Action::Set { reference: known, fields, .. } if known == reference => {
+                    fields.get(name)?.as_str()
+                }
                 _ => None,
             })
         };
-        let about_focus = || {
-            let text = |name: &str| self.once_known("focus", reference)?.fields.get(name)?.as_str();
-            let entry = || title("entry", text("entry")?);
-            let habit = || title("habit", text("habit")?);
-            entry().or_else(habit).or_else(|| text("note").map(str::to_owned))
-        };
-        let about_habit = || {
-            let written = self.events.range(subject.clone()..).find_map(|(_, event)| match &event.action {
-                Action::Set { reference: known, fields, .. } if known == reference => fields.get("habit"),
-                _ => None,
-            });
-            let known = || self.once_known(kind, reference)?.fields.get("habit");
-            title("habit", known().or(written)?.as_str()?)
-        };
-        let text = match kind {
-            "focus" => about_focus().unwrap_or_else(|| "no task".to_owned()),
-            "check" | "portion" => about_habit().unwrap_or_else(|| "a habit".to_owned()),
-            "matrix" => {
-                let usual = || Quarter::named(reference).map(|quarter| quarter.usual_title().to_owned());
-                title(kind, reference).or_else(usual).unwrap_or_else(|| reference.to_owned())
-            }
-            "project" => title("list", reference).unwrap_or_else(|| reference.to_owned()),
-            "attachment" => {
-                let path = || self.once_known(kind, reference)?.fields.get("path")?.as_str();
-                let written = || reference.split_once('/').map(|(_, path)| path);
-                path().or_else(written).unwrap_or(reference).to_owned()
-            }
-            "tie" => {
-                let tied = reference.split_once('/').and_then(|(kind, own)| title(kind, own));
-                tied.unwrap_or_else(|| reference.to_owned())
-            }
-            "link" => {
-                let host = || host_of(self.once_known(kind, reference)?.fields.get("url")?.as_str()?);
-                title(kind, reference).or_else(host).unwrap_or(reference.to_owned())
-            }
-            _ => title(kind, reference).or_else(written_title).unwrap_or_else(|| reference.to_owned()),
-        };
+        let text = self.name_told(kind, reference, written);
         let state = self.record(kind, reference).map(|record| record.fields.get("state"));
         let is_set_aside = |state: &Value| GONE.iter().any(|gone| state == gone);
         let was_gone = state.is_none_or(|state| state.is_some_and(is_set_aside));
@@ -675,6 +641,52 @@ impl Store {
             text,
             count: changed.len(),
             was_gone,
+        }
+    }
+
+    fn name_told<'a>(
+        &'a self,
+        kind: &str,
+        reference: &str,
+        written: impl Fn(&str) -> Option<&'a str>,
+    ) -> String {
+        let known = |name: &str| self.once_known(kind, reference)?.fields.get(name)?.as_str();
+        let title = |kind: &str, reference: &str| {
+            let fields = &self.once_known(kind, reference)?.fields;
+            TITLES.iter().find_map(|name| fields.get(*name)?.as_str()).map(str::to_owned)
+        };
+        match kind {
+            "focus" => {
+                let entry = || title("entry", known("entry")?);
+                let habit = || title("habit", known("habit")?);
+                let note = || known("note").map(str::to_owned);
+                entry().or_else(habit).or_else(note).unwrap_or_else(|| "no task".to_owned())
+            }
+            "check" | "portion" => {
+                let habit = known("habit").or_else(|| written("habit"));
+                habit.and_then(|habit| title("habit", habit)).unwrap_or_else(|| "a habit".to_owned())
+            }
+            "matrix" => {
+                let usual = || Quarter::named(reference).map(|quarter| quarter.usual_title().to_owned());
+                title(kind, reference).or_else(usual).unwrap_or_else(|| reference.to_owned())
+            }
+            "project" => title("list", reference).unwrap_or_else(|| reference.to_owned()),
+            "attachment" => {
+                let path = || reference.split_once('/').map(|(_, path)| path);
+                known("path").or_else(path).unwrap_or(reference).to_owned()
+            }
+            "tie" => {
+                let tied = reference.split_once('/').and_then(|(kind, own)| title(kind, own));
+                tied.unwrap_or_else(|| reference.to_owned())
+            }
+            "link" => {
+                let host = || host_of(known("url")?);
+                title(kind, reference).or_else(host).unwrap_or_else(|| reference.to_owned())
+            }
+            _ => {
+                let written_title = || TITLES.iter().find_map(|name| written(name)).map(str::to_owned);
+                title(kind, reference).or_else(written_title).unwrap_or_else(|| reference.to_owned())
+            }
         }
     }
 
@@ -858,8 +870,8 @@ impl Store {
                     file.events.push(*event);
                     continue;
                 }
-                LogLine::FromNewerLife(_, problem) => {
-                    file.from_newer += 1;
+                LogLine::FromNewerLife(line, problem) => {
+                    file.from_newer.push(line);
                     problem
                 }
                 LogLine::Damaged(problem) => {
@@ -943,10 +955,22 @@ fn from_newer(words: &str) -> String {
     format!("\"{words}\" was written by a newer Life, update this one")
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct LineOfANewerLife {
+    id: Stamp,
+    batch: Option<Stamp>,
+}
+
+impl LineOfANewerLife {
+    fn undo_key(&self) -> &Stamp {
+        self.batch.as_ref().unwrap_or(&self.id)
+    }
+}
+
 pub(crate) enum LogLine {
     Empty,
     Holds(Box<Event>),
-    FromNewerLife(Stamp, String),
+    FromNewerLife(LineOfANewerLife, String),
     Damaged(String),
 }
 
@@ -956,9 +980,16 @@ struct Envelope {
     by: String,
     #[serde(rename = "do")]
     action: String,
+    #[serde(default)]
+    batch: Option<Value>,
 }
 
 impl Envelope {
+    fn line(&self) -> LineOfANewerLife {
+        let batch = self.batch.as_ref().and_then(Value::as_str).and_then(|batch| batch.parse().ok());
+        LineOfANewerLife { id: self.id.clone(), batch }
+    }
+
     fn unknown_word(&self) -> Option<&str> {
         let is_known_author = Author::deserialize(Value::from(self.by.as_str())).is_ok();
         let is_known_action = ACTIONS.contains(&self.action.as_str());
@@ -974,7 +1005,7 @@ impl LogLine {
     pub(crate) fn stamp(self) -> Option<Stamp> {
         match self {
             Self::Holds(event) => Some(event.id),
-            Self::FromNewerLife(id, _) => Some(id),
+            Self::FromNewerLife(line, _) => Some(line.id),
             Self::Empty | Self::Damaged(_) => None,
         }
     }
@@ -996,7 +1027,7 @@ impl LogLine {
         let envelope = serde_json::from_str::<Envelope>(line).ok();
         match envelope.as_ref().and_then(|envelope| Some((envelope, envelope.unknown_word()?))) {
             Some((envelope, _)) if envelope.id.device != device => of_another(&envelope.id),
-            Some((envelope, word)) => Self::FromNewerLife(envelope.id.clone(), from_newer(word)),
+            Some((envelope, word)) => Self::FromNewerLife(envelope.line(), from_newer(word)),
             None => Self::Damaged(format!("this line is not a valid event: {error}")),
         }
     }

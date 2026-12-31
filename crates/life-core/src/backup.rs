@@ -1,5 +1,5 @@
 use crate::error::{Error, Result};
-use crate::files::text_of_path;
+use crate::files::from_home as told;
 use crate::location::{locked, own_folder};
 use crate::parcel::changes_held;
 use crate::sealed::{self, Draft, Kind, Sealed, private_folder};
@@ -8,10 +8,10 @@ use jiff::civil::Date;
 use jiff::tz::TimeZone;
 use jiff::{Timestamp, ToSpan, Zoned};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
-use std::env;
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fs::{self, File};
 use std::io::ErrorKind;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 pub(crate) const COPY: Kind = Kind { form: "life.copy/1", seal: "life-copy.json" };
@@ -19,6 +19,9 @@ pub(crate) const DATA: &str = "data";
 const FOLDER_ELSEWHERE: &str = "life-backups";
 const HOW_TO_USE: &str = "A copy of the data of Life. To go back to it: life restore <this folder>";
 const PARTS_OF_LIFE: [&str; 2] = ["events", "waiting"];
+const LINES_OF_CHANGES: [&str; 2] = ["jsonl", "ahead"];
+const OWN_RIGHTS: u32 = 0o777;
+const RIGHTS_IN_A_COPY: u32 = 0o600;
 const DEEPEST_LINK: usize = 3;
 const DAYS: usize = 7;
 const WEEKS: usize = 4;
@@ -50,6 +53,8 @@ pub struct About {
     pub device: String,
     pub changes: usize,
     pub damaged: usize,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(crate) rights: BTreeMap<String, u32>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -66,16 +71,22 @@ pub struct Unusable {
 }
 
 #[derive(Clone, Debug, PartialEq)]
+pub struct Lost {
+    pub changes: usize,
+    pub still_in: Copy,
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub struct Made {
     pub copy: Copy,
     pub not_copied: Vec<String>,
-    pub fewer_than: Option<Copy>,
+    pub lost: Option<Lost>,
     pub removed: usize,
 }
 
 impl Made {
     pub fn is_sound(&self) -> bool {
-        self.copy.about.damaged == 0 && self.fewer_than.is_none()
+        self.copy.about.damaged == 0 && self.lost.is_none()
     }
 }
 
@@ -86,7 +97,19 @@ pub struct Origin<'a> {
     pub settings: &'a [PathBuf],
 }
 
+impl Origin<'_> {
+    fn real_root(&self) -> PathBuf {
+        let beside = || Some(fs::canonicalize(self.root.parent()?).ok()?.join(self.root.file_name()?));
+        let absolute = || std::path::absolute(self.root).unwrap_or_else(|_| self.root.to_owned());
+        fs::canonicalize(self.root).ok().or_else(beside).unwrap_or_else(absolute)
+    }
+}
+
 impl Copy {
+    pub fn is_of(&self, origin: Origin<'_>) -> bool {
+        self.about.device == origin.device && self.about.from == origin.real_root().to_string_lossy()
+    }
+
     pub fn data(&self) -> PathBuf {
         self.folder.join(DATA)
     }
@@ -130,11 +153,11 @@ pub fn place_in(folder: &Path) -> Result<PathBuf> {
         return Err(Error::invalid(format!("there is no folder {folder}. Is its disk connected?")));
     }
     let folder = fs::canonicalize(folder).map_err(Error::io(folder))?;
+    if let Some(copy) = folder.ancestors().find(|folder| sealed::has_seal(COPY, folder)) {
+        let copy = told(copy);
+        return Err(Error::invalid(format!("{copy} is itself a copy. Name the folder of a disk")));
+    }
     Ok(if name_of(&folder) == FOLDER_ELSEWHERE { folder } else { folder.join(FOLDER_ELSEWHERE) })
-}
-
-pub(crate) fn told(path: &Path) -> String {
-    env::home_dir().map_or_else(|| path.display().to_string(), |home| text_of_path(path, &home))
 }
 
 pub fn copies_in(place: &Path) -> Result<(Vec<Copy>, Vec<Unusable>)> {
@@ -167,7 +190,12 @@ pub fn make(origin: Origin<'_>, place: &Path, why: Why, now: &Zoned) -> Result<M
     let _lock = locked(&place.join(".lock"))?;
     sealed::clear_unfinished(COPY, place);
     let mut draft = Draft::begin(COPY, place, &free_name(place, why, now))?;
-    let mut pouring = Pouring { root: &root, settings: canonical(origin.settings), not_copied: Vec::new() };
+    let mut pouring = Pouring {
+        root: &root,
+        settings: canonical(origin.settings),
+        not_copied: Vec::new(),
+        rights: BTreeMap::new(),
+    };
     pouring.pour_into(&mut draft)?;
     let data = draft.folder().join(DATA);
     private_folder(&data)?;
@@ -180,6 +208,7 @@ pub fn make(origin: Origin<'_>, place: &Path, why: Why, now: &Zoned) -> Result<M
         device: origin.device.to_owned(),
         changes: changes_held(&data)?,
         damaged: copied.damaged_lines(),
+        rights: pouring.rights,
     };
     if why == Why::Asked && about.changes == 0 && about.damaged == 0 {
         return Err(Error::invalid(format!("there is nothing in {} yet", told(&root))));
@@ -187,12 +216,14 @@ pub fn make(origin: Origin<'_>, place: &Path, why: Why, now: &Zoned) -> Result<M
     let sealed = draft.finish(&about, false)?;
     let folder = place.join(&sealed.name);
     let copy = Copy { folder, about: sealed.about, bytes: sealed.bytes };
-    let of_this_folder = same_folder(place, &copy)?;
-    let fullest = of_this_folder.iter().max_by_key(|other| other.about.changes);
-    let fewer_than = fullest.filter(|other| other.about.changes > copy.about.changes).cloned();
-    let mut made = Made { copy, not_copied: pouring.not_copied, fewer_than, removed: 0 };
-    if why == Why::Asked && made.is_sound() {
-        made.removed = thin(place, &of_this_folder, &made.copy, now);
+    let mut made = Made { copy, not_copied: pouring.not_copied, lost: None, removed: 0 };
+    if why == Why::Asked {
+        let older = older_copies(place, &made.copy, origin)?;
+        let held = lines_held(&made.copy.data())?;
+        made.lost = lost_since_the_last_copy(&older, &held)?;
+        if made.is_sound() {
+            made.removed = thin(place, &older, &made.copy, &held, now);
+        }
     }
     Ok(made)
 }
@@ -220,10 +251,36 @@ fn free_name(place: &Path, why: Why, now: &Zoned) -> String {
     names.find(|name| fs::symlink_metadata(place.join(name)).is_err()).unwrap_or(name)
 }
 
-fn same_folder(place: &Path, copy: &Copy) -> Result<Vec<Copy>> {
+fn older_copies(place: &Path, newest: &Copy, origin: Origin<'_>) -> Result<Vec<Copy>> {
     let (copies, _) = copies_in(place)?;
-    let is_same = |other: &Copy| other.about.from == copy.about.from && other.about.why == Why::Asked;
-    Ok(copies.into_iter().filter(is_same).collect())
+    let is_older =
+        |other: &Copy| other.is_of(origin) && other.about.why == Why::Asked && other.folder != newest.folder;
+    Ok(copies.into_iter().filter(is_older).collect())
+}
+
+type Lines = HashSet<Vec<u8>>;
+
+fn lines_held(data: &Path) -> Result<Lines> {
+    let mut lines = Lines::new();
+    for device in entries_of(&data.join(PARTS_OF_LIFE[0]))?.into_iter().filter(|folder| folder.is_dir()) {
+        for log in entries_of(&device)? {
+            let extension = log.extension().and_then(|extension| extension.to_str());
+            if extension.is_some_and(|extension| LINES_OF_CHANGES.contains(&extension)) {
+                let bytes = fs::read(&log).map_err(Error::io(&log))?;
+                let whole = bytes.split(|byte| *byte == b'\n').map(<[u8]>::trim_ascii);
+                lines.extend(whole.filter(|line| !line.is_empty()).map(<[u8]>::to_vec));
+            }
+        }
+    }
+    Ok(lines)
+}
+
+fn lost_since_the_last_copy(older: &[Copy], held: &Lines) -> Result<Option<Lost>> {
+    let Some(last) = older.iter().find(|copy| Copy::checked(&copy.folder).is_ok()) else {
+        return Ok(None);
+    };
+    let changes = lines_held(&last.data())?.difference(held).count();
+    Ok((changes > 0).then(|| Lost { changes, still_in: last.clone() }))
 }
 
 #[derive(Default)]
@@ -256,7 +313,7 @@ impl Kept {
     }
 }
 
-fn thin(place: &Path, copies: &[Copy], newest: &Copy, now: &Zoned) -> usize {
+fn thin(place: &Path, older: &[Copy], newest: &Copy, held: &Lines, now: &Zoned) -> usize {
     let all_stay_after =
         now.timestamp().saturating_sub(HOURS_WHEN_ALL_STAY.hours()).unwrap_or(Timestamp::MIN);
     let zone: &TimeZone = now.time_zone();
@@ -264,14 +321,14 @@ fn thin(place: &Path, copies: &[Copy], newest: &Copy, now: &Zoned) -> usize {
     let mut kept = Kept::default();
     kept.keep(day_of(newest));
     let mut removed = 0;
-    for copy in copies.iter().filter(|copy| copy.folder != newest.folder) {
+    for copy in older {
         if copy.about.damaged > 0 || Copy::checked(&copy.folder).is_err() {
             continue;
         }
         let day = day_of(copy);
         if copy.about.made > all_stay_after || kept.has_a_place_for(day) {
             kept.keep(day);
-        } else {
+        } else if lines_held(&copy.data()).is_ok_and(|lines| lines.is_subset(held)) {
             removed += usize::from(sealed::remove(COPY, place, &copy.name()).is_ok());
         }
     }
@@ -282,6 +339,7 @@ struct Pouring<'a> {
     root: &'a Path,
     settings: Vec<PathBuf>,
     not_copied: Vec<String>,
+    rights: BTreeMap<String, u32>,
 }
 
 fn is_a_tool_of_writing(name: &str) -> bool {
@@ -332,7 +390,13 @@ impl Pouring<'_> {
             match fs::metadata(&path) {
                 Ok(what) if what.is_dir() => self.pour(&path, poured_already, draft)?,
                 Ok(what) if what.is_file() => match File::open(&path) {
-                    Ok(file) => draft.put(&format!("{DATA}/{name}"), file, &path)?,
+                    Ok(file) => {
+                        draft.put(&format!("{DATA}/{name}"), file, &path)?;
+                        let rights = what.permissions().mode() & OWN_RIGHTS;
+                        if rights != RIGHTS_IN_A_COPY {
+                            self.rights.insert(name.to_owned(), rights);
+                        }
+                    }
                     Err(error) if error.kind() == ErrorKind::NotFound => {}
                     Err(error) => return Err(Error::io(&path)(error)),
                 },

@@ -195,7 +195,7 @@ fn run(command: Command, author: Author, wants_json: bool) -> Result<ExitCode, B
             return Err("only the person restores or exports the data, without --llm".into());
         }
         Command::Backup(folder) => return copies::back_up(folder.as_deref(), &location, wants_json),
-        Command::Backups(folder) => return copies::list(folder.as_deref(), wants_json),
+        Command::Backups(folder) => return copies::list(folder.as_deref(), &location, wants_json),
         Command::Restore(copy) => return copies::restore(copy.as_deref(), &location),
         command => command,
     };
@@ -410,7 +410,7 @@ fn run(command: Command, author: Author, wants_json: bool) -> Result<ExitCode, B
                 counted(store.issues().len() as i64, "problem"),
                 store.root().display()
             ));
-            say(copies::last_backup(store.root()));
+            say(copies::last_backup(store.root(), store.device()));
             if store.damaged_lines() > 0 {
                 say(HOW_TO_REPAIR);
             }

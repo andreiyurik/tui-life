@@ -1,4 +1,5 @@
 use std::io::Write;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use tempfile::TempDir;
@@ -131,4 +132,69 @@ fn an_assistant_neither_restores_nor_exports_and_an_export_has_a_first_page() {
     std::fs::rename(computer.path("life"), computer.path("lost")).unwrap();
     assert!(!computer.life(&["export"]).status.success());
     assert!(!computer.path("life").exists());
+}
+
+#[test]
+fn a_restore_stopped_half_way_in_a_new_folder_does_not_say_that_nothing_was_changed() {
+    let computer = Computer::new();
+    computer.says(&["add", "Call Marta"]);
+    std::fs::write(computer.path("life/closed.md"), "x").unwrap();
+    std::fs::rename(computer.path("life"), computer.path("by-hand")).unwrap();
+    let closed = std::fs::Permissions::from_mode(0o000);
+    std::fs::set_permissions(computer.path("by-hand/closed.md"), closed).unwrap();
+    let by_hand = computer.path("by-hand");
+    let output = computer.answers(&["restore", by_hand.to_str().unwrap()], "yes\n");
+    let said = text(&output.stderr);
+    assert!(!output.status.success() && !said.contains("Nothing was changed"), "{said}");
+    assert!(said.contains("stopped half way") && said.contains("1 missing change added, 0 files"), "{said}");
+    assert!(said.contains("There was no data in ~/life before"), "{said}");
+    assert!(computer.says(&["today"]).contains("Call Marta"));
+}
+
+#[test]
+fn a_dot_means_the_folder_one_stands_in() {
+    let computer = Computer::new();
+    computer.says(&["add", "On the disk"]);
+    std::fs::create_dir(computer.path("usb")).unwrap();
+    computer.says(&["backup", computer.path("usb").to_str().unwrap()]);
+    computer.says(&["add", "Later"]);
+    computer.says(&["backup"]);
+    let mut restore = computer.command(&["restore", "."]);
+    let output = restore.current_dir(computer.path("usb")).stdin(Stdio::null()).output().unwrap();
+    let said = text(&output.stdout);
+    assert!(output.status.success() && said.contains("go away: 1 thing, \"Later\""), "{output:?}");
+}
+
+#[test]
+fn a_copy_of_other_data_is_said_to_be_one_before_the_question() {
+    let computer = Computer::new();
+    computer.says(&["add", "Mine"]);
+    std::fs::create_dir(computer.path("usb")).unwrap();
+    let usb = computer.path("usb");
+    let usb = usb.to_str().unwrap();
+    let mut other = computer.command(&["backup", usb]);
+    assert!(!other.env("LIFE_DIR", computer.path("sample")).status().unwrap().success());
+    let mut add = computer.command(&["add", "Sample"]);
+    assert!(add.env("LIFE_DIR", computer.path("sample")).status().unwrap().success());
+    let mut other = computer.command(&["backup", usb]);
+    assert!(other.env("LIFE_DIR", computer.path("sample")).status().unwrap().success());
+    let said = text(&computer.answers(&["restore", usb], "no\n").stdout);
+    let (mind, question) =
+        (said.find("Mind: this is a copy of other data, of ~/sample"), said.find("Type yes"));
+    assert!(mind.is_some() && mind < question, "{said}");
+    assert!(computer.says(&["backup", "list", usb]).contains("of other data: ~/sample on \"desktop\""));
+}
+
+#[test]
+fn a_loss_is_told_once_and_later_backups_succeed() {
+    let computer = Computer::new();
+    computer.says(&["add", "Here"]);
+    let phone = computer.command(&["add", "Lost"]).env("LIFE_DEVICE", "phone").status().unwrap();
+    assert!(phone.success());
+    computer.says(&["backup"]);
+    std::fs::remove_dir_all(computer.path("life/events/phone")).unwrap();
+    let told = computer.life(&["backup"]);
+    let said = text(&told.stdout);
+    assert!(!told.status.success() && said.contains("1 change from the copy of"), "{said}");
+    assert!(!computer.says(&["backup"]).contains("can no longer be found"));
 }
