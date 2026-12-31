@@ -176,7 +176,8 @@ private fun Answer(birth: Birth, typed: String, onType: (String) -> Unit, onDone
         onType,
         label = birth.at.asked(),
         placeholder = birth.at.example(),
-        focusKey = birth.at.takeIf { !isAboutTheDay },
+        focusKey = birth.at,
+        opensKeyboard = !isAboutTheDay,
         onDone = onDone,
     )
 }

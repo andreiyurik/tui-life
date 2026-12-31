@@ -1,5 +1,6 @@
 package app.life.panel.ui.parts
 
+import android.content.res.Configuration
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
@@ -17,6 +18,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -28,6 +30,8 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
@@ -60,6 +64,7 @@ fun LifeField(
     placeholder: String = "",
     minHeight: Dp = 58.dp,
     focusKey: Any? = Unit,
+    opensKeyboard: Boolean = true,
     isExact: Boolean = false,
     onDone: (() -> Unit)? = null,
 ) {
@@ -70,7 +75,16 @@ fun LifeField(
         mutableStateOf(TextFieldValue(text, TextRange(text.length)))
     }
     val shown = if (kept.text == text) kept else TextFieldValue(text, TextRange(text.length))
-    LaunchedEffect(focusKey) { if (focusKey != null) focus.requestFocus() }
+    val keyboard = LocalSoftwareKeyboardController.current
+    val hasKeys = LocalConfiguration.current.keyboard != Configuration.KEYBOARD_NOKEYS
+    LaunchedEffect(focusKey) {
+        if (focusKey == null || !(opensKeyboard || hasKeys)) return@LaunchedEffect
+        focus.requestFocus()
+        if (!opensKeyboard) {
+            withFrameNanos {}
+            keyboard?.hide()
+        }
+    }
     BasicTextField(
         value = shown,
         onValueChange = {
