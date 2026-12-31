@@ -273,6 +273,13 @@ pub fn told(snapshot: &Snapshot, area: &str, which: Option<&str>, caller: Caller
         .fitted())
 }
 
+pub(crate) fn overview(snapshot: &Snapshot, area: &str, which: Option<&str>) -> String {
+    let names = Private::ALL.to_vec();
+    let question = Question { snapshot, which, is_whole: true, names, caller: Caller::Command };
+    let page = page_of(&question, area).map(|page| Page { never_told: Vec::new(), more: None, ..page });
+    page.map(Page::fitted).unwrap_or_default()
+}
+
 fn page_of(question: &Question<'_>, area: &str) -> Option<Page> {
     Some(match area {
         "tasks" => tasks::tasks(question)?,

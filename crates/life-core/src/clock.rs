@@ -30,6 +30,14 @@ impl Stamp {
         Self { millis, count, device: device.to_owned() }
     }
 
+    pub(crate) fn far_after(now_millis: i64, latest: Option<&Stamp>, device: &str, leap: u32) -> Self {
+        let next = Self::next(now_millis, latest, device);
+        match next.count.checked_add(leap) {
+            Some(count) => Self { count, ..next },
+            None => Self { millis: next.millis + 1, count: leap, ..next },
+        }
+    }
+
     pub(crate) fn is_too_far_ahead(&self, now_millis: i64) -> bool {
         self.millis > now_millis + DAY_MILLIS
     }

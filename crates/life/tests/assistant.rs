@@ -13,7 +13,8 @@ fn command(folder: &Path, arguments: &[&str]) -> Command {
         .args(arguments)
         .env("LIFE_DIR", folder)
         .env("LIFE_DEVICE", "desktop")
-        .env("XDG_STATE_HOME", folder.join("state"));
+        .env("XDG_STATE_HOME", folder.join("state"))
+        .env("XDG_DATA_HOME", folder.join("share"));
     command
 }
 

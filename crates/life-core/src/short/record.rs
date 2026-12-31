@@ -96,6 +96,22 @@ fn field_told(store: &Store, kind: &str, name: &str, value: &Value) -> Piece {
     }
 }
 
+pub(crate) fn line_in_full(store: &Store, kind: &str, record: &Record) -> String {
+    let title = TITLES.iter().find_map(|name| Some((*name, record.fields.get(*name)?.as_str()?)));
+    let is_title = |name: &str| title.is_some_and(|(known, _)| known == name);
+    let fields = record.fields.iter().filter(|(name, value)| !value.is_null() && !is_title(name));
+    let (long, short): (Vec<_>, Vec<_>) =
+        fields.partition(|(_, value)| value.as_str().is_some_and(|text| text.contains('\n')));
+    let head = title.map_or_else(|| record.reference.clone(), |(_, title)| one_line(title));
+    let short =
+        short.into_iter().map(|(name, value)| format!("{name}: {}", value_told(store, kind, name, value)));
+    let facts =
+        std::iter::once(format!("ref: {}", record.reference)).chain(short).collect::<Vec<_>>().join("; ");
+    let long =
+        long.into_iter().map(|(name, value)| format!("\n  {}", field_told(store, kind, name, value).told()));
+    format!("- {head} | {facts}{}", long.collect::<String>())
+}
+
 fn leads_to(tied: Tied<'_>, snapshot: &Snapshot) -> Option<String> {
     let goal = snapshot.big_goals.of_tied(tied)?;
     Some(format!(

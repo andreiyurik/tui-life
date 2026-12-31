@@ -9,6 +9,7 @@ use life_sync::{
 };
 use serde_json::json;
 use std::io::{self, IsTerminal};
+use std::path::Path;
 use std::sync::Arc;
 use tokio::sync::mpsc::unbounded_channel;
 
@@ -23,6 +24,13 @@ fn home(location: Location) -> Result<Home> {
     }
     let state = State::in_folder(state_folder().join("sync"));
     Ok(Home::new(location.root, &location.device, state))
+}
+
+pub fn names_of_others(root: &Path) -> Vec<String> {
+    let state = State::in_folder(state_folder().join("sync"));
+    let is_of_this_folder = std::path::absolute(root).is_ok_and(|root| state.belongs_to(&root));
+    let devices = state.devices().unwrap_or_default();
+    devices.into_iter().filter(|_| is_of_this_folder).map(|device| device.name).collect()
 }
 
 pub fn run(asked: Devices, location: Location, wants_json: bool) -> Result<()> {

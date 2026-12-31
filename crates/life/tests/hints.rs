@@ -193,6 +193,7 @@ fn answer_of(folder: &Path, call: &str) -> String {
         .env("LIFE_DIR", folder)
         .env("LIFE_DEVICE", "desktop")
         .env("XDG_STATE_HOME", folder.join("state"))
+        .env("XDG_DATA_HOME", folder.join("share"))
         .output()
         .unwrap();
     assert!(output.status.success(), "life {call}: {}", String::from_utf8_lossy(&output.stderr));

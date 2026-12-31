@@ -1,6 +1,7 @@
 use life_core::Author;
 use life_core::event::Fields;
 use serde_json::Value;
+use std::path::PathBuf;
 
 pub const USAGE: &str = "\
 life                              open the app (add --demo to try it with sample data)
@@ -50,6 +51,12 @@ life undo <word> --llm            take back a change of an assistant by the word
                                   of it that still waits
 life waiting [ref] [--json]       changes of an assistant that wait for you, and what became of one;
                                   you answer them in the app: ga
+life backup [folder]              make a checked copy of your data on this computer, or in a folder of a USB disk;
+                                  old copies are thinned to 7 days, 4 weeks and 12 months
+life backup list [folder]         your copies, and whether each one is whole
+life restore [copy]               go back to the newest whole copy, or to the one you name: shows what would
+                                  change and asks first; what you have now is copied before
+life export [folder]              all your data as Markdown to read without Life; without a folder, ~/life-export
 life check [--repair]             look for damaged data; --repair moves damaged lines into a file beside it
 life garmin check                 what Garmin answers: names of fields and their types, no value of yours
 life schema                       every kind and its fields, as JSON
@@ -101,6 +108,10 @@ pub enum Command {
     Undo(Option<String>),
     Redo,
     Check { repair: bool },
+    Backup(Option<PathBuf>),
+    Backups(Option<PathBuf>),
+    Restore(Option<PathBuf>),
+    Export(Option<PathBuf>),
     GarminCheck,
     Schema,
     Help,
@@ -202,6 +213,10 @@ pub fn parse(mut words: Vec<String>) -> Result<Arguments, String> {
         ("redo", 0) => Command::Redo,
         ("check", 0) => Command::Check { repair: false },
         ("check", 1) if rest[0] == "--repair" => Command::Check { repair: true },
+        ("backup", 1..=2) if rest[0] == "list" => Command::Backups(rest.drain(1..).next().map(PathBuf::from)),
+        ("backup", 0 | 1) => Command::Backup(rest.pop().map(PathBuf::from)),
+        ("restore", 0..=1) => Command::Restore(rest.pop().map(PathBuf::from)),
+        ("export", 0..=1) => Command::Export(rest.pop().map(PathBuf::from)),
         ("garmin", 1) if rest[0] == "check" => Command::GarminCheck,
         ("schema", 0) => Command::Schema,
         ("help", _) => Command::Help,
@@ -302,7 +317,7 @@ mod tests {
         let commands = [
             "add", "today", "status", "show", "find", "due", "remind", "sync", "devices", "apply", "ledger",
             "guide", "list", "set", "drop", "undo", "redo", "check", "schema", "context", "waiting", "mcp",
-            "garmin", "help", "--demo",
+            "garmin", "backup", "restore", "export", "help", "--demo",
         ];
         for command in commands {
             for help in HELP {
@@ -326,6 +341,22 @@ mod tests {
         assert_eq!(parsed(&["garmin", "check"]).unwrap().command, Command::GarminCheck);
         assert!(parsed(&["garmin"]).is_err());
         assert_eq!(parsed(&["due", "--notify"]).unwrap().command, Command::Due { notify: true });
+    }
+
+    #[test]
+    fn copies_are_made_listed_and_restored_by_name_or_folder() {
+        let command = |line: &[&str]| parsed(line).unwrap().command;
+        let usb = || Some(PathBuf::from("/media/usb"));
+        assert_eq!(command(&["backup"]), Command::Backup(None));
+        assert_eq!(command(&["backup", "/media/usb"]), Command::Backup(usb()));
+        assert_eq!(command(&["backup", "list"]), Command::Backups(None));
+        assert_eq!(command(&["backup", "list", "/media/usb"]), Command::Backups(usb()));
+        assert_eq!(command(&["restore"]), Command::Restore(None));
+        assert_eq!(command(&["restore", "/media/usb"]), Command::Restore(usb()));
+        assert_eq!(command(&["export"]), Command::Export(None));
+        for wrong in [&["backup", "/media/usb", "now"][..], &["restore", "a", "b"], &["backup", "--all"]] {
+            assert!(parsed(wrong).is_err(), "{wrong:?}");
+        }
     }
 
     #[test]

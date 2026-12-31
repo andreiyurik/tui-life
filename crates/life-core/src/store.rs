@@ -1,3 +1,7 @@
+mod going_back;
+
+pub use going_back::Differences;
+
 use crate::big_goal::{BIG_GOAL, unclear_accounts, unclear_size};
 use crate::clock::{Stamp, is_device_name};
 use crate::error::{Error, Result};
