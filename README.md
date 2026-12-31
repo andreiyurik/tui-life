@@ -674,7 +674,7 @@ A phone has one laptop. When it joins another one, it leaves the first.
 | Command | What it does |
 | --- | --- |
 | `life devices` | The devices you share with, and when each was last in sync |
-| `life devices forget <name>` | Ends the connection at once, also in the middle of a sync. The device gets and gives nothing more until it joins with a new code. What it already has stays on it |
+| `life devices forget <name>` | Takes the name the device joined with, also when it now calls itself otherwise. Ends the connection at once, also in the middle of a sync. The device gets and gives nothing more until it joins with a new code. What it already has stays on it |
 | `life sync --once` | Meets every known device now |
 | `life sync` | Stays, answers the others and passes on each change a few seconds after you make it |
 
@@ -746,7 +746,7 @@ Every change is one JSON line in `~/life/events/<device>/<year-month>.jsonl`:
 {"id":"2026-12-27T09:12:03.123Z/0/desktop","by":"me","do":"set","kind":"entry","ref":"k3f9a2xq","fields":{"text":"Call Marta"}}
 ```
 
-Every change has a time, a count for changes of the same moment and the name of its device, and this is its place in the order on all devices. A device takes no line that is more than a day ahead of its own clock, so a year set wrong on one device cannot put a wrong time on later changes everywhere. Such a line stays where it was written and is offered again at every meeting, and both sides say which device to check. When the clock is right again, the device that wrote these lines gives them the present time in their old order, and keeps the old lines in a `.ahead` file beside the log.
+Every change has a time, a count for changes of the same moment and the name of its device, and this is its place in the order on all devices. A device takes no line that is more than a day ahead of its own clock, so a year set wrong on one device cannot put a wrong time on later changes everywhere. Such a line stays where it was written and is offered again at every meeting, and both sides say which device to check. The true time of such lines is unknown. The first time Life opens after the clock is right again, it gives them the time of that moment in their old order, says so ("The clock of this phone was about a year ahead. 3 changes from then now count as made today.") and keeps the old lines in a `.ahead` file beside the log. So they win over changes that another device made to the same fields before that moment, and lose to later ones. When Life cannot tell alone whether its clock was ahead or is behind now, because all its lines or those of another device are ahead too, it moves nothing until it meets a device whose clock agrees.
 
 A device writes its own changes only to its own folder, so copying folders between devices never causes a conflict. All devices combine the same events in the same order. When two devices change the same field, the newest change wins and the older one stays in the file.
 
@@ -862,4 +862,6 @@ android/gradlew -p android :app:testDebugUnitTest :app:lintDebug
 ANDROID_SERIAL=emulator-5554 scripts/test-on-device
 ```
 
-`scripts/test-on-device` runs all device tests and, while they run, a sample laptop for them to talk to. Without it the tests of the sync fail. The sample laptop holds only sample data and takes orders only from this computer and its emulators, but its `life sync` is a real one: it listens on every network of this computer and uses the servers of iroh.
+`scripts/test-on-device` runs all device tests and, while they run, a sample laptop for them to talk to. Without it the tests of the sync fail. The sample laptop holds only sample data and takes orders only from this computer and its emulators, but its `life sync` is a real one: it listens on every network of this computer and uses the servers of iroh. At the end, also after Ctrl+C or `kill`, the script stops what it started, but not the emulator.
+
+`cargo test -p life-sync --test far -- --ignored` joins two sample devices directly and over a relay of iroh. It needs the internet.
