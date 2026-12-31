@@ -93,6 +93,7 @@ fun ApplicationVariant.addRustCore() {
         ndk = androidComponents.sdkComponents.ndkDirectory
         ndkVersion = android.ndkVersion
         minSdk = oldestAndroid
+        isSmall = buildType == "release"
         abis = if (buildType == "release") listOf(Abi.ARM64) else listOf(Abi.ARM64, Abi.X86_64)
         sources.from(
             rustWorkspace.dir("crates/life-core/src"),

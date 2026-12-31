@@ -40,6 +40,9 @@ abstract class BuildRustLibrary @Inject constructor(private val processes: ExecO
     abstract val ndkVersion: Property<String>
 
     @get:Input
+    abstract val isSmall: Property<Boolean>
+
+    @get:Input
     abstract val minSdk: Property<Int>
 
     @get:Input
@@ -71,6 +74,10 @@ abstract class BuildRustLibrary @Inject constructor(private val processes: ExecO
             environment("CC_${abi.rustTarget.replace('-', '_')}", clang.path)
             environment("AR_${abi.rustTarget.replace('-', '_')}", File(clang.parentFile, "llvm-ar").path)
             environment("CARGO_PROFILE_RELEASE_STRIP", "none")
+            if (isSmall.get()) {
+                environment("CARGO_PROFILE_RELEASE_LTO", "fat")
+                environment("CARGO_PROFILE_RELEASE_CODEGEN_UNITS", "1")
+            }
             environment("${variables}_LINKER", clang.path)
             environment("${variables}_RUSTFLAGS", "--remap-path-prefix=$home=$HIDDEN_HOME")
             commandLine(

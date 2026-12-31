@@ -31,6 +31,8 @@ fn data_from_the_first_phone_app_opens_unchanged_and_only_grows() {
     assert_eq!(fs::read(&file).unwrap(), before);
 
     life.add("Buy milk".to_owned(), day, day).unwrap();
-    let after = fs::read(&file).unwrap();
-    assert!(after.starts_with(&before) && after.len() > before.len());
+    let logs = fs::read_dir(file.parent().unwrap()).unwrap().map(|log| log.unwrap().path());
+    let logs = logs.filter(|path| path.extension().is_some_and(|extension| extension == "jsonl"));
+    let after: usize = logs.map(|path| fs::read(path).unwrap().len()).sum();
+    assert!(fs::read(&file).unwrap().starts_with(&before) && after > before.len());
 }
