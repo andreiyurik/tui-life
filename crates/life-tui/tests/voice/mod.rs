@@ -1,9 +1,11 @@
 use super::*;
-use life_tui::voxtype::{Phase, Voxtype};
+use life_tui::voxtype::{Orders, Phase, Voxtype, Watch};
 use opentui::input::{Event, KeyCode, KeyEvent};
 use std::fs;
 use std::os::unix::fs::symlink;
 use std::path::Path;
+use std::process::{Child, Command, Stdio};
+use std::sync::mpsc::channel;
 use std::time::Instant;
 
 const DANGEROUS: &str = "dd x u > ! 7 q y delete Дд";
@@ -13,15 +15,25 @@ const NOBODY: u32 = u32::MAX;
 
 pub(crate) struct Daemon {
     runtime: TempDir,
+    process: Option<Child>,
+}
+
+impl Drop for Daemon {
+    fn drop(&mut self) {
+        if let Some(process) = &mut self.process {
+            let _ = process.kill();
+            let _ = process.wait();
+        }
+    }
 }
 
 impl Daemon {
     fn asleep() -> Self {
-        Self { runtime: TempDir::new().unwrap() }
+        Self { runtime: TempDir::new().unwrap(), process: None }
     }
 
     pub(crate) fn ready() -> Self {
-        let daemon = Self::asleep();
+        let mut daemon = Self::asleep();
         daemon.wake();
         daemon
     }
@@ -34,11 +46,15 @@ impl Daemon {
         self.folder().join("voxtype")
     }
 
-    fn wake(&self) {
+    fn wake(&mut self) {
         fs::create_dir(self.folder()).unwrap();
         symlink(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/voice/stub-voxtype"), self.program())
             .unwrap();
-        self.runs_as(std::process::id());
+        let named_so = self.folder().join("voxtype-daemon");
+        symlink("/bin/sh", &named_so).unwrap();
+        let process = Command::new(named_so).args(["-c", "read end"]).stdin(Stdio::piped()).spawn().unwrap();
+        self.runs_as(process.id());
+        self.process = Some(process);
         self.becomes("idle");
     }
 
@@ -165,7 +181,7 @@ fn life_that_starts_while_voxtype_already_listens_opens_the_line() {
 
 #[test]
 fn voxtype_that_starts_after_life_is_noticed() {
-    let daemon = Daemon::asleep();
+    let mut daemon = Daemon::asleep();
     let stage = daemon.stage(Page::Tasks);
     thread::sleep(Duration::from_millis(60));
     daemon.wake();
@@ -279,6 +295,54 @@ fn a_crash_of_voxtype_is_said_and_frees_the_keys() {
     assert!(stage.shows("voxtype has stopped"), "{}", stage.app.text());
     stage.press(&["escape", "7"]);
     assert_eq!(stage.page(), Page::Money);
+}
+
+#[test]
+fn another_program_with_the_number_of_a_dead_voxtype_is_not_voxtype() {
+    let daemon = Daemon::ready();
+    let stage = daemon.stage(Page::Tasks);
+    daemon.runs_as(std::process::id());
+    daemon.becomes("recording");
+    assert_eq!(daemon.voxtype().phase(), Phase::Absent);
+    stage.gives_the_news_time();
+    stage.press(&["7"]);
+    assert_eq!(stage.page(), Page::Money);
+}
+
+#[test]
+fn a_dictation_that_ends_before_the_follower_looks_still_frees_the_keys() {
+    let (tell, told) = channel();
+    let daemon = Daemon::ready();
+    let watch = Watch::over(daemon.voxtype(), move |phase| tell.send(phase).is_ok());
+    for _ in 0..200 {
+        daemon.becomes("recording");
+        watch.look();
+        daemon.becomes("idle");
+        let last = || told.try_iter().last();
+        let began = Instant::now();
+        let mut heard = last();
+        while heard != Some(Phase::Silent) && began.elapsed() < PATIENCE {
+            thread::sleep(Duration::from_millis(1));
+            heard = last().or(heard);
+        }
+        assert_eq!(heard, Some(Phase::Silent));
+    }
+}
+
+#[test]
+fn a_cancel_never_overtakes_a_start_that_takes_long() {
+    let daemon = Daemon::ready();
+    fs::write(daemon.folder().join("starts-slowly"), "").unwrap();
+    let orders = Orders::to(daemon.voxtype());
+    orders.start_into(&daemon.voxtype().file_for_words(), || {});
+    orders.cancel();
+    let began = Instant::now();
+    while daemon.asked().len() < 2 && began.elapsed() < PATIENCE {
+        thread::sleep(Duration::from_millis(5));
+    }
+    thread::sleep(Duration::from_millis(60));
+    assert_eq!(daemon.asked(), ["record start", "record cancel"]);
+    assert_eq!(daemon.voxtype().phase(), Phase::Silent);
 }
 
 #[test]

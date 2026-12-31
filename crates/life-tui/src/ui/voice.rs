@@ -1,9 +1,10 @@
 use super::{Typing, Ui};
-use crate::voxtype::{Phase, Voxtype, take_words};
+use crate::voxtype::{Orders, Phase, Voxtype, Watch, take_words};
 use opentui::input::KeyEventKind;
 use opentui::prelude::*;
-use std::cell::{Cell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 
@@ -27,6 +28,8 @@ enum News {
 
 pub(super) struct Voice {
     voxtype: Option<Voxtype>,
+    orders: Option<Orders>,
+    watch: OnceCell<Arc<Watch>>,
     heard: Receiver<News>,
     tell: Sender<News>,
     phase: Cell<Phase>,
@@ -43,7 +46,9 @@ impl Voice {
     pub(super) fn new(voxtype: Option<Voxtype>) -> Self {
         let (tell, heard) = channel();
         Self {
+            orders: voxtype.clone().map(Orders::to),
             voxtype,
+            watch: OnceCell::new(),
             heard,
             tell,
             phase: Cell::default(),
@@ -64,7 +69,10 @@ impl Ui {
         let ui = self.clone();
         self.0.app.on_message(move |_, _: &Wake| ui.hear_the_voice());
         let (proxy, tell) = (self.0.app.proxy(), self.0.voice.tell.clone());
-        voxtype.follow(move |phase| tell.send(News::Phase(phase)).is_ok() && proxy.send(Wake).is_ok());
+        let watch = Watch::over(voxtype, move |phase| {
+            tell.send(News::Phase(phase)).is_ok() && proxy.send(Wake).is_ok()
+        });
+        let _ = self.0.voice.watch.set(watch);
     }
 
     pub(super) fn is_voice_arriving(&self) -> bool {
@@ -114,7 +122,6 @@ impl Ui {
     }
 
     pub(super) fn is_taken_by_the_voice(&self, key: &KeyEvent) -> bool {
-        self.hear_the_voice();
         self.look_before_a_key_acts();
         self.feel_the_burst();
         if key.kind == KeyEventKind::Release || !self.is_voice_arriving() {
@@ -142,12 +149,10 @@ impl Ui {
 
     fn look_before_a_key_acts(&self) {
         let voice = &self.0.voice;
-        if voice.phase.get().is_busy() || self.0.app.focused().is_some() {
-            return;
+        if let Some(watch) = voice.watch.get() {
+            watch.look();
         }
-        if let Some(phase) = voice.voxtype.as_ref().map(Voxtype::phase).filter(|phase| phase.is_busy()) {
-            self.follow_the_voice(phase);
-        }
+        self.hear_the_voice();
     }
 
     fn feel_the_burst(&self) {
@@ -172,8 +177,8 @@ impl Ui {
         voice.without_a_place.take();
         voice.is_thrown_away.set(true);
         let is_called = voice.file.take().is_some() || voice.phase.get().is_busy();
-        if let Some(voxtype) = voice.voxtype.as_ref().filter(|_| is_called) {
-            voxtype.cancel();
+        if let Some(orders) = voice.orders.as_ref().filter(|_| is_called) {
+            orders.cancel();
         }
         self.0.app.focused().is_none()
     }
@@ -227,12 +232,12 @@ impl Ui {
     pub(super) fn speaks_with(&self, key: &KeyEvent) -> bool {
         let voice = &self.0.voice;
         let is_new = *self.0.typing.borrow() == Typing::New;
-        let Some(voxtype) = voice.voxtype.as_ref().filter(|_| is_new && key.matches("space")) else {
+        let Some(orders) = voice.orders.as_ref().filter(|_| is_new && key.matches("space")) else {
             return false;
         };
         let is_ours = voice.file.borrow().is_some();
         match voice.phase.get() {
-            Phase::Listening if is_ours => voxtype.stop(),
+            Phase::Listening if is_ours => orders.stop(),
             Phase::Silent if !self.is_voice_arriving() && self.capture_text().is_empty() => {
                 let (ui, pressed) = (self.clone(), voice.last_key.get());
                 self.0.app.set_timeout(FASTER_THAN_A_HAND, move |_| {
@@ -248,11 +253,14 @@ impl Ui {
 
     fn start_to_speak(&self) {
         let voice = &self.0.voice;
-        let Some(voxtype) = voice.voxtype.as_ref().filter(|_| !self.is_voice_arriving()) else { return };
+        let (Some(voxtype), Some(orders)) = (&voice.voxtype, &voice.orders) else { return };
+        if self.is_voice_arriving() {
+            return;
+        }
         let file = voxtype.file_for_words();
         let _ = take_words(&file);
         let (proxy, tell) = (self.0.app.proxy(), voice.tell.clone());
-        voxtype.start_into(&file, move || {
+        orders.start_into(&file, move || {
             let _ = tell.send(News::NotStarted);
             let _ = proxy.send(Wake);
         });

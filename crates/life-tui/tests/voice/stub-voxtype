@@ -4,6 +4,7 @@ become() {
     printf %s "$1" > "$folder/state.tmp"
     mv "$folder/state.tmp" "$folder/state"
 }
+[ "$2" = start ] && [ -e "$folder/starts-slowly" ] && sleep 0.3
 echo "$*" >> "$folder/asked"
 [ -e "$folder/refuses" ] && exit 1
 case $2 in
