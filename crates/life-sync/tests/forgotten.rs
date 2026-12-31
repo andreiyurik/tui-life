@@ -1,10 +1,10 @@
 mod side;
 
-use life_sync::News;
+use life_sync::{Company, Error, News};
 use serde_json::json;
-use side::{Device, Stranger, next};
+use side::{Device, OldLaptop, Stranger, next};
 use std::time::Duration;
-use tokio::time::sleep;
+use tokio::time::{sleep, timeout};
 
 const A_WHILE: Duration = Duration::from_secs(1);
 
@@ -75,4 +75,19 @@ async fn an_open_connection_of_a_forgotten_device_ends_by_itself() {
     let stranger = joined(&desktop).await;
     assert!(desktop.state().forget("phone").unwrap());
     stranger.wait_until_cut_off().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_phone_that_forgets_its_laptop_ends_the_sync_that_runs() {
+    let phone = Device::new("phone");
+    let laptop = OldLaptop::silent_after_the_welcome().await;
+    let hand = phone.post().await;
+    let joining = tokio::spawn(async move { hand.join(&laptop.code, Company::One).await });
+    while phone.state().devices().unwrap().is_empty() {
+        sleep(Duration::from_millis(20)).await;
+    }
+    phone.state().forget_everyone().unwrap();
+    let ended = timeout(Duration::from_secs(3), joining).await.unwrap().unwrap();
+    assert!(matches!(ended, Err(Error::Forgotten(_))), "{ended:?}");
+    assert_eq!(phone.state().devices().unwrap(), []);
 }

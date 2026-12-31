@@ -158,3 +158,29 @@ impl Link {
 pub fn is_a_code(text: String) -> bool {
     text.parse::<Code>().is_ok()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use life_sync::LeftOut;
+
+    fn refused(met: life_sync::Met) -> LinkError {
+        Met::of(&met).unwrap_err()
+    }
+
+    #[test]
+    fn an_exchange_that_left_something_out_is_not_told_as_in_sync() {
+        let met = life_sync::Met::default();
+        assert_eq!(Met::of(&met), Ok(Met { got: 0, sent: 0 }));
+        assert_eq!(refused(life_sync::Met { is_outdated: true, ..met.clone() }), LinkError::OtherVersion);
+        assert_eq!(
+            refused(life_sync::Met { clashes: 2, ..met.clone() }),
+            LinkError::TwoOfOneName { left_out: 2 }
+        );
+        let ahead = |name: &str| LeftOut::from([(name.to_owned(), 1)]);
+        assert_eq!(
+            refused(life_sync::Met { left_here: ahead("desktop"), left_there: ahead("phone"), ..met }),
+            LinkError::WrongDates { devices: "desktop and phone".to_owned() }
+        );
+    }
+}
