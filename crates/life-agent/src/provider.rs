@@ -5,6 +5,7 @@ mod look;
 
 use crate::agent::{Agent, Standing, ToolServer};
 use crate::keys::Keys;
+use crate::on_this_computer::OnThisComputer;
 use crate::session::Link;
 use crate::tools::Tools;
 use address::Address;

@@ -1,7 +1,6 @@
 use crate::consent::{needs_consent, never_from_an_assistant};
-use crate::desk::{self, Answer, Note};
 use crate::outside::{self, Client, IN_THE_CHAT};
-use crate::preferences::Preferences;
+use crate::person::{Answer, Person};
 use jiff::Zoned;
 use jiff::civil::Date;
 use life_core::action::{as_meant_or_told, one_star_a_day};
@@ -9,7 +8,7 @@ use life_core::caller::Caller;
 use life_core::context::{Asked, Context, LARGE};
 use life_core::event::{Fields, Origin, Value};
 use life_core::guide;
-use life_core::location::{Location, state_folder};
+use life_core::location::Location;
 use life_core::need::counted;
 use life_core::store::Record;
 use life_core::text::with_escaped_controls;
@@ -17,12 +16,8 @@ use life_core::waiting::{Waiting, in_one_line};
 use life_core::{Author, Change, Error, Snapshot, Store, capture, exchange, schema, short};
 use serde_json::json;
 use std::collections::VecDeque;
-use std::env;
-use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 
-pub const DESK_VARIABLE: &str = "LIFE_DESK";
-pub const CAUTION_VARIABLE: &str = "LIFE_ASK_ALWAYS";
 pub const ONLY_OUTSIDE: &str = "waiting";
 const MOST_LISTED: usize = 30;
 const MOST_FOUND: usize = 20;
@@ -33,14 +28,15 @@ const SENT_BEFORE: &str = "This request was sent before and is saved once. Its r
 
 pub struct Tools {
     location: Result<Location, String>,
-    desk: Option<PathBuf>,
-    asks_always: bool,
+    person: Option<Box<dyn Person>>,
+    asks_always: Condition,
     clock: fn() -> Zoned,
     store: Mutex<Option<Store>>,
-    settings: Option<PathBuf>,
+    makes_no_folder: bool,
     saved_calls: Mutex<VecDeque<(String, SavedCall)>>,
 }
 
+type Condition = Box<dyn Fn() -> bool + Send + Sync>;
 type SavedCall = Arc<Mutex<Option<String>>>;
 
 pub struct Tool {
@@ -200,14 +196,14 @@ fn with_topic(problem: &str, topic: Option<&str>) -> String {
 }
 
 impl Tools {
-    fn of(location: Result<Location, String>) -> Self {
+    pub fn of(location: Result<Location, String>) -> Self {
         Self {
             location,
-            desk: None,
-            asks_always: false,
+            person: None,
+            asks_always: Box::new(|| false),
             clock: Zoned::now,
             store: Mutex::default(),
-            settings: None,
+            makes_no_folder: false,
             saved_calls: Mutex::default(),
         }
     }
@@ -216,54 +212,32 @@ impl Tools {
         Self::of(Ok(location))
     }
 
-    pub fn from_environment() -> life_core::Result<Self> {
-        let desk = env::var_os(DESK_VARIABLE).map(PathBuf::from);
-        let asks_always = env::var_os(CAUTION_VARIABLE).is_some();
-        Ok(Self { desk, asks_always, ..Self::at(Location::from_environment()?) })
-    }
-
-    pub fn for_apps() -> Self {
-        let location = Location::from_environment().map_err(|error| error.to_string());
-        Self::of(location).for_an_app(state_folder())
-    }
-
-    pub fn from_variables(variables: &[(String, String)]) -> Result<Self, String> {
-        let find = |wanted: &str| variables.iter().find(|(name, _)| name == wanted).map(|(_, value)| value);
-        let location = match (find("LIFE_DIR"), find("LIFE_DEVICE")) {
-            (Some(root), Some(device)) => Location { root: root.into(), device: device.clone() },
-            _ => Location::from_environment().map_err(|error| error.to_string())?,
-        };
-        let asks_always = find(CAUTION_VARIABLE).is_some();
-        Ok(Self { desk: find(DESK_VARIABLE).map(PathBuf::from), asks_always, ..Self::at(location) })
-    }
-
-    pub fn with_desk(self, desk: PathBuf) -> Self {
-        Self { desk: Some(desk), ..self }
+    pub fn beside(self, person: impl Person + 'static) -> Self {
+        Self { person: Some(Box::new(person)), ..self }
     }
 
     pub fn with_clock(self, clock: fn() -> Zoned) -> Self {
         Self { clock, ..self }
     }
 
-    pub fn for_an_app(self, folder: PathBuf) -> Self {
-        Self { settings: Some(folder), ..self }
-    }
-
-    fn asks_always(&self) -> bool {
-        let is_set = |folder: &PathBuf| Preferences::load(folder).asks_always;
-        self.asks_always || self.settings.as_ref().is_some_and(is_set)
+    pub fn only_in_a_folder_that_exists(self) -> Self {
+        Self { makes_no_folder: true, ..self }
     }
 
     pub fn asking_always(self) -> Self {
-        Self { asks_always: true, ..self }
+        self.asking_always_when(|| true)
+    }
+
+    pub fn asking_always_when(self, wanted: impl Fn() -> bool + Send + Sync + 'static) -> Self {
+        Self { asks_always: Box::new(wanted), ..self }
     }
 
     pub fn offered(&self) -> impl Iterator<Item = &'static Tool> {
-        TOOLS.iter().filter(|tool| self.desk.is_none() || tool.name != ONLY_OUTSIDE)
+        TOOLS.iter().filter(|tool| self.person.is_none() || tool.name != ONLY_OUTSIDE)
     }
 
     pub fn call(&self, name: &str, given: &Value) -> Result<String, String> {
-        self.call_by(Client::named(if self.desk.is_some() { IN_THE_CHAT } else { "" }), name, given)
+        self.call_by(Client::named(if self.person.is_some() { IN_THE_CHAT } else { "" }), name, given)
     }
 
     fn call_known_as(&self, key: String) -> SavedCall {
@@ -323,7 +297,7 @@ impl Tools {
         let kept = self.store.lock().unwrap_or_else(PoisonError::into_inner).take();
         let location = self.location.as_ref().map_err(Clone::clone)?;
         let told = |error: Error| format!("Life cannot read its data: {error}. Nothing was changed.");
-        let is_missing = self.settings.is_some() && !location.root.is_dir();
+        let is_missing = self.makes_no_folder && !location.root.is_dir();
         let mut store = match kept {
             Some(store) => store,
             None if is_missing => return Err(told(Error::NoFolder(location.root.clone()))),
@@ -359,7 +333,7 @@ impl Tools {
                 let waiting = Waiting::beside(store).open(now.timestamp());
                 let waiting = in_one_line(&waiting, Caller::Tool);
                 let snapshot = Snapshot::of(store, day, day);
-                self.tell(Note::Looked(asked.told()));
+                self.tell_looked(&asked.told());
                 Ok(Context::of(&snapshot, now.datetime(), waiting.as_slice(), asked, Caller::Tool).markdown())
             }
             "show" => {
@@ -367,20 +341,20 @@ impl Tools {
                 let snapshot = Snapshot::of(store, day, shown_day);
                 if let Some(reference) = text(given, "ref") {
                     let told = short::record::told(store, &snapshot, None, reference.trim());
-                    self.tell(Note::Looked("one record".to_owned()));
+                    self.tell_looked("one record");
                     return told.ok_or_else(|| format!("there is no record with the ref \"{reference}\""));
                 }
                 let area = text(given, "area").ok_or("show needs an area or a ref")?;
                 let which = text(given, "which").filter(|which| !which.trim().is_empty());
                 let shown = short::told(&snapshot, area, which, Caller::Tool)?;
-                self.tell(Note::Looked(area.to_owned()));
+                self.tell_looked(area);
                 Ok(shown)
             }
             "find" => {
                 let words = text(given, "words").ok_or("find needs words")?;
                 let most = limit(given, MOST_FOUND);
                 let found = exchange::find(store, &Snapshot::of(store, day, day), words, most);
-                self.tell(Note::Looked(format!("\"{words}\"")));
+                self.tell_looked(&format!("\"{words}\""));
                 Ok(found.told(day, Caller::Tool))
             }
             "list" => self.list(store, given),
@@ -427,9 +401,15 @@ impl Tools {
         }
     }
 
-    fn tell(&self, note: Note) {
-        if let Some(socket) = &self.desk {
-            let _ = desk::tell(socket, &note);
+    fn tell_looked(&self, what: &str) {
+        if let Some(person) = &self.person {
+            person.looked(what);
+        }
+    }
+
+    fn tell_saved(&self, told: &[String]) {
+        if let Some(person) = &self.person {
+            person.saved(told);
         }
     }
 
@@ -462,7 +442,7 @@ impl Tools {
         let mut lines: Vec<String> =
             found.into_iter().take(limit).map(|record| exchange::record(record).to_string()).collect();
         lines.push(format!("{} of {count} shown", lines.len()));
-        self.tell(Note::Looked(several(kind)));
+        self.tell_looked(&several(kind));
         Ok(lines.join("\n"))
     }
 
@@ -479,22 +459,22 @@ impl Tools {
         let topic = changes.iter().find_map(|change| guide::topic_of_kind(change.kind()));
         store.validate(&changes).map_err(|error| with_topic(&error.to_string(), topic))?;
         never_from_an_assistant(&changes).map_err(|error| error.to_string())?;
-        let Some(socket) = &self.desk else {
+        let Some(person) = &self.person else {
             let now = (self.clock)().timestamp();
-            let waits = outside::waits_instead(store, &changes, client, self.asks_always(), now);
+            let waits = outside::waits_instead(store, &changes, client, (self.asks_always)(), now);
             return match waits.map_err(|error| error.to_string())? {
                 Some(question) => Ok(outside::told_that_it_waits(&question, Caller::Tool)),
                 None => self.commit(store, client, one_star_a_day(store, changes, day)),
             };
         };
         let changes = one_star_a_day(store, changes, day);
-        if !self.asks_always() && !needs_consent(&changes, store) {
+        if !(self.asks_always)() && !needs_consent(&changes, store) {
             return self.commit(store, client, changes);
         }
         let told = outside::told_to_an_assistant(&changes, store);
         let told_to_the_person = outside::told(&changes, store);
-        let answer = desk::ask(socket, changes, told_to_the_person)
-            .map_err(|error| format!("{NOBODY_TO_ASK} ({error})"))?;
+        let answer =
+            person.ask(changes, told_to_the_person).map_err(|why| format!("{NOBODY_TO_ASK} ({why})"))?;
         match answer {
             Answer::Saved(references) => Ok(receipt("The person agreed. Saved", &told, &references)),
             Answer::Refused(said) if said.is_empty() => {
@@ -510,7 +490,7 @@ impl Tools {
         let references = store
             .commit_from(Author::Llm, Some(Origin::of(client.name)), |_| Ok(changes))
             .map_err(|error| error.to_string())?;
-        self.tell(Note::Saved(told.clone()));
+        self.tell_saved(&told);
         let undo = store.undo_word().unwrap_or_default();
         Ok(format!("{}\nUndo: {undo}", receipt("Saved", &told, &references)))
     }
@@ -518,9 +498,9 @@ impl Tools {
     fn undo(&self, store: &mut Store, client: Client<'_>, given: &Value) -> Result<String, String> {
         let now = (self.clock)().timestamp();
         let word = text(given, "change");
-        let told = outside::undo_own(store, word, client, self.desk.is_none(), now);
+        let told = outside::undo_own(store, word, client, self.person.is_none(), now);
         let told = format!("Took back: {}", told.map_err(|error| error.to_string())?);
-        self.tell(Note::Saved(vec![told.clone()]));
+        self.tell_saved(std::slice::from_ref(&told));
         Ok(told)
     }
 }

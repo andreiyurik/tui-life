@@ -1,3 +1,4 @@
+use crate::person::{Answer, Person};
 use life_core::Change;
 use serde::{Deserialize, Serialize};
 use std::io::{self, BufRead, BufReader, Write};
@@ -12,14 +13,6 @@ pub enum Note {
     Looked(String),
     Saved(Vec<String>),
     Asks { changes: Vec<Change>, told: Vec<String> },
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Answer {
-    Saved(Vec<String>),
-    Refused(String),
-    Failed(String),
 }
 
 pub struct Reply(UnixStream);
@@ -62,13 +55,13 @@ fn socket_in(folder: &Path) -> PathBuf {
     folder.join("desk")
 }
 
-pub fn tell(socket: &Path, note: &Note) -> io::Result<UnixStream> {
+fn tell(socket: &Path, note: &Note) -> io::Result<UnixStream> {
     let mut stream = UnixStream::connect(socket)?;
     write_line(&mut stream, note)?;
     Ok(stream)
 }
 
-pub fn ask(socket: &Path, changes: Vec<Change>, told: Vec<String>) -> io::Result<Answer> {
+fn ask(socket: &Path, changes: Vec<Change>, told: Vec<String>) -> io::Result<Answer> {
     let stream = tell(socket, &Note::Asks { changes, told })?;
     let mut line = String::new();
     BufReader::new(stream).read_line(&mut line)?;
@@ -76,6 +69,24 @@ pub fn ask(socket: &Path, changes: Vec<Change>, told: Vec<String>) -> io::Result
         return Ok(Answer::Refused(String::new()));
     }
     serde_json::from_str(&line).map_err(io::Error::from)
+}
+
+pub struct PersonAtTheDesk {
+    pub socket: PathBuf,
+}
+
+impl Person for PersonAtTheDesk {
+    fn looked(&self, what: &str) {
+        let _ = tell(&self.socket, &Note::Looked(what.to_owned()));
+    }
+
+    fn saved(&self, told: &[String]) {
+        let _ = tell(&self.socket, &Note::Saved(told.to_vec()));
+    }
+
+    fn ask(&self, changes: Vec<Change>, told: Vec<String>) -> Result<Answer, String> {
+        ask(&self.socket, changes, told).map_err(|error| error.to_string())
+    }
 }
 
 fn write_line(stream: &mut UnixStream, value: &impl Serialize) -> io::Result<()> {
