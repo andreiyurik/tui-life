@@ -52,7 +52,9 @@ class LaptopDesk(
             val laptop = link().laptop()
             val waiting = laptop?.let { life.waiting(it, today) }.orEmpty()
             if (laptop != null && before == null) rounds.begin()
-            partnerNow.update { it.copy(laptop = laptop, waiting = waiting) }
+            partnerNow.update {
+                it.copy(laptop = laptop, waiting = waiting, trouble = it.trouble.takeIf { laptop != null })
+            }
         } catch (error: LinkException) {
             partnerNow.update { it.copy(trouble = error) }
         }
