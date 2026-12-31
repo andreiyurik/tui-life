@@ -1,3 +1,4 @@
+use super::voice::Daemon;
 use super::*;
 use life_agent::outside::{Client, waits_instead};
 use life_core::waiting::{Answer as Became, Question, Waiting};
@@ -506,4 +507,16 @@ fn after_a_redo_u_takes_back_the_redo_and_not_an_older_refusal() {
     assert!(stage.has_task("Water the fern"), "{}", stage.app.text());
     stage.press(&["u"]);
     assert!(!stage.has_task("Water the fern") && stage.became(&question).is_some());
+}
+
+#[test]
+fn a_spoken_y_never_answers_a_question_about_money() {
+    let daemon = Daemon::ready();
+    let stage = daemon.stage(Page::Cockpit);
+    let question = stage.ask_and_wait(APP, &[coffee()]);
+    stage.app.type_text("ga");
+    assert!(stage.is_asking());
+    stage.typed_by_voxtype(&daemon, "y yes\nn");
+    assert!(stage.became(&question).is_none() && stage.coffees() == 0);
+    assert_eq!(stage.ui.capture_text(), "y yes n");
 }

@@ -12,6 +12,7 @@ impl Ui {
         let has_choice = list.with(|list| !list.is_empty());
         match () {
             () if key.matches("escape") || key.matches("ctrl+c") => self.leave_capture(),
+            () if self.speaks_with(key) => {}
             () if key.matches("ctrl+k") && self.capture_text().is_empty() => self.open_finder(),
             () if key.matches("up") && !has_choice && self.bring_back_the_left_one() => {}
             () if key.matches("tab") && has_choice => self.accept(),

@@ -19,6 +19,7 @@ jiff = { version = "0.2", features = ["serde"] }
 opentui = "=0.9.19"
 reqwest = { version = "0.13", default-features = false, features = ["json", "rustls", "system-proxy"] }
 qrcode = { version = "0.15", default-features = false }
+rustix = { version = "1", features = ["event", "fs"] }
 rust_decimal = { version = "1", features = ["serde-str"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }

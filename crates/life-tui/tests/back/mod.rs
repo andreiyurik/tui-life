@@ -388,10 +388,6 @@ impl Stage {
         assert_eq!(self.calendar_month(), (2027, 4), "{means}\n{}", self.app.text());
     }
 
-    fn saved_events(&self) -> usize {
-        life_core::Store::open(self.folder.path(), "reader").unwrap().event_count()
-    }
-
     fn first_thing(&self) -> Hit {
         let (width, height) = self.app.size();
         let mut places = (0..height).flat_map(|y| (0..width).map(move |x| (i32::from(x), i32::from(y))));

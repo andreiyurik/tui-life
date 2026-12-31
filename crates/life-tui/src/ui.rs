@@ -33,6 +33,7 @@ mod talk;
 mod tasks;
 mod timeline;
 mod victory;
+mod voice;
 mod watch;
 mod window;
 mod writing;
@@ -50,6 +51,7 @@ use crate::screen::{Message, RowId, Screen};
 use crate::suggestions::SuggestionList;
 use crate::theme::Palette;
 use crate::typing_window::{self, PADDING, TypingWindow};
+use crate::voxtype::Voxtype;
 use answers::Answerer;
 use back::{turn_by, turns_the_wheel};
 use birth::Midwife;
@@ -97,6 +99,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 use talk::Chat;
 pub use talk::{Assistant, Connect};
+use voice::Voice;
 use watch::Watching;
 use window::Anchor;
 use writing::Writer;
@@ -128,6 +131,7 @@ pub struct Options {
     pub is_demo: bool,
     pub assistant: Assistant,
     pub watch: Option<Arc<Garmin>>,
+    pub voxtype: Option<Voxtype>,
 }
 
 #[derive(Clone)]
@@ -203,6 +207,7 @@ struct Inner {
     form: RefCell<Option<Rc<Form>>>,
     overlay: Overlay,
     watching: Watching,
+    voice: Voice,
     journal_day: Cell<Option<Date>>,
     typed_place: RefCell<Option<Place>>,
     press: RefCell<Option<pointer::Press>>,
@@ -308,6 +313,7 @@ impl Ui {
             form: RefCell::new(None),
             overlay,
             watching: Watching::new(options.watch.clone()),
+            voice: Voice::new(options.voxtype.clone()),
             journal_day: Cell::new(None),
             typed_place: RefCell::new(typed_place),
             press: RefCell::new(None),
@@ -418,6 +424,11 @@ impl Ui {
 
         let ui = self.clone();
         app.on_key_capture(move |cx, key| {
+            if ui.is_taken_by_the_voice(key) {
+                cx.stop_propagation();
+                cx.prevent_default();
+                return;
+            }
             if ui.end_the_walk() || ui.end_victory_with(&on_us_layout(key)) {
                 cx.stop_propagation();
                 cx.prevent_default();
@@ -487,8 +498,10 @@ impl Ui {
         });
         let ui = self.clone();
         self.0.capture.input.on_change(move |_, text| {
-            ui.show_preview(text);
-            ui.suggest(text);
+            if !ui.is_voice_arriving() {
+                ui.show_preview(text);
+                ui.suggest(text);
+            }
         });
         let ui = self.clone();
         self.0.capture.input.on_paste(move |cx, text| {
@@ -512,7 +525,11 @@ impl Ui {
             }
         });
         let ui = self.clone();
-        self.0.capture.input.on_cursor_change(move |_, _, _| ui.suggest(&ui.capture_text()));
+        self.0.capture.input.on_cursor_change(move |_, _, _| {
+            if !ui.is_voice_arriving() {
+                ui.suggest(&ui.capture_text());
+            }
+        });
         let ui = self.clone();
         self.0.capture.input.on_submit(move |_, text| ui.submit(text));
         let ui = self.clone();
@@ -558,6 +575,7 @@ impl Ui {
         app.on_terminal_focus(move |_, is_here| {
             ui.0.is_away.set(!is_here);
             if is_here {
+                ui.make_room_for_the_voice();
                 ui.look_again();
             }
         });
@@ -583,6 +601,7 @@ impl Ui {
         self.listen_to_the_birth();
         self.listen_to_files();
         self.listen_to_the_watch();
+        self.listen_to_the_voice();
     }
 
     pub fn keep_what_is_typed(&self) {
@@ -887,6 +906,7 @@ impl Ui {
             Typing::Link(_) => told_link(text),
             _ => self.preview_of(text),
         };
+        let preview = self.told_by_the_voice(text).map_or(preview, str::to_owned);
         self.read_line(text, &preview);
         *self.0.preview.borrow_mut() = preview;
     }

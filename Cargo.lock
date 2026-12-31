@@ -2097,6 +2097,7 @@ dependencies = [
  "life-core",
  "opentui",
  "rust_decimal",
+ "rustix",
  "serde",
  "serde_json",
  "tempfile",
