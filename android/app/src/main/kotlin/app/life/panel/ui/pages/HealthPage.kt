@@ -60,7 +60,7 @@ fun ColumnScope.HealthPage(health: HealthPage, actions: LifeActions) {
     val known = health.measures.associateBy { it.name }
     val weight = known[health.weightName]
     val shownOnTheBody = LabelsOnTheBody.map { it.name } + health.weightName
-    PageHead("Health", actions.route::back)
+    PageHead("Health", actions::back)
     PageBody {
         if (weight == null) AskForWeight { measure(health.weightName) }
         Body(health, known, measure)

@@ -32,6 +32,7 @@ import app.life.panel.ui.parts.PageBody
 import app.life.panel.ui.parts.PageHead
 import app.life.panel.ui.parts.SectionHead
 import app.life.panel.ui.parts.TickMark
+import app.life.panel.ui.parts.fadedWhileLeaving
 import app.life.panel.ui.theme.LifeTheme
 import app.life.panel.ui.theme.Space
 import app.life.panel.ui.theme.Type
@@ -39,7 +40,7 @@ import app.life.panel.ui.theme.isTextLarge
 
 @Composable
 fun ColumnScope.GoalPage(goal: BigGoalLine?, actions: LifeActions) {
-    PageHead(goal?.title ?: "Goal", actions.route::back, under = goal?.by)
+    PageHead(goal?.title ?: "Goal", actions::back, under = goal?.by)
     PageBody {
         if (goal == null) {
             GoalIsGone()
@@ -72,11 +73,11 @@ private fun NextStep(goal: BigGoalLine, actions: LifeActions) {
     val palette = LifeTheme.palette
     val step = goal.step
     val wide = Modifier.fillMaxWidth().padding(top = Space.small)
-    DecisionCard(Modifier.offset(y = (-18).dp)) {
+    DecisionCard(Modifier.offset(y = (-18).dp).fadedWhileLeaving(step?.reference)) {
         if (step != null) {
             Text("Next step", style = Type.name, color = palette.muted)
             Text(step.text, style = Type.question, color = palette.bright)
-            LifeButton("Done", { actions.finishStep(step, goal) }, wide, icon = Icons.Check)
+            LifeButton("Done", { actions.finish(step.reference) }, wide, icon = Icons.Check)
         } else {
             val ink = if (goal.isStill) palette.warn else palette.bright
             Text(goal.withoutAStep, style = Type.head, color = ink)

@@ -31,12 +31,12 @@ import app.life.core.BigGoalLine
 import app.life.core.LifeException
 import app.life.core.Suggested
 import app.life.core.Understanding
-import app.life.core.firstLines
 import app.life.panel.ui.LifeActions
 import app.life.panel.ui.Sheet
 import app.life.panel.ui.parts.Icons
 import app.life.panel.ui.parts.LifeButton
 import app.life.panel.ui.parts.LifeField
+import app.life.panel.ui.parts.LinesToStartWith
 import app.life.panel.ui.parts.Picture
 import app.life.panel.ui.parts.Problem
 import app.life.panel.ui.parts.SheetTitle
@@ -98,7 +98,7 @@ fun WriteSheet(sheet: Sheet.Write, today: LocalDate, goal: BigGoalLine?, actions
     Problem(problem)
     when {
         goal != null -> if (typed.isNotBlank()) PreviewCard(Icons.Check, typed.trim(), goal.title)
-        typed.isBlank() -> Chips(remember { firstLines() }, { it }) { typed = it }
+        typed.isBlank() -> Chips(LinesToStartWith, { it }) { typed = it }
         else -> {
             preview?.let {
                 val about = listOfNotNull(it.kind, it.day?.told(today)).joinToString(", ")

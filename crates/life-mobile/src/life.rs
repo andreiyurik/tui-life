@@ -355,13 +355,10 @@ impl Life {
             _ => None,
         });
         let goal = made.ok_or_else(|| LifeError::new(NEEDS_A_NAME))?;
-        let said = desk.save(changes, "New goal".to_owned())?;
+        desk.save(changes, "New goal".to_owned())?;
         desk.draft = Draft::default();
         Draft::forget_in(&desk.state)?;
-        match said.back {
-            StepBack::Undo { change } => Ok(Born { goal, change }),
-            _ => Err(LifeError::new(NEEDS_A_NAME)),
-        }
+        Ok(Born { goal, change: desk.store.undo_word() })
     }
 
     pub fn understand(&self, text: String, planned: Date, today: Date) -> Result<Understanding, LifeError> {

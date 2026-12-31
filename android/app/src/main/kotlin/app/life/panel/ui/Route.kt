@@ -16,7 +16,7 @@ sealed interface Stop : Serializable {
     data class Goal(val reference: String) : Stop
     data object NewGoal : Stop
     data object Signs : Stop
-    data class Born(val reference: String, val change: String) : Stop
+    data class Born(val reference: String, val change: String?) : Stop
     data object Days : Stop
     data object Money : Stop
     data object Health : Stop

@@ -23,7 +23,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private const val SECONDS_IN_A_MINUTE = 60
-private const val SECOND_TAP = 300L
+const val SECOND_TAP = 300L
+private const val SCREEN_FOLLOWS = 100L
 
 data class Shown(
     val panel: Panel? = null,
@@ -54,13 +55,16 @@ class LifeDesk(
     private val oneAtATime = Dispatchers.IO.limitedParallelism(1)
     private val shownNow = MutableStateFlow(Shown(showsSamples = settings.showsSamples))
     private val noticeNow = MutableStateFlow<Notice?>(null)
+    private val leavingNow = MutableStateFlow(emptySet<String>())
     private val beingDone = mutableSetOf<Any>()
+    private var stillLeaving = 0
 
     var visit = Visit(0, settings.showsSamples)
         private set
 
     val shown: StateFlow<Shown> = shownNow.asStateFlow()
     val notice: StateFlow<Notice?> = noticeNow.asStateFlow()
+    val leaving: StateFlow<Set<String>> = leavingNow.asStateFlow()
 
     fun refresh() {
         scope.launch { load() }
@@ -70,13 +74,16 @@ class LifeDesk(
         withContext(oneAtATime) { question(lifeOf(here), clock().toMoment()) }
     }
 
-    fun once(what: Any, work: suspend () -> Unit) {
-        if (!beingDone.add(what)) return
-        scope.launch {
-            work()
-            delay(SECOND_TAP)
-            beingDone.remove(what)
+    fun once(what: Any, work: suspend () -> Unit): Boolean {
+        val isFirst = beingDone.add(what)
+        if (isFirst) {
+            scope.launch {
+                work()
+                delay(SECOND_TAP)
+                beingDone.remove(what)
+            }
         }
+        return isFirst
     }
 
     fun act(
@@ -89,14 +96,34 @@ class LifeDesk(
         onDone()
     }
 
+    fun letGo(row: String, onDone: () -> Unit = {}, work: (Life, LocalDate) -> Said) {
+        if (row in leavingNow.value) return
+        leavingNow.update { it + row }
+        stillLeaving++
+        val here = visit
+        scope.launch {
+            val told = try {
+                val said = ask { life, moment -> work(life, moment.day) }
+                if (here === visit) onDone()
+                Notice(said.text, said.back)
+            } catch (error: LifeException.Refused) {
+                Notice(error.reason)
+            }
+            delay(SECOND_TAP)
+            stillLeaving--
+            load()
+            if (here === visit && stillLeaving == 0) noticeNow.value = told
+        }
+    }
+
     fun <Answer> carryOut(
         what: Any,
         work: (Life, LocalDate) -> Answer,
         onRefused: (String) -> Unit,
         onDone: (Answer) -> Unit,
-    ) {
+    ): Boolean {
         val here = visit
-        once(what) {
+        return once(what) {
             val then: () -> Unit = try {
                 val answer = ask { life, moment -> work(life, moment.day) };
                 { onDone(answer) }
@@ -114,7 +141,7 @@ class LifeDesk(
     fun step(back: StepBack) = when (back) {
         is StepBack.Undo -> undo(back.change)
         is StepBack.Redo -> act(StepBack::class) { life, _ -> life.redo(back.change) }
-        StepBack.Nothing -> Unit
+        StepBack.Nothing -> true
     }
 
     fun tell(text: String) {
@@ -129,6 +156,7 @@ class LifeDesk(
         visit = Visit(visit.number + 1, isShown)
         settings.showsSamples = isShown
         noticeNow.value = null
+        leavingNow.value = emptySet()
         shownNow.value = Shown(showsSamples = isShown, reminder = settings.reminder)
         scope.launch {
             withContext(oneAtATime) { if (!isShown) vault.forgetSample() }
@@ -146,6 +174,7 @@ class LifeDesk(
         if (visit.isInSamples) vault.sample(clock().toLocalDate()) else vault.real()
 
     private suspend fun load() {
+        if (stillLeaving > 0) return
         val here = visit
         val shown = Shown(showsSamples = here.isInSamples, reminder = settings.reminder)
         val read = try {
@@ -153,6 +182,13 @@ class LifeDesk(
         } catch (error: LifeException.Refused) {
             shown.copy(failure = error.reason)
         }
-        if (here === visit) shownNow.value = read
+        if (here === visit && stillLeaving == 0) {
+            shownNow.value = read
+            val gone = leavingNow.value
+            scope.launch {
+                delay(SCREEN_FOLLOWS)
+                leavingNow.update { it - gone }
+            }
+        }
     }
 }

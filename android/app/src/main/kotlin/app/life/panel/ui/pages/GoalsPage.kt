@@ -41,6 +41,8 @@ import app.life.panel.ui.parts.PageBody
 import app.life.panel.ui.parts.Picture
 import app.life.panel.ui.parts.SectionHead
 import app.life.panel.ui.parts.TickBox
+import app.life.panel.ui.parts.fadedWhileLeaving
+import app.life.panel.ui.subject
 import app.life.panel.ui.theme.LifeTheme
 import app.life.panel.ui.theme.Shape
 import app.life.panel.ui.theme.Size
@@ -80,7 +82,7 @@ fun ColumnScope.GoalsPage(goals: GoalsPage, actions: LifeActions) {
 private fun BigGoalRow(goal: BigGoalLine, actions: LifeActions) {
     val palette = LifeTheme.palette
     val step = goal.step
-    Row(Modifier.heightIn(min = 78.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fadedWhileLeaving(step?.reference).heightIn(min = 78.dp), verticalAlignment = Alignment.CenterVertically) {
         Row(
             Modifier
                 .weight(1f)
@@ -105,7 +107,7 @@ private fun BigGoalRow(goal: BigGoalLine, actions: LifeActions) {
         }
         when {
             step != null ->
-                TickBox(false, "Done: ${step.text}", { actions.finishStep(step, goal) }, Modifier.offset(x = Space.gap))
+                TickBox(false, "Done: ${step.text}", { actions.finish(step.reference) }, Modifier.offset(x = Space.gap))
             goal.isWaiting -> Picture(Icons.Next, palette.muted, size = Size.smallIcon)
             else -> LinkButton(
                 "Add",
@@ -124,6 +126,7 @@ private fun SmallGoalRow(goal: GoalLine, actions: LifeActions) {
     val open = Modifier.clickable(role = Role.Button) { actions.take(goal.care) }
     Column(
         Modifier
+            .fadedWhileLeaving(goal.care.subject)
             .fillMaxWidth()
             .then(if (isReached) Modifier else open)
             .heightIn(min = Space.row)

@@ -44,7 +44,7 @@ fun ColumnScope.DaysPage(panel: Panel, actions: LifeActions) {
             null
         }
     }
-    PageHead("Days", actions.route::back)
+    PageHead("Days", actions::back)
     MonthPicker(panel.marks, panel.today, chosen) { opened = it }
     PageBody {
         SectionHead(chosen.told(panel.today))
@@ -71,7 +71,7 @@ private fun DayLines(day: DayPage, today: LocalDate, actions: LifeActions) {
 private fun DueRow(due: DueLine, day: LocalDate, actions: LifeActions) {
     val bill = due.bill
     if (bill != null) {
-        ActionRow(due.text, "Paid", { actions.pay(bill, day) })
+        ActionRow(due.text, "Paid", { actions.pay(bill, day) }, reference = bill)
     } else {
         FactRow(due.text, if (due.isExpected) "expected" else "due")
     }

@@ -43,6 +43,8 @@ import app.life.panel.ui.parts.PageHead
 import app.life.panel.ui.parts.Picture
 import app.life.panel.ui.parts.Rule
 import app.life.panel.ui.parts.SectionHead
+import app.life.panel.ui.parts.fadedWhileLeaving
+import app.life.panel.ui.parts.title
 import app.life.panel.ui.theme.LifeTheme
 import app.life.panel.ui.theme.Shape
 import app.life.panel.ui.theme.Space
@@ -57,13 +59,13 @@ private const val SPINE_PALENESS = 0.3f
 @Composable
 fun ColumnScope.LibraryPage(library: LibraryPage, actions: LifeActions) {
     val shelves = library.items.groupBy { it.shelf }
-    PageHead("Books and films", actions.route::back)
+    PageHead("Books and films", actions::back)
     LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(bottom = Space.side)) {
         if (library.items.isEmpty()) {
             item { AskToWrite("What do you want to read or watch?", actions, "book ") }
         }
-        shelf("Now", "Finish", shelves[Shelf.NOW].orEmpty(), actions) { actions.put(it, Shelf.DONE) }
-        shelf("Want", "Start", shelves[Shelf.WANT].orEmpty(), actions) { actions.put(it, Shelf.NOW) }
+        shelf(Shelf.NOW.title, "Finish", shelves[Shelf.NOW].orEmpty(), actions) { actions.put(it, Shelf.DONE) }
+        shelf(Shelf.WANT.title, "Start", shelves[Shelf.WANT].orEmpty(), actions) { actions.put(it, Shelf.NOW) }
         val done = shelves[Shelf.DONE].orEmpty()
         if (done.isNotEmpty()) item(key = "done") { DoneShelf(done, library.finishedThisYear, actions) }
     }
@@ -89,7 +91,7 @@ private fun LazyListScope.shelf(
 @Composable
 private fun ItemRow(item: ItemLine, verb: String, onOpen: () -> Unit, onPut: () -> Unit) {
     val palette = LifeTheme.palette
-    Row(verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fadedWhileLeaving(item.reference), verticalAlignment = Alignment.CenterVertically) {
         Row(
             Modifier
                 .weight(1f)
@@ -116,7 +118,7 @@ private fun ItemRow(item: ItemLine, verb: String, onOpen: () -> Unit, onPut: () 
 @Composable
 private fun DoneShelf(items: List<ItemLine>, finishedThisYear: Int, actions: LifeActions) {
     val palette = LifeTheme.palette
-    SectionHead("Done") {
+    SectionHead(Shelf.DONE.title) {
         if (finishedThisYear > 0) Text("$finishedThisYear this year", style = Type.note, color = palette.muted)
     }
     LazyRow(

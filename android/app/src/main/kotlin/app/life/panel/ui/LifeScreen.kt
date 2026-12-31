@@ -25,7 +25,9 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -40,6 +42,7 @@ import app.life.core.NowPage
 import app.life.core.Panel
 import app.life.panel.data.LifeDesk
 import app.life.panel.data.Shown
+import app.life.panel.ui.pages.Answers
 import app.life.panel.ui.pages.BornPage
 import app.life.panel.ui.pages.DaysPage
 import app.life.panel.ui.pages.GoalPage
@@ -54,6 +57,7 @@ import app.life.panel.ui.pages.TodayPage
 import app.life.panel.ui.parts.DecisionCard
 import app.life.panel.ui.parts.LifeBar
 import app.life.panel.ui.parts.LinkButton
+import app.life.panel.ui.parts.LocalLeaving
 import app.life.panel.ui.sheets.OpenSheet
 import app.life.panel.ui.theme.LifeTheme
 import app.life.panel.ui.theme.Shape
@@ -66,17 +70,22 @@ private const val TURN = 160
 fun LifeScreen(desk: LifeDesk) {
     val shown by desk.shown.collectAsStateWithLifecycle()
     KeepCurrent(desk)
-    key(shown.showsSamples) { DataSetScreen(desk, shown) }
+    val unsavedOwn = rememberSaveable { mutableStateOf<Answers?>(null) }
+    key(shown.showsSamples) {
+        val unsavedSamples = rememberSaveable { mutableStateOf<Answers?>(null) }
+        DataSetScreen(desk, shown, if (shown.showsSamples) unsavedSamples else unsavedOwn)
+    }
 }
 
 @Composable
-private fun DataSetScreen(desk: LifeDesk, shown: Shown) {
+private fun DataSetScreen(desk: LifeDesk, shown: Shown, unsavedAnswers: MutableState<Answers?>) {
     val route = rememberRoute()
     val remind = rememberReminderSwitch(desk, route)
-    val actions = remember(desk, route, remind) { LifeActions(desk, route, remind) }
+    val actions = remember(desk, route, unsavedAnswers, remind) { LifeActions(desk, route, unsavedAnswers, remind) }
+    val leaving by desk.leaving.collectAsStateWithLifecycle()
     val messages = remember { SnackbarHostState() }
     TellNotices(desk, route, messages)
-    BackHandler(route.canGoBack, route::back)
+    BackHandler(route.canGoBack) { actions.back() }
 
     val isWholeScreen = route.stop.isWholeScreen
     val edges = WindowInsets.safeDrawing
@@ -89,7 +98,9 @@ private fun DataSetScreen(desk: LifeDesk, shown: Shown) {
         Box(Modifier.weight(1f).widthIn(max = Space.widest)) {
             val (panel, now) = shown.panel to shown.now
             shown.failure?.let { FailurePage(it) }
-            if (panel != null && now != null) Pages(shown, panel, now, actions)
+            if (panel != null && now != null) {
+                CompositionLocalProvider(LocalLeaving provides leaving) { Pages(shown, panel, now, actions) }
+            }
         }
         SnackbarHost(messages, Modifier.widthIn(max = Space.widest)) { message -> Snackbar(message, shape = Shape.field) }
         if (shown.panel != null && !isWholeScreen) LifeBar(route)
@@ -109,6 +120,7 @@ private fun Pages(shown: Shown, panel: Panel, now: NowPage, actions: LifeActions
     }
     AnimatedContent(
         route.places.last(),
+        Modifier.ignoringASecondTapOnTheNextPage(route),
         transitionSpec = { fadeIn(tween(TURN)) togetherWith fadeOut(tween(TURN)) },
         label = "page",
     ) { place ->

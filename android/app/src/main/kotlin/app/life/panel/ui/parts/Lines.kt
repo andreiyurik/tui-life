@@ -18,8 +18,10 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
@@ -42,9 +44,17 @@ import app.life.panel.ui.theme.Size
 import app.life.panel.ui.theme.Space
 import app.life.panel.ui.theme.Type
 import app.life.panel.ui.theme.isTextLarge
+import app.life.panel.ui.subject
 import app.life.panel.ui.verb
 
 private val BoxSize = 22.dp
+private const val LEAVING = 0.45f
+
+val LocalLeaving = compositionLocalOf { emptySet<String>() }
+
+@Composable
+fun Modifier.fadedWhileLeaving(reference: String?): Modifier =
+    if (reference in LocalLeaving.current) alpha(LEAVING) else this
 
 @Composable
 fun Rule(modifier: Modifier = Modifier) {
@@ -93,7 +103,10 @@ fun TickMark(isDone: Boolean, color: Color = LifeTheme.palette.muted) {
 @Composable
 fun TaskRow(entry: EntryLine, onFinish: (String) -> Unit, onOpen: (String) -> Unit) {
     val palette = LifeTheme.palette
-    Row(Modifier.fillMaxWidth().heightIn(min = Space.row), verticalAlignment = Alignment.CenterVertically) {
+    Row(
+        Modifier.fadedWhileLeaving(entry.reference).fillMaxWidth().heightIn(min = Space.row),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         if (entry.kind == LineKind.TASK) {
             TickBox(
                 entry.isDone,
@@ -139,9 +152,10 @@ fun ActionRow(
     note: String? = null,
     isUrgent: Boolean = false,
     amount: String? = null,
+    reference: String? = null,
 ) {
     val palette = LifeTheme.palette
-    Row(Modifier.fillMaxWidth().heightIn(min = Space.row), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fadedWhileLeaving(reference).fillMaxWidth().heightIn(min = Space.row), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f).padding(vertical = Space.small)) {
             Text(title, style = Type.body, color = palette.bright)
             note?.let { Text(it, style = Type.note, color = if (isUrgent) palette.warn else palette.muted) }
@@ -153,7 +167,7 @@ fun ActionRow(
 
 @Composable
 fun ActionRow(need: NeedLine, onTake: (Care) -> Unit) =
-    ActionRow(need.text, need.care.verb, { onTake(need.care) })
+    ActionRow(need.text, need.care.verb, { onTake(need.care) }, reference = need.care.subject)
 
 @Composable
 fun GoalName(goal: GoalMark) {
@@ -170,8 +184,11 @@ fun GoalName(goal: GoalMark) {
 @Composable
 fun OfferRow(offer: Offer, actions: LifeActions) {
     val palette = LifeTheme.palette
-    Row(Modifier.fillMaxWidth().heightIn(min = Space.tallRow), verticalAlignment = Alignment.CenterVertically) {
-        TickBox(false, "Done: ${offer.text}", { actions.finishTheOneThing(offer.reference) })
+    Row(
+        Modifier.fadedWhileLeaving(offer.reference).fillMaxWidth().heightIn(min = Space.tallRow),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        TickBox(false, "Done: ${offer.text}", { actions.finish(offer.reference) })
         Row(
             Modifier
                 .weight(1f)

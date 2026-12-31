@@ -36,7 +36,7 @@ fn a_big_goal_is_born_with_four_questions_and_undone_as_one() {
     assert_eq!((goal.reference, goal.why.as_deref()), (born.goal, Some("Мой запах утра")));
     assert_eq!(goal.step.unwrap().text, "Write to three owners");
     assert_eq!(phone.life.birth(TODAY).unwrap().what, "");
-    assert_eq!(phone.life.undo(Some(born.change)).unwrap().text.split(':').next(), Some("Undone"));
+    assert_eq!(phone.life.undo(born.change).unwrap().text.split(':').next(), Some("Undone"));
     assert!(phone.panel().goals.big.is_empty() && phone.panel().home.others.is_empty());
 }
 

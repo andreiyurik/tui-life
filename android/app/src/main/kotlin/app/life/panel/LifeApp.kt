@@ -5,8 +5,11 @@ import app.life.panel.data.LifeDesk
 import app.life.panel.data.Settings
 import app.life.panel.data.Vault
 import app.life.panel.reminder.Reminders
+import app.life.panel.ui.draw.Pictures
+import app.life.panel.ui.parts.LinesToStartWith
 import java.time.LocalDate
 import java.time.ZonedDateTime
+import kotlin.concurrent.thread
 
 class LifeApp : Application() {
     lateinit var vault: Vault
@@ -17,6 +20,10 @@ class LifeApp : Application() {
     override fun onCreate() {
         super.onCreate()
         begin()
+        thread {
+            LinesToStartWith
+            Pictures.signs
+        }
     }
 
     fun begin() {
