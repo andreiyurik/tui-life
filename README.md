@@ -135,6 +135,8 @@ They find each other through [iroh](https://www.iroh.computer) and the public re
 
 ![The Android app of Life: today with the one thing and habits, big goals as mountains, one goal, money as a river, and health](docs/media/android-app-screens.webp)
 
+![A big goal reached on the phone: the last steps up the mountain, the flag, fireworks and how long the way took](docs/media/phone-goal-reached.webp)
+
 The Android app shows what matters now and takes one line at a time. It works alone and offline, or joins your laptop. So far it is tested in an emulator with Android 17, not yet on a real phone, and you build it yourself. [How to build it](docs/android.md).
 
 ## Where it stands
