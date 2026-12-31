@@ -29,7 +29,7 @@ const LETTERS_OF_A_PLACE: usize = 60;
 const LETTERS_OF_A_TAG: usize = 30;
 const MOST_TAGS: usize = 4;
 pub const LETTERS_OF_A_SHORT_ANSWER: usize = 3_900;
-const LETTERS_OF_A_PROJECT: usize = 5_900;
+const LETTERS_OF_A_PROJECT: usize = 4_900;
 pub const LETTERS_OF_A_WHOLE_ANSWER: usize = 15_900;
 const LINES_OF_A_WHOLE_ANSWER: usize = 200;
 

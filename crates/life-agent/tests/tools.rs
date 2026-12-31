@@ -17,14 +17,23 @@ struct Home {
 }
 
 fn home() -> Home {
+    home_on(jiff::Zoned::now().date())
+}
+
+fn home_on(today: jiff::civil::Date) -> Home {
     let folder = tempfile::tempdir().unwrap();
     let mut store = Store::open(folder.path(), "desktop").unwrap();
-    demo::fill(&mut store, jiff::Zoned::now().date()).unwrap();
+    demo::fill(&mut store, today).unwrap();
     let location = Location { root: folder.path().to_owned(), device: "desktop".to_owned() };
     Home { folder, tools: Tools::at(location) }
 }
 
 impl Home {
+    fn tools_at(&self, clock: fn() -> jiff::Zoned) -> Tools {
+        let location = Location { root: self.folder.path().to_owned(), device: "desktop".to_owned() };
+        Tools::at(location).with_clock(clock)
+    }
+
     fn store(&self) -> Store {
         Store::open(self.folder.path(), "desktop").unwrap()
     }
@@ -310,7 +319,9 @@ fn the_assistant_reads_the_same_brief_as_the_command() {
 
 #[test]
 fn a_brief_of_a_large_project_stays_under_five_thousand_characters() {
-    let home = home();
+    const LAST_DAY_OF_THE_YEAR: jiff::civil::Date = jiff::civil::date(2026, 12, 31);
+    let home = home_on(LAST_DAY_OF_THE_YEAR);
+    let tools = home.tools_at(|| LAST_DAY_OF_THE_YEAR.at(12, 0, 0, 0).in_tz("UTC").unwrap());
     let mut store = home.store();
     let task = |at: usize, state: &str| {
         let day = jiff::civil::date(2026, 1, 1).saturating_add((at as i64 % 300).days());
@@ -333,9 +344,9 @@ fn a_brief_of_a_large_project_stays_under_five_thousand_characters() {
     let open = (0..54).map(|at| task(at, "open"));
     let changes = open.chain((0..1100).map(|at| task(at, "done"))).chain((0..30).map(note)).collect();
     store.commit(Author::Me, changes).unwrap();
-    let told = home.tools.call("show", &json!({ "area": "project", "which": "work" })).unwrap();
+    let told = tools.call("show", &json!({ "area": "project", "which": "work" })).unwrap();
     assert!((2000..5000).contains(&told.chars().count()), "{} characters\n{told}", told.chars().count());
-    let tasks = home.tools.call("show", &json!({ "area": "tasks", "which": "~work" })).unwrap();
+    let tasks = tools.call("show", &json!({ "area": "tasks", "which": "~work" })).unwrap();
     assert!(tasks.contains("1111 done") && tasks.chars().count() < 4_000, "{tasks}");
 }
 
