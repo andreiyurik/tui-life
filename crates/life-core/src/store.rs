@@ -260,12 +260,44 @@ impl Store {
         for path in log_paths(&self.root)? {
             let Some(folder) = path.parent() else { continue };
             let _lock = locked(&folder.join(".lock"))?;
-            if let Some((aside, lines)) = set_damaged_aside(&path)? {
+            let device = device_of(&path);
+            let is_damaged = |line: &[u8]| matches!(LogLine::read(line, &device), LogLine::Damaged(_));
+            if let Some((aside, lines)) = set_aside(&path, "damaged", is_damaged)? {
                 all.push(SetAside { lines, place: self.relative(&aside) });
             }
         }
         self.refresh()?;
         Ok(all)
+    }
+
+    pub fn bring_own_lines_back_in_time(&mut self) -> Result<usize> {
+        let _lock = self.lock()?;
+        self.refresh()?;
+        let now = (self.clock)().as_millisecond();
+        let device = self.device.clone();
+        let stamp_ahead =
+            |line: &[u8]| LogLine::read(line, &device).stamp().filter(|id| id.is_too_far_ahead(now));
+        let own = log_paths(&self.root)?.into_iter().filter(|path| device_of(path) == device);
+        let own: Vec<PathBuf> = own.collect();
+        let mut ahead = BTreeMap::new();
+        for path in &own {
+            let bytes = fs::read(path).map_err(Error::io(path))?;
+            for line in lines_of(&bytes) {
+                if let (Some(id), Ok(said)) = (stamp_ahead(line), serde_json::from_slice::<Value>(line)) {
+                    ahead.insert(id, said);
+                }
+            }
+        }
+        let count = ahead.len();
+        let latest = self.events.keys().rfind(|id| !id.is_too_far_ahead(now)).cloned();
+        if let Some((month, lines)) = stamped_again(ahead, now, latest, &device)? {
+            append_lines(&self.device_folder().join(format!("{month}.jsonl")), lines.as_bytes())?;
+        }
+        for path in &own {
+            set_aside(path, "ahead", |line| stamp_ahead(line).is_some())?;
+        }
+        self.refresh()?;
+        Ok(count)
     }
 
     pub fn validate(&self, changes: &[Change]) -> Result<()> {
@@ -407,19 +439,20 @@ impl Store {
         for event in
             self.own_events().filter(|event| is_new(&event.id) && !self.undone.contains(event.undo_key()))
         {
-            let (subject, is_undo) = match &event.action {
-                Action::Undo { target } if is_new(target) => continue,
-                Action::Undo { target } => (self.first_undone_by(target), true),
-                _ => (event.undo_key(), false),
-            };
+            let subject = self.first_changed_by(event);
+            if event.is_undo() && is_new(subject) {
+                continue;
+            }
             if told.insert(subject) {
+                let is_undo = self.undone.contains(subject);
                 unsent.push(Unsent { change: self.describe(subject), is_undo });
             }
         }
         unsent
     }
 
-    fn first_undone_by<'a>(&'a self, target: &'a Stamp) -> &'a Stamp {
+    fn first_changed_by<'a>(&'a self, event: &'a Event) -> &'a Stamp {
+        let Action::Undo { target } = &event.action else { return event.undo_key() };
         match self.events.get(target).map(|event| &event.action) {
             Some(Action::Undo { target }) => target,
             _ => target,
@@ -778,9 +811,7 @@ impl Store {
 
     fn append(&self, events: &[Event]) -> Result<()> {
         let Some(first) = events.first() else { return Ok(()) };
-        let month = Timestamp::from_millisecond(first.id.millis)
-            .map(|time| time.to_zoned(TimeZone::UTC).strftime("%Y-%m").to_string())
-            .map_err(|error| Error::invalid(error.to_string()))?;
+        let month = first.id.month().map_err(|error| Error::invalid(error.to_string()))?;
         let path = self.device_folder().join(format!("{month}.jsonl"));
         let mut lines = String::new();
         for event in events {
@@ -877,18 +908,52 @@ fn lines_of(log: &[u8]) -> impl Iterator<Item = &[u8]> {
     log.split_inclusive(|byte| *byte == b'\n')
 }
 
-fn set_damaged_aside(log: &Path) -> Result<Option<(PathBuf, usize)>> {
+fn stamped_again(
+    lines: BTreeMap<Stamp, Value>,
+    now: i64,
+    mut latest: Option<Stamp>,
+    device: &str,
+) -> Result<Option<(String, String)>> {
+    let mut month = None;
+    let mut new_stamps = BTreeMap::new();
+    let mut text = String::new();
+    for (old, mut line) in lines {
+        let stamp = Stamp::next(now, latest.as_ref(), device);
+        if month.is_none() {
+            month = Some(stamp.month().map_err(|error| Error::invalid(error.to_string()))?);
+        }
+        new_stamps.insert(old, stamp.to_string());
+        for name in ["id", "batch", "target"] {
+            let old = line.get(name).and_then(Value::as_str).and_then(|text| text.parse().ok());
+            if let Some(new) = old.and_then(|old: Stamp| new_stamps.get(&old)) {
+                line[name] = Value::from(new.as_str());
+            }
+        }
+        text.push_str(&serde_json::to_string(&line).map_err(Error::Encode)?);
+        text.push('\n');
+        latest = Some(stamp);
+    }
+    Ok(month.map(|month| (month, text)))
+}
+
+fn set_aside(
+    log: &Path,
+    extension: &str,
+    is_meant: impl Fn(&[u8]) -> bool,
+) -> Result<Option<(PathBuf, usize)>> {
     let bytes = fs::read(log).map_err(Error::io(log))?;
-    let device = device_of(log);
-    let (damaged, fine): (Vec<&[u8]>, Vec<&[u8]>) =
-        lines_of(&bytes).partition(|line| matches!(LogLine::read(line, &device), LogLine::Damaged(_)));
-    if damaged.is_empty() {
+    let (meant, fine): (Vec<&[u8]>, Vec<&[u8]>) = lines_of(&bytes).partition(|line| is_meant(line));
+    if meant.is_empty() {
         return Ok(None);
     }
-    let aside = log.with_extension("damaged");
-    append_lines(&aside, &damaged.concat())?;
-    replace_log(log, &fine.concat()).map_err(Error::io(log))?;
-    Ok(Some((aside, damaged.len())))
+    let aside = log.with_extension(extension);
+    append_lines(&aside, &meant.concat())?;
+    match fine.is_empty() {
+        true => fs::remove_file(log),
+        false => replace_log(log, &fine.concat()),
+    }
+    .map_err(Error::io(log))?;
+    Ok(Some((aside, meant.len())))
 }
 
 fn replace_log(log: &Path, bytes: &[u8]) -> std::io::Result<()> {

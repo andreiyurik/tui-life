@@ -23,7 +23,7 @@ rust_decimal.workspace = true
 uniffi = "0.33"
 
 [target.'cfg(target_os = "android")'.dependencies]
-iroh = { version = "1.7.0", default-features = false }
+iroh.workspace = true
 jni = "0.21"
 
 [dev-dependencies]

@@ -5,6 +5,8 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::fmt;
 use std::str::FromStr;
 
+const DAY_MILLIS: i64 = 24 * 60 * 60 * 1000;
+
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Stamp {
     pub millis: i64,
@@ -20,10 +22,21 @@ impl Stamp {
 
     pub fn next(now_millis: i64, latest: Option<&Stamp>, device: &str) -> Self {
         let (millis, count) = match latest {
-            Some(latest) if latest.millis >= now_millis => (latest.millis, latest.count + 1),
+            Some(latest) if latest.millis >= now_millis => {
+                latest.count.checked_add(1).map_or((latest.millis + 1, 0), |count| (latest.millis, count))
+            }
             _ => (now_millis, 0),
         };
         Self { millis, count, device: device.to_owned() }
+    }
+
+    pub(crate) fn is_too_far_ahead(&self, now_millis: i64) -> bool {
+        self.millis > now_millis + DAY_MILLIS
+    }
+
+    pub(crate) fn month(&self) -> Result<String, jiff::Error> {
+        let time = Timestamp::from_millisecond(self.millis)?;
+        Ok(time.to_zoned(TimeZone::UTC).strftime("%Y-%m").to_string())
     }
 
     pub fn short_code(&self) -> String {
@@ -111,6 +124,14 @@ mod tests {
         let latest = Stamp { millis: 5_000, count: 2, device: "phone".into() };
         let next = Stamp::next(1_000, Some(&latest), "desktop");
         assert!(next > latest);
+    }
+
+    #[test]
+    fn a_full_count_goes_on_in_the_next_millisecond() {
+        let latest = Stamp { millis: 5_000, count: u32::MAX, device: "phone".into() };
+        let next = Stamp::next(1_000, Some(&latest), "desktop");
+        assert_eq!((next.millis, next.count), (5_001, 0));
+        assert!(next > latest && Stamp::next(1_000, Some(&next), "desktop") > next);
     }
 
     #[test]

@@ -1,15 +1,15 @@
 use crate::code::Code;
 use crate::error::{Error, Result};
 use crate::post::{Home, Post, Reach};
-use crate::state::{CODE_LASTS, Device};
-use jiff::Timestamp;
+use crate::state::{CODE_LASTS, Device, State};
 use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::mpsc::unbounded_channel;
-use tokio::time::sleep;
+use tokio::time::{Instant, sleep};
 
 const GLANCE: Duration = Duration::from_millis(300);
+const FIRST_SYNC_ELSEWHERE: Duration = Duration::from_secs(30);
 const PLACE_IN_FILE: &str = "the program that keeps devices in sync has not started yet: try again";
 
 pub fn wait_for<F: Future>(future: F) -> Result<F::Output> {
@@ -17,7 +17,21 @@ pub fn wait_for<F: Future>(future: F) -> Result<F::Output> {
     Ok(runtime.map_err(Error::broken)?.block_on(future))
 }
 
-pub async fn invite(home: Home, reach: Reach, show: impl FnOnce(&Code)) -> Result<Option<Device>> {
+#[derive(Debug)]
+pub enum Step<'a> {
+    Code(&'a Code),
+    Joined(&'a Device),
+}
+
+#[derive(Debug, PartialEq)]
+pub enum Invited {
+    Synced(Device),
+    Joined(Device),
+    TriedWrongly,
+    Nobody,
+}
+
+pub async fn invite(home: Home, reach: Reach, tell: impl FnMut(Step<'_>)) -> Result<Invited> {
     let state = home.state.clone();
     let own = match Post::open(home, reach).await {
         Ok(post) => Some(Arc::new(post)),
@@ -28,21 +42,42 @@ pub async fn invite(home: Home, reach: Reach, show: impl FnOnce(&Code)) -> Resul
         let (sender, _) = unbounded_channel();
         tokio::spawn(async move { post.stay(sender).await });
     }
-    let (start, known) = (Timestamp::now(), state.devices()?);
-    let code = state.invite()?.ok_or_else(|| Error::Broken(PLACE_IN_FILE.to_owned()))?;
-    show(&code);
-    let mut joined = None;
-    while joined.is_none() && Timestamp::now() < start + CODE_LASTS {
-        sleep(GLANCE).await;
-        let is_used = !state.is_invitation_open()?;
-        joined = state.devices()?.into_iter().find(|device| {
-            let is_new = !known.iter().any(|known| known.id == device.id);
-            device.seen.is_some_and(|seen| seen >= start) && (is_new || is_used)
-        });
-    }
-    state.end_invitation()?;
+    let invited = await_someone(&state, own.as_deref(), tell).await;
     if let Some(post) = own {
         post.close().await;
     }
-    Ok(joined)
+    invited
+}
+
+async fn await_someone(state: &State, own: Option<&Post>, mut tell: impl FnMut(Step<'_>)) -> Result<Invited> {
+    let known = state.devices()?;
+    let invitation = state.invite()?.ok_or_else(|| Error::Broken(PLACE_IN_FILE.to_owned()))?;
+    tell(Step::Code(&invitation.code));
+    let start = Instant::now();
+    let device = loop {
+        sleep(GLANCE).await;
+        let is_open = state.is_invitation_open()?;
+        let is_new =
+            |device: &Device| !known.iter().any(|known| known.id == device.id && known.since == device.since);
+        match state.devices()?.into_iter().find(is_new) {
+            Some(device) => break device,
+            None if is_open => {}
+            None if start.elapsed() < CODE_LASTS.unsigned_abs() => return Ok(Invited::TriedWrongly),
+            None => {
+                state.end_invitation()?;
+                return Ok(Invited::Nobody);
+            }
+        }
+    };
+    tell(Step::Joined(&device));
+    let joined = Instant::now();
+    loop {
+        let now = state.devices()?.into_iter().find(|known| known.id == device.id);
+        match now {
+            Some(now) if now.seen.is_some() => return Ok(Invited::Synced(now)),
+            Some(_) if own.map_or(joined.elapsed() < FIRST_SYNC_ELSEWHERE, Post::is_talking) => {}
+            _ => return Ok(Invited::Joined(device)),
+        }
+        sleep(GLANCE).await;
+    }
 }

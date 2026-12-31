@@ -1,16 +1,18 @@
-use jiff::civil::{Date, date};
+use jiff::civil::Date;
+use jiff::{SignedDuration, Timestamp, Zoned};
+use life_core::{Author, Change, Store, fields};
 use life_mobile::{DataHealth, Laptop, Life, Link, LinkError, Met};
 use life_sync::{Reach, State};
 use std::fs;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::Arc;
-use std::thread::{self, sleep};
+use std::sync::{Arc, LazyLock};
+use std::thread::{self, JoinHandle, sleep};
 use std::time::{Duration, Instant};
 use tempfile::TempDir;
 
-const TODAY: Date = date(2026, 12, 31);
+static TODAY: LazyLock<Date> = LazyLock::new(|| Zoned::now().date());
 const PATIENCE: Duration = Duration::from_secs(20);
 
 struct Running(Child);
@@ -22,13 +24,23 @@ impl Drop for Running {
     }
 }
 
+struct Inviting {
+    _running: Running,
+    rest: JoinHandle<String>,
+}
+
 struct Desk {
     folder: TempDir,
+    name: &'static str,
 }
 
 impl Desk {
     fn new() -> Self {
-        Self { folder: TempDir::new().unwrap() }
+        Self::called("desktop")
+    }
+
+    fn called(name: &'static str) -> Self {
+        Self { folder: TempDir::new().unwrap(), name }
     }
 
     fn life(&self, arguments: &[&str]) -> Command {
@@ -37,7 +49,7 @@ impl Desk {
             .args(arguments)
             .env("LIFE_DIR", self.folder.path().join("life"))
             .env("XDG_STATE_HOME", self.folder.path().join("state"))
-            .env("LIFE_DEVICE", "desktop");
+            .env("LIFE_DEVICE", self.name);
         command
     }
 
@@ -45,6 +57,10 @@ impl Desk {
         let output = self.life(arguments).output().unwrap();
         assert!(output.status.success(), "{arguments:?}: {output:?}");
         String::from_utf8(output.stdout).unwrap()
+    }
+
+    fn adds(&self, text: &str) {
+        self.says(&["add", &format!("{text} @{}", *TODAY)]);
     }
 
     fn stays(&self) -> Running {
@@ -64,12 +80,12 @@ impl Desk {
         self.folder.path().join("state/life/sync")
     }
 
-    fn shows_a_code(&self) -> (Running, String) {
-        let mut inviting = Running(self.life(&["devices", "add"]).stdout(Stdio::piped()).spawn().unwrap());
-        let mut lines = BufReader::new(inviting.0.stdout.take().unwrap()).lines().map_while(Result::ok);
+    fn shows_a_code(&self) -> (Inviting, String) {
+        let mut running = Running(self.life(&["devices", "add"]).stdout(Stdio::piped()).spawn().unwrap());
+        let mut lines = BufReader::new(running.0.stdout.take().unwrap()).lines().map_while(Result::ok);
         let code = lines.find_map(|line| Some(line[line.find("LIFE:")?..].to_owned()));
-        thread::spawn(move || lines.for_each(drop));
-        (inviting, code.unwrap())
+        let rest = thread::spawn(move || lines.collect::<Vec<_>>().join("\n"));
+        (Inviting { _running: running, rest }, code.unwrap())
     }
 
     fn has(&self, text: &str) -> bool {
@@ -94,11 +110,11 @@ impl Phone {
     }
 
     fn add(&self, text: &str) -> life_mobile::Said {
-        self.life.add(text.to_owned(), TODAY, TODAY).unwrap()
+        self.life.add(text.to_owned(), *TODAY, *TODAY).unwrap()
     }
 
     fn texts(&self) -> Vec<String> {
-        let panel = self.life.panel(TODAY).unwrap();
+        let panel = self.life.panel(*TODAY).unwrap();
         assert_eq!(panel.health_of_data, DataHealth::default());
         let home = panel.home;
         let mut texts: Vec<String> = home.offers.into_iter().map(|offer| offer.text).collect();
@@ -112,7 +128,7 @@ impl Phone {
     }
 
     fn waiting(&self) -> Vec<String> {
-        self.life.waiting(self.laptop(), TODAY).unwrap()
+        self.life.waiting(self.laptop(), *TODAY).unwrap()
     }
 }
 
@@ -126,7 +142,7 @@ fn wait(what: &str, is_ready: impl Fn() -> bool) {
 
 fn logs(root: &Path) -> Vec<(PathBuf, String)> {
     let mut logs = Vec::new();
-    for device in fs::read_dir(root.join("events")).unwrap() {
+    for device in fs::read_dir(root.join("events")).into_iter().flatten() {
         for log in fs::read_dir(device.unwrap().path()).unwrap() {
             let path = log.unwrap().path();
             if path.extension().is_some_and(|extension| extension == "jsonl") {
@@ -152,7 +168,7 @@ fn assert_same_data(desk: &Desk, phone: &Phone) {
 #[test]
 fn changes_made_apart_are_on_both_after_the_code_and_after_every_meeting() {
     let (desk, phone) = (Desk::new(), Phone::named("phone-one"));
-    desk.says(&["add", "Written on the laptop"]);
+    desk.adds("Written on the laptop");
     phone.add("Written on the phone");
     let staying = joined(&desk, &phone);
     assert_eq!(phone.texts(), ["Written on the laptop", "Written on the phone"]);
@@ -160,46 +176,142 @@ fn changes_made_apart_are_on_both_after_the_code_and_after_every_meeting() {
     assert_same_data(&desk, &phone);
 
     drop(staying);
-    desk.says(&["add", "Later on the laptop"]);
+    desk.adds("Later on the laptop");
     phone.add("Later on the phone");
     assert_eq!(phone.link.sync(), Err(LinkError::NotReachable));
     assert_eq!(phone.waiting(), ["Later on the phone"]);
 
     let _staying = desk.stays();
-    assert_eq!(phone.link.sync(), Ok(Some(Met { got: 1, sent: 1 })));
+    assert_eq!(phone.link.sync(), Ok(Some(Met { got: 1, sent: 1, clashes: 0, wrong_dates_of: Vec::new() })));
     assert_eq!(phone.waiting(), Vec::<String>::new());
     assert_same_data(&desk, &phone);
     assert!(desk.has("Later on the phone") && phone.texts().contains(&"Later on the laptop".to_owned()));
 }
 
-#[test]
-fn a_connection_cut_in_the_middle_loses_nothing_and_goes_on_later() {
-    let (desk, phone) = (Desk::new(), Phone::named("phone-one"));
-    let mut staying = joined(&desk, &phone);
-    for pause in [5, 40, 160] {
-        let many = "a long line for the way ".repeat(4_000);
-        for part in 0..3 {
-            phone.add(&format!("Phone {pause} {part} {many}"));
-            desk.says(&["add", &format!("Laptop {pause} {part} {many}")]);
-        }
-        let link = Arc::clone(&phone.link);
-        let meeting = thread::spawn(move || link.sync());
-        sleep(Duration::from_millis(pause));
-        drop(staying);
-        let _ = meeting.join().unwrap();
-        assert_eq!(phone.life.panel(TODAY).unwrap().health_of_data.unreadable_lines, 0);
-        assert!(!desk.says(&["check"]).contains("not a valid event"));
-        staying = desk.stays();
+const MANY: usize = 16;
+const ENOUGH_TO_GO_ON: u64 = 400_000;
+
+fn long(text: &str, number: usize) -> String {
+    format!("{text} {number} {}", "a long line for the way ".repeat(8_000))
+}
+
+fn bytes_of(root: &Path, device: &str) -> u64 {
+    let logs = fs::read_dir(root.join("events").join(device)).into_iter().flatten();
+    logs.map(|log| log.unwrap().metadata().unwrap().len()).sum()
+}
+
+fn cut_when_a_part_arrived(phone: &Phone, staying: Running, arrived: impl Fn() -> u64, whole: u64) {
+    let link = Arc::clone(&phone.link);
+    let before = arrived();
+    let meeting = thread::spawn(move || link.sync());
+    let end = Instant::now() + PATIENCE;
+    while arrived() < before + ENOUGH_TO_GO_ON {
+        assert!(Instant::now() < end && !meeting.is_finished(), "too little arrived before the end");
     }
+    drop(staying);
+    assert_eq!(meeting.join().unwrap(), Err(LinkError::NotReachable));
+    let after = arrived();
+    assert!(before + ENOUGH_TO_GO_ON <= after && after < whole, "{before} {after} {whole}");
+}
+
+#[test]
+fn a_sync_cut_while_the_phone_gives_goes_on_where_it_was_cut() {
+    let (desk, phone) = (Desk::new(), Phone::named("phone-one"));
+    let staying = joined(&desk, &phone);
+    for number in 0..MANY {
+        phone.add(&long("Phone", number));
+    }
+    let whole = bytes_of(&phone.folder.path().join("life"), phone.name);
+    let there = desk.folder.path().join("life");
+    cut_when_a_part_arrived(&phone, staying, || bytes_of(&there, phone.name), whole);
+    assert_eq!(phone.waiting().len(), MANY);
+    let _staying = desk.stays();
+    let met = phone.link.sync().unwrap().unwrap();
+    assert!(0 < met.sent && met.sent < MANY as i32, "{met:?}");
+    assert_nothing_is_lost(&desk, &phone);
+}
+
+#[test]
+fn a_sync_cut_while_the_laptop_gives_goes_on_where_it_was_cut() {
+    let (desk, phone) = (Desk::new(), Phone::named("phone-one"));
+    let staying = joined(&desk, &phone);
+    let there = desk.folder.path().join("life");
+    let mut store = Store::open(&there, "desktop").unwrap();
+    for number in 0..MANY {
+        let task = fields! { "type": "task", "text": long("Laptop", number), "state": "open", "day": *TODAY };
+        store.commit(Author::Me, vec![Change::create("entry", task)]).unwrap();
+    }
+    let here = phone.folder.path().join("life");
+    cut_when_a_part_arrived(&phone, staying, || bytes_of(&here, "desktop"), bytes_of(&there, "desktop"));
+    let _staying = desk.stays();
+    let met = phone.link.sync().unwrap().unwrap();
+    assert!(0 < met.got && met.got < MANY as i32, "{met:?}");
+    assert_nothing_is_lost(&desk, &phone);
+}
+
+fn assert_nothing_is_lost(desk: &Desk, phone: &Phone) {
+    assert_same_data(desk, phone);
+    assert_eq!(phone.texts().len(), MANY);
+    assert!(desk.says(&["check"]).contains("0 problems"));
+}
+
+#[test]
+fn the_laptop_tells_who_joined_and_how_to_forget_them() {
+    let (desk, phone) = (Desk::new(), Phone::named("phone-one"));
+    let (inviting, code) = desk.shows_a_code();
+    phone.link.join(code).unwrap();
+    let told = inviting.rest.join().unwrap();
+    assert!(told.contains("phone-one is connected. Not yours? life devices forget phone-one"), "{told}");
+    assert!(told.contains("phone-one has your data") && !told.contains("no device came"), "{told}");
+}
+
+#[test]
+fn a_code_dies_with_the_window_that_shows_it() {
+    let (desk, phone) = (Desk::new(), Phone::named("phone-one"));
+    let _staying = desk.stays();
+    let (inviting, code) = desk.shows_a_code();
+    drop(inviting);
+    assert_eq!(phone.link.join(code), Err(LinkError::OldCode));
+    assert!(!desk.knows_someone());
+}
+
+#[test]
+fn a_phone_that_joins_a_new_laptop_talks_to_that_one() {
+    let (old, new, phone) = (Desk::new(), Desk::called("new-laptop"), Phone::named("phone-one"));
+    let _old = joined(&old, &phone);
+    old.says(&["devices", "forget", phone.name]);
+    assert_eq!(phone.link.sync(), Err(LinkError::Forgotten));
+    let _new = joined(&new, &phone);
+    assert_eq!(phone.laptop().name, "new-laptop");
+    phone.add("For the new one");
     phone.link.sync().unwrap();
+    assert!(new.has("For the new one") && !old.has("For the new one"));
+    assert_same_data(&new, &phone);
+}
+
+fn a_year_ahead() -> Timestamp {
+    Timestamp::now() + SignedDuration::from_hours(365 * 24)
+}
+
+#[test]
+fn a_year_set_wrong_on_the_phone_and_right_again_loses_no_change() {
+    let (desk, phone) = (Desk::new(), Phone::named("phone-one"));
+    let mut store =
+        Store::open(phone.folder.path().join("life"), phone.name).unwrap().with_clock(a_year_ahead);
+    let task = fields! { "type": "task", "text": "In a wrong year", "state": "open", "day": *TODAY };
+    store.commit(Author::Me, vec![Change::create("entry", task)]).unwrap();
+    phone.life.panel(*TODAY).unwrap();
+    phone.add("In the right year");
+    let _staying = joined(&desk, &phone);
+    assert_eq!((phone.waiting(), phone.texts().len()), (Vec::new(), 2));
+    assert!(desk.has("In a wrong year") && desk.has("In the right year"));
     assert_same_data(&desk, &phone);
-    assert_eq!(phone.texts().len(), 18);
 }
 
 #[test]
 fn a_code_joins_one_phone_once_and_the_same_phone_again() {
     let (desk, phone, stranger) = (Desk::new(), Phone::named("phone-one"), Phone::named("phone-two"));
-    desk.says(&["add", "Private"]);
+    desk.adds("Private");
     let _staying = desk.stays();
     let (_inviting, code) = desk.shows_a_code();
     phone.link.join(code.clone()).unwrap();
@@ -212,7 +324,7 @@ fn a_code_joins_one_phone_once_and_the_same_phone_again() {
 #[test]
 fn a_wrong_or_late_code_gives_nothing() {
     let (desk, phone) = (Desk::new(), Phone::named("phone-one"));
-    desk.says(&["add", "Private"]);
+    desk.adds("Private");
     let _staying = desk.stays();
     assert_eq!(phone.link.join("https://example.com".to_owned()), Err(LinkError::NotACode));
     let (_inviting, code) = desk.shows_a_code();
@@ -233,7 +345,7 @@ fn a_forgotten_phone_can_no_longer_read_or_write() {
     let (desk, phone) = (Desk::new(), Phone::named("phone-one"));
     let _staying = joined(&desk, &phone);
     desk.says(&["devices", "forget", phone.name]);
-    desk.says(&["add", "After the goodbye"]);
+    desk.adds("After the goodbye");
     phone.add("Written after the goodbye");
     assert_eq!(phone.link.sync(), Err(LinkError::Forgotten));
     assert_eq!(phone.texts(), ["Written after the goodbye"]);
@@ -252,7 +364,7 @@ fn undo_after_a_meeting_takes_back_the_change_of_the_phone_and_not_what_arrived(
     let (desk, phone) = (Desk::new(), Phone::named("phone-one"));
     let _staying = joined(&desk, &phone);
     let said = phone.add("Mine");
-    desk.says(&["add", "Theirs"]);
+    desk.adds("Theirs");
     phone.link.sync().unwrap();
     let life_mobile::StepBack::Undo { change } = said.back else { panic!("{said:?}") };
     assert_eq!(phone.life.undo(Some(change)).unwrap().text, "Undone: Mine");
@@ -266,12 +378,13 @@ fn undo_after_a_meeting_takes_back_the_change_of_the_phone_and_not_what_arrived(
 fn a_laptop_with_an_older_life_says_so_and_keeps_every_line() {
     let (desk, phone) = (Desk::new(), Phone::named("phone-one"));
     phone.add("Plain");
-    let line = "{\"id\":\"2027-01-01T09:00:00.000Z/0/phone-one\",\"by\":\"me\",\"do\":\"set\",\"kind\":\"wish\",\"ref\":\"fly\",\"fields\":{\"title\":\"Fly\"}}\n";
+    let id = format!("{:.3}/9/phone-one", Timestamp::now());
+    let line = "{\"id\":\"ID\",\"by\":\"me\",\"do\":\"set\",\"kind\":\"wish\",\"ref\":\"fly\",\"fields\":{\"title\":\"Fly\"}}\n".replace("ID", &id);
     let log = logs(&phone.folder.path().join("life")).remove(0).0;
     let log = phone.folder.path().join("life").join(log);
-    fs::write(&log, fs::read_to_string(&log).unwrap() + line).unwrap();
+    fs::write(&log, fs::read_to_string(&log).unwrap() + &line).unwrap();
     let _staying = joined(&desk, &phone);
     assert_eq!(phone.laptop().lines_it_cannot_read, 1);
-    assert_eq!(phone.life.panel(TODAY).unwrap().health_of_data.lines_of_a_newer_life, 1);
+    assert_eq!(phone.life.panel(*TODAY).unwrap().health_of_data.lines_of_a_newer_life, 1);
     assert_same_data(&desk, &phone);
 }

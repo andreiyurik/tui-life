@@ -13,6 +13,7 @@ life-agent = { path = "crates/life-agent" }
 life-core = { path = "crates/life-core" }
 life-sync = { path = "crates/life-sync" }
 anthropic = { version = "=0.5.0", default-features = false, features = ["rustls"] }
+iroh = { version = "1.7.0", default-features = false }
 jiff = { version = "0.2", features = ["serde"] }
 opentui = "=0.9.19"
 reqwest = { version = "0.13", default-features = false, features = ["json", "rustls", "system-proxy"] }

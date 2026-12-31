@@ -2,13 +2,16 @@ use crate::clock::{Stamp, is_device_name};
 use crate::error::{Error, Result};
 use crate::location::locked;
 use crate::store::{LogLine, append_lines, log_paths};
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
-use std::fs;
+use std::fs::{self, OpenOptions};
 use std::io::ErrorKind;
 use std::path::Path;
+
+const PIECE_BYTES: usize = 256 * 1024;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Held {
@@ -25,11 +28,14 @@ pub struct Parcel {
     pub lines: String,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub type LeftOut = BTreeMap<String, usize>;
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Taken {
     pub added: usize,
     pub bytes: u64,
     pub clashes: usize,
+    pub too_far_ahead: LeftOut,
 }
 
 impl std::ops::AddAssign for Taken {
@@ -37,6 +43,9 @@ impl std::ops::AddAssign for Taken {
         self.added += other.added;
         self.bytes += other.bytes;
         self.clashes += other.clashes;
+        for (device, count) in other.too_far_ahead {
+            *self.too_far_ahead.entry(device).or_default() += count;
+        }
     }
 }
 
@@ -75,15 +84,25 @@ pub fn parcels_for(root: &Path, theirs: &[Held]) -> Result<Vec<Parcel>> {
     for Page { device, month, bytes } in pages(root)? {
         let known = theirs.iter().find(|held| held.device == device && held.month == month);
         let already = known.map_or(0, |held| shared_start(&bytes, held));
-        let lines = String::from_utf8_lossy(&bytes[already..]).into_owned();
-        if !lines.trim().is_empty() {
-            parcels.push(Parcel { device, month, lines });
+        for piece in pieces_of(&String::from_utf8_lossy(&bytes[already..])) {
+            parcels.push(Parcel { device: device.clone(), month: month.clone(), lines: piece });
         }
     }
     Ok(parcels)
 }
 
-pub fn take_in(root: &Path, parcel: &Parcel) -> Result<Taken> {
+fn pieces_of(lines: &str) -> Vec<String> {
+    let mut pieces: Vec<String> = Vec::new();
+    for line in lines.split_inclusive('\n').filter(|line| !line.trim().is_empty()) {
+        match pieces.last_mut() {
+            Some(piece) if piece.len() + line.len() <= PIECE_BYTES => piece.push_str(line),
+            _ => pieces.push(line.to_owned()),
+        }
+    }
+    pieces
+}
+
+pub fn take_in(root: &Path, parcel: &Parcel, now: Timestamp) -> Result<Taken> {
     if !is_device_name(&parcel.device) {
         return Err(Error::DeviceName(parcel.device.clone()));
     }
@@ -94,13 +113,18 @@ pub fn take_in(root: &Path, parcel: &Parcel) -> Result<Taken> {
     fs::create_dir_all(&folder).map_err(Error::io(&folder))?;
     let _lock = locked(&folder.join(".lock"))?;
     let path = folder.join(format!("{}.jsonl", parcel.month));
-    let mut known = lines_by_stamp(&read(&path)?, &parcel.device);
+    let bytes = read(&path)?;
+    drop_a_half_written_end(&path, &bytes, &parcel.device)?;
+    let mut known = lines_by_stamp(&bytes, &parcel.device);
     let (mut taken, mut lines) = (Taken::default(), String::new());
     for line in parcel.lines.lines() {
         let Some((id, said)) = stamped(line, &parcel.device) else { continue };
         match known.get(&id) {
             Some(same) if *same == said => {}
             Some(_) => taken.clashes += 1,
+            None if id.is_too_far_ahead(now.as_millisecond()) => {
+                *taken.too_far_ahead.entry(id.device).or_default() += 1;
+            }
             None => {
                 lines.push_str(line);
                 lines.push('\n');
@@ -115,6 +139,20 @@ pub fn take_in(root: &Path, parcel: &Parcel) -> Result<Taken> {
     Ok(taken)
 }
 
+fn drop_a_half_written_end(path: &Path, bytes: &[u8], device: &str) -> Result<()> {
+    let end = &bytes[whole_lines(bytes)..];
+    if end.is_empty() || !matches!(LogLine::read(end, device), LogLine::Damaged(_)) {
+        return Ok(());
+    }
+    let whole = (bytes.len() - end.len()) as u64;
+    let log = OpenOptions::new().write(true).open(path);
+    log.and_then(|log| log.set_len(whole)).map_err(Error::io(path))
+}
+
+fn whole_lines(bytes: &[u8]) -> usize {
+    bytes.iter().rposition(|byte| *byte == b'\n').map_or(0, |last| last + 1)
+}
+
 fn shared_start(bytes: &[u8], held: &Held) -> usize {
     let start = usize::try_from(held.length).ok().and_then(|length| bytes.get(..length));
     start.filter(|start| print_of(start) == held.print).map_or(0, <[u8]>::len)
@@ -125,7 +163,7 @@ fn pages(root: &Path) -> Result<Vec<Page>> {
     for path in log_paths(root)? {
         let Some((device, month)) = place_of(&path) else { continue };
         let mut bytes = read(&path)?;
-        bytes.truncate(bytes.iter().rposition(|byte| *byte == b'\n').map_or(0, |last| last + 1));
+        bytes.truncate(whole_lines(&bytes));
         pages.push(Page { device, month, bytes });
     }
     Ok(pages)

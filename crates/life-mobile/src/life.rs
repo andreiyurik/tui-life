@@ -229,7 +229,6 @@ impl Life {
     pub fn panel(&self, today: Date) -> Result<Panel, LifeError> {
         let mut desk = self.desk();
         desk.data(today)?;
-        desk.data(today)?;
         let health = DataHealth::of(&desk.store);
         let is_empty = desk.store.event_count() == 0;
         Ok(Panel::of(desk.data(today)?, health, is_empty))

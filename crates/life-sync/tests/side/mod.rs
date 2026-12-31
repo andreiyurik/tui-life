@@ -1,0 +1,232 @@
+#![allow(dead_code)]
+
+use iroh::endpoint::{Connection, RecvStream, SendStream, presets};
+use iroh::{Endpoint, EndpointAddr, EndpointId, RelayMode, TransportAddr};
+use jiff::civil::Date;
+use jiff::{SignedDuration, Timestamp, Zoned};
+use life_core::{Author, Change, Store, Today, fields};
+use life_sync::{Code, Home, Invitation, News, Post, Reach, State};
+use serde_json::{Value, json};
+use std::path::PathBuf;
+use std::sync::{Arc, LazyLock};
+use std::time::Duration;
+use tempfile::TempDir;
+use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
+use tokio::time::{sleep, timeout};
+
+const PATIENCE: Duration = Duration::from_secs(20);
+const LANGUAGE: &[u8] = b"life/sync/1";
+
+static DAY: LazyLock<Date> = LazyLock::new(|| Zoned::now().date());
+
+pub fn today() -> Date {
+    *DAY
+}
+
+pub fn task(text: &str) -> Change {
+    Change::create("entry", fields! { "type": "task", "text": text, "state": "open", "day": today() })
+}
+
+pub async fn next(news: &mut UnboundedReceiver<News>) -> News {
+    timeout(PATIENCE, news.recv()).await.unwrap().unwrap()
+}
+
+pub struct Device {
+    folder: TempDir,
+    pub name: &'static str,
+}
+
+impl Device {
+    pub fn new(name: &'static str) -> Self {
+        Self { folder: TempDir::new().unwrap(), name }
+    }
+
+    pub fn root(&self) -> PathBuf {
+        self.folder.path().join("life")
+    }
+
+    pub fn state(&self) -> State {
+        State::in_folder(self.folder.path().join("sync"))
+    }
+
+    pub fn home(&self) -> Home {
+        Home::new(self.root(), self.name, self.state())
+    }
+
+    pub fn store(&self) -> Store {
+        Store::open(self.root(), self.name).unwrap()
+    }
+
+    pub fn add(&self, text: &str) {
+        self.store().commit(Author::Me, vec![task(text)]).unwrap();
+    }
+
+    pub fn texts(&self) -> Vec<String> {
+        let store = self.store();
+        assert_eq!(store.issues().len(), store.devices_with_a_clock_ahead().len());
+        let entries = Today::of(&store, today()).entries;
+        let mut texts: Vec<String> = entries.into_iter().map(|entry| entry.text).collect();
+        texts.sort();
+        texts
+    }
+
+    pub async fn wait_for_text(&self, text: &str) {
+        let is_there = async {
+            while !self.texts().iter().any(|known| known == text) {
+                sleep(Duration::from_millis(20)).await;
+            }
+        };
+        timeout(PATIENCE, is_there).await.unwrap();
+    }
+
+    pub async fn post(&self) -> Arc<Post> {
+        Arc::new(Post::open(self.home(), Reach::Nearby).await.unwrap())
+    }
+
+    pub async fn stay(&self) -> (Arc<Post>, UnboundedReceiver<News>) {
+        let post = self.post().await;
+        let (sender, news) = unbounded_channel();
+        let staying = Arc::clone(&post);
+        tokio::spawn(async move { staying.stay(sender).await });
+        (post, news)
+    }
+
+    pub fn invite(&self) -> Invitation {
+        self.state().invite().unwrap().unwrap()
+    }
+}
+
+pub fn framed(message: &Value) -> Vec<u8> {
+    let bytes = serde_json::to_vec(message).unwrap();
+    [&u32::try_from(bytes.len()).unwrap().to_be_bytes()[..], &bytes].concat()
+}
+
+pub struct Stranger {
+    pub name: &'static str,
+    connection: Connection,
+    _endpoint: Endpoint,
+}
+
+impl Stranger {
+    pub async fn holding(code: &Code) -> Self {
+        let text = code.to_string();
+        let mut parts = text.strip_prefix("LIFE:").unwrap().split('/');
+        let id = EndpointId::from_z32(&parts.next().unwrap().to_ascii_lowercase()).unwrap();
+        let at = parts.skip(1).map(|part| TransportAddr::Ip(part.parse().unwrap()));
+        let endpoint = Endpoint::builder(presets::Minimal).relay_mode(RelayMode::Disabled);
+        let endpoint = endpoint.bind().await.unwrap();
+        let connection = endpoint.connect(EndpointAddr::from_parts(id, at), LANGUAGE).await.unwrap();
+        Self { name: "phone", connection, _endpoint: endpoint }
+    }
+
+    pub fn card(&self) -> Value {
+        json!({ "name": self.name, "at": [], "revision": 1 })
+    }
+
+    pub fn pair(&self, code: &Code) -> Value {
+        let text = code.to_string();
+        json!({ "say": "pair", "secret": text.split('/').nth(1).unwrap(), "card": self.card() })
+    }
+
+    pub fn sync(&self) -> Value {
+        json!({ "say": "sync", "card": self.card(), "held": [] })
+    }
+
+    pub fn parcel(&self, text: &str) -> Value {
+        self.parcel_written(text, Timestamp::now(), 0)
+    }
+
+    pub fn parcel_written(&self, text: &str, at: Timestamp, count: u32) -> Value {
+        let line = json!({
+            "id": format!("{at:.3}/{count}/{}", self.name), "by": "me", "do": "set", "kind": "entry",
+            "ref": text, "fields": { "type": "task", "text": text, "state": "open", "day": today() }
+        });
+        let month = at.strftime("%Y-%m").to_string();
+        let parcel = json!({ "device": self.name, "month": month, "lines": format!("{line}\n") });
+        json!({ "say": "parcel", "parcel": parcel })
+    }
+
+    pub async fn talk(&self) -> Talk {
+        let (send, recv) = self.connection.open_bi().await.unwrap();
+        Talk { send, recv }
+    }
+
+    pub async fn wait_until_cut_off(&self) {
+        timeout(Duration::from_secs(5), self.connection.closed()).await.unwrap();
+    }
+}
+
+pub struct Talk {
+    send: SendStream,
+    recv: RecvStream,
+}
+
+impl Talk {
+    pub async fn say(&mut self, message: &Value) {
+        self.send(&framed(message)).await.unwrap();
+    }
+
+    pub async fn say_half(&mut self, message: &Value) -> Vec<u8> {
+        let mut bytes = framed(message);
+        let rest = bytes.split_off(bytes.len() / 2);
+        self.send(&bytes).await.unwrap();
+        sleep(Duration::from_millis(500)).await;
+        rest
+    }
+
+    pub async fn send(&mut self, bytes: &[u8]) -> Result<(), iroh::endpoint::WriteError> {
+        self.send.write_all(bytes).await
+    }
+
+    pub async fn hear(&mut self) -> Option<Value> {
+        let hearing = async {
+            let mut length = [0; 4];
+            self.recv.read_exact(&mut length).await.ok()?;
+            let mut bytes = vec![0; u32::from_be_bytes(length) as usize];
+            self.recv.read_exact(&mut bytes).await.ok()?;
+            serde_json::from_slice(&bytes).ok()
+        };
+        timeout(PATIENCE, hearing).await.unwrap()
+    }
+}
+
+pub fn days(count: i64) -> SignedDuration {
+    SignedDuration::from_hours(24 * count)
+}
+
+pub struct OldLaptop {
+    pub code: Code,
+    _endpoint: Endpoint,
+}
+
+impl OldLaptop {
+    pub async fn stays() -> Self {
+        Self::speaking(LANGUAGE).await
+    }
+
+    pub async fn speaking(language: &[u8]) -> Self {
+        let endpoint = Endpoint::builder(presets::Minimal).relay_mode(RelayMode::Disabled);
+        let endpoint = endpoint.alpns(vec![language.to_vec()]).bind().await.unwrap();
+        let port = endpoint.bound_sockets().iter().find(|socket| socket.is_ipv4()).unwrap().port();
+        let code = format!("LIFE:{}/{}/127.0.0.1:{port}", endpoint.id().to_z32(), "0".repeat(32));
+        let staying = endpoint.clone();
+        tokio::spawn(async move {
+            let Ok(connection) = staying.accept().await.unwrap().await else { return };
+            while let Ok((send, recv)) = connection.accept_bi().await {
+                answer_as_before(Talk { send, recv }).await;
+            }
+        });
+        Self { code: code.parse().unwrap(), _endpoint: endpoint }
+    }
+}
+
+async fn answer_as_before(mut talk: Talk) {
+    let card = json!({ "name": "laptop", "at": [] });
+    if talk.hear().await.unwrap()["say"] == "pair" {
+        return talk.say(&json!({ "say": "welcome", "card": card })).await;
+    }
+    talk.say(&json!({ "say": "sync", "card": card, "held": [] })).await;
+    talk.say(&json!({ "say": "done", "added": 0 })).await;
+    while talk.hear().await.unwrap()["say"] != "done" {}
+    talk.say(&json!({ "say": "done", "added": 0 })).await;
+}
