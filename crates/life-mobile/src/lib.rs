@@ -9,7 +9,7 @@ mod typing;
 
 pub use birth::{Birth, BirthQuestion, Born, DayOffer};
 pub use life::{Life, LifeError, Measured, Reminder, Said, StepBack};
-pub use link::{Laptop, Link, LinkError, Met, is_a_code};
+pub use link::{Joined, Laptop, Link, LinkError, Met, is_a_code};
 pub use moment::*;
 pub use panel::*;
 pub use typing::*;

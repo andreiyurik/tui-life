@@ -700,6 +700,7 @@ impl Ui {
             self.apply_palette(palette);
         }
         let changed = self.0.store.borrow_mut().refresh();
+        self.put_right_after_a_wrong_clock();
         let now = (self.0.options.clock)().datetime();
         let shown = self.0.screen.with(|screen| screen.now);
         let new_minute =
@@ -721,6 +722,14 @@ impl Ui {
         self.watch_timer();
         self.show_reminder();
         self.follow_files();
+    }
+
+    fn put_right_after_a_wrong_clock(&self) {
+        let back = self.0.store.borrow_mut().put_right_after_a_wrong_clock();
+        if let Ok(Some(back)) = back {
+            self.reload();
+            self.complain(&back.told("laptop"));
+        }
     }
 
     fn apply_palette(&self, palette: Palette) {

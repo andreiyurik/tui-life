@@ -1,6 +1,7 @@
 package app.life.panel
 
 import androidx.test.platform.app.InstrumentationRegistry
+import app.life.core.Joined
 import app.life.core.Laptop
 import app.life.core.Life
 import app.life.core.LifeException
@@ -36,19 +37,24 @@ private class FakeLink : LinkInterface {
     val firstMeetingEnds = CountDownLatch(1)
     var laptop: Laptop? = null
     var refusal: LinkException? = null
+    var firstTrouble: LinkException? = null
+    var isForgottenMeanwhile = false
     var joined = "desktop"
+    var clock: String? = null
 
     override fun forget() = run { laptop = null }
 
-    override fun join(code: String): Met {
+    override fun join(code: String): Joined? {
+        refusal?.let { throw it }
+        if (isForgottenMeanwhile) return null
         laptop = laptopCalled(joined)
-        throw refusal ?: return Met(0, 0)
+        return Joined(firstTrouble, null)
     }
 
     override fun laptop(): Laptop? = laptop
 
     override fun sync(): Met? {
-        if (meetings.incrementAndGet() > 1) return Met(0, 0)
+        if (meetings.incrementAndGet() > 1) return Met(0, 0, clock)
         firstMeetingEnds.await()
         throw LinkException.NotReachable()
     }
@@ -62,11 +68,12 @@ class LaptopDeskTest {
 
     private val link = FakeLink()
     private var life: () -> Life = { phone.app.vault.real() }
+    private val told = mutableListOf<String>()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val desk by lazy {
         val rounds = Rounds(InstrumentationRegistry.getInstrumentation().targetContext)
         lateinit var laptops: LaptopDesk
-        laptops = LaptopDesk(scope, rounds, { link }, { life() }) { laptops.look(phone.today) }
+        laptops = LaptopDesk(scope, rounds, { link }, { life() }, { laptops.look(phone.today) }) { told += it }
         laptops
     }
 
@@ -100,7 +107,7 @@ class LaptopDeskTest {
 
     @Test
     fun aJoinCutAfterTheWelcomeCountsAsJoinedAndNotReachable() = within {
-        link.refusal = LinkException.NotReachable()
+        link.firstTrouble = LinkException.NotReachable()
         desk.join("LIFE:")
         val partner = desk.partner.first { it.joining == Joining.Done }
         assertEquals("desktop", partner.laptop?.name)
@@ -129,14 +136,51 @@ class LaptopDeskTest {
         link.laptop = laptopCalled("old")
         desk.look(phone.today)
         link.joined = "new"
-        link.refusal = LinkException.NotReachable()
+        link.firstTrouble = LinkException.NotReachable()
         desk.join("LIFE:")
         assertEquals("new", desk.partner.first { it.joining == Joining.Done }.laptop?.name)
     }
 
     @Test
+    fun theSameLaptopJoinedAgainIsToldAsJoinedWithTheTroubleOfItsFirstExchange() = within {
+        link.laptop = laptopCalled("desktop")
+        link.firstMeetingEnds.countDown()
+        desk.look(phone.today)
+        link.firstTrouble = LinkException.WrongDates("phone")
+        desk.join("LIFE:")
+        val partner = desk.partner.first { it.joining == Joining.Done }
+        assertTrue(partner.trouble is LinkException.WrongDates)
+        assertFalse(partner.isInSync)
+        link.refusal = LinkException.OldCode()
+        desk.join("LIFE:")
+        assertTrue(desk.partner.first { it.joining is Joining.Refused }.trouble is LinkException.WrongDates)
+    }
+
+    @Test
+    fun aClockThatWasPutRightDuringAMeetingIsTold() = within {
+        link.laptop = laptopCalled("desktop")
+        link.clock = "The clock of this phone was 3 days ahead"
+        link.firstMeetingEnds.countDown()
+        desk.meet()
+        assertTrue(desk.meet())
+        assertEquals(listOf("The clock of this phone was 3 days ahead"), told)
+    }
+
+    @Test
+    fun aFailedLookDoesNotSwitchTheHourlyWorkOff() {
+        assertFalse(desk.partner.value.isKnownToBeAlone)
+        life = { throw LifeException.Refused("the disk is gone") }
+        link.laptop = laptopCalled("desktop")
+        desk.look(phone.today)
+        assertFalse(desk.partner.value.isKnownToBeAlone)
+        link.laptop = null
+        desk.look(phone.today)
+        assertTrue(desk.partner.value.isKnownToBeAlone)
+    }
+
+    @Test
     fun aJoinThatIsForgottenBeforeItEndsLeavesNothingBehind() = within {
-        link.refusal = LinkException.Left()
+        link.isForgottenMeanwhile = true
         desk.join("LIFE:")
         val partner = desk.partner.first { it.joining == Joining.NotYet }
         assertNull(partner.trouble)

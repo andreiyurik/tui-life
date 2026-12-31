@@ -182,7 +182,7 @@ fn changes_made_apart_are_on_both_after_the_code_and_after_every_meeting() {
     assert_eq!(phone.waiting(), ["Later on the phone"]);
 
     let _staying = desk.stays();
-    assert_eq!(phone.link.sync(), Ok(Some(Met { got: 1, sent: 1 })));
+    assert_eq!(phone.link.sync(), Ok(Some(Met { got: 1, sent: 1, clock: None })));
     assert_eq!(phone.waiting(), Vec::<String>::new());
     assert_same_data(&desk, &phone);
     assert!(desk.has("Later on the phone") && phone.texts().contains(&"Later on the laptop".to_owned()));
@@ -302,10 +302,83 @@ fn a_year_set_wrong_on_the_phone_and_right_again_loses_no_change() {
     store.commit(Author::Me, vec![Change::create("entry", task)]).unwrap();
     phone.life.panel(*TODAY).unwrap();
     phone.add("In the right year");
-    let _staying = joined(&desk, &phone);
+    let _staying = desk.stays();
+    let (_inviting, code) = desk.shows_a_code();
+    let joined = phone.link.join(code).unwrap().unwrap();
+    assert_eq!(joined.trouble, None);
+    assert_eq!(joined.clock.unwrap(), told_of_a_year(2));
     assert_eq!((phone.waiting(), phone.texts().len()), (Vec::new(), 2));
     assert!(desk.has("In a wrong year") && desk.has("In the right year"));
     assert_same_data(&desk, &phone);
+}
+
+fn told_of_a_year(changes: usize) -> String {
+    let counted = if changes == 1 {
+        "1 change from then now counts".to_owned()
+    } else {
+        format!("{changes} changes from then now count")
+    };
+    format!("The clock of this phone was about a year ahead. {counted} as made today.")
+}
+
+fn renamed(root: &Path, device: &str, reference: &str, text: &str, clock: fn() -> Timestamp) {
+    let mut store = Store::open(root, device).unwrap().with_clock(clock);
+    store.commit(Author::Me, vec![Change::set("entry", reference, fields! { "text": text })]).unwrap();
+}
+
+#[test]
+fn after_a_wrong_year_a_change_counts_from_the_first_opening_and_not_from_the_next_sync() {
+    let (desk, phone) = (Desk::new(), Phone::named("phone-one"));
+    desk.adds("First name");
+    desk.adds("Second name");
+    let _staying = joined(&desk, &phone);
+    let reference = |text: &str| -> String {
+        let home = phone.life.panel(*TODAY).unwrap().home;
+        home.offers.into_iter().find(|offer| offer.text == text).unwrap().reference
+    };
+    let (first, second) = (reference("First name"), reference("Second name"));
+    let (here, there) = (phone.folder.path().join("life"), desk.folder.path().join("life"));
+
+    renamed(&here, phone.name, &first, "First of the phone", a_year_ahead);
+    renamed(&here, phone.name, &second, "Second of the phone", a_year_ahead);
+    renamed(&there, "desktop", &second, "Second of the laptop", Timestamp::now);
+    sleep(Duration::from_millis(5));
+    phone.life.panel(*TODAY).unwrap();
+    assert_eq!(phone.life.put_right_after_a_wrong_clock(), Ok(Some(told_of_a_year(2))));
+    assert_eq!(phone.life.put_right_after_a_wrong_clock(), Ok(None));
+    sleep(Duration::from_millis(5));
+    renamed(&there, "desktop", &first, "First of the laptop", Timestamp::now);
+
+    phone.link.sync().unwrap();
+    assert_eq!(phone.texts(), ["First of the laptop", "Second of the phone"]);
+    assert_same_data(&desk, &phone);
+}
+
+#[test]
+fn the_laptop_tells_that_its_clock_was_ahead() {
+    let desk = Desk::new();
+    desk.adds("Before");
+    let mut store = Store::open(desk.folder.path().join("life"), "desktop").unwrap().with_clock(a_year_ahead);
+    let task = fields! { "type": "task", "text": "In a wrong year", "state": "open", "day": *TODAY };
+    store.commit(Author::Me, vec![Change::create("entry", task)]).unwrap();
+    let output = desk.life(&["show", "today"]).output().unwrap();
+    let told = String::from_utf8(output.stderr).unwrap();
+    assert!(told.contains("The clock of this laptop was about a year ahead. 1 change from then"), "{told}");
+    assert!(desk.says(&["check"]).contains("0 problems"));
+}
+
+#[test]
+fn the_same_laptop_joined_again_says_what_went_wrong_in_the_first_exchange() {
+    let (desk, phone) = (Desk::new(), Phone::named("phone-one"));
+    let _staying = joined(&desk, &phone);
+    let blocked = desk.folder.path().join("life/events/phone-one");
+    phone.add("Call");
+    fs::create_dir_all(blocked.parent().unwrap()).unwrap();
+    fs::write(&blocked, "in the way").unwrap();
+    let (_inviting, code) = desk.shows_a_code();
+    let joined = phone.link.join(code).unwrap().unwrap();
+    assert_eq!(joined.trouble, Some(LinkError::LaptopCannotSave));
+    assert_eq!(phone.laptop().name, "desktop");
 }
 
 #[test]

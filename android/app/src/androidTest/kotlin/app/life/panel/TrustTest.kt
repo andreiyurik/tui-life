@@ -8,9 +8,13 @@ import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import app.life.core.Care
 import java.io.File
+import java.time.Instant
+import java.time.format.DateTimeFormatter
+import java.time.temporal.ChronoUnit
 import java.util.concurrent.CountDownLatch
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -253,5 +257,20 @@ class TrustTest {
         phone.tapNamed("Close")
         phone.see("What do you want in a few years?")
         phone.see("state")
+    }
+
+    @Test
+    fun aClockThatWasAYearAheadIsToldOnceAndLosesNothing() {
+        phone.has("Buy film")
+        val log = File(phone.app.filesDir, "life/events/${phone.device()}").walk().first { it.extension == "jsonl" }
+        val inAYear = Instant.now().plus(365, ChronoUnit.DAYS).truncatedTo(ChronoUnit.MILLIS)
+        val id = DateTimeFormatter.ISO_INSTANT.format(inAYear) + "/0/${phone.device()}"
+        val task = """{"type":"task","text":"Call Anna","state":"open","day":"${phone.today}"}"""
+        log.appendText("""{"id":"$id","by":"me","do":"set","kind":"entry","ref":"anna","fields":$task}""" + "\n")
+        phone.app.begin()
+        phone.launch()
+        phone.see("The clock of this phone was about a year ahead. 1 change from then now counts as made today.")
+        phone.see("Call Anna")
+        assertNull(phone.app.vault.real().putRightAfterAWrongClock())
     }
 }

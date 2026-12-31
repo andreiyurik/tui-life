@@ -46,6 +46,7 @@ impl From<life_core::Error> for LifeError {
     }
 }
 
+pub(crate) const THIS: &str = "phone";
 const UNDONE: &str = "Undone";
 const NEEDS_A_NAME: &str = "A name with a letter or a digit is enough";
 
@@ -228,6 +229,13 @@ impl Life {
         demo::fill(&mut desk.store, today)?;
         desk.seen = None;
         Ok(())
+    }
+
+    pub fn put_right_after_a_wrong_clock(&self) -> Result<Option<String>, LifeError> {
+        let mut desk = self.desk();
+        let back = desk.store.put_right_after_a_wrong_clock()?;
+        desk.seen = None;
+        Ok(back.map(|back| back.told(THIS)))
     }
 
     pub fn panel(&self, today: Date) -> Result<Panel, LifeError> {

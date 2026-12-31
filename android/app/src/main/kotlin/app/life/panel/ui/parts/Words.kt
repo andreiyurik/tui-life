@@ -70,7 +70,6 @@ fun LinkException.told(laptop: String?): Told {
                 "On the laptop, see the names:",
             SEE_DEVICES,
         )
-        is LinkException.Left -> Told("The laptop is forgotten", "To share again, type this on the laptop:", SHOW_A_CODE)
         is LinkException.Broken -> Told("The sync stopped", "$NOTHING_IS_LOST Try again. Life said: $reason")
     }
 }
