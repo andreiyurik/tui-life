@@ -3,11 +3,13 @@ use crate::clock::Stamp;
 use crate::error::Result;
 use crate::event::{Action, Author, Event};
 use crate::schema;
+use crate::text::shortened;
 use std::collections::{BTreeMap, BTreeSet};
 use std::hash::{BuildHasher, RandomState};
 
 const LEAST_LEAP: u32 = 1 << 20;
 const RANGE_OF_LEAPS: u64 = 1 << 28;
+const LETTERS_OF_A_TITLE: usize = 50;
 const TITLES: [&str; 3] = ["text", "title", "name"];
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -116,7 +118,7 @@ impl Store {
         let fields = self.record(kind, reference).map(|record| &record.fields);
         let title = fields.and_then(|fields| TITLES.iter().find_map(|name| fields.get(*name)?.as_str()));
         match title {
-            Some(title) => format!("\"{title}\""),
+            Some(title) => format!("\"{}\"", shortened(title, LETTERS_OF_A_TITLE)),
             None => format!("{} {reference}", kind.replace('_', " ")),
         }
     }

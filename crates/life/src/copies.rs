@@ -7,7 +7,6 @@ use life_core::files::{size_told, text_of_path};
 use life_core::location::{Location, own_folder, state_folder};
 use life_core::need::counted;
 use life_core::restore::{self, Outlook, Restored, Source, Stopped};
-use life_core::text::shortened;
 use life_core::{Snapshot, Store, export};
 use life_sync::ago;
 use serde_json::json;
@@ -17,7 +16,6 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 const TITLES_NAMED: usize = 3;
-const LETTERS_OF_A_TITLE: usize = 50;
 const YES: &str = "yes";
 const NOT_IN_A_COPY: &str = "Not in the copy: keys, the list of your devices and the settings of this computer, and files that Life only points to.";
 
@@ -61,7 +59,7 @@ pub fn back_up(
     let origin = Origin { root: &location.root, device: &location.device, settings: &settings };
     let made = place_for(folder).and_then(|place| make(origin, &place, Why::Asked, &Zoned::now()));
     let made = made.map_err(|problem| {
-        format!("No copy was made: {problem}.\nYour data and the older copies are as they were.")
+        format!("No copy was made: {problem}\nYour data and the older copies are as they were.")
     })?;
     if wants_json {
         say_json(&as_json(&made.copy, None));
@@ -215,8 +213,7 @@ fn told_source(source: &Source) -> String {
 }
 
 fn some_of(what: &str, titles: &[String]) -> Option<String> {
-    let named = titles.iter().take(TITLES_NAMED).map(|title| shortened(title, LETTERS_OF_A_TITLE));
-    let named = named.collect::<Vec<_>>().join(", ");
+    let named = titles[..titles.len().min(TITLES_NAMED)].join(", ");
     let more = titles.len().saturating_sub(TITLES_NAMED);
     let more = if more > 0 { format!(" and {more} more") } else { String::new() };
     (!titles.is_empty())
@@ -250,10 +247,12 @@ fn say_outlook(outlook: &Outlook, location: &Location, others: &[String]) {
     if outlook.of_a_newer_life > 0 {
         let things = counted(outlook.of_a_newer_life as i64, "thing");
         say(format!(
-            "{things} written by a newer Life cannot be read here. They stay as they are. Better update Life first."
+            "A newer Life wrote {things} that this one cannot read. That stays as it is now. Better update Life first."
         ));
     }
-    say("What you have now is copied first and stays until you delete it. Life may stay open.");
+    if outlook.had_data {
+        say("What you have now is copied first and stays until you delete it. Life may stay open.");
+    }
     if let Some(told) = told_to_the_others(outlook.had_data, others) {
         say(told);
     }

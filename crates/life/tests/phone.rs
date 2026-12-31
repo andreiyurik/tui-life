@@ -4,7 +4,7 @@ use life_core::{Author, Change, Store, fields};
 use life_mobile::{DataHealth, Laptop, Life, Link, LinkError, Met};
 use life_sync::{Reach, State};
 use std::fs;
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, LazyLock};
@@ -187,6 +187,37 @@ fn changes_made_apart_are_on_both_after_the_code_and_after_every_meeting() {
     assert_eq!(phone.waiting(), Vec::<String>::new());
     assert_same_data(&desk, &phone);
     assert!(desk.has("Later on the phone") && phone.texts().contains(&"Later on the laptop".to_owned()));
+}
+
+fn says_yes_to_restore(desk: &Desk) -> String {
+    let mut restore = desk.life(&["restore"]);
+    let mut restore = restore.stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+    restore.stdin.take().unwrap().write_all(b"yes\n").unwrap();
+    let output = restore.wait_with_output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    String::from_utf8(output.stdout).unwrap()
+}
+
+#[test]
+fn a_restore_while_the_laptop_syncs_reaches_the_phone_and_says_so_before() {
+    let (desk, phone) = (Desk::new(), Phone::named("phone-restored"));
+    desk.adds("In the copy");
+    let _staying = joined(&desk, &phone);
+    desk.says(&["backup"]);
+    desk.adds("Later on the laptop");
+    phone.add("Later on the phone");
+    phone.link.sync().unwrap();
+    phone.add("Not sent yet");
+    let told = says_yes_to_restore(&desk);
+    assert!(told.contains("Your other devices (phone-restored) go back too"), "{told}");
+    phone.link.sync().unwrap();
+    phone.link.sync().unwrap();
+    assert_eq!(phone.texts(), ["In the copy", "Not sent yet"]);
+    assert_same_data(&desk, &phone);
+
+    fs::remove_dir_all(desk.folder.path().join("life")).unwrap();
+    let told = says_yes_to_restore(&desk);
+    assert!(told.contains("so afterwards you have the newest again"), "{told}");
 }
 
 const MANY: usize = 16;

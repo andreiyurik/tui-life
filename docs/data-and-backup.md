@@ -34,27 +34,34 @@ The view of each list, how it is grouped, sorted and folded, what the Calendar s
 
 ### Copy and restore
 
-Everything you wrote is in one folder, so a copy of `~/life` is a whole backup. Each copy gets a name with the date and time, and the last line checks it:
-
 ```sh
-copy=~/life-copy-$(date +%Y-%m-%d-%H%M%S) &&
-cp -aT ~/life/ "$copy" &&
-LIFE_DIR="$copy" life check
+life backup
 ```
 
-To go back to a copy, first close Life everywhere: every window, `life sync` if it runs, and the reminders with `systemctl --user stop life-remind.service`. Then write the name of your copy in the first line and run the whole block. It puts the present folder aside under a name with the date and time, where it stays until you delete it yourself. When a step fails, the next ones do not run:
+copies everything of your data folder: the changes of all devices, damaged lines and lines of a wrong clock that were kept aside, what an assistant waits for, and any file you put there. The copy is read back and compared byte by byte before it counts. Life, the reminders and the sync may go on meanwhile. After a power cut or on a full disk there is no half copy that looks whole. Copies are in `~/.local/share/life/backups`, readable only by you. They are not encrypted.
+
+| Command | What it does |
+| --- | --- |
+| `life backup` | A copy on this computer |
+| `life backup /run/media/me/USB` | A copy in the folder `life-backups` of another disk. This is the one that helps when the computer is lost |
+| `life backup list` | Every copy, and whether it is still whole. With a folder after it, the copies there |
+| `life restore` | Goes back to the newest whole copy |
+| `life restore <copy>` | Goes back to the copy you name, by its name in the list, its folder, or the folder of the disk it is on. A copy of `~/life` made by hand works too |
+
+**Not in a copy:** keys, the list of your devices and the settings of this computer, because they are outside your data. Files and folders that a project only points to are not copied either, nor are links to other places. A new computer joins your phone with a new code.
+
+**Old copies** go by themselves: one for each of the last 7 days, 4 weeks and 12 months that have a copy stays, and everything of the last 2 days. Life removes only a copy that has its seal, `life-copy.json`, and is byte by byte what Life wrote. A copy to which you added a file stays. When your data has a damaged line, or fewer changes than an older copy, Life makes the copy, says so and removes nothing.
+
+**A restore** first shows what would come back, go away and change, and waits for `yes`. Then it copies what you have now under a name such as `before-restore-2026-12-31-193000`. This copy is never removed by Life. The changes made after the copy are not deleted: Life takes them back with new lines, like pressing `u` once for each of them, and adds the lines that are missing here. So Life may stay open, nobody's line is overwritten, and `life restore before-restore-2026-12-31-193000` goes back to how it was before. When it stops half way, run it again.
+
+**Your other devices** go back too, at their next sync, because a restore is made of new changes. Only what was written there and had not come to this computer yet stays. It is different when the data folder is gone completely: then Life knows nothing of the newer changes, and those that your other devices have come back at the next sync, so you have the newest again. `life restore` says before it asks which of the two will happen.
+
+If the present data is on a disk that is away, Life does not make a new folder in its place and says so. `life check` ends with a line about the last backup on this computer.
+
+### To read everything without Life
 
 ```sh
-copy=~/life-copy-2026-12-28-193000 &&
-ls "$copy/events" &&
-folder=$(realpath ~/life) &&
-mv -vT "$folder" "$folder-before-$(date +%Y-%m-%d-%H%M%S)" &&
-cp -aT "$copy" "$folder" &&
-life check
+life export
 ```
 
-When `~/life` is gone completely, there is nothing to put aside, so run only the `cp` line, with the name of your copy: `cp -aT ~/life-copy-2026-12-28-193000 ~/life`.
-
-The block also works when `~/life` is a link to a folder in another place. Then open Life again and start the reminders with `systemctl --user start life-remind.service`.
-
-An open Life says that its folder is gone, and shows the restored data a moment after it is back. When something can't be saved, the line you typed stays open and the reason stands below it.
+writes all your data as Markdown into `~/life-export`, or into the folder you name: goals, tasks, projects, money, health, habits, journal, library and focus time. Begin with `README.md` there. Each file has a summary, and below it every record with all of its fields, for a person or an LLM. It is a copy to read: what you change there does not come back into Life. The next export replaces the folder, but only when it is exactly as Life wrote it. Life never writes into a folder it did not make. Of a link only the name of the site is told, since an address can open a private page.

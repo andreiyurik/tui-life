@@ -91,7 +91,7 @@ fn private_file(path: &Path) -> std::io::Result<File> {
 impl Draft {
     pub fn begin(kind: Kind, place: &Path, name: &str) -> Result<Self> {
         let folder = hidden(place, name, UNFINISHED);
-        DirBuilder::new().mode(0o700).create(&folder).map_err(Error::io(&folder))?;
+        DirBuilder::new().mode(0o700).create(&folder).map_err(Error::io(place))?;
         let draft = Self {
             kind,
             name: name.to_owned(),

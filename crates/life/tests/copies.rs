@@ -1,0 +1,134 @@
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output, Stdio};
+use tempfile::TempDir;
+
+struct Computer {
+    home: TempDir,
+}
+
+impl Computer {
+    fn new() -> Self {
+        Self { home: TempDir::new().unwrap() }
+    }
+
+    fn path(&self, name: &str) -> PathBuf {
+        self.home.path().join(name)
+    }
+
+    fn command(&self, arguments: &[&str]) -> Command {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_life"));
+        self.settle(command.args(arguments));
+        command
+    }
+
+    fn settle(&self, command: &mut Command) {
+        command
+            .env("HOME", self.home.path())
+            .env("LIFE_DIR", self.path("life"))
+            .env("LIFE_DEVICE", "desktop")
+            .env("XDG_STATE_HOME", self.path("state"))
+            .env("XDG_DATA_HOME", self.path("share"))
+            .env("XDG_CONFIG_HOME", self.path("config"));
+    }
+
+    fn life(&self, arguments: &[&str]) -> Output {
+        self.command(arguments).output().unwrap()
+    }
+
+    fn says(&self, arguments: &[&str]) -> String {
+        let output = self.life(arguments);
+        assert!(output.status.success(), "{output:?}");
+        text(&output.stdout)
+    }
+
+    fn answers(&self, arguments: &[&str], answer: &str) -> Output {
+        let mut command = self.command(arguments);
+        let command = command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        let mut child = command.spawn().unwrap();
+        child.stdin.take().unwrap().write_all(answer.as_bytes()).unwrap();
+        child.wait_with_output().unwrap()
+    }
+}
+
+fn text(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes).into_owned()
+}
+
+fn names_in(folder: &Path) -> Vec<String> {
+    let names = std::fs::read_dir(folder).unwrap();
+    let names = names.map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned());
+    names.filter(|name| name != ".lock").collect()
+}
+
+#[test]
+fn one_command_copies_and_one_restores_after_a_yes() {
+    let computer = Computer::new();
+    computer.says(&["add", "Call Marta"]);
+    assert!(computer.says(&["check"]).contains("no backup on this computer yet"));
+    let copied = computer.says(&["backup"]);
+    assert!(copied.contains("Copied and read back: 1 change") && copied.contains("Not in the copy: keys"));
+    assert!(computer.says(&["check"]).contains("last backup on this computer: just now"));
+    assert!(computer.says(&["backup", "list"]).contains("whole"));
+    computer.says(&["add", "A mistake"]);
+
+    let refused = text(&computer.answers(&["restore"], "").stdout);
+    assert!(refused.contains("go away: 1 thing, \"A mistake\"") && refused.contains("Nothing was changed"));
+    assert!(computer.says(&["today"]).contains("A mistake"));
+
+    let restored = text(&computer.answers(&["restore"], "yes\n").stdout);
+    assert!(restored.contains("Restored") && !restored.contains("other devices"), "{restored}");
+    let today = computer.says(&["today"]);
+    assert!(today.contains("Call Marta") && !today.contains("A mistake"), "{today}");
+
+    let how = restored.lines().find_map(|line| line.strip_prefix("To go back to that: life ")).unwrap();
+    let how: Vec<&str> = how.split(' ').collect();
+    assert!(text(&computer.answers(&how, "yes\n").stdout).contains("Restored"));
+    assert!(computer.says(&["today"]).contains("A mistake"));
+}
+
+#[test]
+fn a_backup_without_room_says_so_and_leaves_no_half_copy() {
+    let computer = Computer::new();
+    computer.says(&["add", &"long ".repeat(400)]);
+    let mut command = Command::new("sh");
+    let line = "trap '' XFSZ; ulimit -f 1; exec \"$0\" backup";
+    computer.settle(command.args(["-c", line, env!("CARGO_BIN_EXE_life")]));
+    let output = command.output().unwrap();
+    let said = text(&output.stderr);
+    assert!(!output.status.success() && said.contains("No copy was made: the file cannot grow"), "{said}");
+    assert_eq!(names_in(&computer.path("share/life/backups")), Vec::<String>::new());
+}
+
+#[test]
+fn a_copy_on_another_disk_is_restored_by_the_folder_of_the_disk() {
+    let computer = Computer::new();
+    computer.says(&["add", "Call Marta"]);
+    let usb = computer.path("usb");
+    let usb = usb.to_str().unwrap();
+    let away = text(&computer.life(&["backup", usb]).stderr);
+    assert!(away.contains("Is its disk connected?"), "{away}");
+    std::fs::create_dir(usb).unwrap();
+    assert!(computer.says(&["backup", usb]).contains("not encrypted"));
+    assert_eq!(names_in(Path::new(usb)), ["life-backups"]);
+    std::fs::rename(computer.path("life"), computer.path("lost")).unwrap();
+    let restored = text(&computer.answers(&["restore", usb], "yes\n").stdout);
+    assert!(restored.contains("There is no data in ~/life now"), "{restored}");
+    assert!(computer.says(&["today"]).contains("Call Marta"));
+}
+
+#[test]
+fn an_assistant_neither_restores_nor_exports_and_an_export_has_a_first_page() {
+    let computer = Computer::new();
+    computer.says(&["add", "Call Marta"]);
+    for command in ["restore", "export"] {
+        let refused = computer.life(&[command, "--llm"]);
+        assert!(!refused.status.success() && text(&refused.stderr).contains("only the person"));
+    }
+    assert!(computer.says(&["export"]).contains("~/life-export"));
+    let first = std::fs::read_to_string(computer.path("life-export/README.md")).unwrap();
+    assert!(first.contains("only a copy"), "{first}");
+    std::fs::rename(computer.path("life"), computer.path("lost")).unwrap();
+    assert!(!computer.life(&["export"]).status.success());
+    assert!(!computer.path("life").exists());
+}
