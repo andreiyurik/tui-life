@@ -12,6 +12,7 @@ import app.life.panel.data.Partner
 import app.life.panel.sync.HOURLY_ROUND
 import app.life.panel.sync.LaptopWorker
 import app.life.panel.sync.NEXT_ROUND
+import java.io.File
 import java.io.IOException
 import java.net.InetSocketAddress
 import java.net.Socket
@@ -216,6 +217,20 @@ class LaptopTest {
         phone.tap("Type the code")
         joinWith(SampleLaptop.ask("code"))
         waitUntilJoined()
+    }
+
+    @Test
+    fun aLineThatIsTooNewForTheLaptopIsKeptAndTold() {
+        phone.has("Buy film")
+        val log = File(phone.app.filesDir, "life/events/${phone.device()}").walk().first { it.extension == "jsonl" }
+        val id = "2026-12-27T13:00:00.000Z/0/${phone.device()}"
+        log.appendText("""{"id":"$id","by":"me","do":"set","kind":"wish","ref":"fly","fields":{"title":"Fly"}}""" + "\n")
+        joinAndOpenToday()
+        phone.tapNamed("More")
+        phone.see("1 change came from a newer Life")
+        phone.tapExactly("Laptop")
+        phone.see("1 change will show on desktop after you update Life there. Nothing is lost.")
+        assertTrue(SampleLaptop.has("wish"))
     }
 
     @Test

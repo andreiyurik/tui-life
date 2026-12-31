@@ -80,9 +80,7 @@ private fun rememberJoin(actions: LifeActions): Pair<Joining, (String) -> Unit> 
 
 @Composable
 private fun WhyDevicesNearby() {
-    val context = LocalContext.current
-    val mustAsk = remember(context) { context.mustAskAboutDevicesNearby() }
-    if (mustAsk) {
+    if (LocalContext.current.mustAskAboutDevicesNearby()) {
         Text(
             "Android asks about devices nearby: Life looks only for your laptop.",
             style = Type.note,
@@ -95,29 +93,32 @@ private fun WhyDevicesNearby() {
 fun ColumnScope.ScanPage(actions: LifeActions) {
     val palette = LifeTheme.palette
     val (joining, join) = rememberJoin(actions)
-    var found by rememberSaveable { mutableStateOf<String?>(null) }
+    var lastRead by rememberSaveable { mutableStateOf<String?>(null) }
+    var isRead by remember { mutableStateOf(false) }
     var tooOld by rememberSaveable { mutableStateOf<String?>(null) }
     var isAnotherCode by rememberSaveable { mutableStateOf(false) }
     val refusal = (joining as? Joining.Refused)?.why
+    val isFound = isRead || joining == Joining.Trying
 
     fun read(text: String) {
-        if (found != null || text == tooOld) return
+        if (isFound || refusal != null || text == tooOld) return
         isAnotherCode = !isACode(text)
         if (isAnotherCode) return
-        found = text
+        isRead = true
+        lastRead = text
         join(text)
     }
 
     fun scanAgain() {
-        tooOld = found.takeIf { refusal is LinkException.OldCode }
-        found = null
+        tooOld = lastRead.takeIf { refusal is LinkException.OldCode }
+        isRead = false
         isAnotherCode = false
         actions.desk.laptops.beginJoining()
     }
 
     val frame = when {
         refusal != null -> palette.bad
-        found != null -> palette.good
+        isFound -> palette.good
         else -> palette.bright
     }
     Box(Modifier.weight(1f).fillMaxWidth().clipToBounds()) {
@@ -139,14 +140,14 @@ fun ColumnScope.ScanPage(actions: LifeActions) {
                 val again = if (refusal is LinkException.OldCode) "Scan the new code" else "Try again"
                 LifeButton(again, ::scanAgain, Modifier.fillMaxWidth())
             }
-            found != null -> {
+            isFound -> {
                 Say(Told("Found it", "Joining the laptop"))
                 WhyDevicesNearby()
             }
             isAnotherCode -> Say(LinkException.NotACode().told(null))
             else -> Say(Told("Point at the laptop", "The code is on its screen"))
         }
-        if (found == null || refusal != null) {
+        if (!isFound || refusal != null) {
             LifeButton("Type the code", { actions.joinByTyping() }, Modifier.fillMaxWidth(), ButtonLook.Line)
         }
     }
