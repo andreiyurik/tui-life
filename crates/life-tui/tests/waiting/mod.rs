@@ -1,7 +1,7 @@
 use super::voice::Daemon;
 use super::*;
-use life_agent::outside::{Client, waits_instead};
 use life_core::waiting::{Answer as Became, Question, Waiting};
+use life_tools::outside::{Client, waits_instead};
 use life_tui::consent::Consent;
 
 const APP: &str = "claude-desktop";

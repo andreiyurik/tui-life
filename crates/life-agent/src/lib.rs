@@ -1,14 +1,9 @@
 pub mod agent;
-pub mod consent;
-pub mod describe;
 pub mod desk;
 pub mod garmin;
 pub mod keys;
 pub mod on_this_computer;
-pub mod outside;
-pub mod person;
 pub mod preferences;
 pub mod provider;
 pub mod server;
 pub mod session;
-pub mod tools;

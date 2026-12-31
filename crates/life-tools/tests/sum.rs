@@ -1,5 +1,5 @@
-use life_agent::describe::sum_of;
 use life_core::{Author, Change, Store, fields};
+use life_tools::describe::sum_of;
 use tempfile::TempDir;
 
 #[test]

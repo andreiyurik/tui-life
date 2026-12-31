@@ -1,6 +1,6 @@
 use life_agent::on_this_computer::OnThisComputer;
 use life_agent::server::serve;
-use life_agent::tools::Tools;
+use life_tools::tools::Tools;
 use serde_json::{Map, Value, json};
 use std::env;
 use std::io::{self, IsTerminal};

@@ -8,6 +8,7 @@ publish.workspace = true
 
 [dependencies]
 life-core.workspace = true
+life-tools.workspace = true
 life-agent.workspace = true
 life-sync.workspace = true
 jiff.workspace = true

@@ -2023,6 +2023,7 @@ dependencies = [
  "life-core",
  "life-mobile",
  "life-sync",
+ "life-tools",
  "serde_json",
  "tempfile",
  "tokio",
@@ -2035,6 +2036,7 @@ dependencies = [
  "anthropic",
  "jiff",
  "life-core",
+ "life-tools",
  "reqwest",
  "rust_decimal",
  "serde",
@@ -2085,6 +2087,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "life-tools"
+version = "0.1.0"
+dependencies = [
+ "jiff",
+ "life-core",
+ "rust_decimal",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "life-tui"
 version = "0.1.0"
 dependencies = [
@@ -2095,6 +2109,7 @@ dependencies = [
  "jiff",
  "life-agent",
  "life-core",
+ "life-tools",
  "opentui",
  "rust_decimal",
  "rustix",

@@ -1,9 +1,9 @@
 use crate::canvas::{Area, Canvas, Ink};
 use crate::chips::{Chip, chip, placed, width_of};
 use crate::screen::{Hit, Screen};
-use life_agent::outside::ToldNow;
 use life_core::need::counted;
 use life_core::waiting::Question;
+use life_tools::outside::ToldNow;
 use std::cell::Cell;
 
 const WIDTH: i32 = 76;

@@ -1,13 +1,13 @@
 use jiff::ToSpan;
 use life_agent::desk::{Desk, Note};
 use life_agent::on_this_computer::OnThisComputer;
-use life_agent::outside::Client;
-use life_agent::person::Answer;
 use life_agent::server::serve;
-use life_agent::tools::{TOOLS, Tools};
 use life_core::caller::Caller;
 use life_core::location::Location;
 use life_core::{Author, Change, Snapshot, Store, demo, fields, short};
+use life_tools::outside::Client;
+use life_tools::person::Answer;
+use life_tools::tools::{TOOLS, Tools};
 use serde_json::{Value, json};
 use std::io::{self, Write};
 use std::sync::{Arc, Mutex, mpsc};

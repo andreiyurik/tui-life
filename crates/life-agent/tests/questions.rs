@@ -1,10 +1,10 @@
 #[path = "questions/set.rs"]
 mod set;
 
-use life_agent::tools::Tools;
 use life_core::Store;
 use life_core::location::Location;
 use life_core::waiting::Waiting;
+use life_tools::tools::Tools;
 use serde_json::{Value, json};
 use set::{Changes, Life, QUESTIONS, Question};
 use std::collections::BTreeSet;

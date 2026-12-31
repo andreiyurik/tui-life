@@ -12,9 +12,6 @@ use jiff::civil::Date;
 use jiff::{Timestamp, Zoned};
 use life_agent::garmin::Garmin;
 use life_agent::keys::Keys;
-use life_agent::outside::{
-    self, ANSWER_IN_LIFE, Client, all_that_waits, told_of_waiting, told_that_it_waits,
-};
 use life_agent::preferences::Preferences;
 use life_core::action::{as_meant_or_told, one_star_a_day};
 use life_core::caller::Caller;
@@ -32,6 +29,9 @@ use life_core::short::record;
 use life_core::store::SetAside;
 use life_core::waiting::{ON_THE_COMMAND_LINE, Waiting, in_one_line};
 use life_core::{Author, Change, Origin, Snapshot, Store, schema, short};
+use life_tools::outside::{
+    self, ANSWER_IN_LIFE, Client, all_that_waits, told_of_waiting, told_that_it_waits,
+};
 use output::{complain, say, say_as_it_is_laid_out, say_json, say_json_line};
 use std::error::Error;
 use std::io::{self, Read};
