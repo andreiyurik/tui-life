@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
+import ctypes
 import os
 import re
+import signal
 import socketserver
 import subprocess
 import sys
@@ -8,7 +10,17 @@ import tempfile
 from pathlib import Path
 
 PORT = 8790
+END_WITH_THE_PARENT = 1
+LIBC = ctypes.CDLL(None)
 LIFE = Path(__file__).resolve().parent.parent / "target" / "debug" / "life"
+
+
+def end_with_the_parent():
+    LIBC.prctl(END_WITH_THE_PARENT, signal.SIGKILL)
+
+
+def end(*_):
+    sys.exit(0)
 
 
 class Laptop:
@@ -30,7 +42,12 @@ class Laptop:
 
     def start(self, *words):
         return subprocess.Popen(
-            [LIFE, *words], env=self.env, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True
+            [LIFE, *words],
+            env=self.env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+            preexec_fn=end_with_the_parent,
         )
 
     def stay(self):
@@ -77,6 +94,8 @@ class Asked(socketserver.StreamRequestHandler):
 samples = Path(sys.argv[1]).resolve()
 samples.mkdir(parents=True, exist_ok=True)
 laptop = Laptop(samples)
+for ending in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+    signal.signal(ending, end)
 socketserver.TCPServer.allow_reuse_address = True
 with socketserver.TCPServer(("127.0.0.1", PORT), Asked) as server:
     try:

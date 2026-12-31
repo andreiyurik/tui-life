@@ -1,8 +1,21 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
+adb=$(command -v adb || echo "${ANDROID_HOME:-$HOME/Android/Sdk}/platform-tools/adb")
+had_adb=$(pgrep -x adb || true)
+started=()
+finish() {
+    trap '' INT TERM HUP
+    for one in "${started[@]}"; do kill "$one" 2>/dev/null || true; done
+    wait
+    if [ -z "$had_adb" ]; then "$adb" kill-server 2>/dev/null || true; fi
+}
+trap finish EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM HUP
 cargo build -p life
 scripts/sample-laptop.py target/sample-laptops &
-laptop=$!
-trap 'kill "$laptop"' EXIT
-android/gradlew -p android :app:connectedDebugAndroidTest "$@"
+started+=($!)
+android/gradlew --no-daemon -p android :app:connectedDebugAndroidTest "$@" &
+started+=($!)
+wait "$!"
