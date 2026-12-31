@@ -245,8 +245,8 @@ fn the_guide_has_topics_and_a_refused_change_names_one() {
 }
 
 const NEVER_TOLD: &str = "SECRETKEY";
-const HOME_TOWN: &str = r#"{"name":"Zanzibar","latitude":-6.2,"longitude":39.2}"#;
-const SIGNS_OF_HOME: [&str; 3] = ["Zanzibar", "39.2", "place.json"];
+const HOME_TOWN: &str = r#"{"name":"Zanzibar","latitude":-6.2,"longitude":139.2}"#;
+const SIGNS_OF_HOME: [&str; 3] = ["Zanzibar", "139.2", "place.json"];
 
 fn live_in_zanzibar(folder: &Path) {
     let place: Place = serde_json::from_str(HOME_TOWN).unwrap();
