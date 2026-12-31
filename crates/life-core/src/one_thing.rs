@@ -10,6 +10,9 @@ use std::cmp::Reverse;
 use std::collections::BTreeSet;
 
 pub const MOST_OFFERED: usize = 3;
+pub const ASKS_TODAY: &str = "What is the one thing today?";
+pub const ASKS_NOW: &str = "What is the one thing now?";
+pub const ASKS_TOMORROW: &str = "What is tomorrow's one thing?";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Reason {

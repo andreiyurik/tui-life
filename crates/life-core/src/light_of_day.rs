@@ -158,21 +158,31 @@ impl LightOfDay {
         short_length(u32::try_from(left).unwrap_or_default())
     }
 
-    fn golden_hour_told(&self, now: Timestamp) -> [Vec<Word>; 2] {
+    pub fn golden_hour_told_after(&self, minute: i32) -> Option<String> {
+        let GoldenHour { when, span } = self.golden_hour_after(minute)?;
         let about = if self.is_a_guess { "about " } else { "" };
-        let Some(GoldenHour { when, span }) = self.golden_hour_after(self.minute_of(now)) else {
+        let (from, to) = (clock(span.from), clock(span.to));
+        Some(match when {
+            When::Now => format!("until {about}{to}"),
+            When::Today => format!("{about}{from}-{to}"),
+            When::Tomorrow => format!("tomorrow {about}{from}-{to}"),
+        })
+    }
+
+    fn golden_hour_told(&self, now: Timestamp) -> [Vec<Word>; 2] {
+        let minute = self.minute_of(now);
+        let hour = self.golden_hour_after(minute).zip(self.golden_hour_told_after(minute));
+        let Some((GoldenHour { when, span }, time)) = hour else {
             let none = vec![Word::new("no golden hour today", Voice::Plain)];
             return [none.clone(), none];
         };
-        let (from, to) = (clock(span.from), clock(span.to));
-        let (time, aside) = match when {
-            When::Now => (format!(" until {about}{to}"), format!(", {} left", self.time_until(now, span.to))),
-            When::Today => {
-                (format!(" {about}{from}-{to}"), format!(", in {}", self.time_until(now, span.from)))
-            }
-            When::Tomorrow => (format!(" tomorrow {about}{from}-{to}"), String::new()),
+        let aside = match when {
+            When::Now => format!(", {} left", self.time_until(now, span.to)),
+            When::Today => format!(", in {}", self.time_until(now, span.from)),
+            When::Tomorrow => String::new(),
         };
-        let short = vec![Word::new("golden hour", Voice::Golden), Word::new(time, Voice::Strong)];
+        let short =
+            vec![Word::new("golden hour", Voice::Golden), Word::new(format!(" {time}"), Voice::Strong)];
         let long = short.iter().cloned().chain([Word::new(aside, Voice::Quiet)]).collect();
         [long, short]
     }

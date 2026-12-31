@@ -111,7 +111,13 @@ fn as_moment<S: Serializer>(moment: &Option<DateTime>, serializer: S) -> Result<
     moment.map(moment_text).serialize(serializer)
 }
 
+pub const MOVED_OFTEN: u32 = 2;
+
 impl Entry {
+    pub fn moved_often_told(&self) -> Option<String> {
+        (self.moves >= MOVED_OFTEN).then(|| format!("moved {} times", self.moves))
+    }
+
     pub fn is_open_task(&self) -> bool {
         self.entry_type == EntryType::Task && self.state == EntryState::Open
     }

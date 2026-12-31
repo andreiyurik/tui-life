@@ -519,6 +519,8 @@ pub struct Money {
     pub categories: Vec<CategoryNow>,
     pub month_passed: f64,
     pub budget_left_per_day: Option<Decimal>,
+    #[serde(skip)]
+    pub days_left: i32,
     pub untracked: Decimal,
     pub bills: Vec<Bill>,
     pub recent: Vec<Transaction>,
@@ -605,7 +607,7 @@ impl Money {
             sums.into_iter().map(|(month, sums)| (month, sums.river(&budgets))).collect();
         let categories = rivers.get(&month).map(|river| river.categories.clone()).unwrap_or_default();
         let budget_left = left_in_budgets(&categories);
-        let days_left = Decimal::from(i32::from(today.days_in_month()) - i32::from(today.day()) + 1);
+        let days_left = i32::from(today.days_in_month()) - i32::from(today.day()) + 1;
         let month_days = f64::from(today.days_in_month());
         let net_worth = book.net_worth_on(today);
         let history_start = today.saturating_sub(HISTORY_DAYS.days());
@@ -616,7 +618,8 @@ impl Money {
             oldest_count: accounts.iter().filter_map(|account| account.counted_on).min(),
             accounts,
             months,
-            budget_left_per_day: budget_left.map(|left| left / days_left),
+            budget_left_per_day: budget_left.map(|left| left / Decimal::from(days_left)),
+            days_left,
             budget_left,
             categories,
             month_passed: f64::from(today.day()) / month_days,

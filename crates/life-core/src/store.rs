@@ -393,7 +393,22 @@ impl Store {
     }
 
     pub fn redo(&mut self, author: Author) -> Result<Option<Reverted>> {
-        self.revert(author, |store| Ok(store.last_undo()))
+        self.redo_if(author, |_| Ok(()))
+    }
+
+    pub fn redo_if(
+        &mut self,
+        author: Author,
+        may: impl FnOnce(&Self) -> Result<()>,
+    ) -> Result<Option<Reverted>> {
+        self.revert(author, |store| {
+            may(store)?;
+            Ok(store.last_undo())
+        })
+    }
+
+    pub fn redo_word(&self) -> Option<String> {
+        self.last_undo().map(|(undo, _)| undo.short_code())
     }
 
     pub fn can_undo(&self) -> bool {
