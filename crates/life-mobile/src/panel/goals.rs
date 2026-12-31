@@ -177,7 +177,7 @@ impl BigGoalLine {
             }),
             by: goal.by_told(),
             why: goal.why.clone(),
-            number: goal.number_told(),
+            number: goal.number_told().filter(|_| goal.measure.is_some()),
             milestones: goal
                 .milestones
                 .iter()

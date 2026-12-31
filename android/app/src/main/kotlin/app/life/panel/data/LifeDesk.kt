@@ -64,7 +64,7 @@ class LifeDesk(
     private var stillLeaving = 0
     private var passingOn: Job? = null
 
-    val laptops = LaptopDesk(scope, rounds, vault::link, ::load)
+    val laptops = LaptopDesk(scope, rounds, vault::link, vault::real, ::load)
 
     var visit = Visit(0, settings.showsSamples)
         private set
@@ -76,11 +76,11 @@ class LifeDesk(
     fun refresh() {
         scope.launch {
             load()
-            if (!visit.isInSamples) laptops.meet()
+            if (!visit.isInSamples && shownNow.value.failure == null) laptops.meet()
         }
     }
 
-    fun leave() = laptops.leave()
+    fun leave() = laptops.leave(isSaving = beingDone.isNotEmpty() || stillLeaving > 0)
 
     suspend fun <Answer> ask(question: (Life, Moment) -> Answer): Answer = visit.let { here ->
         withContext(oneAtATime) { question(lifeOf(here), clock().toMoment()) }
@@ -203,7 +203,7 @@ class LifeDesk(
         val read = try {
             ask { life, moment ->
                 val panel = life.panel(moment.day)
-                if (!here.isInSamples) laptops.look(life, moment.day)
+                laptops.look(moment.day)
                 shown.copy(panel = panel, now = life.now(moment))
             }
         } catch (error: LifeException.Refused) {

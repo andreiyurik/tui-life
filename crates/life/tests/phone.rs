@@ -182,7 +182,7 @@ fn changes_made_apart_are_on_both_after_the_code_and_after_every_meeting() {
     assert_eq!(phone.waiting(), ["Later on the phone"]);
 
     let _staying = desk.stays();
-    assert_eq!(phone.link.sync(), Ok(Some(Met { got: 1, sent: 1, clashes: 0, wrong_dates_of: Vec::new() })));
+    assert_eq!(phone.link.sync(), Ok(Some(Met { got: 1, sent: 1 })));
     assert_eq!(phone.waiting(), Vec::<String>::new());
     assert_same_data(&desk, &phone);
     assert!(desk.has("Later on the phone") && phone.texts().contains(&"Later on the laptop".to_owned()));

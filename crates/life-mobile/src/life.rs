@@ -14,7 +14,7 @@ use life_core::journal::Journal;
 use life_core::money::capitalized;
 use life_core::place::{Cities, NOTHING_FOUND, Place};
 use life_core::store::Reverted;
-use life_core::today::{Entry, EntryState, find_entry};
+use life_core::today::{Entry, EntryState, EntryType, find_entry};
 use life_core::{Author, Change, Snapshot, Store, demo, fields, habit, one_thing};
 use std::fmt;
 use std::path::PathBuf;
@@ -189,6 +189,10 @@ fn is_still_last(asked: Option<String>, last: Option<String>) -> life_core::Resu
     }
 }
 
+fn already(is_done: bool, what: &str) -> String {
+    format!("{}: {what}", if is_done { "Already done" } else { "Already open" })
+}
+
 fn one_line(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
@@ -275,7 +279,7 @@ impl Life {
         desk.save(changes, format!("The one thing: {}", entry.text))
     }
 
-    pub fn finish_milestone(&self, goal: String, milestone: String, today: Date) -> Answered {
+    pub fn mark_milestone(&self, goal: String, milestone: String, is_done: bool, today: Date) -> Answered {
         let mut desk = self.desk();
         let goal = desk.big_goal(&goal, today)?;
         let milestone = goal
@@ -283,8 +287,11 @@ impl Life {
             .iter()
             .find(|known| known.reference == milestone && !known.is_passed_by_itself)
             .ok_or_else(|| LifeError::new("The number passes this one by itself"))?;
-        let verb = if milestone.is_done { "Open again" } else { "Passed" };
-        let change = finish_milestone(milestone, !milestone.is_done);
+        if milestone.is_done == is_done {
+            return Ok(Said::without_a_change(already(is_done, &milestone.title)));
+        }
+        let verb = if is_done { "Passed" } else { "Open again" };
+        let change = finish_milestone(milestone, is_done);
         desk.save(vec![change], format!("{verb}: {}", milestone.title))
     }
 
@@ -396,10 +403,13 @@ impl Life {
         Ok(EntryLine::of(&entry, desk.data(today)?))
     }
 
-    pub fn finish_or_reopen(&self, reference: String, today: Date) -> Answered {
+    pub fn mark_entry(&self, reference: String, is_done: bool, today: Date) -> Answered {
         let mut desk = self.desk();
         let is_left_over = desk.data(today)?.today.leftovers.iter().any(|left| left.reference == reference);
         let entry = desk.entry(&reference)?;
+        if entry.entry_type != EntryType::Note && (entry.state == EntryState::Done) == is_done {
+            return Ok(Said::without_a_change(already(is_done, &entry.text)));
+        }
         let changes = match is_left_over {
             true => action::finish_leftover(&entry, today),
             false => action::finish_or_reopen(&entry, today),
@@ -410,7 +420,7 @@ impl Life {
         if changes.is_empty() {
             return Err(LifeError::new("A note has nothing to finish"));
         }
-        let verb = if entry.state == EntryState::Done { "Open again" } else { "Finished" };
+        let verb = if is_done { "Finished" } else { "Open again" };
         desk.save(changes, format!("{verb}: {}", entry.text))
     }
 
@@ -445,11 +455,14 @@ impl Life {
         desk.save(changes, format!("Dropped: {}", entry.text))
     }
 
-    pub fn press_habit(&self, habit: String, today: Date) -> Answered {
+    pub fn press_habit(&self, habit: String, was_done: bool, today: Date) -> Answered {
         let mut desk = self.desk();
         let find = |data: &Snapshot| data.today.habit(&habit).cloned();
         let gone = || LifeError::new("This habit is no longer here");
         let pressed = find(desk.data(today)?).ok_or_else(gone)?;
+        if pressed.progress_on(today).is_none() && pressed.done_today != was_done {
+            return Ok(Said::without_a_change(already(pressed.done_today, &pressed.title)));
+        }
         let changes = habit::press(&desk.store, &pressed, today);
         if changes.is_empty() {
             return Ok(Said::without_a_change(format!("Done with focus time: {}", pressed.title)));

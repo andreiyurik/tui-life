@@ -15,6 +15,8 @@ pub enum LinkError {
     NotReachable,
     OtherVersion,
     LaptopCannotSave,
+    WrongDates { devices: String },
+    TwoOfOneName { left_out: i32 },
     Left,
     Broken { reason: String },
 }
@@ -53,17 +55,17 @@ pub struct Laptop {
     pub seen: Option<String>,
     pub has: Option<String>,
     pub lines_it_cannot_read: i32,
-    pub is_outdated: bool,
+    pub name_of_this_phone: String,
 }
 
 impl Laptop {
-    fn of(device: Device) -> Self {
+    fn of(device: Device, this: String) -> Self {
         Self {
             name: device.name,
             seen: device.seen.map(|seen| ago(seen, Timestamp::now())),
             has: device.has.map(|stamp| stamp.to_string()),
             lines_it_cannot_read: count(device.of_a_newer_life),
-            is_outdated: device.is_outdated,
+            name_of_this_phone: this,
         }
     }
 }
@@ -72,18 +74,20 @@ impl Laptop {
 pub struct Met {
     pub got: i32,
     pub sent: i32,
-    pub clashes: i32,
-    pub wrong_dates_of: Vec<String>,
 }
 
 impl Met {
-    fn of(met: &life_sync::Met) -> Self {
-        let wrong: BTreeSet<&String> = met.left_here.keys().chain(met.left_there.keys()).collect();
-        Self {
-            got: count(met.got),
-            sent: count(met.sent),
-            clashes: count(met.clashes),
-            wrong_dates_of: wrong.into_iter().cloned().collect(),
+    fn of(met: &life_sync::Met) -> Result<Self, LinkError> {
+        let wrong: BTreeSet<&str> =
+            met.left_here.keys().chain(met.left_there.keys()).map(String::as_str).collect();
+        if !wrong.is_empty() {
+            let devices = wrong.into_iter().collect::<Vec<_>>().join(" and ");
+            return Err(LinkError::WrongDates { devices });
+        }
+        match () {
+            () if met.is_outdated => Err(LinkError::OtherVersion),
+            () if met.clashes > 0 => Err(LinkError::TwoOfOneName { left_out: count(met.clashes) }),
+            () => Ok(Self { got: count(met.got), sent: count(met.sent) }),
         }
     }
 }
@@ -128,18 +132,18 @@ impl Link {
     }
 
     pub fn laptop(&self) -> Result<Option<Laptop>, LinkError> {
-        Ok(self.device()?.map(Laptop::of))
+        Ok(self.device()?.map(|device| Laptop::of(device, self.home.name.clone())))
     }
 
     pub fn join(&self, code: String) -> Result<Met, LinkError> {
         let code: Code = code.parse()?;
-        self.talk(async |post| post.join(&code, Company::One).await).map(|met| Met::of(&met))
+        self.talk(async |post| post.join(&code, Company::One).await).and_then(|met| Met::of(&met))
     }
 
     pub fn sync(&self) -> Result<Option<Met>, LinkError> {
         let Some(device) = self.device()? else { return Ok(None) };
         match self.talk(async |post| post.sync_with(&device).await) {
-            Ok(met) => Ok(Some(Met::of(&met))),
+            Ok(met) => Met::of(&met).map(Some),
             Err(LinkError::Left) => Ok(None),
             Err(error) => Err(error),
         }

@@ -63,7 +63,7 @@ fn a_task_is_finished_reopened_undone_and_redone() {
     let phone = Phone::new();
     phone.add("Buy bread");
     let reference = phone.entry("Buy bread").reference;
-    assert_eq!(phone.life.finish_or_reopen(reference.clone(), TODAY).unwrap().text, "Finished: Buy bread");
+    assert_eq!(phone.life.mark_entry(reference.clone(), true, TODAY).unwrap().text, "Finished: Buy bread");
     assert!(phone.entry("Buy bread").is_done);
     let undone = phone.undo();
     assert_eq!(undone.text, "Undone: Buy bread");
@@ -71,7 +71,18 @@ fn a_task_is_finished_reopened_undone_and_redone() {
     let StepBack::Redo { change } = undone.back else { panic!("{undone:?}") };
     let redone = phone.life.redo(change).unwrap();
     assert_eq!(redone.text, "Redone: Buy bread");
-    assert_eq!(phone.life.finish_or_reopen(reference, TODAY).unwrap().text, "Open again: Buy bread");
+    assert_eq!(phone.life.mark_entry(reference, false, TODAY).unwrap().text, "Open again: Buy bread");
+}
+
+#[test]
+fn an_action_says_the_state_it_wants_and_never_turns_back_what_another_device_did() {
+    let phone = Phone::new();
+    phone.add("Buy bread");
+    let reference = phone.entry("Buy bread").reference;
+    phone.life.mark_entry(reference.clone(), true, TODAY).unwrap();
+    let again = phone.life.mark_entry(reference, true, TODAY).unwrap();
+    assert_eq!((again.text.as_str(), again.back), ("Already done: Buy bread", StepBack::Nothing));
+    assert!(phone.entry("Buy bread").is_done);
 }
 
 #[test]
@@ -95,7 +106,7 @@ fn a_leftover_finished_today_belongs_to_today() {
     phone.add_on("Old task", before);
     let leftover = phone.entry("Old task");
     assert_eq!(leftover.late.as_deref(), Some("from 7 days ago"));
-    phone.life.finish_or_reopen(leftover.reference, TODAY).unwrap();
+    phone.life.mark_entry(leftover.reference, true, TODAY).unwrap();
     assert_eq!(texts(&phone.day(TODAY)), ["Old task"]);
 }
 
@@ -144,7 +155,7 @@ fn paying_a_bill_adds_the_expense_and_moves_the_bill_as_one_change() {
 fn a_habit_is_checked_and_undone_by_its_name() {
     let phone = Phone::with_samples();
     let habit = phone.panel().home.habits[0].clone();
-    assert_eq!(phone.life.press_habit(habit.reference, TODAY).unwrap().text, "Done: Train");
+    assert_eq!(phone.life.press_habit(habit.reference, false, TODAY).unwrap().text, "Done: Train");
     assert!(phone.panel().home.habits[0].done_today);
     assert_eq!(phone.undo().text, "Undone: Train");
 }
@@ -258,7 +269,7 @@ fn an_action_that_saves_nothing_offers_no_undo() {
     phone.add("habit Stretch 10 min");
     let habit = || phone.panel().home.habits.into_iter().find(|habit| habit.title == "Stretch").unwrap();
     phone.add("focus 10m Stretch");
-    let focused = phone.life.press_habit(habit().reference, TODAY).unwrap();
+    let focused = phone.life.press_habit(habit().reference, false, TODAY).unwrap();
     assert_eq!(focused.back, StepBack::Nothing, "{focused:?} {:?}", habit());
 }
 

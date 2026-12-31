@@ -71,6 +71,7 @@ import app.life.panel.ui.parts.brief
 import app.life.panel.ui.parts.changesWait
 import app.life.panel.ui.parts.fadedWhileLeaving
 import app.life.panel.ui.parts.struck
+import app.life.panel.ui.parts.told
 import app.life.panel.ui.theme.LifeTheme
 import app.life.panel.ui.theme.Shape
 import app.life.panel.ui.theme.Size
@@ -138,13 +139,15 @@ private fun TodayHead(panel: Panel, away: Partner?, actions: LifeActions) {
             )
             Picture(Icons.Next, palette.muted, size = Size.smallIcon)
         }
-        away?.let { WaitingMark(it.waiting.size) { actions.route.go(Stop.Laptop) } }
+        away?.let { WaitingMark(it) { actions.route.go(Stop.Laptop) } }
         IconButton(Icons.More, "More", { actions.route.open(Sheet.Menu) })
     }
 }
 
 @Composable
-private fun WaitingMark(count: Int, onOpen: () -> Unit) {
+private fun WaitingMark(away: Partner, onOpen: () -> Unit) {
+    val count = away.waiting.size
+    val reason = away.trouble?.told(away.laptop?.name)?.title.orEmpty()
     val palette = LifeTheme.palette
     Row(
         Modifier
@@ -153,7 +156,7 @@ private fun WaitingMark(count: Int, onOpen: () -> Unit) {
             .heightIn(min = Space.touch)
             .padding(horizontal = Space.small)
             .semantics(mergeDescendants = true) {
-                contentDescription = "Laptop not reachable, ${changesWait(count)}"
+                contentDescription = "$reason, ${changesWait(count)}"
             },
         horizontalArrangement = Arrangement.spacedBy(Space.tight),
         verticalAlignment = Alignment.CenterVertically,
