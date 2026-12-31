@@ -16,7 +16,7 @@ import app.life.panel.ui.theme.mix
 import kotlin.math.abs
 import kotlin.math.floor
 import kotlin.math.min
-import kotlin.math.pow
+import kotlin.math.round
 import kotlin.math.sin
 
 const val VICTORY_LASTS = 6.6f
@@ -32,6 +32,7 @@ private const val STEPS_UP = 11
 private const val STANDS_AT = 0.97f
 private const val STRIPS = 72
 private const val DEEP = 7
+private val CurtainLight = listOf(0f, 0.05f, 0.14f, 0.27f, 0.42f, 0.5f, 0.3f, 0f)
 
 private fun part(time: Float, begins: Float, lasts: Float) = ((time - begins) / lasts).coerceIn(0f, 1f)
 
@@ -99,18 +100,18 @@ private fun DrawScope.drawSun(palette: Palette, risen: Float) {
 }
 
 private fun DrawScope.drawNorthernLights(colors: List<Color>, dawn: Float) {
-    val width = size.width / STRIPS
+    fun edge(strip: Int) = round(size.width * strip / STRIPS)
     colors.forEachIndexed { index, color ->
         repeat(STRIPS) { strip ->
             val turn = strip * 0.085f
             val middle = 0.24f + index * 0.12f + 0.06f * sin(turn + index * 2) + 0.03f * sin(turn * 2.7f + 1)
             val tall = 0.24f * (1 - 0.3f * (1 + sin(strip * 0.55f + index * 1.7f)) / 2)
             val (from, to) = (middle - tall) * size.height to middle * size.height
-            val light = List(5) { color.copy(alpha = 0.55f * (it / 4f).pow(1.4f)) }
+            val light = CurtainLight.map { color.copy(alpha = it) }
             drawRect(
                 Brush.verticalGradient(light, from, to),
-                Offset(strip * width, from),
-                Size(width + 1, to - from),
+                Offset(edge(strip), from),
+                Size(edge(strip + 1) - edge(strip), to - from),
                 alpha = dawn,
             )
         }
