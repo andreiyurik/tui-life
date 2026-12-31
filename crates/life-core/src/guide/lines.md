@@ -7,6 +7,7 @@
 | `decision: One page first ~website`, `fact: Olga makes the photos ~website/texts`, or `- One page first ~website #decision` | note in the list Website with a tag: a decision or a fact of the project. Only a list that exists already counts, any other note stays exactly as typed |
 | `Write the page #launch` | task for the goal whose title has the word "launch", when no task uses the tag yet |
 | `Call Anna at 15:00 for 30m`, `15:00-16:30 Planning` | task planned at a time, event with an end |
+| `Call Anna tomorrow at 10`, `Call Anna at 7 in the evening`, `Позвонить Анне завтра в 10` | a bare hour after `at` or `в` is a time beside a day, or with `in the morning`, `утра` and the like. Beside a day 1 to 6 means the afternoon, 7 to 23 is as written. Otherwise the number stays in the text |
 | `Water the plants every 3 days`, `Pay rent every month on 5`, `Yoga at 19:00 every mon, thu`, `Send the report every last fri` | task or event that repeats. Also `every weekday`, `every 2 weeks`, `every year on 03-08`, `every month on last day` |
 | `Clean the filter every 2 months after finishing` | the next date counts from the day it was really done |
 | `Take the pills every day for 10 times`, `Course every tue until 2027-06-01` | repeats that end |

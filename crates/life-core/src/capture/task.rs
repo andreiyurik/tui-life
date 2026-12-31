@@ -1,3 +1,4 @@
+use super::hour::{self, HourInWords, is_before_a_time};
 use super::{Capture, CaptureKind, Context, Known, KnownGoal, Line, Part};
 use crate::day_words::{self, DayInWords};
 use crate::event::{Change, Fields};
@@ -109,6 +110,7 @@ struct Setting<'a> {
     known: &'a Known,
     today: Date,
     has_day: bool,
+    is_beside_a_day: bool,
     is_subtask: bool,
     is_led_by_time: bool,
     follows_a_phrase: bool,
@@ -137,6 +139,7 @@ impl<'a> Parts<'a> {
             known: context.known,
             today: context.today,
             has_day: line.day.is_some() || line.month.is_some() || line.is_undated,
+            is_beside_a_day: line.day.is_some(),
             is_subtask,
             is_led_by_time,
             follows_a_phrase: false,
@@ -177,6 +180,7 @@ impl<'a> Parts<'a> {
         let day_named = |word: &str| super::day_from_text(word, setting.today);
         let phrase = Repeat::read(words, &day_named)?;
         let rest = &words[phrase.words..];
+        let setting = Setting { is_beside_a_day: true, ..setting };
         let is_leading = !setting.follows_a_phrase && self.words.len() == usize::from(setting.is_led_by_time);
         let fits = if is_leading {
             let next = rest.first().map(|word| word.to_lowercase()).unwrap_or_default();
@@ -215,19 +219,23 @@ impl<'a> Parts<'a> {
         }
         let takes_a_time = self.time.is_none() && !setting.is_led_by_time;
         let time_at = |at: usize| words.get(at).and_then(|word| span(word)).filter(|_| takes_a_time);
-        let before = time_at(0);
-        let start = usize::from(before.is_some());
+        let hour_at = |at: usize| hour::read(words.get(at..)?).filter(|_| takes_a_time);
+        let hour = hour_at(0).filter(|hour| hour.needs_a_day);
+        let start = hour.as_ref().map_or(usize::from(time_at(0).is_some()), |hour| hour.used);
+        let before = time_at(0).or(hour.map(|hour| (hour.time, None)));
         let last = self.words.last().copied();
         let DayInWords { day, used, may_be_a_word } =
             day_words::read(last.filter(|_| start == 0), words.get(start..)?, setting.today)?;
         let end = start + used;
         let is_at = words.get(end).is_some_and(|word| is_before_a_time(word));
-        let has_a_time = before.is_some() || time_at(end + usize::from(is_at)).is_some();
+        let has_a_time =
+            before.is_some() || time_at(end + usize::from(is_at)).is_some() || hour_at(end).is_some();
         if may_be_a_word && !has_a_time {
             return None;
         }
         let after = time_at(end).filter(|_| before.is_none());
         let used = end + usize::from(after.is_some());
+        let setting = Setting { is_beside_a_day: true, ..setting };
         Self::has_no_words(&words[used..], setting).then_some(DayTyped { day, time: before.or(after), used })
     }
 
@@ -295,6 +303,10 @@ impl<'a> Parts<'a> {
             self.minutes = Some(minutes);
             return used;
         }
+        if let Some(HourInWords { time, used, .. }) = self.hour(words, setting) {
+            self.time = Some(time);
+            return used;
+        }
         if self.time.is_none()
             && !is_led_by_time
             && is_before_a_time(word)
@@ -307,10 +319,24 @@ impl<'a> Parts<'a> {
         self.words.push(word);
         1
     }
-}
 
-fn is_before_a_time(word: &str) -> bool {
-    matches!(word.to_lowercase().as_str(), "at" | "в" | "во")
+    fn hour(&self, words: &[&'a str], setting: Setting<'a>) -> Option<HourInWords> {
+        let takes_a_time = self.time.is_none() && !setting.is_led_by_time;
+        let hour = hour::read(words).filter(|_| takes_a_time)?;
+        if hour.is_led && !hour.needs_a_day {
+            return Some(hour);
+        }
+        let is_first = self.words.is_empty() && !setting.follows_a_phrase;
+        let rest = &words[hour.used..];
+        let is_before_a_repeat =
+            || self.repeat(rest, Setting { follows_a_phrase: true, ..setting }).is_some();
+        let is_beside_a_day = setting.is_beside_a_day
+            || self.day.is_some()
+            || self.repeat.is_some()
+            || (!rest.is_empty() && is_before_a_repeat());
+        let is_allowed = !is_first && (is_beside_a_day || !hour.needs_a_day);
+        (is_allowed && Self::has_no_words(rest, setting)).then_some(hour)
+    }
 }
 
 pub(super) fn carries_a_plan(line: &Line<'_>, context: Context<'_>, is_a_price: bool) -> bool {
@@ -319,6 +345,7 @@ pub(super) fn carries_a_plan(line: &Line<'_>, context: Context<'_>, is_a_price: 
     line.day.or(parts.day).is_some_and(|day| day > context.today || (day == context.today && !is_a_price))
         || line.month.is_some()
         || line.is_undated
+        || parts.time.is_some()
         || line.words.iter().any(|word| span(word).is_some())
         || parts.is_top
         || parts.priority.is_some()
@@ -788,6 +815,59 @@ mod tests {
         let (capture, fields) = captured("~work 23:00-00:30 Night train @fri");
         assert_eq!((capture.kind, &fields["text"]), (CaptureKind::Event, &json!("Night train")));
         assert_eq!((&fields["time"], &fields["minutes"]), (&json!("23:00"), &json!(90)));
+    }
+
+    #[test]
+    fn a_bare_hour_counts_beside_a_day_or_with_its_part_of_the_day() {
+        for (typed, text, day, time) in [
+            ("Call Anna tomorrow at 10", "Call Anna", "2026-12-28", "10:00"),
+            ("Call Anna at 10 tomorrow", "Call Anna", "2026-12-28", "10:00"),
+            ("Call Anna on Friday at 9", "Call Anna", "2027-01-01", "09:00"),
+            ("Call Anna at 9 on Friday", "Call Anna", "2027-01-01", "09:00"),
+            ("Call Anna at 3 tomorrow", "Call Anna", "2026-12-28", "15:00"),
+            ("Call Anna at 6:30 tomorrow", "Call Anna", "2026-12-28", "06:30"),
+            ("Call Anna in 3 days at 23", "Call Anna", "2026-12-30", "23:00"),
+            ("Call Anna at 9 @fri", "Call Anna", "2027-01-01", "09:00"),
+            ("Call Anna tomorrow at 10 ~work !high", "Call Anna", "2026-12-28", "10:00"),
+            ("Call Anna tomorrow at 10 remind 10m", "Call Anna", "2026-12-28", "10:00"),
+            ("Call Anna tomorrow at 10 am", "Call Anna", "2026-12-28", "10:00"),
+            ("Call Anna sat at 5", "Call Anna", "2027-01-02", "17:00"),
+            ("Swim every tue at 7", "Swim", "2026-12-29", "07:00"),
+            ("Swim at 7 every tue", "Swim", "2026-12-29", "07:00"),
+            ("Call Anna 10 in the morning", "Call Anna", "2026-12-27", "10:00"),
+            ("Call Anna tomorrow at 8 in the evening", "Call Anna", "2026-12-28", "20:00"),
+            ("Call Anna at 7 pm about the rent", "Call Anna about the rent", "2026-12-27", "19:00"),
+            ("Позвонить Анне завтра в 10", "Позвонить Анне", "2026-12-28", "10:00"),
+            ("Позвонить Анне в 10 завтра", "Позвонить Анне", "2026-12-28", "10:00"),
+            ("Позвонить Анне в пятницу в 9", "Позвонить Анне", "2027-01-01", "09:00"),
+            ("Позвонить Анне завтра в 10 часов", "Позвонить Анне", "2026-12-28", "10:00"),
+            ("Позвонить Анне завтра 10 утра", "Позвонить Анне", "2026-12-28", "10:00"),
+            ("Позвонить Анне в 10 утра", "Позвонить Анне", "2026-12-27", "10:00"),
+            ("Позвонить Анне завтра в 7 вечера", "Позвонить Анне", "2026-12-28", "19:00"),
+            ("Позвонить Анне в 7:30 вечера", "Позвонить Анне", "2026-12-27", "19:30"),
+        ] {
+            let (capture, fields) = captured(typed);
+            assert_eq!(capture.kind, CaptureKind::Task, "{typed}");
+            assert_eq!((&fields["text"], &fields["day"]), (&json!(text), &json!(day)), "{typed}");
+            assert_eq!(fields["time"], time, "{typed}");
+            assert_eq!(capture.parts[0].text, time, "{typed}");
+        }
+        for (typed, text) in [
+            ("Meet 5 friends at 7 Eleven", "Meet 5 friends at 7 Eleven"),
+            ("Meet Olga at 7 Eleven tomorrow", "Meet Olga at 7 Eleven"),
+            ("Read chapter 10 tomorrow", "Read chapter 10"),
+            ("Положить в 2 коробки завтра", "Положить в 2 коробки"),
+            ("Положить завтра в 2 коробки", "Положить завтра в 2 коробки"),
+            ("Look at 9", "Look at 9"),
+            ("Стоянка на 3 дня", "Стоянка на 3 дня"),
+            ("Отель 3 ночи", "Отель 3 ночи"),
+            ("Learn to sail at 10 @someday", "Learn to sail at 10"),
+        ] {
+            let fields = fields_of(typed);
+            assert_eq!((&fields["text"], fields.get("time")), (&json!(text), None), "{typed}");
+        }
+        let (capture, fields) = captured("9:30 Dentist tomorrow at 10");
+        assert_eq!((capture.kind, &fields["time"]), (CaptureKind::Event, &json!("09:30")));
     }
 
     #[test]

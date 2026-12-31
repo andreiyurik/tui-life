@@ -27,6 +27,7 @@ use task::{list, task_or_event};
 mod countdown;
 mod focus;
 mod habit;
+mod hour;
 mod measured;
 mod note;
 mod project;
@@ -186,7 +187,7 @@ const fn recipe(
 }
 
 pub const RECIPES: &[Recipe] = &[
-    recipe("", "Call Anna tomorrow", "task", None),
+    recipe("", "Call Anna tomorrow at 10", "task", None),
     recipe("", "9:30 Dentist @fri", "event", None),
     recipe("", "- An idea", "note", None),
     recipe("", "Write the report ~work #writing !high for 45m", "task", None),
