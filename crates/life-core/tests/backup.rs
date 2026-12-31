@@ -290,6 +290,18 @@ fn changes_moved_to_the_right_time_do_not_count_as_lost() {
 }
 
 #[test]
+fn a_damaged_line_that_was_set_aside_does_not_count_as_lost() {
+    let desk = Desk::new();
+    desk.add("Kept");
+    let whole = fs::read_to_string(desk.month()).unwrap();
+    fs::write(desk.month(), format!("{whole}torn\n")).unwrap();
+    assert_eq!(desk.copy(&hours(0)).copy.about.damaged, 1);
+    assert_eq!(desk.store().set_damaged_lines_aside().unwrap().len(), 1);
+    let made = desk.copy(&hours(1));
+    assert_eq!((made.lost.clone(), made.is_sound()), (None, true));
+}
+
+#[test]
 fn two_computers_with_the_same_folder_name_do_not_touch_each_others_copies() {
     let desk = Desk::new();
     desk.add("Here");

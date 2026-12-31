@@ -19,7 +19,7 @@ pub(crate) const DATA: &str = "data";
 const FOLDER_ELSEWHERE: &str = "life-backups";
 const HOW_TO_USE: &str = "A copy of the data of Life. To go back to it: life restore <this folder>";
 const PARTS_OF_LIFE: [&str; 2] = ["events", "waiting"];
-const LINES_OF_CHANGES: [&str; 2] = ["jsonl", "ahead"];
+const FILES_OF_CHANGES: [&str; 3] = ["jsonl", "ahead", "damaged"];
 const OWN_RIGHTS: u32 = 0o777;
 const RIGHTS_IN_A_COPY: u32 = 0o600;
 const DEEPEST_LINK: usize = 3;
@@ -265,7 +265,7 @@ fn lines_held(data: &Path) -> Result<Lines> {
     for device in entries_of(&data.join(PARTS_OF_LIFE[0]))?.into_iter().filter(|folder| folder.is_dir()) {
         for log in entries_of(&device)? {
             let extension = log.extension().and_then(|extension| extension.to_str());
-            if extension.is_some_and(|extension| LINES_OF_CHANGES.contains(&extension)) {
+            if extension.is_some_and(|extension| FILES_OF_CHANGES.contains(&extension)) {
                 let bytes = fs::read(&log).map_err(Error::io(&log))?;
                 let whole = bytes.split(|byte| *byte == b'\n').map(<[u8]>::trim_ascii);
                 lines.extend(whole.filter(|line| !line.is_empty()).map(<[u8]>::to_vec));

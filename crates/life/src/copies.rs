@@ -289,7 +289,7 @@ fn say_newer(outlook: &Outlook) {
         ));
     }
     if stays + goes > 0 {
-        say("Better answer no, update Life and restore then.");
+        say("It is better to update Life first and restore then.");
     }
 }
 
