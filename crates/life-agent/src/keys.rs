@@ -2,10 +2,13 @@ use std::collections::BTreeMap;
 use std::env;
 use std::fmt;
 use std::io::Write;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Mutex, PoisonError};
 
 const KEEPER: &str = "secret-tool";
+const NO_KEEPER: &str = "this computer has no password storage for it (secret-tool)";
+const LOCKED: &str = "the password storage is locked";
 const STORAGE_SERVICE: &str = "org.freedesktop.secrets";
 const LABELS: &[(&str, &str)] = &[("personal.connectapi.garmin.com", "Life key for Garmin Connect")];
 const VARIABLES: &[(&str, &str)] = &[
@@ -41,8 +44,14 @@ impl fmt::Debug for Secret {
 }
 
 pub enum Keys {
-    Keyring,
+    Keeper(PathBuf),
     Memory(Mutex<BTreeMap<String, Secret>>),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Forgotten {
+    Gone,
+    NotSeen,
 }
 
 pub fn variable_for(place: &str) -> Option<&'static str> {
@@ -50,15 +59,19 @@ pub fn variable_for(place: &str) -> Option<&'static str> {
 }
 
 impl Keys {
+    pub fn keyring() -> Self {
+        Self::Keeper(KEEPER.into())
+    }
+
     pub fn in_memory() -> Self {
         Self::Memory(Mutex::default())
     }
 
     pub fn saved(&self, place: &str) -> Option<Secret> {
         match self {
-            Self::Keyring => {
-                let found =
-                    keeper("lookup", place).stdin(Stdio::null()).stderr(Stdio::null()).output().ok()?;
+            Self::Keeper(program) => {
+                let mut asked = keeper(program, "lookup", place);
+                let found = asked.stdin(Stdio::null()).stderr(Stdio::null()).output().ok()?;
                 found.status.success().then(|| Secret::new(&String::from_utf8_lossy(&found.stdout)))?
             }
             Self::Memory(keys) => keys.lock().unwrap_or_else(PoisonError::into_inner).get(place).cloned(),
@@ -67,7 +80,7 @@ impl Keys {
 
     pub fn find(&self, place: &str) -> Option<Secret> {
         let from_variable = || match self {
-            Self::Keyring => Secret::new(&env::var(variable_for(place)?).ok()?),
+            Self::Keeper(_) => Secret::new(&env::var(variable_for(place)?).ok()?),
             Self::Memory(_) => None,
         };
         self.saved(place).or_else(from_variable)
@@ -75,7 +88,7 @@ impl Keys {
 
     pub fn save(&self, place: &str, key: Secret) -> Result<(), String> {
         match self {
-            Self::Keyring => keep(place, &key).map_err(|problem| {
+            Self::Keeper(program) => keep(program, place, &key).map_err(|problem| {
                 let instead = variable_for(place).map_or_else(String::new, |variable| {
                     format!(" You can set {variable} in your shell instead.")
                 });
@@ -88,15 +101,30 @@ impl Keys {
         }
     }
 
-    pub fn forget(&self, place: &str) {
+    pub fn forget(&self, place: &str) -> Result<Forgotten, String> {
+        let was_seen = self.saved(place).is_some();
         match self {
-            Self::Keyring => {
-                let _ = keeper("clear", place).stdin(Stdio::null()).stderr(Stdio::null()).status();
-            }
+            Self::Keeper(program) => clear(program, place).map_err(not_deleted)?,
             Self::Memory(keys) => {
                 keys.lock().unwrap_or_else(PoisonError::into_inner).remove(place);
             }
         }
+        match was_seen {
+            true if self.saved(place).is_some() => Err(not_deleted(LOCKED.to_owned())),
+            true => Ok(Forgotten::Gone),
+            false => Ok(Forgotten::NotSeen),
+        }
+    }
+
+    pub fn forget_the_shown(&self, place: &str) -> Result<(), String> {
+        if self.forget(place)? == Forgotten::Gone {
+            return Ok(());
+        }
+        let variable = variable_for(place).filter(|_| self.find(place).is_some());
+        Err(variable.map_or_else(
+            || not_deleted("the password storage does not show it, it may be locked".to_owned()),
+            |variable| format!("This key comes from {variable} in your shell. Remove it there."),
+        ))
     }
 }
 
@@ -105,8 +133,12 @@ fn label_for(place: &str) -> String {
     known.map_or_else(|| format!("Life assistant key for {place}"), |(_, label)| (*label).to_owned())
 }
 
-fn keeper(action: &str, place: &str) -> Command {
-    let mut command = Command::new(KEEPER);
+fn not_deleted(problem: String) -> String {
+    format!("The key was not deleted: {problem}. Unlock the password storage and try again.")
+}
+
+fn keeper(program: &Path, action: &str, place: &str) -> Command {
+    let mut command = Command::new(program);
     command.arg(action);
     if action == "store" {
         command.arg(format!("--label={}", label_for(place)));
@@ -115,13 +147,22 @@ fn keeper(action: &str, place: &str) -> Command {
     command
 }
 
-fn keep(place: &str, key: &Secret) -> Result<(), String> {
-    let mut child = keeper("store", place)
+fn clear(program: &Path, place: &str) -> Result<(), String> {
+    let cleared = keeper(program, "clear", place).stdin(Stdio::null()).stdout(Stdio::null()).output();
+    let cleared = cleared.map_err(|_| NO_KEEPER.to_owned())?;
+    match cleared.status.success() {
+        true => Ok(()),
+        false => Err(reason(&String::from_utf8_lossy(&cleared.stderr))),
+    }
+}
+
+fn keep(program: &Path, place: &str, key: &Secret) -> Result<(), String> {
+    let mut child = keeper(program, "store", place)
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|_| "this computer has no password storage for it (secret-tool)".to_owned())?;
+        .map_err(|_| NO_KEEPER.to_owned())?;
     let written = child.stdin.take().map(|mut input| input.write_all(key.reveal().as_bytes()));
     let done = child.wait_with_output().map_err(|error| error.to_string())?;
     if done.status.success() && matches!(written, Some(Ok(()))) {
@@ -135,7 +176,7 @@ fn reason(complaint: &str) -> String {
     let complaint =
         complaint.strip_prefix(KEEPER).map_or(complaint, |rest| rest.trim_start_matches([':', ' ']));
     match complaint {
-        "" => "the password storage is locked".to_owned(),
+        "" => LOCKED.to_owned(),
         _ if complaint.contains(STORAGE_SERVICE) => {
             "no password storage is running on this computer".to_owned()
         }
@@ -178,7 +219,20 @@ mod tests {
         keys.save("api.openai.com", Secret::new("one").unwrap()).unwrap();
         assert_eq!(keys.find("openrouter.ai"), None);
         assert_eq!(keys.find("api.openai.com").unwrap().reveal(), "one");
-        keys.forget("api.openai.com");
+        assert_eq!(keys.forget("api.openai.com"), Ok(Forgotten::Gone));
         assert_eq!(keys.find("api.openai.com"), None);
+        assert_eq!(keys.forget("api.openai.com"), Ok(Forgotten::NotSeen));
+    }
+
+    #[test]
+    fn a_key_that_stays_is_never_told_as_gone() {
+        let keys = Keys::Keeper(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/stub-secret-tool").into());
+        let told = |place: &str| keys.forget(place).unwrap_err();
+        assert!(told("silently.kept").contains("not deleted: the password storage is locked"));
+        assert!(told("loudly.kept").contains("not deleted: Cannot delete"));
+        assert_eq!(keys.forget("unseen"), Ok(Forgotten::NotSeen));
+        assert!(keys.forget_the_shown("unseen").unwrap_err().contains("it may be locked"));
+        let missing = Keys::Keeper("/no/such/keeper".into());
+        assert!(missing.forget("silently.kept").unwrap_err().contains("no password storage"));
     }
 }

@@ -1,4 +1,4 @@
-use crate::keys::{Keys, Secret};
+use crate::keys::{Forgotten, Keys, Secret};
 use jiff::civil::Date;
 use jiff::fmt::rfc2822;
 use jiff::{SignedDuration, Timestamp, ToSpan, Zoned};
@@ -461,16 +461,17 @@ impl Garmin {
             };
             state.note_end_of_token(ends, &now);
         });
-        saved.map_err(|trouble| {
-            self.keys.forget(PLACE);
-            told(trouble)
+        saved.map_err(|trouble| match self.keys.forget(PLACE) {
+            Ok(_) => told(trouble),
+            Err(problem) => format!("{}. {problem}", told(trouble)),
         })
     }
 
-    pub fn disconnect(&self) -> Result<(), String> {
-        self.keys.forget(PLACE);
+    pub fn disconnect(&self) -> Result<Forgotten, String> {
+        let forgotten = self.keys.forget(PLACE)?;
         self.change(|state| *state = State { key_number: state.key_number + 1, ..State::default() })
-            .map_err(|trouble| trouble.told(None, &self.now()))
+            .map_err(|trouble| trouble.told(None, &self.now()))?;
+        Ok(forgotten)
     }
 
     pub fn fetch(&self, mut saw: impl FnMut()) -> Outcome {

@@ -3,7 +3,7 @@ use crate::choices::{Choice, Pick};
 use crate::watching::{WatchShown, WatchWish};
 use jiff::{SignedDuration, Timestamp};
 use life_agent::garmin::{Garmin, KEY_PAGE, Outcome};
-use life_agent::keys::Secret;
+use life_agent::keys::{Forgotten, Secret};
 use opentui::prelude::*;
 use std::cell::{Cell, RefCell};
 use std::sync::Arc;
@@ -201,7 +201,10 @@ impl Ui {
             WatchWish::Disconnect => {
                 let Some(garmin) = &self.0.watching.garmin else { return };
                 match garmin.disconnect() {
-                    Ok(()) => {
+                    Ok(Forgotten::NotSeen) => self.say(
+                        "Disconnected. Your numbers stay. The key was not seen in the password storage: it may be locked, look there too",
+                    ),
+                    Ok(Forgotten::Gone) => {
                         self.say("Disconnected. Your numbers stay. Delete the key in Garmin Connect too");
                     }
                     Err(problem) => self.say(&problem),

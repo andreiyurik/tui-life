@@ -46,12 +46,16 @@ struct Stage {
 
 impl Stage {
     fn new(width: u16, height: u16, is_demo: bool) -> Self {
+        Self::keeping(Keys::in_memory(), width, height, is_demo)
+    }
+
+    fn keeping(keys: Keys, width: u16, height: u16, is_demo: bool) -> Self {
         let folder = TempDir::new().unwrap();
         let mut store = Store::open(folder.path().join("data"), "desktop").unwrap();
         if is_demo {
             demo::fill(&mut store, TODAY).unwrap();
         }
-        let keys = Arc::new(Keys::in_memory());
+        let keys = Arc::new(keys);
         let state = folder.path().join("state");
         let connector = Connector { folder: state.clone(), keys: keys.clone() };
         let options = Options {
@@ -497,6 +501,17 @@ fn a_saved_key_can_be_forgotten() {
     stage.press(&["ctrl+d"]);
     stage.wait_for("paste your key");
     assert_eq!(stage.keys.saved("api.anthropic.com"), None);
+}
+
+#[test]
+fn a_key_that_cannot_be_deleted_is_told_and_stays_on_the_page() {
+    let stub = concat!(env!("CARGO_MANIFEST_DIR"), "/../life-agent/tests/stub-secret-tool");
+    let stage = Stage::keeping(Keys::Keeper(stub.into()), 120, 40, true);
+    stage.press(&["s", "j", "j", "enter"]);
+    stage.wait_for("••••••••7890 is saved");
+    stage.press(&["ctrl+d"]);
+    stage.wait_for("The key was not deleted: Cannot delete");
+    stage.must_show(&["••••••••7890 is saved", "Unlock the password storage and try again"]);
 }
 
 #[test]
