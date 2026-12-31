@@ -502,6 +502,60 @@ fn a_line_that_is_already_open_takes_the_words() {
 }
 
 #[test]
+fn words_land_where_the_cursor_stood_whatever_key_dictation_has() {
+    for key in ["home", "end", "left", "up", "ctrl+a", "f9"] {
+        for is_before_the_signal in [true, false] {
+            let daemon = Daemon::ready();
+            let stage = daemon.stage(Page::Tasks);
+            stage.press(&["a"]);
+            stage.app.type_text("Buy  for Anna");
+            stage.app.idle(Duration::from_secs(1));
+            stage.press(&["left"; 9]);
+            stage.app.idle(Duration::from_secs(1));
+            if is_before_the_signal {
+                stage.press(&[key, key]);
+            }
+            stage.hears(&daemon);
+            stage.press(&[key, key]);
+            stage.writes(&daemon);
+            stage.press(&[key]);
+            stage.app.type_text("bread");
+            stage.is_told_that_it_ended(&daemon);
+            assert_eq!(stage.ui.capture_text(), "Buy bread for Anna", "{key} {is_before_the_signal}");
+        }
+    }
+}
+
+#[test]
+fn a_cursor_that_was_moved_long_before_the_dictation_stays_there() {
+    let daemon = Daemon::ready();
+    let stage = daemon.stage(Page::Tasks);
+    stage.press(&["a"]);
+    stage.app.type_text("milk");
+    stage.press(&["home"]);
+    stage.app.idle(Duration::from_secs(1));
+    stage.typed_by_voxtype(&daemon, "Buy ");
+    assert_eq!(stage.ui.capture_text(), "Buy milk");
+}
+
+#[test]
+fn words_for_an_answer_of_the_review_land_where_the_cursor_stood_too() {
+    let daemon = Daemon::ready();
+    let stage = daemon.stage(Page::Review);
+    stage.press(&["enter"]);
+    assert!(stage.ui.is_typing());
+    stage.app.type_text("Buy ");
+    stage.app.idle(Duration::from_secs(1));
+    stage.press(&["home"]);
+    daemon.becomes("recording");
+    thread::sleep(Duration::from_millis(60));
+    stage.press(&["home"]);
+    stage.app.type_text("bread");
+    stage.is_told_that_it_ended(&daemon);
+    assert!(stage.shows("Buy bread"), "{}", stage.app.text());
+}
+
+#[test]
 fn space_on_an_empty_line_starts_and_ends_speaking_and_the_file_writes_once() {
     let daemon = Daemon::ready();
     daemon.will_hear("Call Olga\non Friday\n");

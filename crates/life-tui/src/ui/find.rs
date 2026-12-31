@@ -39,7 +39,7 @@ struct Acting {
 
 pub(super) struct Finder {
     panel: View,
-    input: Input,
+    pub(super) input: Input,
     list: Custom<FinderList>,
     hint: Text,
     index: RefCell<Index>,

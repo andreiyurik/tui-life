@@ -16,7 +16,7 @@ use std::cell::Cell;
 const NEEDS_A_NAME: &str = "A name with a letter or a digit is enough";
 
 pub(super) struct Midwife {
-    line: Input,
+    pub(super) line: Input,
     movement: Cell<u64>,
 }
 

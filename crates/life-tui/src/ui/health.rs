@@ -26,7 +26,7 @@ struct Round {
 }
 
 pub(super) struct Measurer {
-    line: Input,
+    pub(super) line: Input,
     round: RefCell<Option<Round>>,
     before: RefCell<String>,
 }

@@ -67,7 +67,7 @@ enum Phase {
 }
 
 pub(super) struct Chat {
-    panel: ChatPanel,
+    pub(super) panel: ChatPanel,
     is_open: Cell<bool>,
     phase: Cell<Phase>,
     frame: Cell<usize>,
