@@ -9,7 +9,7 @@ fn an_empty_phone_tells_how_to_begin_and_has_no_reminder() {
     let phone = Phone::new();
     let panel = phone.panel();
     assert!(panel.is_empty && !panel.can_remind && panel.marks.is_empty());
-    assert_eq!(first_lines(), ["Call Anna tomorrow", "coffee 4 usd #food", "weight 82.4"]);
+    assert_eq!(first_lines(), ["Call Anna tomorrow at 10", "coffee 4 usd #food", "weight 82.4"]);
     assert_eq!(phone.life.reminder(TODAY), Ok(None));
     assert!(!phone.folder.path().join("events").exists());
 }

@@ -13,6 +13,7 @@ One line sets everything about a task: `Write the report ~work/website #writing 
 | `!high` `!medium` `!low`, or `!1` `!2` `!3` | Priority. A lone `!` at the start makes it the main task of the day |
 | `for 45m`, `for 1h30m` | How long it takes |
 | `at 15:00`, `at 15:00-16:30` | When you plan to do it. A time at the very start makes an event: `9:30 Dentist`, `9:30-10 Bank` |
+| `tomorrow at 10`, `at 9 on friday`, `7 in the evening`, `завтра в 10`, `в 7 вечера` | A bare hour is a time beside a day or with its part of the day. Beside a day `at 1` to `at 6` is the afternoon, 7 to 23 is as written. In `Meet at 7 Eleven` and `Read chapter 10 tomorrow` the number stays in the title. The line under the field shows the time before you save |
 | `@fri`, `@01-15`, `@2027-03`, `@someday` | Day, month or no date |
 | `friday`, `on friday`, `next friday`, `next week`, `day after tomorrow`, `15 jan`, `in 3 days`, `завтра`, `в пятницу` | The day in words, at the end of the line. The line under the field shows it. In the middle, as in `Plan friday with Anna`, it stays in the title. `next week` is its Monday, and `sat`, `sun` and `wed` alone need `on` or a time |
 | `@mon..fri`, `@01-05..01-09` | The first and the last day of something longer |
