@@ -1,7 +1,8 @@
 use crate::code::{Code, fresh_secret};
 use crate::error::{Error, Result};
 use iroh::{EndpointId, SecretKey};
-use jiff::{SignedDuration, Timestamp};
+use jiff::{SignedDuration, Timestamp, Unit};
+use life_core::clock::Stamp;
 use life_core::location::locked;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -28,6 +29,10 @@ pub struct Device {
     pub since: Timestamp,
     pub seen: Option<Timestamp>,
     pub at: Vec<SocketAddr>,
+    #[serde(default)]
+    pub has: Option<Stamp>,
+    #[serde(default)]
+    pub of_a_newer_life: usize,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -72,6 +77,8 @@ impl State {
             since: Timestamp::now(),
             seen: None,
             at: at.to_vec(),
+            has: None,
+            of_a_newer_life: 0,
         });
         self.write(DEVICES, &devices)
     }
@@ -84,6 +91,21 @@ impl State {
         device.seen = Some(Timestamp::now());
         device.at = at.to_vec();
         self.write(DEVICES, &devices)
+    }
+
+    pub(crate) fn gave(&self, id: EndpointId, has: Option<Stamp>, of_a_newer_life: usize) -> Result<()> {
+        let _lock = self.changing()?;
+        let mut devices = self.devices()?;
+        let Some(device) = devices.iter_mut().find(|device| device.id == id) else { return Ok(()) };
+        device.has = has;
+        device.of_a_newer_life = of_a_newer_life;
+        self.write(DEVICES, &devices)
+    }
+
+    pub fn forget_everyone(&self) -> Result<()> {
+        let _lock = self.changing()?;
+        self.write(DEVICES, &Vec::<Device>::new())?;
+        self.remove(KEY)
     }
 
     pub fn forget(&self, name: &str) -> Result<bool> {
@@ -108,7 +130,11 @@ impl State {
     }
 
     pub fn end_invitation(&self) -> Result<()> {
-        let path = self.folder.join(INVITATION);
+        self.remove(INVITATION)
+    }
+
+    fn remove(&self, name: &str) -> Result<()> {
+        let path = self.folder.join(name);
         match fs::remove_file(&path) {
             Err(error) if error.kind() != ErrorKind::NotFound => Err(Error::state(&path)(error)),
             _ => Ok(()),
@@ -201,6 +227,16 @@ impl State {
         let (path, fresh) = (self.folder.join(name), self.folder.join(format!(".{name}.new")));
         let text = serde_json::to_vec_pretty(value).map_err(Error::broken)?;
         write_private(&fresh, &text).and_then(|()| fs::rename(&fresh, &path)).map_err(Error::state(&path))
+    }
+}
+
+pub fn ago(moment: Timestamp, now: Timestamp) -> String {
+    let minutes = now.since(moment).ok().and_then(|span| span.total(Unit::Minute).ok()).unwrap_or(0.0);
+    match minutes {
+        ..1.0 => "just now".to_owned(),
+        ..60.0 => format!("{minutes:.0} min ago"),
+        ..1440.0 => format!("{:.0} h ago", minutes / 60.0),
+        _ => format!("{:.0} days ago", minutes / 1440.0),
     }
 }
 

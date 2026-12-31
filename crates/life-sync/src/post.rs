@@ -4,8 +4,9 @@ use crate::state::{Device, Place, State};
 use crate::wire::{Card, LANGUAGE, MOST_FROM_A_FRIEND, MOST_FROM_A_STRANGER, Message, hear, say};
 use iroh::endpoint::{Connection, Incoming, RecvStream, SendStream, presets};
 use iroh::{Endpoint, EndpointId, RelayMode, SecretKey};
+use life_core::Store;
 use life_core::clock::is_device_name;
-use life_core::parcel::{Held, Taken, bytes_held, held, parcels_for, take_in};
+use life_core::parcel::{Held, Taken, bytes_held, held, latest_of, parcels_for, take_in};
 use std::collections::BTreeMap;
 use std::fs::File;
 use std::net::{Ipv4Addr, SocketAddr};
@@ -193,10 +194,12 @@ impl Post {
         };
         check(&card)?;
         let (taken, _) = self.take(&mut recv).await?;
+        let latest = latest_of(&self.home.root, &self.home.name)?;
         self.give(&mut send, &theirs, taken.added).await?;
-        let Message::Done { added } = hear(&mut recv, MOST_FROM_A_FRIEND).await? else {
+        let Message::Done { added, of_a_newer_life } = hear(&mut recv, MOST_FROM_A_FRIEND).await? else {
             return Err(unexpected());
         };
+        self.home.state.gave(connection.remote_id(), latest, of_a_newer_life)?;
         connection.close(0u32.into(), b"done");
         self.met(connection.remote_id(), &card, bytes + taken.bytes)?;
         Ok(Met { name: card.name, got: taken.added, sent: added, clashes: taken.clashes })
@@ -228,13 +231,14 @@ impl Post {
                     say(&mut send, &self.offer()?).await?;
                     self.give(&mut send, &held, 0).await?;
                     let (taken, sent) = self.take(&mut recv).await?;
-                    say(&mut send, &Message::Done { added: taken.added }).await?;
+                    say(&mut send, &self.done(taken.added)?).await?;
                     let _ = send.finish();
                     let _ = timeout(SAYING_GOODBYE, connection.closed()).await;
                     self.met(id, &card, bytes + taken.bytes)?;
                     let met = Met { name: card.name, got: taken.added, sent, clashes: taken.clashes };
                     let _ = news.send(News::Synced(met));
                 }
+                _ if is_known => refuse(&mut send, Refusal::Unknown).await?,
                 _ => refuse(&mut send, Refusal::Stranger).await?,
             }
             let _ = send.finish();
@@ -246,7 +250,12 @@ impl Post {
         for parcel in parcels_for(&self.home.root, theirs)? {
             say(send, &Message::Parcel { parcel }).await?;
         }
-        say(send, &Message::Done { added }).await
+        say(send, &self.done(added)?).await
+    }
+
+    fn done(&self, added: usize) -> Result<Message> {
+        let of_a_newer_life = Store::open(&self.home.root, &self.home.name)?.lines_of_a_newer_life();
+        Ok(Message::Done { added, of_a_newer_life })
     }
 
     async fn take(&self, recv: &mut RecvStream) -> Result<(Taken, usize)> {
@@ -254,7 +263,7 @@ impl Post {
         loop {
             match hear(recv, MOST_FROM_A_FRIEND).await? {
                 Message::Parcel { parcel } => taken += take_in(&self.home.root, &parcel)?,
-                Message::Done { added } => return Ok((taken, added)),
+                Message::Done { added, .. } => return Ok((taken, added)),
                 _ => return Err(unexpected()),
             }
         }

@@ -1,9 +1,9 @@
 use crate::clock::{Stamp, is_device_name};
 use crate::error::{Error, Result};
-use crate::event::Event;
 use crate::location::locked;
-use crate::store::{append_lines, log_paths};
+use crate::store::{LogLine, append_lines, log_paths};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::fs;
@@ -54,6 +54,12 @@ pub fn bytes_held(root: &Path) -> Result<u64> {
     Ok(bytes)
 }
 
+pub fn latest_of(root: &Path, device: &str) -> Result<Option<Stamp>> {
+    let own = pages(root)?.into_iter().filter(|page| page.device == device);
+    let last = own.max_by(|one, other| one.month.cmp(&other.month));
+    Ok(last.and_then(|page| lines_by_stamp(&page.bytes, device).into_keys().next_back()))
+}
+
 pub fn held(root: &Path) -> Result<Vec<Held>> {
     let held = pages(root)?.into_iter().map(|Page { device, month, bytes }| Held {
         device,
@@ -88,18 +94,18 @@ pub fn take_in(root: &Path, parcel: &Parcel) -> Result<Taken> {
     fs::create_dir_all(&folder).map_err(Error::io(&folder))?;
     let _lock = locked(&folder.join(".lock"))?;
     let path = folder.join(format!("{}.jsonl", parcel.month));
-    let mut known = events_in(&read(&path)?);
+    let mut known = lines_by_stamp(&read(&path)?, &parcel.device);
     let (mut taken, mut lines) = (Taken::default(), String::new());
     for line in parcel.lines.lines() {
-        let Some(event) = event_in(line).filter(|event| event.id.device == parcel.device) else { continue };
-        match known.get(&event.id) {
-            Some(same) if *same == event => {}
+        let Some((id, said)) = stamped(line, &parcel.device) else { continue };
+        match known.get(&id) {
+            Some(same) if *same == said => {}
             Some(_) => taken.clashes += 1,
             None => {
                 lines.push_str(line);
                 lines.push('\n');
                 taken.added += 1;
-                known.insert(event.id.clone(), event);
+                known.insert(id, said);
             }
         }
     }
@@ -148,13 +154,13 @@ fn read(path: &Path) -> Result<Vec<u8>> {
     }
 }
 
-fn event_in(line: &str) -> Option<Event> {
-    serde_json::from_str(line).ok()
+fn stamped(line: &str, device: &str) -> Option<(Stamp, Value)> {
+    let id = LogLine::read(line.as_bytes(), device).stamp()?;
+    Some((id, serde_json::from_str(line).ok()?))
 }
 
-fn events_in(bytes: &[u8]) -> BTreeMap<Stamp, Event> {
-    let text = String::from_utf8_lossy(bytes);
-    text.lines().filter_map(event_in).map(|event| (event.id.clone(), event)).collect()
+fn lines_by_stamp(bytes: &[u8], device: &str) -> BTreeMap<Stamp, Value> {
+    String::from_utf8_lossy(bytes).lines().filter_map(|line| stamped(line, device)).collect()
 }
 
 fn print_of(bytes: &[u8]) -> String {

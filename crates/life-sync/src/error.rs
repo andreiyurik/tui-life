@@ -8,6 +8,8 @@ pub enum Refusal {
     Stranger,
     OldCode,
     SameName,
+    #[serde(other)]
+    Unknown,
 }
 
 #[derive(Debug)]
@@ -60,6 +62,9 @@ impl fmt::Display for Error {
             }
             Self::Refused { by, why: Refusal::SameName } => {
                 write!(formatter, "{by} has the same name as this device: rename one of them")
+            }
+            Self::Refused { by, why: Refusal::Unknown } => {
+                write!(formatter, "{by} runs another version of Life: update both")
             }
             Self::Broken(problem) => write!(formatter, "the connection broke: {problem}"),
         }

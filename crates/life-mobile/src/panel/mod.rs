@@ -13,14 +13,14 @@ pub use money::*;
 pub use today::*;
 
 use jiff::civil::Date;
-use life_core::Snapshot;
+use life_core::{Snapshot, Store};
 
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
 pub struct Panel {
     pub today: Date,
     pub is_empty: bool,
     pub can_remind: bool,
-    pub unreadable_lines: i32,
+    pub health_of_data: DataHealth,
     pub home: Home,
     pub goals: GoalsPage,
     pub marks: Vec<DayMarks>,
@@ -30,13 +30,29 @@ pub struct Panel {
     pub review: ReviewPage,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, uniffi::Record)]
+pub struct DataHealth {
+    pub unreadable_lines: i32,
+    pub lines_of_a_newer_life: i32,
+    pub clocks_ahead: Vec<String>,
+}
+
+impl DataHealth {
+    pub(crate) fn of(store: &Store) -> Self {
+        let clocks_ahead: Vec<String> = store.devices_with_a_clock_ahead().iter().cloned().collect();
+        let newer = store.lines_of_a_newer_life();
+        let unreadable = store.issues().len().saturating_sub(newer + clocks_ahead.len());
+        Self { unreadable_lines: count(unreadable), lines_of_a_newer_life: count(newer), clocks_ahead }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
 pub struct Point {
     pub day: Date,
     pub value: f64,
 }
 
-fn count(number: impl TryInto<i32>) -> i32 {
+pub(crate) fn count(number: impl TryInto<i32>) -> i32 {
     number.try_into().unwrap_or(i32::MAX)
 }
 
@@ -45,7 +61,7 @@ fn points(series: &[(Date, f64)]) -> Vec<Point> {
 }
 
 impl Panel {
-    pub(crate) fn of(data: &Snapshot, unreadable_lines: usize, is_empty: bool) -> Self {
+    pub(crate) fn of(data: &Snapshot, health_of_data: DataHealth, is_empty: bool) -> Self {
         let can_remind = !data.money.bills.is_empty()
             || !data.money.accounts.is_empty()
             || !data.health.tape.is_empty()
@@ -54,7 +70,7 @@ impl Panel {
             today: data.today.day,
             is_empty,
             can_remind,
-            unreadable_lines: count(unreadable_lines),
+            health_of_data,
             home: Home::of(data),
             goals: GoalsPage::of(data),
             marks: data.calendar.days().map(|(day, plans)| DayMarks::of(day, plans)).collect(),

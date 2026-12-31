@@ -1,5 +1,5 @@
 use jiff::civil::{Date, date};
-use life_core::parcel::{Parcel, bytes_held, held, parcels_for, take_in};
+use life_core::parcel::{Parcel, bytes_held, held, latest_of, parcels_for, take_in};
 use life_core::{Author, Change, Store, Today, fields};
 use std::fs::{self, OpenOptions};
 use std::io::Write;
@@ -120,4 +120,43 @@ fn a_parcel_cannot_leave_the_folder_of_events() {
         assert!(take_in(&root, &parcel).is_err(), "{device} {month}");
     }
     assert_eq!(fs::read_dir(folder.path()).unwrap().count(), 0);
+}
+
+#[test]
+fn a_line_of_a_newer_life_travels_through_an_older_one_and_is_told() {
+    let (newer, older, third) = (TempDir::new().unwrap(), TempDir::new().unwrap(), TempDir::new().unwrap());
+    add(newer.path(), "phone", "Call");
+    let line =
+        "{\"id\":\"2027-01-01T09:00:00.000Z/0/phone\",\"by\":\"me\",\"do\":\"link\",\"kind\":\"entry\"}\n";
+    let log = log_of(newer.path(), "phone");
+    OpenOptions::new().append(true).open(log).unwrap().write_all(line.as_bytes()).unwrap();
+    assert_eq!(pass(newer.path(), older.path()), 2);
+    assert_eq!(pass(newer.path(), older.path()), 0);
+    assert_eq!(pass(older.path(), third.path()), 2);
+    let store = Store::open(older.path(), "desktop").unwrap();
+    assert_eq!((store.lines_of_a_newer_life(), store.damaged_lines()), (1, 0));
+    assert_eq!(held(third.path()).unwrap(), held(newer.path()).unwrap());
+}
+
+#[test]
+fn only_what_was_saved_after_the_last_meeting_waits() {
+    let root = TempDir::new().unwrap();
+    add(root.path(), "phone", "Known");
+    let known = latest_of(root.path(), "phone").unwrap();
+    let mut store = Store::open(root.path(), "phone").unwrap();
+    let waiting = |store: &Store| -> Vec<(String, bool)> {
+        let unsent = store.changes_after(known.as_ref());
+        unsent.into_iter().map(|unsent| (unsent.change.text, unsent.is_undo)).collect()
+    };
+    assert_eq!(waiting(&store), []);
+    add(root.path(), "desktop", "Of another device");
+    add(root.path(), "phone", "Kept");
+    add(root.path(), "phone", "Regretted");
+    store.refresh().unwrap();
+    store.undo(Author::Me).unwrap();
+    assert_eq!(waiting(&store), [("Kept".to_owned(), false)]);
+    store.undo(Author::Me).unwrap();
+    store.undo(Author::Me).unwrap();
+    assert_eq!(waiting(&store), [("Known".to_owned(), true)]);
+    assert_eq!(latest_of(root.path(), "nobody").unwrap(), None);
 }

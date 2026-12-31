@@ -2043,6 +2043,7 @@ dependencies = [
  "jiff",
  "life-agent",
  "life-core",
+ "life-mobile",
  "life-sync",
  "serde_json",
  "tempfile",
@@ -2080,8 +2081,11 @@ dependencies = [
 name = "life-mobile"
 version = "0.1.0"
 dependencies = [
+ "iroh",
  "jiff",
+ "jni 0.21.1",
  "life-core",
+ "life-sync",
  "rust_decimal",
  "serde_json",
  "tempfile",
