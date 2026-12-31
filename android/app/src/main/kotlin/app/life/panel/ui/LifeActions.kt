@@ -22,12 +22,14 @@ class LifeActions(
         desk.once(Route::class) { step() }
     }
 
-    fun finish(reference: String) =
-        desk.letGo(reference, route::close) { life, today -> life.finishOrReopen(reference, today) }
+    fun finish(reference: String, isDone: Boolean = true) =
+        desk.letGo(reference, route::close) { life, today -> life.markEntry(reference, isDone, today) }
 
     fun press(habit: HabitLine) {
         val isAPortion = habit.progress != null
-        desk.act(if (isAPortion) Any() else habit.reference) { life, today -> life.pressHabit(habit.reference, today) }
+        desk.act(if (isAPortion) Any() else habit.reference) { life, today ->
+            life.pressHabit(habit.reference, habit.doneToday, today)
+        }
     }
 
     fun pay(bill: String, due: LocalDate) = desk.letGo(bill) { life, today -> life.pay(bill, due, today) }
@@ -48,7 +50,7 @@ class LifeActions(
         desk.act(reference, route::close) { life, _ -> life.dropEntry(reference) }
 
     fun finish(milestone: MilestoneLine, goal: BigGoalLine) = desk.act(milestone.reference) { life, today ->
-        life.finishMilestone(goal.reference, milestone.reference, today)
+        life.markMilestone(goal.reference, milestone.reference, !milestone.isDone, today)
     }
 
     fun put(item: ItemLine, shelf: Shelf) =

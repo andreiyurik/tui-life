@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
@@ -34,7 +35,9 @@ fun WeightLine(measure: MeasureLine, modifier: Modifier = Modifier) {
     val target = measure.targetValue
     val told = listOfNotNull(measure.title, measure.value, measure.target?.let { "target $it" }).joinToString(", ")
     Canvas(modifier.fillMaxWidth().height(120.dp).semantics { contentDescription = told }) {
-        val bottom = size.height - 26.dp.toPx()
+        val markHeight = measurer.measure("0", Type.mark).size.height
+        val underTheLine = 6.dp.toPx()
+        val bottom = size.height - markHeight - underTheLine
         val top = 8.dp.toPx()
         val values = points.map { it.value } + listOfNotNull(target)
         val (least, most) = values.min() to values.max()
@@ -61,11 +64,12 @@ fun WeightLine(measure: MeasureLine, modifier: Modifier = Modifier) {
             drawLine(color, last, goal, 2.dp.toPx(), StrokeCap.Round, dashes(2f, 5f))
             drawCircle(palette.raised, 5.dp.toPx(), goal)
             drawCircle(color, 5.dp.toPx(), goal, style = Stroke(2.dp.toPx()))
-            measure.reachesOn?.let { day ->
-                val shown = measurer.measure(day.shortDay(), Type.mark.copy(color = palette.text))
-                val below = (goal.y + 6.dp.toPx()).coerceAtMost(size.height - shown.size.height)
-                drawText(shown, topLeft = Offset(size.width - shown.size.width, below))
+            fun mark(text: String, color: Color, placeOf: (Int) -> Float) {
+                val shown = measurer.measure(text, Type.mark.copy(color = color))
+                drawText(shown, topLeft = Offset(placeOf(shown.size.width), goal.y + underTheLine))
             }
+            measure.targetNumber?.let { mark(it, palette.muted) { 0f } }
+            measure.reachesOn?.let { day -> mark(day.shortDay(), palette.text) { width -> size.width - width } }
         }
         drawPath(path, color, style = Stroke(2.5.dp.toPx(), join = StrokeJoin.Round, cap = StrokeCap.Round))
         drawCircle(color, 5.dp.toPx(), last)

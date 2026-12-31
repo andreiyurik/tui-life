@@ -112,7 +112,7 @@ fn a_habit_with_an_amount_grows_by_its_portion() {
     let phone = Phone::with_samples();
     let water = || phone.panel().home.habits.iter().find(|habit| habit.title == "Water").unwrap().clone();
     assert_eq!((water().progress.as_deref(), water().share), (Some("3/8 glasses"), 0.375));
-    assert_eq!(phone.life.press_habit(water().reference, TODAY).unwrap().text, "Water: 4/8 glasses");
+    assert_eq!(phone.life.press_habit(water().reference, false, TODAY).unwrap().text, "Water: 4/8 glasses");
     assert_eq!(water().share, 0.5);
     phone.undo();
     assert_eq!(water().progress.as_deref(), Some("3/8 glasses"));
@@ -122,9 +122,9 @@ fn a_habit_with_an_amount_grows_by_its_portion() {
 fn a_plain_habit_turns_on_and_off() {
     let phone = Phone::with_samples();
     let habit = || phone.panel().home.habits[0].clone();
-    assert_eq!(phone.life.press_habit(habit().reference, TODAY).unwrap().text, "Done: Train");
+    assert_eq!(phone.life.press_habit(habit().reference, false, TODAY).unwrap().text, "Done: Train");
     assert_eq!((habit().done_today, habit().share), (true, 1.0));
-    assert_eq!(phone.life.press_habit(habit().reference, TODAY).unwrap().text, "Not done: Train");
+    assert_eq!(phone.life.press_habit(habit().reference, true, TODAY).unwrap().text, "Not done: Train");
     assert!(!habit().done_today);
 }
 
@@ -155,6 +155,8 @@ fn health_tells_the_way_to_the_target_and_the_range_of_the_ruler() {
     let phone = Phone::with_samples();
     let health = phone.panel().health;
     let weight = health.measures.iter().find(|measure| measure.name == "weight").unwrap();
+    assert_eq!(weight.value, format!("{} {}", weight.number, weight.unit));
+    assert_eq!(weight.target_number.clone().map(|target| target + " kg"), weight.target);
     assert!(weight.to_go.as_deref().is_some_and(|told| told.ends_with(" to go")));
     let field = health.fields.iter().find(|field| field.name == "weight").unwrap();
     let last = field.last_value.unwrap();
@@ -171,15 +173,18 @@ fn goals_show_their_state_and_a_milestone_turns_there_and_back() {
     let can_turn = |one: &&life_mobile::MilestoneLine| !one.is_done && !one.is_passed_by_itself;
     let goal = goals
         .iter()
-        .find(|goal| goal.number.as_deref().is_some_and(|told| told.contains("milestone")))
+        .find(|goal| goal.number.is_none() && goal.milestones.iter().any(|one| can_turn(&one)))
         .unwrap();
     let milestone = goal.milestones.iter().find(can_turn).unwrap().clone();
-    let turn =
-        || phone.life.finish_milestone(goal.reference.clone(), milestone.reference.clone(), TODAY).unwrap();
-    assert_eq!(turn().text, format!("Passed: {}", milestone.title));
+    let mark = |is_done| {
+        let (goal, milestone) = (goal.reference.clone(), milestone.reference.clone());
+        phone.life.mark_milestone(goal, milestone, is_done, TODAY).unwrap()
+    };
+    assert_eq!(mark(true).text, format!("Passed: {}", milestone.title));
     let now = phone.panel().goals.big.into_iter().find(|one| one.reference == goal.reference).unwrap();
     assert!(now.share > goal.share);
-    assert_eq!(turn().text, format!("Open again: {}", milestone.title));
+    assert_eq!(mark(true).text, format!("Already done: {}", milestone.title));
+    assert_eq!(mark(false).text, format!("Open again: {}", milestone.title));
 }
 
 #[test]
@@ -194,7 +199,7 @@ fn a_step_added_to_a_goal_becomes_its_next_step() {
     let step = phone.panel().goals.big[0].step.clone().unwrap();
     assert_eq!(step.text, "Visit three owners");
     assert!(phone.life.add_step(goal, "  ".to_owned(), TODAY).is_err());
-    phone.life.finish_or_reopen(step.reference, TODAY).unwrap();
+    phone.life.mark_entry(step.reference, true, TODAY).unwrap();
     assert!(phone.panel().goals.big[0].step.is_none());
 }
 

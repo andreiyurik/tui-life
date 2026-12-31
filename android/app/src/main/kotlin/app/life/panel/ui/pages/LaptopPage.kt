@@ -114,9 +114,9 @@ private fun NotJoined(trouble: LinkException?, actions: LifeActions) {
 @Composable
 private fun Together(laptop: Laptop, partner: Partner, health: DataHealth, actions: LifeActions) {
     val trouble = partner.trouble
-    TwoScreens(if (trouble == null) Tie.Joined else Tie.Away)
+    TwoScreens(if (partner.isInSync) Tie.Joined else if (trouble == null) Tie.NotYet else Tie.Away)
     when (trouble) {
-        null -> InSync(laptop, health)
+        null -> if (partner.isInSync) InSync(laptop, health) else OnTheWay(laptop, partner)
         is LinkException.NotReachable -> Texts {
             Title(trouble.told(laptop.name).title)
             Words(
@@ -126,7 +126,7 @@ private fun Together(laptop: Laptop, partner: Partner, health: DataHealth, actio
         }
         else -> Troubled(laptop, trouble)
     }
-    if (trouble != null && partner.hasWaiting) {
+    if (partner.hasWaiting) {
         SectionHead(changesWait(partner.waiting.size))
         LinesOf(partner.waiting.takeLast(MOST_SHOWN)) { change ->
             Text(
@@ -167,6 +167,12 @@ private fun InSync(laptop: Laptop, health: DataHealth) = Texts {
 }
 
 @Composable
+private fun OnTheWay(laptop: Laptop, partner: Partner) = Texts {
+    Title(if (partner.hasWaiting) "Not on ${laptop.name} yet" else "Looking for ${laptop.name}")
+    Words(laptop.seen?.let { "Last in sync $it" } ?: "Not in sync yet")
+}
+
+@Composable
 private fun Troubled(laptop: Laptop, trouble: LinkException) = Texts {
     val told = trouble.told(laptop.name)
     Title(told.title)
@@ -178,7 +184,7 @@ private fun Troubled(laptop: Laptop, trouble: LinkException) = Texts {
 private fun LookForIt(partner: Partner, actions: LifeActions) = LifeButton(
     when {
         partner.isLookedFor -> "Looking for it"
-        partner.trouble == null -> "Sync now"
+        partner.isInSync -> "Sync now"
         else -> "Try now"
     },
     actions.desk.laptops::lookForIt,

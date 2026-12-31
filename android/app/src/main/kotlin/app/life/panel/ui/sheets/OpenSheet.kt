@@ -17,7 +17,7 @@ fun OpenSheet(sheet: Sheet, panel: Panel, shown: Shown, actions: LifeActions) {
             }
             is Sheet.Measure ->
                 panel.health.fields.find { it.name == sheet.name }?.let { MeasureSheet(it, actions) }
-            is Sheet.Entry -> EntrySheet(sheet.reference, panel.today, actions)
+            is Sheet.Entry -> EntrySheet(sheet.reference, panel, actions)
             is Sheet.Move -> MoveSheet(sheet.reference, panel, actions)
             is Sheet.Item ->
                 panel.library.items.find { it.reference == sheet.reference }?.let { ItemSheet(it, actions) }

@@ -90,6 +90,18 @@ private fun WhyDevicesNearby() {
 }
 
 @Composable
+private fun WhatIsLeft(actions: LifeActions) {
+    val partner by actions.desk.laptops.partner.collectAsStateWithLifecycle()
+    partner.laptop?.let {
+        Text(
+            "If the code is of another laptop, this phone will leave ${it.name}.",
+            style = Type.note,
+            color = LifeTheme.palette.warn,
+        )
+    }
+}
+
+@Composable
 fun ColumnScope.ScanPage(actions: LifeActions) {
     val palette = LifeTheme.palette
     val (joining, join) = rememberJoin(actions)
@@ -122,7 +134,9 @@ fun ColumnScope.ScanPage(actions: LifeActions) {
         else -> palette.bright
     }
     Box(Modifier.weight(1f).fillMaxWidth().clipToBounds()) {
-        CodeCamera(::read, { actions.back { actions.joinByTyping(isWithoutCamera = true) } }, Modifier.fillMaxSize())
+        if (!isFound && refusal == null) {
+            CodeCamera(::read, { actions.back { actions.joinByTyping(isWithoutCamera = true) } }, Modifier.fillMaxSize())
+        }
         Frame(frame)
         IconButton(Icons.Close, "Close", actions::back, Modifier.background(palette.base, Shape.round), palette.bright)
     }
@@ -145,7 +159,10 @@ fun ColumnScope.ScanPage(actions: LifeActions) {
                 WhyDevicesNearby()
             }
             isAnotherCode -> Say(LinkException.NotACode().told(null))
-            else -> Say(Told("Point at the laptop", "The code is on its screen"))
+            else -> {
+                Say(Told("Point at the laptop", "The code is on its screen"))
+                WhatIsLeft(actions)
+            }
         }
         if (!isFound || refusal != null) {
             LifeButton("Type the code", { actions.joinByTyping() }, Modifier.fillMaxWidth(), ButtonLook.Line)
@@ -224,6 +241,7 @@ fun ColumnScope.TypeCodePage(isWithoutCamera: Boolean, actions: LifeActions) {
                 isEnabled = isWhole && !isTrying,
             )
             if (isWhole) WhyDevicesNearby()
+            WhatIsLeft(actions)
         }
     }
 }

@@ -9,13 +9,15 @@ plugins {
 val rustWorkspace = rootProject.layout.projectDirectory.dir("..")
 val rustOutput = rootProject.layout.buildDirectory.dir("rust")
 val oldestAndroid = 28
+val repository: File = rustWorkspace.asFile.canonicalFile
+
+fun File.keptOutside(): File = also { secret ->
+    require(secret.isAbsolute && secret.isFile) { "Signing needs the full path of a file: $secret" }
+    require(!secret.canonicalFile.startsWith(repository)) { "Keep the signing key outside the repository: $secret" }
+}
+
 val permanentKey: File? = providers.gradleProperty("life.signing").orElse(providers.environmentVariable("LIFE_SIGNING"))
-    .orNull?.let(::File)
-    ?.also { key ->
-        require(key.isAbsolute && key.isFile) { "life.signing has to be the full path of a file: $key" }
-        val repository = rustWorkspace.asFile.canonicalFile
-        require(!key.canonicalFile.startsWith(repository)) { "Keep the signing key outside the repository: $key" }
-    }
+    .orNull?.let { File(it).keptOutside() }
 
 android {
     namespace = "app.life.panel"
@@ -43,7 +45,7 @@ android {
         permanentKey?.let { file ->
             val words = Properties().apply { file.inputStream().use(::load) }
             create("permanent") {
-                storeFile = file.resolveSibling(words.getProperty("storeFile"))
+                storeFile = file.resolveSibling(words.getProperty("storeFile")).keptOutside()
                 storePassword = words.getProperty("storePassword")
                 keyAlias = words.getProperty("keyAlias")
                 keyPassword = words.getProperty("keyPassword")

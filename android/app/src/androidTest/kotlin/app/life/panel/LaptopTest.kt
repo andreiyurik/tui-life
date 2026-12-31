@@ -23,7 +23,6 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
-import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -66,7 +65,7 @@ class LaptopTest {
             InstrumentationRegistry.getInstrumentation().uiAutomation.grantRuntimePermission(phone.app.packageName, it)
         }
         work.cancelAllWork().result.get()
-        assumeTrue("scripts/sample-laptop.py is not running", SampleLaptop.isThere())
+        assertTrue("No sample laptop answers: run scripts/test-on-device", SampleLaptop.isThere())
         SampleLaptop.ask("stay")
     }
 
@@ -141,6 +140,7 @@ class LaptopTest {
         joinAndOpenToday()
         writeWhileTheLaptopIsAway("Buy film", "Call Anna")
         assertFalse(runBlocking { laptops.meet() })
+        assertFalse(partner.isInSync)
         phone.restart()
         waitLong("the mark again") { phone.shows(hasContentDescription("2 changes wait", substring = true)) }
         phone.tapNamed("Laptop not reachable")
@@ -194,6 +194,7 @@ class LaptopTest {
         phone.goBack()
         phone.go("Laptop")
         phone.tap("Forget this laptop")
+        phone.see("life devices forget ${phone.device()}")
         phone.tap("Forget it")
         phone.see("Have the same data on both")
         assertNull(partner.laptop)
@@ -202,7 +203,7 @@ class LaptopTest {
         phone.type("life devices")
         phone.see("This is not the whole code yet")
         joinWith(code)
-        waitLong("the refusal") { phone.shows(hasText("This code is too old")) }
+        waitLong("the refusal") { phone.shows(hasText("This code no longer works")) }
         joinWith(SampleLaptop.ask("code"))
         waitUntilJoined()
     }
@@ -215,6 +216,7 @@ class LaptopTest {
         lookForIt("Sync now")
         phone.see("desktop no longer knows this phone")
         phone.tap("Type the code")
+        phone.see("If the code is of another laptop, this phone will leave desktop.")
         joinWith(SampleLaptop.ask("code"))
         waitUntilJoined()
     }

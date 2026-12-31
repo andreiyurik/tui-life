@@ -659,20 +659,22 @@ Type `born 1990-05-31` once and Life counts how many days are left and how many 
 
 ## Several devices
 
-Every device keeps all your data and works alone. When two of them meet, each one gives the other the lines it does not have yet. Nothing is ever deleted or changed by this: lines are only added.
+Every device keeps all your data and works alone. When two of them meet, each one gives the other the lines it does not have yet. No change is ever lost by this.
 
 ```sh
 life devices add
 ```
 
-shows a code. It works once and for 10 minutes. On the phone, open **Laptop** in the menu and scan it. On another computer type `life devices join <code>`. From then on both have the data of both.
+shows a code. It works once, for 10 minutes, and only while this window is open. On the phone, open **Laptop** in the menu and scan it. On another computer type `life devices join <code>`. From then on both have the data of both.
 
-Whoever has the code in those 10 minutes, even as a photo, can join and read everything. After it was used or is too old, it is worth nothing.
+Whoever has the code while it works, even as a photo, can join. A joined device can read and write everything, also in the name of your other devices, so join only your own. The laptop says at once who joined and how to forget them. When the code no longer works, a photo of it still shows the network addresses and the public key of this laptop: enough to knock, not to get in.
+
+A phone has one laptop. When it joins another one, it leaves the first.
 
 | Command | What it does |
 | --- | --- |
 | `life devices` | The devices you share with, and when each was last in sync |
-| `life devices forget <name>` | Gives a device nothing new. What it already has stays on it |
+| `life devices forget <name>` | Ends the connection at once, also in the middle of a sync. The device gets and gives nothing more until it joins with a new code. What it already has stays on it |
 | `life sync --once` | Meets every known device now |
 | `life sync` | Stays, answers the others and passes on each change a few seconds after you make it |
 
@@ -685,9 +687,9 @@ systemctl --user daemon-reload
 systemctl --user enable --now life-sync.service
 ```
 
-The phone syncs when you open the app, a moment after each change and about once an hour in the background, and only while `life sync` runs on the laptop. While the laptop is away, the phone shows how many changes wait. If one of the two has an older Life, it keeps the lines it cannot read yet and says so.
+The phone syncs when you open the app, a moment after each change and about once an hour in the background, and only while `life sync` runs on the laptop. While the laptop is away, the phone shows how many changes wait. A long first sync goes in small parts and goes on where it was cut. If one of the two has an older Life, it keeps the lines it cannot read yet and says so; a Life so old that it cannot keep them is told as another version, and the changes go on waiting.
 
-Both devices have to be on at the same time. They find each other on the home network or over the internet through [iroh](https://www.iroh.computer). The connection is encrypted from device to device, so the public relays that help when there is no direct way cannot read it. They do see the internet addresses of your devices, when they talk and how much. The name service of iroh sees the public key of each device and which relay it uses.
+Both devices have to be on at the same time. They find each other on the home network or over the internet through [iroh](https://www.iroh.computer). The connection is encrypted from device to device, so the public relays that help when there is no direct way cannot read it. They do see the internet addresses of your devices, when they talk and how much. The name service sees the public key of each device and which relay it uses. Both belong to n0, the makers of iroh. The question for a key goes through the name server of your network, or a public one such as Cloudflare when that one fails, so these see the public key too. Life does not ask your router to open a port.
 
 The key of this device and the list of the others are in `~/.local/state/life/sync`, readable only by you, and are never sent to the other devices. They belong to one data folder: with another `LIFE_DIR`, Life refuses to sync, so sample data cannot get into your real data.
 
@@ -743,6 +745,8 @@ Every change is one JSON line in `~/life/events/<device>/<year-month>.jsonl`:
 ```json
 {"id":"2026-12-27T09:12:03.123Z/0/desktop","by":"me","do":"set","kind":"entry","ref":"k3f9a2xq","fields":{"text":"Call Marta"}}
 ```
+
+Every change has a time, a count for changes of the same moment and the name of its device, and this is its place in the order on all devices. A device takes no line that is more than a day ahead of its own clock, so a year set wrong on one device cannot put a wrong time on later changes everywhere. Such a line stays where it was written and is offered again at every meeting, and both sides say which device to check. When the clock is right again, the device that wrote these lines gives them the present time in their old order, and keeps the old lines in a `.ahead` file beside the log.
 
 A device writes its own changes only to its own folder, so copying folders between devices never causes a conflict. All devices combine the same events in the same order. When two devices change the same field, the newest change wins and the older one stays in the file.
 
@@ -839,7 +843,7 @@ cd android
 adb install -r app/build/outputs/apk/release/app-release.apk
 ```
 
-The release APK is for 64-bit ARM phones and is signed with this computer's debug key. An update has to be signed with the same key, or Android asks you to uninstall the app first, which deletes its data. So before you keep real data on the phone, sign with a key of your own. Keep it and a file like this one outside the repository:
+The release APK is for 64-bit ARM phones and is signed with this computer's debug key. An update has to be signed with the same key, or Android asks you to uninstall the app first, which deletes its data. So before you keep real data on the phone, sign with a key of your own. Keep the key and a file like this one outside the repository, or the build refuses them:
 
 ```
 storeFile=life.jks
@@ -850,18 +854,12 @@ keyPassword=...
 
 and build with `./gradlew :app:assembleRelease -Plife.signing=/full/path/life-signing.properties`, or set `LIFE_SIGNING` to that path.
 
-To test, start an emulator or connect a phone. The device tests delete the app's data, so do not run them on the phone you use:
+To test, start an emulator. The device tests delete the app's data, so do not run them on the phone you use:
 
 ```sh
 cargo test -p life-mobile
-cd android
-./gradlew :app:testDebugUnitTest :app:lintDebug
-ANDROID_SERIAL=emulator-5554 ./gradlew :app:connectedDebugAndroidTest
+android/gradlew -p android :app:testDebugUnitTest :app:lintDebug
+ANDROID_SERIAL=emulator-5554 scripts/test-on-device
 ```
 
-The tests of the sync need a laptop to talk to and are skipped without one. This starts one in a sample folder, reachable only from this computer and its emulators:
-
-```sh
-cargo build -p life
-scripts/sample-laptop.py target/sample-laptops
-```
+`scripts/test-on-device` runs all device tests and, while they run, a sample laptop for them to talk to. Without it the tests of the sync fail. The sample laptop holds only sample data and takes orders only from this computer and its emulators, but its `life sync` is a real one: it listens on every network of this computer and uses the servers of iroh.

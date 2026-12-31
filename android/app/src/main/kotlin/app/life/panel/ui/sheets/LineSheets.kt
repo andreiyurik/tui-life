@@ -56,9 +56,9 @@ fun ChooseSheet(home: Home, question: String, actions: LifeActions) {
 }
 
 @Composable
-fun EntrySheet(reference: String, today: LocalDate, actions: LifeActions) {
+fun EntrySheet(reference: String, panel: Panel, actions: LifeActions) {
     val route = actions.route
-    val found by produceState<EntryLine?>(null, reference) {
+    val found by produceState<EntryLine?>(null, reference, panel) {
         try {
             value = actions.desk.ask { life, moment -> life.entry(reference, moment.day) }
         } catch (error: LifeException.Refused) {
@@ -68,7 +68,8 @@ fun EntrySheet(reference: String, today: LocalDate, actions: LifeActions) {
     }
     val entry = found ?: return
     val palette = LifeTheme.palette
-    var text by rememberSaveable(reference) { mutableStateOf(entry.text) }
+    var typed by rememberSaveable(reference) { mutableStateOf<String?>(null) }
+    val text = typed ?: entry.text
     var problem by remember { mutableStateOf<String?>(null) }
     val isChanged = text.isNotBlank() && text != entry.text
     fun rename() {
@@ -77,9 +78,9 @@ fun EntrySheet(reference: String, today: LocalDate, actions: LifeActions) {
 
     SheetTitle(
         entry.kind.title,
-        listOfNotNull(entry.day?.told(today), entry.time).joinToString(", ").ifEmpty { null },
+        listOfNotNull(entry.day?.told(panel.today), entry.time).joinToString(", ").ifEmpty { null },
     )
-    LifeField(text, { text = it }, "Text", focusKey = null, onDone = ::rename)
+    LifeField(text, { typed = it }, "Text", focusKey = null, onDone = ::rename)
     Problem(problem)
     entry.movedOften?.let {
         Text("$it. Drop it, or make it smaller?", style = Type.note, color = palette.warn)
@@ -91,7 +92,7 @@ fun EntrySheet(reference: String, today: LocalDate, actions: LifeActions) {
                 if (entry.isDone) "Open again" else "Done",
                 {
                     route.close()
-                    actions.finish(reference)
+                    actions.finish(reference, isDone = !entry.isDone)
                 },
                 each,
                 icon = Icons.Check,

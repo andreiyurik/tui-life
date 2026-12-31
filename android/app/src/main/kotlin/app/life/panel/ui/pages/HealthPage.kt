@@ -18,7 +18,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.life.core.HealthPage
@@ -139,7 +141,11 @@ private fun WeightCard(weight: MeasureLine, onMeasure: () -> Unit) {
             }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(Space.small), verticalAlignment = Alignment.Bottom) {
-            Text(weight.value, Modifier.weight(1f), style = Type.total, color = palette.bright)
+            val value = buildAnnotatedString {
+                append(weight.number)
+                withStyle(Type.body.toSpanStyle().copy(color = palette.muted)) { append(" ${weight.unit}") }
+            }
+            Text(value, Modifier.weight(1f), style = Type.total, color = palette.bright)
             weight.toGo?.let {
                 Text(it, Modifier.padding(bottom = Space.close), style = Type.body, color = palette.text)
             }

@@ -34,6 +34,8 @@ const val SHOW_A_CODE = "life devices add"
 const val STAY_IN_SYNC = "life sync"
 const val SEE_DEVICES = "life devices"
 
+fun forgetOnTheLaptop(phone: String) = "life devices forget $phone"
+
 class Told(val title: String, val next: String, val command: String? = null)
 
 private const val NOTHING_IS_LOST = "Nothing is lost, your changes wait here."
@@ -44,7 +46,12 @@ fun LinkException.told(laptop: String?): Told {
         is LinkException.NotACode ->
             Told("Not a code of Life", "On the laptop, type this and use the code it shows:", SHOW_A_CODE)
         is LinkException.OldCode ->
-            Told("This code is too old", "It works once and for 10 minutes. On the laptop, type this again:", SHOW_A_CODE)
+            Told(
+                "This code no longer works",
+                "It works once, for 10 minutes, while its window is open. If somebody else used it, " +
+                    "$SEE_DEVICES on the laptop shows who. For a new code, type this there:",
+                SHOW_A_CODE,
+            )
         is LinkException.SameName ->
             Told("The laptop has the same name", "Every device needs its own name. On the laptop, see the names:", SEE_DEVICES)
         is LinkException.Forgotten ->
@@ -53,6 +60,17 @@ fun LinkException.told(laptop: String?): Told {
             Told("Laptop not reachable", "Both have to be online. On the laptop, this has to be running:", STAY_IN_SYNC)
         is LinkException.OtherVersion ->
             Told("Another version of Life", "Update Life on the phone and on the laptop. $NOTHING_IS_LOST")
+        is LinkException.LaptopCannotSave ->
+            Told("$name cannot save", "Its disk may be full: make room there. $NOTHING_IS_LOST")
+        is LinkException.WrongDates ->
+            Told("A clock is wrong", "Changes of $devices are dated in the future. Set the date right. $NOTHING_IS_LOST")
+        is LinkException.TwoOfOneName -> Told(
+            "Two devices have one name",
+            "${counted(leftOut, "change was", "changes were")} left out. Every device needs its own name. " +
+                "On the laptop, see the names:",
+            SEE_DEVICES,
+        )
+        is LinkException.Left -> Told("The laptop is forgotten", "To share again, type this on the laptop:", SHOW_A_CODE)
         is LinkException.Broken -> Told("The sync stopped", "$NOTHING_IS_LOST Try again. Life said: $reason")
     }
 }

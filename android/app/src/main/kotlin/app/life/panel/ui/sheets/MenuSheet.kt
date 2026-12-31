@@ -38,6 +38,7 @@ import app.life.panel.ui.parts.LifeField
 import app.life.panel.ui.parts.Picture
 import app.life.panel.ui.parts.Rule
 import app.life.panel.ui.parts.SheetTitle
+import app.life.panel.ui.parts.changesWait
 import app.life.panel.ui.parts.told
 import app.life.panel.ui.theme.LifeTheme
 import app.life.panel.ui.theme.Space
@@ -93,7 +94,9 @@ fun MenuSheet(shown: Shown, actions: LifeActions) {
 private val Partner.inAWord: String
     get() = when {
         laptop == null -> "join"
-        trouble == null -> "in sync"
+        isInSync -> "in sync"
+        trouble == null && hasWaiting -> changesWait(waiting.size)
+        trouble == null -> "looking for it"
         trouble is LinkException.NotReachable -> "not reachable"
         else -> "needs you"
     }
