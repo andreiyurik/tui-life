@@ -507,22 +507,16 @@ impl Store {
             .or(changed.first())
             .copied()
             .unwrap_or(("change", ""));
-        let title = |kind: &str, reference: &str| {
-            let named = |fields: &Fields| {
-                let text = ["text", "title", "name"].iter().find_map(|name| fields.get(*name)?.as_str())?;
-                Some(text.to_owned())
-            };
-            let written = || {
-                self.events.range(subject.clone()..).find_map(|(_, event)| match &event.action {
-                    Action::Set { kind: known, reference: own, fields }
-                        if known == kind && own == reference =>
-                    {
-                        named(fields)
-                    }
-                    _ => None,
-                })
-            };
-            self.once_known(kind, reference).and_then(|record| named(&record.fields)).or_else(written)
+        let named = |fields: &Fields| {
+            let text = ["text", "title", "name"].iter().find_map(|name| fields.get(*name)?.as_str())?;
+            Some(text.to_owned())
+        };
+        let title = |kind: &str, reference: &str| named(&self.once_known(kind, reference)?.fields);
+        let written_title = || {
+            self.events.range(subject.clone()..).find_map(|(_, event)| match &event.action {
+                Action::Set { reference: known, fields, .. } if known == reference => named(fields),
+                _ => None,
+            })
         };
         let about_focus = || {
             let text = |name: &str| self.once_known("focus", reference)?.fields.get(name)?.as_str();
@@ -559,7 +553,7 @@ impl Store {
                 let host = || host_of(self.once_known(kind, reference)?.fields.get("url")?.as_str()?);
                 title(kind, reference).or_else(host).unwrap_or(reference.to_owned())
             }
-            _ => title(kind, reference).unwrap_or_else(|| reference.to_owned()),
+            _ => title(kind, reference).or_else(written_title).unwrap_or_else(|| reference.to_owned()),
         };
         let state = self.record(kind, reference).map(|record| record.fields.get("state"));
         let is_set_aside = |state: &Value| GONE.iter().any(|gone| state == gone);
