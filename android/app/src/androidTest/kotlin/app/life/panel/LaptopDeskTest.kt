@@ -81,6 +81,8 @@ class LaptopDeskTest {
     @Test
     fun aLaptopForgottenDuringATryLeavesNoTroubleBehind() = within {
         link.laptop = Laptop("desktop", null, null, 0)
+        desk.look(phone.app.vault.real(), LocalDate.now())
+        assertEquals("desktop", desk.partner.value.laptop?.name)
         val failing = async(Dispatchers.Default) { desk.meet() }
         while (link.meetings.get() == 0) delay(20)
         desk.forget()
