@@ -16,7 +16,7 @@ use std::time::Duration;
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::time::{Instant, sleep, timeout};
 
-const CONNECTING: Duration = Duration::from_secs(20);
+const CONNECTING: Duration = Duration::from_secs(12);
 const FINDING_ADDRESSES: Duration = Duration::from_secs(3);
 const LOOK_AROUND: Duration = Duration::from_millis(100);
 const SAYING_GOODBYE: Duration = Duration::from_secs(5);

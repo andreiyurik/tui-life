@@ -129,7 +129,6 @@ fun ColumnScope.ScanPage(actions: LifeActions) {
         Modifier
             .fillMaxWidth()
             .background(palette.raised, Shape.sheet)
-            .weight(1f, fill = false)
             .verticalScroll(rememberScrollState())
             .padding(Space.side),
         verticalArrangement = Arrangement.spacedBy(Space.close),

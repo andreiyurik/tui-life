@@ -139,6 +139,7 @@ class LaptopTest {
     fun whatIsWrittenWhileTheLaptopIsAwayWaitsAndGoesOverLater() {
         joinAndOpenToday()
         writeWhileTheLaptopIsAway("Buy film", "Call Anna")
+        assertFalse(runBlocking { laptops.meet() })
         phone.restart()
         waitLong("the mark again") { phone.shows(hasContentDescription("2 changes wait", substring = true)) }
         phone.tapNamed("Laptop not reachable")
