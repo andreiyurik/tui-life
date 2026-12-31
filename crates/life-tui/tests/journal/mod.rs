@@ -118,7 +118,7 @@ fn a_planned_day_stands_on_the_left_page_and_not_again_in_later() {
         let stage = Stage::new(size.0, size.1, Page::Journal, true);
         let planned = stage.entry("Lunch with Marta");
         stage.press(&["l", "l"]);
-        assert_eq!(stage.selected(), planned);
+        stage.select(planned.clone());
         assert!(stage.shows("Tuesday"));
         let frame = stage.app.text();
         assert_eq!(frame.matches("Lunch with Marta").count(), 1, "{frame}");

@@ -390,6 +390,9 @@ project.left_out.notes
 project.left_out.open_tasks
 project.more
 project.next_step
+project.notes[].day
+project.notes[].ref
+project.notes[].text
 project.open_tasks[].day
 project.open_tasks[].details
 project.open_tasks[].goal

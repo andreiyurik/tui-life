@@ -3,6 +3,7 @@ use crate::error::{Error, Result};
 use crate::event::{Author, Change, Fields};
 use crate::fields;
 use crate::link::LINK;
+use crate::money::Book;
 use crate::occurrence::occurrence_ref;
 use crate::project::{DECISION, PROJECT, Stage, attach, put_to_wait};
 use crate::rank;
@@ -35,6 +36,7 @@ pub fn fill(store: &mut Store, today: Date) -> Result<()> {
                     "title": "Launch the product", "measure": "milestones", "unit": "milestones", "start": 0,
                     "target": 8,
                     "begin": ago(60), "due": ahead(34), "state": "active",
+                    "why": "Small harbours still take bookings by phone, in pencil",
                     "plan": "If it is 9:00, I open the editor before the mail",
                 },
             ),
@@ -44,7 +46,7 @@ pub fn fill(store: &mut Store, today: Date) -> Result<()> {
                     "title": "Save 12 000 USD", "measure": "savings", "unit": "USD", "start": 4000, "target": 12000,
                     "begin": ago(90), "due": ahead(94), "state": "active",
                     "why": "Half a year without worrying about work",
-                    "plan": "If the salary arrives, I move 900 USD the same day",
+                    "plan": "If a client pays, I move 900 USD the same day",
                 },
             ),
         ],
@@ -103,6 +105,8 @@ pub fn fill(store: &mut Store, today: Date) -> Result<()> {
     }
     changes.extend(health(today));
     changes.push(Change::create("setting", fields! { "name": "sex", "value": "male" }));
+    let born = Date::constant(today.year() - 36, 5, 31);
+    changes.push(Change::create("setting", fields! { "name": "born", "value": born.to_string() }));
     changes.extend(focus(today, &habits[1], &goals[1]));
     changes.push(Change::create("target", fields! { "name": "waist", "value": 86, "unit": "cm" }));
     changes.push(Change::create("target", fields! { "name": "body-fat", "value": 16, "unit": "%" }));
@@ -143,6 +147,14 @@ pub fn fill(store: &mut Store, today: Date) -> Result<()> {
         Change::set("entry", occurrence_ref(PLANTS, ago(8)), plants(ago(7), fields! { "state": "done" })),
         Change::set("entry", PLANTS, plants(ahead(4), fields! { "repeat": "every 4 days" })),
         entry("note", "The onboarding text is too long, cut it in half", today, Fields::new()),
+        entry(
+            "note",
+            "First harbour master wrote back: \"Finally. Our pencil broke.\"",
+            today,
+            fields! { "list": "work" },
+        ),
+        entry("task", "Explain to dad what a landing page is", ago(1), fields! { "state": "done" }),
+        entry("note", "Slept well, wrote well. Suspicious, but I will take it", ago(1), Fields::new()),
         entry("note", "One price for a team, whatever its size", today - 2.days(), fields! { "list": "work", "tags": [DECISION] }),
         entry("task", "Send the draft to Olga", ago(5), fields! { "state": "done", "goal": goals[1] }),
         Change::set(
@@ -203,6 +215,24 @@ pub fn fill(store: &mut Store, today: Date) -> Result<()> {
             ahead(12),
             fields! { "last_day": ahead(14), "list": "home", "priority": "low" },
         ),
+        entry(
+            "task",
+            "Film the harbour before the ferry comes",
+            ahead(2),
+            fields! { "list": "videos", "minutes": 60 },
+        ),
+        entry(
+            "task",
+            "Cut the hour of footage to four minutes",
+            ago(3),
+            fields! { "list": "videos", "state": "done" },
+        ),
+        entry(
+            "task",
+            "Choose between nine blues",
+            ago(26),
+            fields! { "list": "name-and-logo", "state": "done" },
+        ),
         waiting("Ask two clients for a quote", fields! {
             "list": "work", "section": "Clients", "priority": "medium", "tags": ["calls"],
         }),
@@ -224,6 +254,7 @@ pub fn fill(store: &mut Store, today: Date) -> Result<()> {
         ),
     ]);
     store.commit(Author::Me, changes)?;
+    store.commit(Author::Me, counted_lately(store, today))?;
     store.keep_everything_so_far();
     Ok(())
 }
@@ -255,6 +286,7 @@ const EARLIER_TASKS: [(&str, &str, &str); 14] = [
     ("Wash the car", "home", "low"),
     ("Collect the parcel", "home", ""),
 ];
+const LAST_COUNTED: i64 = 9;
 const PLANTS: &str = "water-plants";
 
 fn countdowns(today: Date) -> Vec<Change> {
@@ -357,21 +389,26 @@ fn lists(today: Date) -> Vec<Change> {
         }
         Change::set("list", reference, fields)
     };
+    let project = |list: &str, state: Stage, purpose: &str| {
+        Change::set(PROJECT, list, fields! { "list": list, "state": state, "purpose": purpose })
+    };
     vec![
         list("work", "Work", "blue", &["Website", "Clients"]),
         list("home", "Home", "green", &[]),
         list("groceries", "Groceries", "orange", &[]),
         list("shop-sign", "Shop sign", "purple", &[]),
         put_to_wait("shop-sign", "the permit from the city", today + 4.days()),
-        Change::set(
-            PROJECT,
+        list("videos", "Videos", "red", &[]),
+        list("berth-map", "Berth map", "teal", &[]),
+        list("name-and-logo", "Name and logo", "yellow", &[]),
+        project(
             "work",
-            fields! {
-                "list": "work",
-                "state": Stage::Active,
-                "purpose": "A small product that pays the rent. Finished when 100 people pay.",
-            },
+            Stage::Active,
+            "A booking page for small harbours, built beside client work. Finished when 100 harbours pay.",
         ),
+        project("videos", Stage::Active, "One short film a month about building the product"),
+        project("berth-map", Stage::Idea, "Skippers see the free berths before they arrive"),
+        project("name-and-logo", Stage::Done, "A name that works on a mug and on a mast"),
         filter(
             "Work this week",
             fields! { "lists": ["work"], "dates": ["late", "next 7 days"], "color": "purple" },
@@ -475,7 +512,7 @@ fn money(today: Date) -> Vec<Change> {
             fields! { "account": account, "day": ago(back), "amount": amount.to_string() },
         ));
     };
-    count("bank", 180, 2350);
+    count("bank", 180, 5750);
     count("cash", 180, 220);
     count("euro", 180, 640);
     count("savings", 180, 1000);
@@ -498,19 +535,14 @@ fn money(today: Date) -> Vec<Change> {
     for back in 0..180_i64 {
         let day = ago(back);
         match day.day() {
-            1 => spend("expense", "Rent", "850".to_owned(), "home", "bank", day),
+            1 => {
+                spend("income", "Client work", "3400".to_owned(), "clients", "bank", day);
+                spend("expense", "Rent", "850".to_owned(), "home", "bank", day);
+            }
             3 => spend("expense", "Electricity", format!("{}", 60 + wave(back, 40)), "home", "bank", day),
-            5 => spend("income", "Salary", "3400".to_owned(), "salary", "bank", day),
             12 => spend("expense", "Phone plan", "18".to_owned(), "home", "bank", day),
             20 if back % 2 == 0 => {
-                spend(
-                    "income",
-                    "Acme invoice",
-                    format!("{}", 300 + wave(back, 500)),
-                    "freelance",
-                    "bank",
-                    day,
-                );
+                spend("income", "Acme invoice", format!("{}", 300 + wave(back, 500)), "clients", "bank", day);
             }
             _ => {}
         }
@@ -524,6 +556,13 @@ fn money(today: Date) -> Vec<Change> {
             spend("expense", "Fuel", format!("{}", 35 + wave(back, 20)), "car", "bank", day);
         }
     }
+    let this_month = today.first_of_month();
+    for (months, paid) in [(0, "116"), (1, "87"), (2, "29")] {
+        let day = this_month.saturating_sub(months.months());
+        spend("income", "My product", paid.to_owned(), "product", "bank", day);
+    }
+    let bought = ago(2).max(this_month);
+    spend("expense", "Microphone for the videos", "149".to_owned(), "gear", "bank", bought);
     spend("expense", "Coffee", "4.50".to_owned(), "eating-out", "cash", today);
     for back in (0..180_i64).filter(|back| ago(*back).day() == 6) {
         for (to, amount) in [("savings", "900"), ("car-loan", "300"), ("euro", "160")] {
@@ -543,7 +582,9 @@ fn money(today: Date) -> Vec<Change> {
             fields! { "currency": "EUR", "to": "USD", "day": ago(back), "value": value },
         ));
     }
-    for (category, amount) in [("food", "420"), ("eating-out", "180"), ("home", "980"), ("car", "150")] {
+    for (category, amount) in
+        [("food", "420"), ("eating-out", "180"), ("home", "980"), ("car", "150"), ("gear", "100")]
+    {
         changes.push(Change::create(
             "budget",
             fields! { "category": category, "amount": amount, "currency": "USD" },
@@ -566,6 +607,18 @@ fn money(today: Date) -> Vec<Change> {
     changes
 }
 
+fn counted_lately(store: &Store, today: Date) -> Vec<Change> {
+    let day = today.saturating_sub(LAST_COUNTED.days());
+    let book = Book::of(store);
+    let counted = book.accounts.iter().filter(|account| account.name != "cash");
+    counted
+        .map(|account| {
+            let amount = account.balance_on(day).to_string();
+            Change::create("balance", fields! { "account": account.name, "day": day, "amount": amount })
+        })
+        .collect()
+}
+
 fn library(today: Date) -> Vec<Change> {
     let ago = |days: i64| today.saturating_sub(days.days());
     let item = |kind: &str, title: &str, by: &str, state: &str, back: i64, more: Fields| {
@@ -581,7 +634,7 @@ fn library(today: Date) -> Vec<Change> {
             "Frank Herbert",
             "now",
             20,
-            fields! { "why": "Olga says it is about habits of power" },
+            fields! { "why": "Olga has quoted it at me since spring" },
         ),
         item("book", "Thinking in Systems", "Donella Meadows", "want", 34, Fields::new()),
         item("book", "The Pragmatic Programmer", "Hunt and Thomas", "want", 12, Fields::new()),
@@ -616,6 +669,22 @@ fn library(today: Date) -> Vec<Change> {
             60,
             fields! { "finished": ago(3), "rating": 5, "takeaway": "Solve one problem, then the next one" },
         ),
+        item(
+            "book",
+            "Show Your Work",
+            "Austin Kleon",
+            "done",
+            116,
+            fields! { "finished": ago(96), "rating": 4, "takeaway": "Show the workshop, not only the ship" },
+        ),
+        item(
+            "book",
+            "The Old Man and the Sea",
+            "Ernest Hemingway",
+            "done",
+            35,
+            fields! { "finished": ago(15), "rating": 5, "takeaway": "He went out again the next day" },
+        ),
     ]
 }
 
@@ -634,6 +703,8 @@ fn health(today: Date) -> Vec<Change> {
     let nights = nights.into_iter().zip(1..).map(|(slept, back)| measure("sleep", "min", ago(back), slept));
     let exercise = [(2, 40.0), (6, 45.0), (9, 40.0), (13, 35.0)];
     let exercise = exercise.into_iter().map(|(back, spent)| measure("strength", "min", ago(back), spent));
+    let brisk = [(1, 40.0), (3, 35.0), (5, 45.0), (8, 30.0), (10, 40.0), (12, 40.0), (15, 30.0), (17, 35.0)];
+    let brisk = brisk.into_iter().map(|(back, spent)| measure("cardio", "min", ago(back), spent));
     let pressure = [(12, 124.0, 80.0), (11, 121.0, 78.0), (10, 122.0, 79.0)].into_iter().flat_map(
         |(back, upper, lower)| {
             [("pressure-upper", upper), ("pressure-lower", lower)]
@@ -641,7 +712,7 @@ fn health(today: Date) -> Vec<Change> {
         },
     );
     let ldl = measure("ldl", "mmol/L", ago(80), 2.9);
-    nights.chain(exercise).chain(pressure).chain([ldl]).collect()
+    nights.chain(exercise).chain(brisk).chain(pressure).chain([ldl]).collect()
 }
 
 fn big_goals(today: Date, small: &[String]) -> Vec<Change> {
@@ -668,8 +739,8 @@ fn big_goals(today: Date, small: &[String]) -> Vec<Change> {
             "Buy a house",
             fields! {
                 "begin": ago(180), "by": end_of(4), "done_when": "60 000 USD saved", "target": 60000, "unit": "USD",
-                "accounts": ["savings", "index-fund"], "obstacle": "A slow month in the shop",
-                "why": "A garden for the children, no landlord", "sign": "house", "shape": "shoulders", "hue": 1,
+                "accounts": ["savings", "index-fund"], "obstacle": "Months when a client pays late",
+                "why": "A garden, a workshop, no landlord", "sign": "house", "shape": "shoulders", "hue": 1,
             },
         ),
         big_goal(
@@ -678,7 +749,7 @@ fn big_goals(today: Date, small: &[String]) -> Vec<Change> {
             fields! {
                 "begin": ago(120), "by": end_of(3), "done_when": "100 000 subscribers", "target": 100_000,
                 "unit": "subscribers", "measure": "subscribers", "obstacle": "Evenings go to clients",
-                "why": "Clients come to me by themselves", "sign": "play", "shape": "horn", "hue": 2,
+                "why": "People find the product by themselves", "sign": "play", "shape": "horn", "hue": 2,
             },
         ),
         big_goal(
@@ -699,6 +770,7 @@ fn big_goals(today: Date, small: &[String]) -> Vec<Change> {
             },
         ),
         tie(Tied::List("work"), BIG_GOALS[0]),
+        tie(Tied::List("videos"), BIG_GOALS[2]),
         tie(Tied::Goal(&small[1]), BIG_GOALS[0]),
         tie(Tied::Goal(&small[2]), BIG_GOALS[1]),
         tie(Tied::Goal(&small[0]), BIG_GOALS[4]),

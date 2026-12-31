@@ -500,7 +500,7 @@ fn every_hotkey_does_the_same_on_a_russian_layout() {
         (Page::Health, "", "T", "Е"),
         (Page::Health, "", "dd", "вв"),
         (Page::Health, "", "i", "ш"),
-        (Page::Health, "jjjl ", "102.5\t", "102ю5\t"),
+        (Page::Health, "ggjjjjl ", "102.5\t", "102ю5\t"),
         (Page::Health, "", "S", "Ы"),
         (Page::Health, "S", "S", "Ы"),
         (Page::Health, "k", "z", "я"),

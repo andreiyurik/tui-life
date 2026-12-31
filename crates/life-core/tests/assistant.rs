@@ -144,7 +144,7 @@ fn the_context_and_its_json_hold_the_same_facts() {
 #[test]
 fn the_context_never_names_money_or_health_unless_asked() {
     let life = Life::demo();
-    let secret = ["Save 12 000", "Weigh 78", "USD", "81.1", "Rent", "16 193"];
+    let secret = ["Save 12 000", "Weigh 78", "USD", "81.1", "Rent", "16 276"];
     for told in [
         life.context("").markdown(),
         life.context("large").markdown(),
@@ -156,7 +156,7 @@ fn the_context_never_names_money_or_health_unless_asked() {
     }
     assert!(life.context("").markdown().contains("life context money health"));
     let named = life.context("money health").markdown();
-    for word in ["Save 12 000", "Weigh 78", "81.1", "16 193.42"] {
+    for word in ["Save 12 000", "Weigh 78", "81.1", "16 276.42"] {
         assert!(named.contains(word), "{word} is missing in\n{named}");
     }
     for area in ["goals", "needs", "calendar", "review"] {
