@@ -280,7 +280,7 @@ private fun TheOneThing(home: Home, now: NowPage, actions: LifeActions) {
             one.leadsTo?.let { GoalName(it) }
             one.late?.let { Text(it, style = Type.note, color = palette.warn) }
             Buttons(Modifier.padding(top = Space.small)) { each ->
-                LifeButton("Done", { actions.finish(one.reference) }, each, icon = Icons.Check)
+                LifeButton("Done", { actions.finish(one.reference, isDone = true) }, each, icon = Icons.Check)
                 if (now.isEvening || home.offers.isEmpty()) {
                     LifeButton("Tomorrow", { actions.putOff(one.reference) }, each, ButtonLook.Line)
                 } else {
