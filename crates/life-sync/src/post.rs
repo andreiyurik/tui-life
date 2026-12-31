@@ -1,33 +1,65 @@
 use crate::code::{Code, address};
 use crate::error::{Error, Refusal, Result};
-use crate::state::{Device, Place, State};
-use crate::wire::{Card, LANGUAGE, MOST_FROM_A_FRIEND, MOST_FROM_A_STRANGER, Message, hear, say};
-use iroh::endpoint::{Connection, Incoming, RecvStream, SendStream, presets};
+use crate::state::{Company, Device, Place, State};
+use crate::wire::{
+    Card, LANGUAGE, MOST_FROM_A_FRIEND, MOST_FROM_A_STRANGER, Message, PATIENCE, PATIENCE_WITH_A_STRANGER,
+    REVISION, Receipt, hear, hear_at_most, say,
+};
+use iroh::endpoint::{
+    ConnectError, ConnectingError, Connection, ConnectionError, Incoming, PortmapperConfig, RecvStream,
+    SendStream, TransportErrorCode, VarInt, presets,
+};
 use iroh::{Endpoint, EndpointId, RelayMode, SecretKey};
+use jiff::Timestamp;
 use life_core::Store;
 use life_core::clock::is_device_name;
-use life_core::parcel::{Held, Taken, bytes_held, held, latest_of, parcels_for, take_in};
+use life_core::parcel::{Held, LeftOut, Parcel, Taken, bytes_held, held, latest_of, parcels_for, take_in};
 use std::collections::BTreeMap;
 use std::fs::File;
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 use tokio::sync::mpsc::UnboundedSender;
+use tokio::sync::{Notify, Semaphore};
 use tokio::time::{Instant, sleep, timeout};
 
 const CONNECTING: Duration = Duration::from_secs(12);
 const FINDING_ADDRESSES: Duration = Duration::from_secs(3);
 const LOOK_AROUND: Duration = Duration::from_millis(100);
+const TRIES_TO_RUN_ALONE: u32 = 5;
 const SAYING_GOODBYE: Duration = Duration::from_secs(5);
 const ROUND: Duration = Duration::from_secs(5);
 const LONGEST_PAUSE: Duration = Duration::from_secs(15 * 60);
+const GLANCE: Duration = Duration::from_millis(200);
+const MOST_STRANGERS: usize = 8;
+const NO_COMMON_LANGUAGE: u8 = 120;
+const THE_OTHER: &str = "the other device";
+const DONE: VarInt = VarInt::from_u32(0);
+const FORGOTTEN: VarInt = VarInt::from_u32(1);
+const TOO_MANY: VarInt = VarInt::from_u32(2);
 
 #[derive(Clone, Debug)]
 pub struct Home {
     pub root: PathBuf,
     pub name: String,
     pub state: State,
+    clock: fn() -> Timestamp,
+}
+
+impl Home {
+    pub fn new(root: impl Into<PathBuf>, name: &str, state: State) -> Self {
+        Self { root: root.into(), name: name.to_owned(), state, clock: Timestamp::now }
+    }
+
+    pub fn with_clock(self, clock: fn() -> Timestamp) -> Self {
+        Self { clock, ..self }
+    }
+
+    fn store(&self) -> Result<Store> {
+        Ok(Store::open(&self.root, &self.name)?.with_clock(self.clock))
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -36,12 +68,21 @@ pub enum Reach {
     Nearby,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Met {
     pub name: String,
     pub got: usize,
     pub sent: usize,
     pub clashes: usize,
+    pub left_here: LeftOut,
+    pub left_there: LeftOut,
+    pub is_outdated: bool,
+}
+
+impl Met {
+    fn is_settled(&self) -> bool {
+        self.left_here.is_empty() && self.left_there.is_empty() && !self.is_outdated
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -57,16 +98,33 @@ struct Round {
     next: Instant,
 }
 
+struct Talking<'a>(&'a AtomicUsize);
+
+impl<'a> Talking<'a> {
+    fn on(talks: &'a AtomicUsize) -> Self {
+        talks.fetch_add(1, Ordering::SeqCst);
+        Self(talks)
+    }
+}
+
+impl Drop for Talking<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
 pub struct Post {
     home: Home,
     endpoint: Endpoint,
     rounds: Mutex<BTreeMap<EndpointId, Round>>,
+    strangers: Semaphore,
+    talks: AtomicUsize,
     _running: File,
 }
 
 impl Post {
     pub async fn open(home: Home, reach: Reach) -> Result<Self> {
-        let running = home.state.run()?.ok_or(Error::AlreadyRunning)?;
+        let running = run_alone(&home.state).await?;
         home.state.keep_to(&home.root)?;
         let key = home.state.key()?;
         let port = home.state.place()?.map_or(0, |place| place.port);
@@ -74,7 +132,14 @@ impl Post {
             Err(_) if port != 0 => bind(&key, reach, 0).await?,
             bound => bound?,
         };
-        let post = Self { home, endpoint, rounds: Mutex::default(), _running: running };
+        let post = Self {
+            home,
+            endpoint,
+            rounds: Mutex::default(),
+            strangers: Semaphore::new(MOST_STRANGERS),
+            talks: AtomicUsize::new(0),
+            _running: running,
+        };
         let _ = timeout(FINDING_ADDRESSES, async {
             while post.addresses().is_empty() {
                 sleep(LOOK_AROUND).await;
@@ -89,25 +154,24 @@ impl Post {
         self.endpoint.close().await;
     }
 
-    pub async fn join(&self, code: &Code) -> Result<Met> {
-        let connection = self.connect("the other device", code.id, &code.at).await?;
+    pub async fn join(&self, code: &Code, company: Company) -> Result<Met> {
+        let connection = self.connect(THE_OTHER, code.id, &code.at).await?;
         let (mut send, mut recv) = connection.open_bi().await.map_err(Error::broken)?;
         say(&mut send, &Message::Pair { secret: code.secret.clone(), card: self.card() }).await?;
-        let card = match hear(&mut recv, MOST_FROM_A_STRANGER).await? {
+        let card = match hear_at_most(&mut recv, MOST_FROM_A_STRANGER, PATIENCE).await? {
             Message::Welcome { card } => card,
-            Message::Refused { why } => {
-                return Err(Error::Refused { by: "the other device".to_owned(), why });
-            }
-            _ => return Err(unexpected()),
+            Message::Refused { why } => return Err(Error::Refused { by: THE_OTHER.to_owned(), why }),
+            _ => return Err(Error::OtherVersion),
         };
         check(&card)?;
-        self.home.state.add(code.id, &card.name, &card.at)?;
-        self.ask(&connection, &card.name).await
+        self.home.state.keep(self.endpoint.id(), code.id, &card, company)?;
+        self.meet(&connection, &card.name).await
     }
 
     pub async fn sync_with(&self, device: &Device) -> Result<Met> {
+        self.still_knows(device.id, &device.name)?;
         let connection = self.connect(&device.name, device.id, &device.at).await?;
-        self.ask(&connection, &device.name).await
+        self.meet(&connection, &device.name).await
     }
 
     pub async fn stay(self: &Arc<Self>, news: UnboundedSender<News>) {
@@ -118,8 +182,11 @@ impl Post {
         while let Some(incoming) = self.endpoint.accept().await {
             let (post, news) = (Arc::clone(self), news.clone());
             tokio::spawn(async move {
-                if let Err(error) = post.answer(incoming, &news).await {
-                    let _ = news.send(News::Trouble(error.to_string()));
+                match post.answer(incoming, &news).await {
+                    Ok(()) | Err(Error::Forgotten(_)) => {}
+                    Err(error) => {
+                        let _ = news.send(News::Trouble(error.to_string()));
+                    }
                 }
             });
         }
@@ -138,7 +205,7 @@ impl Post {
     async fn pass_on_once(&self, news: &UnboundedSender<News>) -> Result<()> {
         self.settle()?;
         for device in self.home.state.devices()? {
-            if !self.is_due(device.id)? {
+            if !self.is_due(device.id)? || !self.home.state.is_known(device.id)? {
                 continue;
             }
             match self.sync_with(&device).await {
@@ -147,7 +214,7 @@ impl Post {
                 }
                 Err(error) => {
                     self.wait_longer(device.id);
-                    if !matches!(error, Error::NoConnection(_)) {
+                    if !matches!(error, Error::NoConnection(_) | Error::Forgotten(_)) {
                         let _ = news.send(News::Trouble(error.to_string()));
                     }
                 }
@@ -170,103 +237,234 @@ impl Post {
         round.next = Instant::now() + pause;
     }
 
-    fn met(&self, id: EndpointId, card: &Card, bytes: u64) -> Result<()> {
-        self.home.state.saw(id, &card.name, &card.at)?;
-        let mut rounds = self.rounds.lock().unwrap_or_else(PoisonError::into_inner);
-        rounds.insert(id, Round { bytes: Some(bytes), failures: 0, next: Instant::now() });
+    fn met(&self, id: EndpointId, card: &Card, bytes: u64, met: &Met) -> Result<()> {
+        self.home.state.saw(id, card)?;
+        let round = match met.is_settled() {
+            true => Round { bytes: Some(bytes), failures: 0, next: Instant::now() },
+            false => Round { bytes: None, failures: 0, next: Instant::now() + LONGEST_PAUSE },
+        };
+        self.rounds.lock().unwrap_or_else(PoisonError::into_inner).insert(id, round);
         Ok(())
     }
 
+    pub(crate) fn is_talking(&self) -> bool {
+        self.talks.load(Ordering::SeqCst) > 0
+    }
+
+    fn still_knows(&self, id: EndpointId, name: &str) -> Result<()> {
+        let is_known = self.home.state.is_known(id)?;
+        is_known.then_some(()).ok_or_else(|| Error::Forgotten(name.to_owned()))
+    }
+
+    async fn forgotten(&self, id: EndpointId) {
+        while self.home.state.is_known(id).unwrap_or(true) {
+            sleep(GLANCE).await;
+        }
+    }
+
     async fn connect(&self, name: &str, id: EndpointId, at: &[SocketAddr]) -> Result<Connection> {
-        let connecting = self.endpoint.connect(address(id, at), LANGUAGE);
-        let connection = timeout(CONNECTING, connecting).await.ok().and_then(std::result::Result::ok);
-        connection.ok_or_else(|| Error::NoConnection(name.to_owned()))
+        match timeout(CONNECTING, self.endpoint.connect(address(id, at), LANGUAGE)).await {
+            Ok(Ok(connection)) => Ok(connection),
+            Ok(Err(error)) if speaks_another_language(&error) => Err(Error::OtherVersion),
+            _ => Err(Error::NoConnection(name.to_owned())),
+        }
+    }
+
+    async fn meet(&self, connection: &Connection, name: &str) -> Result<Met> {
+        let id = connection.remote_id();
+        let meeting = async {
+            let met = self.ask(connection, name).await?;
+            match self.bring_lines_back(&met.left_there)? {
+                true => self.ask(connection, name).await,
+                false => Ok(met),
+            }
+        };
+        let met = tokio::select! {
+            met = meeting => met,
+            () = self.forgotten(id) => Err(Error::Forgotten(name.to_owned())),
+        };
+        let is_forgotten_there = matches!(
+            connection.close_reason(),
+            Some(ConnectionError::ApplicationClosed(closed)) if closed.error_code == FORGOTTEN
+        );
+        let is_forgotten_here = matches!(met, Err(Error::Forgotten(_)));
+        connection.close(if is_forgotten_here { FORGOTTEN } else { DONE }, b"");
+        match met {
+            Err(_) if is_forgotten_there && !is_forgotten_here => {
+                Err(Error::Refused { by: name.to_owned(), why: Refusal::Stranger })
+            }
+            met => met,
+        }
+    }
+
+    fn bring_lines_back(&self, left_there: &LeftOut) -> Result<bool> {
+        let is_ours = left_there.contains_key(&self.home.name);
+        Ok(is_ours && self.home.store()?.bring_own_lines_back_in_time()? > 0)
     }
 
     async fn ask(&self, connection: &Connection, name: &str) -> Result<Met> {
+        let id = connection.remote_id();
         let (mut send, mut recv) = connection.open_bi().await.map_err(Error::broken)?;
         let bytes = bytes_held(&self.home.root)?;
         say(&mut send, &self.offer()?).await?;
-        let (card, theirs) = match hear(&mut recv, MOST_FROM_A_FRIEND).await? {
+        let (card, theirs) = match hear(&mut recv).await? {
             Message::Sync { card, held } => (card, held),
-            Message::Refused { why } => return Err(Error::Refused { by: name.to_owned(), why }),
-            _ => return Err(unexpected()),
+            message => return Err(refusal(message, name)),
         };
         check(&card)?;
-        let (taken, _) = self.take(&mut recv).await?;
-        let latest = latest_of(&self.home.root, &self.home.name)?;
-        self.give(&mut send, &theirs, taken.added).await?;
-        let Message::Done { added, of_a_newer_life } = hear(&mut recv, MOST_FROM_A_FRIEND).await? else {
-            return Err(unexpected());
+        if self.is_name_taken(id, &card)? {
+            return Err(Error::Refused { by: card.name, why: Refusal::SameName });
+        }
+        let (taken, _) = self.take(&mut recv, id, name).await?;
+        self.give(&mut send, id, name, &theirs).await?;
+        say(&mut send, &Message::Done(self.receipt(&taken, &card)?)).await?;
+        let receipt = match hear(&mut recv).await? {
+            Message::Done(receipt) => receipt,
+            message => return Err(refusal(message, name)),
         };
-        self.home.state.gave(connection.remote_id(), latest, of_a_newer_life)?;
-        connection.close(0u32.into(), b"done");
-        self.met(connection.remote_id(), &card, bytes + taken.bytes)?;
-        Ok(Met { name: card.name, got: taken.added, sent: added, clashes: taken.clashes })
+        self.home.state.gave(id, &card, &receipt)?;
+        let met = met(&card, &taken, &receipt);
+        self.met(id, &card, bytes + taken.bytes, &met)?;
+        Ok(met)
     }
 
     async fn answer(&self, incoming: Incoming, news: &UnboundedSender<News>) -> Result<()> {
+        let _talking = Talking::on(&self.talks);
         let connection = incoming.await.map_err(Error::broken)?;
         let id = connection.remote_id();
-        while let Ok((mut send, mut recv)) = connection.accept_bi().await {
-            let is_known = self.home.state.device(id)?.is_some();
-            let most = if is_known { MOST_FROM_A_FRIEND } else { MOST_FROM_A_STRANGER };
-            match hear(&mut recv, most).await? {
+        let let_in = Notify::new();
+        let _seat = match self.home.state.is_known(id)? {
+            true => {
+                let_in.notify_one();
+                None
+            }
+            false => match self.strangers.try_acquire() {
+                Ok(seat) => Some(seat),
+                Err(_) => {
+                    connection.close(TOO_MANY, b"");
+                    return Ok(());
+                }
+            },
+        };
+        let answered = tokio::select! {
+            answered = self.answer_all(&connection, id, &let_in, news) => answered,
+            () = async { let_in.notified().await; self.forgotten(id).await } => Err(Error::Forgotten(id.fmt_short().to_string())),
+        };
+        if matches!(answered, Err(Error::Forgotten(_))) {
+            connection.close(FORGOTTEN, b"");
+        }
+        answered
+    }
+
+    async fn answer_all(
+        &self,
+        connection: &Connection,
+        id: EndpointId,
+        let_in: &Notify,
+        news: &UnboundedSender<News>,
+    ) -> Result<()> {
+        loop {
+            let (most, patience) = match self.home.state.is_known(id)? {
+                true => (MOST_FROM_A_FRIEND, PATIENCE),
+                false => (MOST_FROM_A_STRANGER, PATIENCE_WITH_A_STRANGER),
+            };
+            let Ok(Ok((mut send, mut recv))) = timeout(patience, connection.accept_bi()).await else {
+                return Ok(());
+            };
+            let message = hear_at_most(&mut recv, most, patience).await?;
+            let is_known = self.home.state.is_known(id)?;
+            match message {
                 Message::Pair { secret, card } => {
                     check(&card)?;
-                    let is_invited = self.home.state.accept_invitation(&secret)?;
-                    if !is_known && !is_invited {
-                        refuse(&mut send, Refusal::OldCode).await?;
-                    } else if card.name == self.home.name {
-                        refuse(&mut send, Refusal::SameName).await?;
-                    } else {
-                        self.home.state.add(id, &card.name, &card.at)?;
-                        let _ = news.send(News::Paired(card.name));
-                        say(&mut send, &Message::Welcome { card: self.card() }).await?;
+                    match self.home.state.admit(id, &secret, &self.home.name, &card)? {
+                        Some(why) => refuse(&mut send, why).await?,
+                        None => {
+                            let_in.notify_one();
+                            let _ = news.send(News::Paired(card.name));
+                            say(&mut send, &Message::Welcome { card: self.card() }).await?;
+                        }
                     }
                 }
                 Message::Sync { card, held } if is_known => {
                     check(&card)?;
-                    let bytes = bytes_held(&self.home.root)?;
-                    say(&mut send, &self.offer()?).await?;
-                    self.give(&mut send, &held, 0).await?;
-                    let (taken, sent) = self.take(&mut recv).await?;
-                    say(&mut send, &self.done(taken.added)?).await?;
-                    let _ = send.finish();
-                    let _ = timeout(SAYING_GOODBYE, connection.closed()).await;
-                    self.met(id, &card, bytes + taken.bytes)?;
-                    let met = Met { name: card.name, got: taken.added, sent, clashes: taken.clashes };
-                    let _ = news.send(News::Synced(met));
+                    if self.is_name_taken(id, &card)? {
+                        refuse(&mut send, Refusal::SameName).await?;
+                    } else {
+                        let met = self.answer_sync(&mut send, &mut recv, id, &card, &held).await;
+                        if matches!(met, Err(Error::Life(_) | Error::State { .. })) {
+                            refuse(&mut send, Refusal::CannotSave).await?;
+                            let _ = send.finish();
+                            let _ = timeout(SAYING_GOODBYE, connection.closed()).await;
+                        }
+                        let _ = news.send(News::Synced(met?));
+                    }
                 }
                 _ if is_known => refuse(&mut send, Refusal::Unknown).await?,
                 _ => refuse(&mut send, Refusal::Stranger).await?,
             }
             let _ = send.finish();
         }
+    }
+
+    async fn answer_sync(
+        &self,
+        send: &mut SendStream,
+        recv: &mut RecvStream,
+        id: EndpointId,
+        card: &Card,
+        held: &[Held],
+    ) -> Result<Met> {
+        let bytes = bytes_held(&self.home.root)?;
+        say(send, &self.offer()?).await?;
+        self.give(send, id, &card.name, held).await?;
+        say(send, &Message::Done(Receipt::default())).await?;
+        let (taken, theirs) = self.take(recv, id, &card.name).await?;
+        let of_a_newer_life = self.home.store()?.lines_of_a_newer_life();
+        say(send, &Message::Done(Receipt { of_a_newer_life, ..self.receipt(&taken, card)? })).await?;
+        let met = met(card, &taken, &theirs);
+        self.bring_lines_back(&met.left_there)?;
+        self.met(id, card, bytes + taken.bytes, &met)?;
+        Ok(met)
+    }
+
+    async fn give(&self, send: &mut SendStream, id: EndpointId, name: &str, theirs: &[Held]) -> Result<()> {
+        for parcel in parcels_for(&self.home.root, theirs)? {
+            self.still_knows(id, name)?;
+            say(send, &Message::Parcel { parcel }).await?;
+        }
         Ok(())
     }
 
-    async fn give(&self, send: &mut SendStream, theirs: &[Held], added: usize) -> Result<()> {
-        for parcel in parcels_for(&self.home.root, theirs)? {
-            say(send, &Message::Parcel { parcel }).await?;
-        }
-        say(send, &self.done(added)?).await
+    fn receipt(&self, taken: &Taken, card: &Card) -> Result<Receipt> {
+        Ok(Receipt {
+            added: taken.added,
+            of_a_newer_life: 0,
+            has: latest_of(&self.home.root, &card.name)?,
+            too_far_ahead: taken.too_far_ahead.clone(),
+        })
     }
 
-    fn done(&self, added: usize) -> Result<Message> {
-        let of_a_newer_life = Store::open(&self.home.root, &self.home.name)?.lines_of_a_newer_life();
-        Ok(Message::Done { added, of_a_newer_life })
-    }
-
-    async fn take(&self, recv: &mut RecvStream) -> Result<(Taken, usize)> {
-        let mut taken = Taken::default();
+    async fn take(&self, recv: &mut RecvStream, id: EndpointId, name: &str) -> Result<(Taken, Receipt)> {
+        let mut taken = Ok(Taken::default());
         loop {
-            match hear(recv, MOST_FROM_A_FRIEND).await? {
-                Message::Parcel { parcel } => taken += take_in(&self.home.root, &parcel)?,
-                Message::Done { added, .. } => return Ok((taken, added)),
-                _ => return Err(unexpected()),
+            match hear(recv).await? {
+                Message::Parcel { parcel } => {
+                    self.still_knows(id, name)?;
+                    taken = taken.and_then(|taken| self.take_in(taken, &parcel));
+                }
+                Message::Done(receipt) => return Ok((taken?, receipt)),
+                message => return Err(refusal(message, name)),
             }
         }
+    }
+
+    fn take_in(&self, mut taken: Taken, parcel: &Parcel) -> Result<Taken> {
+        taken += take_in(&self.home.root, parcel, (self.home.clock)())?;
+        Ok(taken)
+    }
+
+    fn is_name_taken(&self, id: EndpointId, card: &Card) -> Result<bool> {
+        Ok(card.name == self.home.name || self.home.state.is_name_of_another(id, &card.name)?)
     }
 
     fn offer(&self) -> Result<Message> {
@@ -274,7 +472,7 @@ impl Post {
     }
 
     fn card(&self) -> Card {
-        Card { name: self.home.name.clone(), at: self.addresses() }
+        Card { name: self.home.name.clone(), at: self.addresses(), revision: REVISION }
     }
 
     fn addresses(&self) -> Vec<SocketAddr> {
@@ -291,14 +489,34 @@ impl Post {
     }
 }
 
+async fn run_alone(state: &State) -> Result<File> {
+    for _ in 0..TRIES_TO_RUN_ALONE {
+        if let Some(running) = state.run()? {
+            return Ok(running);
+        }
+        sleep(LOOK_AROUND).await;
+    }
+    Err(Error::AlreadyRunning)
+}
+
 async fn bind(key: &SecretKey, reach: Reach, port: u16) -> Result<Endpoint> {
     let builder = match reach {
         Reach::World => Endpoint::builder(presets::N0),
         Reach::Nearby => Endpoint::builder(presets::Minimal).relay_mode(RelayMode::Disabled),
     };
     let builder = builder.secret_key(key.clone()).alpns(vec![LANGUAGE.to_vec()]);
+    let builder = builder.portmapper_config(PortmapperConfig::Disabled);
     let builder = builder.bind_addr((Ipv4Addr::UNSPECIFIED, port)).map_err(Error::broken)?;
     builder.bind().await.map_err(Error::broken)
+}
+
+fn speaks_another_language(error: &ConnectError) -> bool {
+    let ConnectError::Connecting { source, .. } = error else { return false };
+    let ConnectingError::ConnectionError { source: ConnectionError::ConnectionClosed(closed), .. } = source
+    else {
+        return false;
+    };
+    closed.error_code == TransportErrorCode::crypto(NO_COMMON_LANGUAGE)
 }
 
 async fn refuse(send: &mut SendStream, why: Refusal) -> Result<()> {
@@ -306,9 +524,24 @@ async fn refuse(send: &mut SendStream, why: Refusal) -> Result<()> {
 }
 
 fn check(card: &Card) -> Result<()> {
-    is_device_name(&card.name).then_some(()).ok_or_else(unexpected)
+    is_device_name(&card.name).then_some(()).ok_or(Error::OtherVersion)
 }
 
-fn unexpected() -> Error {
-    Error::Broken("the other device answered in an unknown way: update Life on both".to_owned())
+fn refusal(message: Message, by: &str) -> Error {
+    match message {
+        Message::Refused { why } => Error::Refused { by: by.to_owned(), why },
+        _ => Error::OtherVersion,
+    }
+}
+
+fn met(card: &Card, taken: &Taken, theirs: &Receipt) -> Met {
+    Met {
+        name: card.name.clone(),
+        got: taken.added,
+        sent: theirs.added,
+        clashes: taken.clashes,
+        left_here: taken.too_far_ahead.clone(),
+        left_there: theirs.too_far_ahead.clone(),
+        is_outdated: card.revision < REVISION,
+    }
 }

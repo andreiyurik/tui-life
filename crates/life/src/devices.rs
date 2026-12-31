@@ -2,7 +2,10 @@ use crate::arguments::{Devices, Staying};
 use crate::output::{complain, say, say_as_it_is_laid_out, say_json};
 use jiff::Timestamp;
 use life_core::location::{Location, state_folder};
-use life_sync::{Code, Device, Error, Home, Met, News, Post, Reach, Result, State, ago, invite, wait_for};
+use life_sync::{
+    Code, Company, Device, Error, Home, Invited, LeftOut, Met, News, Post, Reach, Result, State, Step, ago,
+    invite, wait_for,
+};
 use serde_json::json;
 use std::io::{self, IsTerminal};
 use std::sync::Arc;
@@ -10,10 +13,11 @@ use tokio::sync::mpsc::unbounded_channel;
 
 const BLACK_ON_WHITE: &str = "\x1b[38;5;16;48;5;231m";
 const USUAL_COLORS: &str = "\x1b[0m";
+const STAY_IN_SYNC: &str = "To stay in sync, keep this running: life sync";
 
 fn home(location: Location) -> Home {
     let state = State::in_folder(state_folder().join("sync"));
-    Home { root: location.root, name: location.device, state }
+    Home::new(location.root, &location.device, state)
 }
 
 pub fn run(asked: Devices, location: Location, wants_json: bool) -> Result<()> {
@@ -28,18 +32,27 @@ pub fn run(asked: Devices, location: Location, wants_json: bool) -> Result<()> {
             say_json(&json!({ "this": home.name, "others": devices }));
         }
         Devices::List => say_as_it_is_laid_out(listed(&home.name, &home.state.devices()?, Timestamp::now())),
-        Devices::Add => match wait_for(invite(home, Reach::World, show))?? {
-            Some(device) => {
-                say(format!("{} is connected and has your data", device.name));
-                say("To stay in sync, keep this running: life sync");
+        Devices::Add => match wait_for(invite(home, Reach::World, tell))?? {
+            Invited::Synced(device) => {
+                say(format!("{} has your data", device.name));
+                say(STAY_IN_SYNC);
             }
-            None => say("no device came, and the code no longer works"),
+            Invited::Joined(device) => {
+                say(format!("{} does not have all of your data yet", device.name));
+                say(STAY_IN_SYNC);
+            }
+            Invited::TriedWrongly => {
+                say(
+                    "somebody tried wrong codes, so this one no longer works. For a new one: life devices add",
+                );
+            }
+            Invited::Nobody => say("no device came, and the code no longer works"),
         },
         Devices::Join(code) => {
             let code: Code = code.parse()?;
             let met = wait_for(async {
                 let post = Post::open(home, Reach::World).await?;
-                let met = post.join(&code).await;
+                let met = post.join(&code, Company::Many).await;
                 post.close().await;
                 met
             })??;
@@ -68,8 +81,10 @@ pub fn sync(staying: &Staying, location: Location) -> Result<()> {
         let mut last_trouble = None;
         while let Some(news) = news.recv().await {
             match news {
-                News::Paired(name) => say(format!("{name} is connected")),
-                News::Synced(met) if met.got + met.sent + met.clashes > 0 => say(told(&met)),
+                News::Paired(name) => {
+                    say(format!("{name} is connected. Not yours? life devices forget {name}"));
+                }
+                News::Synced(met) if has_news(&met) => say(told(&met)),
                 News::Synced(_) => {}
                 News::Trouble(problem) if last_trouble.as_ref() == Some(&problem) => {}
                 News::Trouble(problem) => {
@@ -114,7 +129,26 @@ fn told(met: &Met) -> String {
         0 => String::new(),
         count => format!(", {} left out: two devices use one name", changes(count)),
     };
-    format!("{}: got {}, sent {}{clash}", met.name, changes(met.got), changes(met.sent))
+    let mut lines =
+        vec![format!("{}: got {}, sent {}{clash}", met.name, changes(met.got), changes(met.sent))];
+    lines.extend(left_out("this device", &met.left_here));
+    lines.extend(left_out(&met.name, &met.left_there));
+    if met.is_outdated {
+        lines.push(format!("{} runs an older Life: update it", met.name));
+    }
+    lines.join("\n")
+}
+
+fn left_out(taker: &str, left: &LeftOut) -> Vec<String> {
+    let told = |(writer, count): (&String, &usize)| {
+        let count = changes(*count);
+        format!("{taker} left out {count} of {writer}, more than a day in the future: check the date on both")
+    };
+    left.iter().map(told).collect()
+}
+
+fn has_news(met: &Met) -> bool {
+    met.got + met.sent + met.clashes + met.left_here.len() + met.left_there.len() > 0 || met.is_outdated
 }
 
 fn listed(name: &str, devices: &[Device], now: Timestamp) -> String {
@@ -130,13 +164,23 @@ fn listed(name: &str, devices: &[Device], now: Timestamp) -> String {
     lines
 }
 
+fn tell(step: Step<'_>) {
+    match step {
+        Step::Code(code) => show(code),
+        Step::Joined(device) => {
+            let name = &device.name;
+            say(format!("{name} is connected. Not yours? life devices forget {name}"));
+        }
+    }
+}
+
 fn show(code: &Code) {
     say("Scan this with Life on your phone:\n");
     if io::stdout().is_terminal() {
         println!("{}", drawn(&code.dots()));
     }
     say(format!("Or type on another computer:\n\n  life devices join {code}\n"));
-    say("The code works once, for 10 minutes. Ctrl+C stops waiting.");
+    say("The code works once, for 10 minutes. Ctrl+C ends it.");
 }
 
 fn drawn(dots: &[Vec<bool>]) -> String {

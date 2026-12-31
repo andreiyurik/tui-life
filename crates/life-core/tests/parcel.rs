@@ -1,18 +1,20 @@
-use jiff::civil::{Date, date};
+use jiff::civil::Date;
+use jiff::{SignedDuration, Timestamp, Zoned};
 use life_core::parcel::{Parcel, bytes_held, held, latest_of, parcels_for, take_in};
 use life_core::{Author, Change, Store, Today, fields};
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
 use std::thread;
 use std::time::Duration;
 use tempfile::TempDir;
 
-const TODAY: Date = date(2026, 12, 28);
+static TODAY: LazyLock<Date> = LazyLock::new(|| Zoned::now().date());
 
 fn add(root: &Path, device: &str, text: &str) {
     let task =
-        Change::create("entry", fields! { "type": "task", "text": text, "state": "open", "day": TODAY });
+        Change::create("entry", fields! { "type": "task", "text": text, "state": "open", "day": *TODAY });
     Store::open(root, device).unwrap().commit(Author::Me, vec![task]).unwrap();
 }
 
@@ -20,20 +22,28 @@ fn texts(root: &Path) -> Vec<String> {
     let store = Store::open(root, "reader").unwrap();
     assert_eq!(store.issues(), []);
     let mut texts: Vec<String> =
-        Today::of(&store, TODAY).entries.into_iter().map(|entry| entry.text).collect();
+        Today::of(&store, *TODAY).entries.into_iter().map(|entry| entry.text).collect();
     texts.sort();
     texts
 }
 
 fn pass(from: &Path, to: &Path) -> usize {
     let parcels = parcels_for(from, &held(to).unwrap()).unwrap();
-    parcels.iter().map(|parcel| take_in(to, parcel).unwrap().added).sum()
+    parcels.iter().map(|parcel| take_in(to, parcel, Timestamp::now()).unwrap().added).sum()
+}
+
+fn logs_of(root: &Path, device: &str) -> impl Iterator<Item = PathBuf> {
+    let logs = fs::read_dir(root.join("events").join(device)).unwrap();
+    let logs = logs.map(|entry| entry.unwrap().path());
+    logs.filter(|path| path.extension().is_some_and(|extension| extension == "jsonl"))
 }
 
 fn log_of(root: &Path, device: &str) -> PathBuf {
-    let logs = fs::read_dir(root.join("events").join(device)).unwrap();
-    let mut logs = logs.map(|entry| entry.unwrap().path());
-    logs.find(|path| path.extension().is_some_and(|extension| extension == "jsonl")).unwrap()
+    logs_of(root, device).next().unwrap()
+}
+
+fn month_of(root: &Path, device: &str) -> String {
+    log_of(root, device).file_stem().unwrap().to_str().unwrap().to_owned()
 }
 
 #[test]
@@ -88,10 +98,11 @@ fn a_damaged_or_foreign_line_is_left_out() {
     let (left, right) = (TempDir::new().unwrap(), TempDir::new().unwrap());
     add(left.path(), "desktop", "Good");
     let good = fs::read_to_string(log_of(left.path(), "desktop")).unwrap();
+    let month = month_of(left.path(), "desktop");
     let foreign = good.replace("/desktop", "/laptop");
     let lines = format!("broken\n{foreign}{good}{good}");
-    let parcel = Parcel { device: "desktop".into(), month: "2026-12".into(), lines };
-    let taken = take_in(right.path(), &parcel).unwrap();
+    let parcel = Parcel { device: "desktop".into(), month, lines };
+    let taken = take_in(right.path(), &parcel, Timestamp::now()).unwrap();
     assert_eq!((taken.added, taken.clashes), (1, 0));
     assert_eq!(taken.bytes, bytes_held(right.path()).unwrap());
     assert_eq!(texts(right.path()), ["Good"]);
@@ -103,8 +114,9 @@ fn a_different_change_with_a_known_id_never_replaces_ours() {
     add(left.path(), "desktop", "Ours");
     pass(left.path(), right.path());
     let lines = fs::read_to_string(log_of(left.path(), "desktop")).unwrap().replace("Ours", "Theirs");
-    let month = log_of(left.path(), "desktop").file_stem().unwrap().to_str().unwrap().to_owned();
-    let taken = take_in(right.path(), &Parcel { device: "desktop".into(), month, lines }).unwrap();
+    let month = month_of(left.path(), "desktop");
+    let taken =
+        take_in(right.path(), &Parcel { device: "desktop".into(), month, lines }, Timestamp::now()).unwrap();
     assert_eq!((taken.added, taken.clashes), (0, 1));
     assert_eq!(texts(right.path()), ["Ours"]);
 }
@@ -117,7 +129,7 @@ fn a_parcel_cannot_leave_the_folder_of_events() {
         [("../../out", "2026-12"), ("", "2026-12"), ("phone", "../../2026-12"), ("phone", "2026/12")]
     {
         let parcel = Parcel { device: device.into(), month: month.into(), lines: "{}\n".into() };
-        assert!(take_in(&root, &parcel).is_err(), "{device} {month}");
+        assert!(take_in(&root, &parcel, Timestamp::now()).is_err(), "{device} {month}");
     }
     assert_eq!(fs::read_dir(folder.path()).unwrap().count(), 0);
 }
@@ -126,8 +138,8 @@ fn a_parcel_cannot_leave_the_folder_of_events() {
 fn a_line_of_a_newer_life_travels_through_an_older_one_and_is_told() {
     let (newer, older, third) = (TempDir::new().unwrap(), TempDir::new().unwrap(), TempDir::new().unwrap());
     add(newer.path(), "phone", "Call");
-    let line =
-        "{\"id\":\"2027-01-01T09:00:00.000Z/0/phone\",\"by\":\"me\",\"do\":\"link\",\"kind\":\"entry\"}\n";
+    let id = format!("{:.3}/9/phone", Timestamp::now());
+    let line = format!("{{\"id\":\"{id}\",\"by\":\"me\",\"do\":\"link\",\"kind\":\"entry\"}}\n");
     let log = log_of(newer.path(), "phone");
     OpenOptions::new().append(true).open(log).unwrap().write_all(line.as_bytes()).unwrap();
     assert_eq!(pass(newer.path(), older.path()), 2);
@@ -159,4 +171,94 @@ fn only_what_was_saved_after_the_last_meeting_waits() {
     store.undo(Author::Me).unwrap();
     assert_eq!(waiting(&store), [("Known".to_owned(), true)]);
     assert_eq!(latest_of(root.path(), "nobody").unwrap(), None);
+}
+
+#[test]
+fn a_redo_of_a_known_undo_waits_as_the_change_itself() {
+    let root = TempDir::new().unwrap();
+    add(root.path(), "phone", "Call");
+    let mut store = Store::open(root.path(), "phone").unwrap();
+    store.undo(Author::Me).unwrap();
+    let known = latest_of(root.path(), "phone").unwrap();
+    store.redo(Author::Me).unwrap();
+    let waiting = |store: &Store| -> Vec<(String, bool)> {
+        let unsent = store.changes_after(known.as_ref());
+        unsent.into_iter().map(|unsent| (unsent.change.text, unsent.is_undo)).collect()
+    };
+    assert_eq!(waiting(&store), [("Call".to_owned(), false)]);
+    store.undo(Author::Me).unwrap();
+    assert_eq!(waiting(&store), [("Call".to_owned(), true)]);
+}
+
+fn two_years_ahead() -> Timestamp {
+    Timestamp::now() + SignedDuration::from_hours(2 * 365 * 24)
+}
+
+fn write_with_a_wrong_clock(root: &Path, device: &str, texts: &[&str]) {
+    let mut store = Store::open(root, device).unwrap().with_clock(two_years_ahead);
+    for text in texts {
+        let task = fields! { "type": "task", "text": text, "state": "open", "day": *TODAY };
+        store.commit(Author::Me, vec![Change::create("entry", task)]).unwrap();
+    }
+}
+
+#[test]
+fn a_line_far_in_the_future_stays_with_its_writer_and_spoils_no_later_time() {
+    let (left, right) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    write_with_a_wrong_clock(left.path(), "phone", &["From the future"]);
+    let parcels = parcels_for(left.path(), &held(right.path()).unwrap()).unwrap();
+    let taken = take_in(right.path(), &parcels[0], Timestamp::now()).unwrap();
+    assert_eq!((taken.added, taken.too_far_ahead.get("phone")), (0, Some(&1)));
+    add(right.path(), "desktop", "Now");
+    let latest = latest_of(right.path(), "desktop").unwrap().unwrap();
+    assert!(latest.millis <= Timestamp::now().as_millisecond());
+    assert_eq!((texts(right.path()), log_of(left.path(), "phone").is_file()), (vec!["Now".to_owned()], true));
+}
+
+#[test]
+fn a_writer_brings_its_lines_back_in_time_and_loses_none() {
+    let (left, right) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    add(left.path(), "phone", "Before");
+    write_with_a_wrong_clock(left.path(), "phone", &["One", "Two", "Regretted"]);
+    let mut store = Store::open(left.path(), "phone").unwrap();
+    store.undo(Author::Me).unwrap();
+    let old = logs_of(left.path(), "phone").max().unwrap();
+    let written = fs::read_to_string(&old).unwrap();
+    assert_eq!(store.bring_own_lines_back_in_time().unwrap(), 4);
+    assert_eq!(store.bring_own_lines_back_in_time().unwrap(), 0);
+    assert_eq!(fs::read_to_string(old.with_extension("ahead")).unwrap(), written);
+    assert_eq!(texts(left.path()), ["Before", "One", "Two"]);
+    let parcels = parcels_for(left.path(), &[]).unwrap();
+    let taken = parcels.iter().map(|parcel| take_in(right.path(), parcel, Timestamp::now()).unwrap());
+    assert_eq!(taken.map(|taken| taken.added).sum::<usize>(), 5);
+    assert_eq!(texts(right.path()), texts(left.path()));
+}
+
+#[test]
+fn much_data_travels_in_pieces_and_goes_on_where_it_was_cut() {
+    let (left, right) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let many = "a long line for the way ".repeat(4_000);
+    for number in 0..12 {
+        add(left.path(), "desktop", &format!("{number} {many}"));
+    }
+    let parcels = parcels_for(left.path(), &[]).unwrap();
+    assert!(parcels.len() > 3 && parcels.iter().all(|parcel| parcel.lines.len() <= 256 * 1024));
+    let taken = take_in(right.path(), &parcels[0], Timestamp::now()).unwrap();
+    let rest = parcels_for(left.path(), &held(right.path()).unwrap()).unwrap();
+    assert_eq!(rest.iter().map(|parcel| parcel.lines.lines().count()).sum::<usize>(), 12 - taken.added);
+    assert_eq!(pass(left.path(), right.path()), 12 - taken.added);
+    assert_eq!(held(left.path()).unwrap(), held(right.path()).unwrap());
+}
+
+#[test]
+fn a_line_cut_by_a_loss_of_power_comes_again_whole() {
+    let (left, right) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    add(left.path(), "desktop", "First");
+    pass(left.path(), right.path());
+    add(left.path(), "desktop", "Second");
+    let whole = fs::read(log_of(left.path(), "desktop")).unwrap();
+    fs::write(log_of(right.path(), "desktop"), &whole[..whole.len() - 20]).unwrap();
+    assert_eq!(pass(left.path(), right.path()), 1);
+    assert_eq!(texts(right.path()), ["First", "Second"]);
+    assert_eq!(held(left.path()).unwrap(), held(right.path()).unwrap());
 }

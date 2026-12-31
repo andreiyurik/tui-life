@@ -8,6 +8,7 @@ pub enum Refusal {
     Stranger,
     OldCode,
     SameName,
+    CannotSave,
     #[serde(other)]
     Unknown,
 }
@@ -18,8 +19,11 @@ pub enum Error {
     State { path: PathBuf, source: std::io::Error },
     NotACode,
     AlreadyRunning,
+    AlreadyInviting,
     OtherFolder(PathBuf),
     NoConnection(String),
+    Forgotten(String),
+    OtherVersion,
     Refused { by: String, why: Refusal },
     Broken(String),
 }
@@ -50,6 +54,13 @@ impl fmt::Display for Error {
             Self::State { path, source } => write!(formatter, "{}: {source}", path.display()),
             Self::NotACode => formatter.write_str("this is not a code of a Life device"),
             Self::AlreadyRunning => formatter.write_str("another Life program already keeps devices in sync"),
+            Self::AlreadyInviting => {
+                formatter.write_str("another window already shows a code: use that one or close it")
+            }
+            Self::Forgotten(name) => write!(formatter, "{name} is forgotten here: connect it again"),
+            Self::OtherVersion => {
+                formatter.write_str("the other device runs another version of Life: update both")
+            }
             Self::OtherFolder(root) => {
                 write!(formatter, "your devices are connected to the data in {}", root.display())
             }
@@ -61,7 +72,10 @@ impl fmt::Display for Error {
                 write!(formatter, "{by} no longer takes this code: show a new one")
             }
             Self::Refused { by, why: Refusal::SameName } => {
-                write!(formatter, "{by} has the same name as this device: rename one of them")
+                write!(formatter, "two devices use one name: rename this device or {by}")
+            }
+            Self::Refused { by, why: Refusal::CannotSave } => {
+                write!(formatter, "{by} cannot save what it gets: is its disk full?")
             }
             Self::Refused { by, why: Refusal::Unknown } => {
                 write!(formatter, "{by} runs another version of Life: update both")

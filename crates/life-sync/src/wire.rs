@@ -1,20 +1,34 @@
 use crate::error::{Error, Refusal, Result};
 use iroh::endpoint::{RecvStream, SendStream};
-use life_core::parcel::{Held, Parcel};
+use life_core::clock::Stamp;
+use life_core::parcel::{Held, LeftOut, Parcel};
 use serde::{Deserialize, Serialize};
 use std::net::SocketAddr;
 use std::time::Duration;
 use tokio::time::timeout;
 
 pub(crate) const LANGUAGE: &[u8] = b"life/sync/1";
-pub(crate) const MOST_FROM_A_FRIEND: usize = 64 * 1024 * 1024;
+pub(crate) const REVISION: u32 = 1;
+pub(crate) const MOST_FROM_A_FRIEND: usize = 16 * 1024 * 1024;
 pub(crate) const MOST_FROM_A_STRANGER: usize = 4 * 1024;
-const PATIENCE: Duration = Duration::from_secs(30);
+pub(crate) const PATIENCE: Duration = Duration::from_secs(30);
+pub(crate) const PATIENCE_WITH_A_STRANGER: Duration = Duration::from_secs(10);
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Card {
     pub name: String,
     pub at: Vec<SocketAddr>,
+    #[serde(default)]
+    pub revision: u32,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub(crate) struct Receipt {
+    pub added: usize,
+    pub of_a_newer_life: usize,
+    pub has: Option<Stamp>,
+    pub too_far_ahead: LeftOut,
 }
 
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
@@ -34,11 +48,7 @@ pub(crate) enum Message {
     Parcel {
         parcel: Parcel,
     },
-    Done {
-        added: usize,
-        #[serde(default)]
-        of_a_newer_life: usize,
-    },
+    Done(Receipt),
     Refused {
         why: Refusal,
     },
@@ -56,7 +66,11 @@ pub(crate) async fn say(send: &mut SendStream, message: &Message) -> Result<()> 
     timeout(PATIENCE, sending).await.map_err(Error::broken)?.map_err(Error::broken)
 }
 
-pub(crate) async fn hear(recv: &mut RecvStream, most: usize) -> Result<Message> {
+pub(crate) async fn hear(recv: &mut RecvStream) -> Result<Message> {
+    hear_at_most(recv, MOST_FROM_A_FRIEND, PATIENCE).await
+}
+
+pub(crate) async fn hear_at_most(recv: &mut RecvStream, most: usize, patience: Duration) -> Result<Message> {
     let hearing = async {
         let mut length = [0; 4];
         recv.read_exact(&mut length).await.map_err(Error::broken)?;
@@ -66,9 +80,9 @@ pub(crate) async fn hear(recv: &mut RecvStream, most: usize) -> Result<Message> 
         }
         let mut bytes = vec![0; length];
         recv.read_exact(&mut bytes).await.map_err(Error::broken)?;
-        serde_json::from_slice(&bytes).map_err(Error::broken)
+        serde_json::from_slice(&bytes).map_err(|_| Error::OtherVersion)
     };
-    timeout(PATIENCE, hearing).await.map_err(Error::broken)?
+    timeout(patience, hearing).await.map_err(Error::broken)?
 }
 
 #[cfg(test)]
@@ -82,6 +96,6 @@ mod tests {
         let refused: Message = serde_json::from_str(r#"{"say":"refused","why":"asleep"}"#).unwrap();
         assert_eq!(refused, Message::Refused { why: Refusal::Unknown });
         let done: Message = serde_json::from_str(r#"{"say":"done","added":2}"#).unwrap();
-        assert_eq!(done, Message::Done { added: 2, of_a_newer_life: 0 });
+        assert_eq!(done, Message::Done(Receipt { added: 2, ..Receipt::default() }));
     }
 }
