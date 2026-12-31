@@ -16,7 +16,7 @@ sealed interface Stop : Serializable {
     data class Goal(val reference: String) : Stop
     data object NewGoal : Stop
     data object Signs : Stop
-    data class Born(val reference: String) : Stop
+    data class Born(val reference: String, val change: String) : Stop
     data object Days : Stop
     data object Money : Stop
     data object Health : Stop
@@ -41,13 +41,15 @@ sealed interface Sheet : Serializable {
     data object Place : Sheet
 }
 
+data class Place(val depth: Int, val stop: Stop)
+
 class Route(stops: MutableState<List<Stop>>, sheet: MutableState<Sheet?>) {
     private var stops by stops
     var sheet by sheet
         private set
 
     val stop: Stop get() = stops.last()
-    val depth: Int get() = stops.size
+    val places: List<Place> get() = stops.mapIndexed(::Place)
     val isInGoals: Boolean get() = Stop.Goals in stops
     val canGoBack: Boolean get() = stops.size > 1
 

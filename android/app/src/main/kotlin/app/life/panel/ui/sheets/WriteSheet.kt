@@ -27,7 +27,6 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.unit.dp
 import app.life.core.BigGoalLine
 import app.life.core.LifeException
 import app.life.core.Suggested
@@ -66,19 +65,12 @@ fun WriteSheet(sheet: Sheet.Write, today: LocalDate, goal: BigGoalLine?, actions
     var typed by rememberSaveable { mutableStateOf(sheet.words) }
     var understanding by remember { mutableStateOf(NothingYet) }
     var problem by remember { mutableStateOf<String?>(null) }
-    var isSaving by remember { mutableStateOf(false) }
     val preview = understanding.preview
-    val canSave = !isSaving && if (goal == null) preview != null else typed.isNotBlank()
+    val canSave = if (goal == null) preview != null else typed.isNotBlank()
     fun save() {
         if (!canSave) return
-        isSaving = true
-        val refuse = { reason: String ->
-            problem = reason
-            isSaving = false
-        }
-        actions.desk.act(actions.route::close, refuse) { life, now ->
-            if (goal == null) life.add(typed, planned, now) else life.addStep(goal.reference, typed, now)
-        }
+        val refuse = { reason: String -> problem = reason }
+        if (goal == null) actions.add(typed, planned, refuse) else actions.addStep(goal, typed, refuse)
     }
     LaunchedEffect(typed, planned) {
         problem = null
@@ -126,10 +118,10 @@ private fun PreviewCard(icon: ImageVector, title: String, about: String) {
         Modifier
             .fillMaxWidth()
             .background(palette.selection, Shape.box)
-            .heightIn(min = 66.dp)
+            .heightIn(min = Space.tallRow)
             .padding(horizontal = Space.wide, vertical = Space.gap)
             .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
+        horizontalArrangement = Arrangement.spacedBy(Space.apart),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Picture(icon, palette.accent)
@@ -151,7 +143,7 @@ private fun <Choice> Chips(choices: List<Choice>, shown: (Choice) -> String, onT
             Box(
                 Modifier
                     .clip(Shape.round)
-                    .border(1.5.dp, palette.faint, Shape.round)
+                    .border(Space.border, palette.faint, Shape.round)
                     .clickable(role = Role.Button) { onTake(choice) }
                     .heightIn(min = Space.touch)
                     .padding(horizontal = Space.wide),

@@ -71,7 +71,7 @@ impl MoneyPage {
         Self {
             has_moved: !river.is_dry() || !money.accounts.is_empty(),
             month: today.strftime("%B").to_string(),
-            figure: MoneyFigure::of(money, today),
+            figure: MoneyFigure::of(money),
             sources: sources(&river),
             branches: branches(&river, money),
             without_rate: (!river.uncounted.is_empty()).then(|| {
@@ -100,7 +100,7 @@ fn in_currency(amount: Decimal, money: &Money) -> String {
 }
 
 impl MoneyFigure {
-    fn of(money: &Money, today: Date) -> Self {
+    fn of(money: &Money) -> Self {
         let Some(left) = money.budget_left else {
             let spent = money.this_month().map(|month| month.spent).unwrap_or_default();
             return Self {
@@ -109,8 +109,10 @@ impl MoneyFigure {
                 told: "spent this month".to_owned(),
             };
         };
-        let days = days_between(today, today.last_of_month()) + 1;
-        let days = if days == 1 { "today".to_owned() } else { format!("{days} days") };
+        let days = match money.days_left {
+            1 => "today".to_owned(),
+            days => format!("{days} days"),
+        };
         let per_day = money.budget_left_per_day.unwrap_or_default().trunc();
         Self {
             title: "Left this month".to_owned(),

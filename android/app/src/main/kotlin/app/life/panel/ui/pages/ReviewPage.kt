@@ -26,38 +26,42 @@ import app.life.panel.ui.parts.dayAndMonth
 import app.life.panel.ui.theme.LifeTheme
 import app.life.panel.ui.theme.Space
 import app.life.panel.ui.theme.Type
+import java.io.Serializable
 import java.time.LocalDate
+
+data class Answers(
+    val week: LocalDate,
+    val lastDay: LocalDate,
+    val wentWell: String,
+    val change: String,
+    val focus: String,
+) : Serializable
 
 @Composable
 fun ColumnScope.ReviewPage(review: ReviewPage, today: LocalDate, actions: LifeActions) {
-    var wentWell by rememberSaveable { mutableStateOf(review.wentWell) }
-    var change by rememberSaveable { mutableStateOf(review.change) }
-    var focus by rememberSaveable { mutableStateOf(review.focus) }
+    var typed by rememberSaveable { mutableStateOf<Answers?>(null) }
     var problem by remember { mutableStateOf<String?>(null) }
-    val route = actions.route
+    val answers = typed
+        ?: Answers(review.week, review.lastDay, review.wentWell, review.change, review.focus)
     PageHead(
         "The week",
-        route::back,
-        under = "${review.week.dayAndMonth(today)} to ${review.lastDay.dayAndMonth(today)}",
+        actions.route::back,
+        under = "${answers.week.dayAndMonth(today)} to ${answers.lastDay.dayAndMonth(today)}",
     )
     PageBody {
         Column(
             Modifier.padding(horizontal = Space.side, vertical = Space.small),
-            verticalArrangement = Arrangement.spacedBy(18.dp),
+            verticalArrangement = Arrangement.spacedBy(Space.card),
         ) {
-            Question("What went well?", wentWell) { wentWell = it }
-            Question("What will you change?", change) { change = it }
-            Question("What matters next week?", focus) { focus = it }
+            Question("What went well?", answers.wentWell) { typed = answers.copy(wentWell = it) }
+            Question("What will you change?", answers.change) { typed = answers.copy(change = it) }
+            Question("What matters next week?", answers.focus) { typed = answers.copy(focus = it) }
         }
     }
     Problem(problem, Modifier.padding(horizontal = Space.side))
     LifeButton(
         "Save",
-        {
-            actions.desk.act(route::back, { problem = it }) { life, _ ->
-                life.writeReview(review.week, wentWell, change, focus)
-            }
-        },
+        { actions.review(answers) { problem = it } },
         Modifier.fillMaxWidth().padding(horizontal = Space.side, vertical = Space.small),
         icon = Icons.Check,
     )

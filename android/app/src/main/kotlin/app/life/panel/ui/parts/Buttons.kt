@@ -24,9 +24,9 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.dp
 import app.life.panel.ui.theme.LifeTheme
 import app.life.panel.ui.theme.Shape
+import app.life.panel.ui.theme.Size
 import app.life.panel.ui.theme.Space
 import app.life.panel.ui.theme.Type
 import app.life.panel.ui.theme.isTextLarge
@@ -61,14 +61,14 @@ fun LifeButton(
         modifier
             .clip(Shape.card)
             .background(ink.ground)
-            .then(ink.border?.let { Modifier.border(BorderStroke(1.5.dp, it), Shape.card) } ?: Modifier)
+            .then(ink.border?.let { Modifier.border(BorderStroke(Space.border, it), Shape.card) } ?: Modifier)
             .clickable(isEnabled, role = Role.Button, onClick = onClick)
             .heightIn(min = Space.button)
-            .padding(horizontal = 18.dp, vertical = 6.dp),
+            .padding(horizontal = Space.card, vertical = Space.tight),
         horizontalArrangement = Arrangement.spacedBy(Space.small, Alignment.CenterHorizontally),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        icon?.let { Picture(it, ink.text, size = 20.dp) }
+        icon?.let { Picture(it, ink.text, size = Size.icon) }
         Text(text, style = Type.button, color = ink.text, textAlign = TextAlign.Center)
     }
 }
@@ -88,7 +88,7 @@ fun LinkButton(
             .heightIn(min = Space.touch)
             .widthIn(min = Space.touch)
             .then(spoken?.let { Modifier.semantics { contentDescription = it } } ?: Modifier)
-            .padding(horizontal = 10.dp),
+            .padding(horizontal = Space.insideLink),
         contentAlignment = Alignment.Center,
     ) {
         Text(text, style = Type.link, color = color)

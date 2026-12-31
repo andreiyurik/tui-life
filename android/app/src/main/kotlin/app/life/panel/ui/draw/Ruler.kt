@@ -32,7 +32,7 @@ import kotlin.math.ceil
 import kotlin.math.roundToInt
 
 private val Tick = 12.dp
-private const val TICKS_IN_ONE = 10
+const val TICKS_IN_ONE = 10
 private const val TICKS_IN_HALF = 5
 
 @Composable

@@ -22,6 +22,7 @@ import app.life.core.MilestoneLine
 import app.life.panel.ui.LifeActions
 import app.life.panel.ui.Sheet
 import app.life.panel.ui.draw.GoalMountain
+import app.life.panel.ui.parts.AroundTheMountain
 import app.life.panel.ui.parts.DecisionCard
 import app.life.panel.ui.parts.FactRow
 import app.life.panel.ui.parts.Icons
@@ -29,15 +30,12 @@ import app.life.panel.ui.parts.LifeButton
 import app.life.panel.ui.parts.LinesOf
 import app.life.panel.ui.parts.PageBody
 import app.life.panel.ui.parts.PageHead
-import app.life.panel.ui.parts.Quote
 import app.life.panel.ui.parts.SectionHead
 import app.life.panel.ui.parts.TickMark
 import app.life.panel.ui.theme.LifeTheme
 import app.life.panel.ui.theme.Space
 import app.life.panel.ui.theme.Type
 import app.life.panel.ui.theme.isTextLarge
-
-private const val SHARE_FOR_THE_QUOTE = 0.4f
 
 @Composable
 fun ColumnScope.GoalPage(goal: BigGoalLine?, actions: LifeActions) {
@@ -48,9 +46,7 @@ fun ColumnScope.GoalPage(goal: BigGoalLine?, actions: LifeActions) {
         } else {
             Box {
                 GoalMountain(goal, Modifier.fillMaxWidth().height(if (isTextLarge()) 230.dp else 262.dp))
-                goal.why?.let {
-                    Quote(it, Modifier.fillMaxWidth(SHARE_FOR_THE_QUOTE).padding(start = Space.side, top = 6.dp))
-                }
+                AroundTheMountain(goal.why, by = null)
             }
             NextStep(goal, actions)
             goal.number?.let {
@@ -80,7 +76,7 @@ private fun NextStep(goal: BigGoalLine, actions: LifeActions) {
         if (step != null) {
             Text("Next step", style = Type.name, color = palette.muted)
             Text(step.text, style = Type.question, color = palette.bright)
-            LifeButton("Done", { actions.finish(step.reference) }, wide, icon = Icons.Check)
+            LifeButton("Done", { actions.finishStep(step, goal) }, wide, icon = Icons.Check)
         } else {
             val ink = if (goal.isStill) palette.warn else palette.bright
             Text(goal.withoutAStep, style = Type.head, color = ink)
@@ -106,9 +102,9 @@ private fun MilestoneRow(milestone: MilestoneLine, onTurn: () -> Unit) {
                 role = Role.Checkbox,
                 onValueChange = { onTurn() },
             )
-            .heightIn(min = 52.dp)
+            .heightIn(min = Space.shortRow)
             .padding(vertical = Space.small),
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
+        horizontalArrangement = Arrangement.spacedBy(Space.apart),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         TickMark(milestone.isDone)

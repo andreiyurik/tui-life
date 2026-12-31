@@ -1,7 +1,7 @@
 use crate::phone::{DEVICE, Phone, TODAY, open, texts};
 use jiff::civil::{Date, date};
 use life_core::capture::RECIPES;
-use life_mobile::{Care, LifeError, LineKind, Measured, Shelf, first_lines};
+use life_mobile::{Care, LifeError, Measured, Said, Shelf, StepBack, first_lines};
 use std::fs;
 
 #[test]
@@ -63,12 +63,15 @@ fn a_task_is_finished_reopened_undone_and_redone() {
     let phone = Phone::new();
     phone.add("Buy bread");
     let reference = phone.entry("Buy bread").reference;
-    assert_eq!(phone.life.finish_or_reopen(reference.clone(), TODAY).unwrap(), "Finished: Buy bread");
+    assert_eq!(phone.life.finish_or_reopen(reference.clone(), TODAY).unwrap().text, "Finished: Buy bread");
     assert!(phone.entry("Buy bread").is_done);
-    assert_eq!(phone.life.undo().unwrap().as_deref(), Some("Undone: Buy bread"));
+    let undone = phone.undo();
+    assert_eq!(undone.text, "Undone: Buy bread");
     assert!(!phone.entry("Buy bread").is_done);
-    assert_eq!(phone.life.redo().unwrap().as_deref(), Some("Redone: Buy bread"));
-    assert_eq!(phone.life.finish_or_reopen(reference, TODAY).unwrap(), "Open again: Buy bread");
+    let StepBack::Redo { change } = undone.back else { panic!("{undone:?}") };
+    let redone = phone.life.redo(change).unwrap();
+    assert_eq!(redone.text, "Redone: Buy bread");
+    assert_eq!(phone.life.finish_or_reopen(reference, TODAY).unwrap().text, "Open again: Buy bread");
 }
 
 #[test]
@@ -78,7 +81,7 @@ fn a_task_moves_to_another_day_and_the_calendar_marks_it() {
     let friday = date(2027, 1, 1);
     let reference = phone.entry("Buy bread").reference;
     let said = phone.life.move_entry(reference, friday, TODAY).unwrap();
-    assert_eq!(said, "Moved to Friday 1 January 2027: Buy bread");
+    assert_eq!(said.text, "Moved to Friday 1 January 2027: Buy bread");
     assert_eq!(texts(&phone.day(friday)), ["Buy bread"]);
     assert!(phone.day(TODAY).entries.is_empty());
     let marks = phone.panel().marks;
@@ -103,7 +106,7 @@ fn an_entry_is_renamed_and_dropped() {
     let reference = phone.entry("Buy bred").reference;
     phone.life.rename_entry(reference.clone(), " Buy  bread ".to_owned()).unwrap();
     assert!(phone.life.rename_entry(reference.clone(), " ".to_owned()).is_err());
-    assert_eq!(phone.life.drop_entry(reference.clone()).unwrap(), "Dropped: Buy bread");
+    assert_eq!(phone.life.drop_entry(reference.clone()).unwrap().text, "Dropped: Buy bread");
     assert!(phone.day(TODAY).entries.is_empty());
     assert!(phone.life.drop_entry("nothing".to_owned()).is_err());
 }
@@ -116,7 +119,7 @@ fn a_bill_is_told_without_loose_words() {
     assert_eq!(preview.summary, "Rent, 800 USD every month");
     assert_eq!(preview.day, Some(date(2026, 12, 29)));
     let said = phone.life.add(line.to_owned(), TODAY, TODAY).unwrap();
-    assert_eq!(said, "Added bill: Rent, 800 USD every month, Tuesday 29 December");
+    assert_eq!(said.text, "Added bill: Rent, 800 USD every month, Tuesday 29 December");
 }
 
 #[test]
@@ -125,7 +128,7 @@ fn paying_a_bill_adds_the_expense_and_moves_the_bill_as_one_change() {
     let before = phone.panel().money;
     let bill = before.bills[0].clone();
     let said = phone.life.pay(bill.reference.clone(), bill.next, TODAY).unwrap();
-    assert_eq!(said, "Paid Hosting, next on 29 January 2027");
+    assert_eq!(said.text, "Paid Hosting, next on 29 January 2027");
     assert!(phone.life.pay(bill.reference.clone(), bill.next, TODAY).is_err());
     let after = phone.panel().money;
     assert_eq!(
@@ -133,7 +136,7 @@ fn paying_a_bill_adds_the_expense_and_moves_the_bill_as_one_change() {
         date(2027, 1, 29)
     );
     assert_ne!(after.net_worth, before.net_worth);
-    phone.life.undo().unwrap();
+    phone.undo();
     assert_eq!(phone.panel().money, before);
 }
 
@@ -141,9 +144,9 @@ fn paying_a_bill_adds_the_expense_and_moves_the_bill_as_one_change() {
 fn a_habit_is_checked_and_undone_by_its_name() {
     let phone = Phone::with_samples();
     let habit = phone.panel().home.habits[0].clone();
-    assert_eq!(phone.life.press_habit(habit.reference, TODAY).unwrap(), "Done: Train");
+    assert_eq!(phone.life.press_habit(habit.reference, TODAY).unwrap().text, "Done: Train");
     assert!(phone.panel().home.habits[0].done_today);
-    assert_eq!(phone.life.undo().unwrap().as_deref(), Some("Undone: Train"));
+    assert_eq!(phone.undo().text, "Undone: Train");
 }
 
 #[test]
@@ -156,7 +159,7 @@ fn a_book_changes_its_shelf_there_and_back() {
         (Shelf::Done, "Finished: Dune"),
         (Shelf::Want, "Back on the list: Dune"),
     ] {
-        assert_eq!(phone.life.put_item(item().reference, shelf, TODAY).unwrap(), said);
+        assert_eq!(phone.life.put_item(item().reference, shelf, TODAY).unwrap().text, said);
         assert_eq!(item().shelf, shelf);
         assert_eq!(phone.panel().library.finished_this_year, i32::from(shelf == Shelf::Done));
         assert!(phone.life.put_item(item().reference, shelf, TODAY).is_err());
@@ -171,11 +174,11 @@ fn several_measurements_are_saved_together_and_a_wrong_one_saves_nothing() {
     assert!(wrong.is_err() && phone.panel().is_empty);
     assert!(phone.life.measure(vec![measured("weight", " ")], TODAY).is_err());
     let values = vec![measured("weight", "82,4"), measured("neck", ""), measured("waist", "90")];
-    assert_eq!(phone.life.measure(values, TODAY).unwrap(), "Added Weight 82.4 kg, Waist 90 cm");
+    assert_eq!(phone.life.measure(values, TODAY).unwrap().text, "Added Weight 82.4 kg, Waist 90 cm");
     let titles: Vec<String> =
         phone.panel().health.measures.into_iter().map(|measure| measure.title).collect();
     assert_eq!(titles, ["Weight", "Waist"]);
-    phone.life.undo().unwrap();
+    phone.undo();
     assert!(phone.panel().health.measures.is_empty());
 }
 
@@ -218,9 +221,9 @@ fn a_reminder_exists_only_when_something_deserves_it() {
 fn a_day_shows_its_bill_and_a_later_repeat_is_only_expected() {
     let phone = Phone::new();
     phone.add("bill Rent 800 usd monthly @12-29");
-    let on = |day: Date| phone.day(day).dues.first().map(|due| (due.kind, due.is_expected));
-    assert_eq!(on(date(2026, 12, 29)), Some((LineKind::Bill, false)));
-    assert_eq!(on(date(2027, 1, 29)), Some((LineKind::Bill, true)));
+    let on = |day: Date| phone.day(day).dues.first().map(|due| (due.bill.is_some(), due.is_expected));
+    assert_eq!(on(date(2026, 12, 29)), Some((true, false)));
+    assert_eq!(on(date(2027, 1, 29)), Some((false, true)));
 }
 
 #[test]
@@ -240,4 +243,38 @@ fn a_new_phone_reads_what_the_old_one_wrote_and_writes_to_its_own_folder() {
     assert_eq!(newer.panel(TODAY).unwrap().home.offers.len(), 2);
     assert_eq!(phone.panel().home.offers.len(), 2);
     assert!(phone.folder.path().join("events/phone-next").exists());
+}
+
+fn change_of(said: &Said) -> String {
+    let StepBack::Undo { change } = &said.back else { panic!("{said:?}") };
+    change.clone()
+}
+
+#[test]
+fn an_action_that_saves_nothing_offers_no_undo() {
+    let phone = Phone::with_samples();
+    phone.keep_state();
+    assert_eq!(phone.life.choose_place("Sydney".to_owned()).unwrap().back, StepBack::Nothing);
+    phone.add("habit Stretch 10 min");
+    let habit = || phone.panel().home.habits.into_iter().find(|habit| habit.title == "Stretch").unwrap();
+    phone.add("focus 10m Stretch");
+    let focused = phone.life.press_habit(habit().reference, TODAY).unwrap();
+    assert_eq!(focused.back, StepBack::Nothing, "{focused:?} {:?}", habit());
+}
+
+#[test]
+fn undo_takes_back_only_the_change_it_was_offered_for() {
+    let phone = Phone::new();
+    let bread = phone.life.add("Buy bread".into(), TODAY, TODAY).unwrap();
+    let milk = phone.life.add("Buy milk".into(), TODAY, TODAY).unwrap();
+    assert!(phone.life.undo(Some(change_of(&bread))).is_err());
+    assert_eq!(phone.panel().home.offers.len(), 2);
+    let undone = phone.life.undo(Some(change_of(&milk))).unwrap();
+    assert_eq!(undone.text, "Undone: Buy milk");
+    assert!(phone.life.undo(Some(change_of(&milk))).is_err());
+    assert_eq!(phone.panel().home.offers.len(), 1);
+    phone.undo();
+    let StepBack::Redo { change } = undone.back else { panic!("{undone:?}") };
+    assert!(phone.life.redo(change).is_err());
+    assert!(phone.life.undo(None).is_err());
 }

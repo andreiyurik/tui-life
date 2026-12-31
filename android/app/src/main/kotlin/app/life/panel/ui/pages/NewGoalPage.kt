@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.FlowRow
@@ -27,19 +28,17 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.min
@@ -56,6 +55,7 @@ import app.life.panel.ui.draw.BirthScene
 import app.life.panel.ui.draw.BornScene
 import app.life.panel.ui.draw.Pictures
 import app.life.panel.ui.draw.SignMark
+import app.life.panel.ui.parts.AroundTheMountain
 import app.life.panel.ui.parts.IconButton
 import app.life.panel.ui.parts.Icons
 import app.life.panel.ui.parts.LifeButton
@@ -63,15 +63,16 @@ import app.life.panel.ui.parts.LifeField
 import app.life.panel.ui.parts.LinkButton
 import app.life.panel.ui.parts.PageHead
 import app.life.panel.ui.parts.Problem
-import app.life.panel.ui.parts.Quote
 import app.life.panel.ui.theme.LifeTheme
 import app.life.panel.ui.theme.Shape
 import app.life.panel.ui.theme.Space
 import app.life.panel.ui.theme.Type
+import kotlin.math.max
 
+const val SCENE_OF_A_NEW_GOAL = "scene"
 private const val SIGNS_IN_A_ROW = 5
-private const val SHARE_FOR_THE_QUOTE = 0.4f
-private val LeastScene = 100.dp
+private val LeastScene = 72.dp
+private val LeastSceneWithWords = 160.dp
 private val MostScene = 400.dp
 
 private fun BirthQuestion.asked(): String = when (this) {
@@ -88,16 +89,14 @@ private fun BirthQuestion.example(): String = when (this) {
     BirthQuestion.FIRST_STEP -> "Write to three owners about rent"
 }
 
-private fun BirthQuestion.room(): Dp = when (this) {
-    BirthQuestion.WHAT -> 260.dp
-    BirthQuestion.BY_WHEN -> 310.dp
-    BirthQuestion.WHY, BirthQuestion.FIRST_STEP -> 200.dp
-}
+@Composable
+private fun birthModel(actions: LifeActions): BirthModel =
+    viewModel(key = "birth ${actions.desk.visit.number}") { BirthModel(actions.desk) }
 
 @Composable
 fun NewGoalPage(actions: LifeActions) {
     val route = actions.route
-    val model = viewModel { BirthModel(actions.desk) }
+    val model = birthModel(actions)
     val state by model.state.collectAsStateWithLifecycle()
     LifecycleStartEffect(model) {
         model.load()
@@ -105,21 +104,22 @@ fun NewGoalPage(actions: LifeActions) {
     }
     BackHandler { model.goBack(route::back) }
     val birth = state.birth ?: return
-    val begin = { model.begin { goal -> route.toGoals(Stop.Born(goal)) } }
+    val begin = { model.begin { born -> route.toGoals(Stop.Born(born.goal, born.change)) } }
     BirthHead(birth, onBack = { model.goBack(route::back) }, onSave = begin)
-    val density = LocalDensity.current
-    var room by remember { mutableStateOf(0.dp) }
-    Box(Modifier.fillMaxSize().onSizeChanged { room = with(density) { it.height.toDp() } }) {
-        val scene = min(room - birth.at.room(), MostScene)
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).heightIn(min = room)) {
-            if (scene > LeastScene) Scene(birth, scene)
-            Box(Modifier.weight(1f))
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        SceneAboveQuestion(
+            maxHeight,
+            Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
+            scene = { Scene(birth) },
+        ) {
             Column(
                 Modifier.padding(horizontal = Space.side, vertical = Space.gap),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(Space.close),
             ) {
                 Text(birth.at.asked(), style = Type.title, color = LifeTheme.palette.bright)
-                key(birth.at) { Answer(birth, model, onDone = if (birth.isLast) begin else model::goOn) }
+                key(birth.at) {
+                    Answer(birth, state.typed, model::answer, onDone = if (birth.isLast) begin else model::goOn)
+                }
                 Problem(state.problem)
                 if (birth.at == BirthQuestion.WHAT) ChangeSign(birth) { route.go(Stop.Signs) }
                 LifeButton(
@@ -134,13 +134,33 @@ fun NewGoalPage(actions: LifeActions) {
 }
 
 @Composable
+private fun SceneAboveQuestion(
+    room: Dp,
+    modifier: Modifier,
+    scene: @Composable () -> Unit,
+    question: @Composable () -> Unit,
+) {
+    Layout(listOf(scene, question), modifier) { (scenes, questions), limits ->
+        val loose = limits.copy(minHeight = 0, maxHeight = Constraints.Infinity)
+        val asked = questions.single().measure(loose)
+        val left = room.roundToPx() - asked.height
+        val height = left.coerceAtMost(MostScene.roundToPx()).takeIf { left >= LeastScene.roundToPx() }
+        val drawn = height?.let { scenes.single().measure(Constraints.fixed(limits.maxWidth, it)) }
+        val whole = max(room.roundToPx(), asked.height)
+        layout(limits.maxWidth, whole) {
+            drawn?.place(0, 0)
+            asked.place(0, if (drawn == null) 0 else whole - asked.height)
+        }
+    }
+}
+
+@Composable
 private fun BirthHead(birth: Birth, onBack: () -> Unit, onSave: () -> Unit) {
     val palette = LifeTheme.palette
-    Box(Modifier.fillMaxWidth().padding(horizontal = Space.tiny).heightIn(min = 54.dp)) {
-        val isFirst = birth.number == 0
+    Box(Modifier.fillMaxWidth().padding(horizontal = Space.tiny).heightIn(min = Space.shortRow)) {
         IconButton(
-            if (isFirst) Icons.Close else Icons.Back,
-            if (isFirst) "Close" else "Back",
+            if (birth.isFirst) Icons.Close else Icons.Back,
+            if (birth.isFirst) "Close" else "Back",
             onBack,
             Modifier.align(Alignment.CenterStart),
         )
@@ -148,7 +168,7 @@ private fun BirthHead(birth: Birth, onBack: () -> Unit, onSave: () -> Unit) {
             Modifier.align(Alignment.Center).semantics(mergeDescendants = true) {
                 contentDescription = "Question ${birth.number + 1} of ${birth.questions}"
             },
-            horizontalArrangement = Arrangement.spacedBy(7.dp),
+            horizontalArrangement = Arrangement.spacedBy(Space.tight),
         ) {
             repeat(birth.questions) { index ->
                 Box(
@@ -158,47 +178,28 @@ private fun BirthHead(birth: Birth, onBack: () -> Unit, onSave: () -> Unit) {
                 )
             }
         }
-        if (!isFirst && !birth.isLast) LinkButton("Save now", onSave, Modifier.align(Alignment.CenterEnd))
+        if (!birth.isFirst && !birth.isLast) LinkButton("Save now", onSave, Modifier.align(Alignment.CenterEnd))
     }
 }
 
 @Composable
-private fun Scene(birth: Birth, height: Dp) {
-    Box(Modifier.fillMaxWidth()) {
-        BirthScene(birth, Modifier.fillMaxWidth().height(height))
-        AroundTheMountain(birth.why.takeIf(String::isNotBlank), birth.by)
+private fun Scene(birth: Birth) {
+    BoxWithConstraints(Modifier.fillMaxSize().testTag(SCENE_OF_A_NEW_GOAL)) {
+        BirthScene(birth, Modifier.fillMaxSize())
+        if (maxHeight >= LeastSceneWithWords) AroundTheMountain(birth.why.takeIf(String::isNotBlank), birth.by)
     }
 }
 
 @Composable
-private fun AroundTheMountain(why: String?, by: String?) {
-    Row(
-        Modifier.fillMaxWidth().padding(horizontal = Space.side, vertical = Space.tiny),
-        horizontalArrangement = Arrangement.SpaceBetween,
-    ) {
-        Box(Modifier.fillMaxWidth(SHARE_FOR_THE_QUOTE)) { why?.let { Quote(it) } }
-        by?.let { Text(it, style = Type.link, color = LifeTheme.palette.bright) }
-    }
-}
-
-@Composable
-private fun Answer(birth: Birth, model: BirthModel, onDone: () -> Unit) {
-    if (birth.at == BirthQuestion.BY_WHEN) {
-        DayOffers(birth.dayOffers, birth.byWhen) { model.answer(birth.at, it) }
-    }
-    var text by rememberSaveable(birth.at) { mutableStateOf(birth.answer) }
-    LaunchedEffect(birth.answer) {
-        if (birth.at == BirthQuestion.BY_WHEN) text = birth.answer
-    }
+private fun Answer(birth: Birth, typed: String, onType: (String) -> Unit, onDone: () -> Unit) {
+    val isAboutTheDay = birth.at == BirthQuestion.BY_WHEN
+    if (isAboutTheDay) DayOffers(birth.dayOffers, typed, onType)
     LifeField(
-        text,
-        onChange = {
-            text = it
-            model.answer(birth.at, it)
-        },
+        typed,
+        onType,
         label = birth.at.asked(),
         placeholder = birth.at.example(),
-        focusKey = birth.at.takeIf { it != BirthQuestion.BY_WHEN },
+        focusKey = birth.at.takeIf { !isAboutTheDay },
         onDone = onDone,
     )
 }
@@ -207,8 +208,8 @@ private fun Answer(birth: Birth, model: BirthModel, onDone: () -> Unit) {
 private fun DayOffers(offers: List<DayOffer>, chosen: String, onChoose: (String) -> Unit) {
     val palette = LifeTheme.palette
     FlowRow(
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(Space.close),
+        verticalArrangement = Arrangement.spacedBy(Space.close),
     ) {
         offers.forEach { offer ->
             val isChosen = offer.answer == chosen
@@ -218,7 +219,7 @@ private fun DayOffers(offers: List<DayOffer>, chosen: String, onChoose: (String)
                     .background(if (isChosen) palette.accent else palette.selection)
                     .selectable(isChosen, role = Role.RadioButton) { onChoose(offer.answer) }
                     .heightIn(min = Space.touch)
-                    .padding(horizontal = 18.dp),
+                    .padding(horizontal = Space.card),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(offer.title, style = Type.button, color = if (isChosen) palette.onAccent else palette.bright)
@@ -234,9 +235,9 @@ private fun ChangeSign(birth: Birth, onChange: () -> Unit) {
         Modifier
             .clip(Shape.field)
             .clickable(role = Role.Button, onClick = onChange)
-            .heightIn(min = 52.dp)
+            .heightIn(min = Space.shortRow)
             .padding(end = Space.gap),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(Space.close),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(Modifier.width(40.dp), contentAlignment = Alignment.Center) {
@@ -250,7 +251,7 @@ private fun ChangeSign(birth: Birth, onChange: () -> Unit) {
 fun SignsPage(actions: LifeActions) {
     val palette = LifeTheme.palette
     val back = actions.route::back
-    val model = viewModel { BirthModel(actions.desk) }
+    val model = birthModel(actions)
     val state by model.state.collectAsStateWithLifecycle()
     LaunchedEffect(model) { model.load() }
     PageHead("Choose a sign", back)
@@ -277,7 +278,7 @@ fun SignsPage(actions: LifeActions) {
 }
 
 @Composable
-fun ColumnScope.BornPage(goal: BigGoalLine?, actions: LifeActions) {
+fun ColumnScope.BornPage(goal: BigGoalLine?, change: String, actions: LifeActions) {
     val palette = LifeTheme.palette
     val route = actions.route
     if (goal == null) {
@@ -290,7 +291,7 @@ fun ColumnScope.BornPage(goal: BigGoalLine?, actions: LifeActions) {
             BornScene(goal, Modifier.fillMaxWidth().height(MostScene))
             AroundTheMountain(goal.why, goal.by)
         }
-        Column(Modifier.padding(Space.side), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Column(Modifier.padding(Space.side), verticalArrangement = Arrangement.spacedBy(Space.tight)) {
             Text(goal.title, style = Type.large, color = palette.bright)
             goal.step?.let { Text("First step: ${it.text}", style = Type.body, color = palette.text) }
         }
@@ -300,6 +301,6 @@ fun ColumnScope.BornPage(goal: BigGoalLine?, actions: LifeActions) {
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         LifeButton("To the mountains", { route.toGoals() }, Modifier.fillMaxWidth())
-        LinkButton("Undo", { actions.desk.undo { route.toGoals() } })
+        LinkButton("Undo", { actions.desk.undo(change) { route.toGoals() } })
     }
 }

@@ -1,5 +1,7 @@
 package app.life.panel.ui.parts
 
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
@@ -19,6 +21,7 @@ import app.life.panel.ui.theme.TextNoLargerThan
 import app.life.panel.ui.theme.Type
 
 private const val LARGEST_QUOTE = 1.15f
+private const val SHARE_FOR_THE_QUOTE = 0.4f
 
 @Composable
 fun PageHead(
@@ -28,7 +31,7 @@ fun PageHead(
     trailing: @Composable RowScope.() -> Unit = {},
 ) {
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 60.dp).padding(start = Space.tiny, end = Space.small),
+        Modifier.fillMaxWidth().heightIn(min = Space.row).padding(start = Space.tiny, end = Space.small),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         IconButton(Icons.Back, "Back", onBack)
@@ -46,7 +49,7 @@ fun SectionHead(text: String, trailing: @Composable RowScope.() -> Unit = {}) {
         Modifier
             .fillMaxWidth()
             .heightIn(min = 46.dp)
-            .padding(start = Space.side, end = Space.side, top = 10.dp),
+            .padding(start = Space.side, end = Space.side, top = Space.close),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
@@ -60,6 +63,17 @@ fun SectionHead(text: String, trailing: @Composable RowScope.() -> Unit = {}) {
 }
 
 @Composable
-fun Quote(text: String, modifier: Modifier = Modifier) = TextNoLargerThan(LARGEST_QUOTE) {
-    Text("\u201C$text\u201D", modifier, style = Type.quote, color = LifeTheme.palette.text)
+private fun Quote(text: String) = TextNoLargerThan(LARGEST_QUOTE) {
+    Text("\u201C$text\u201D", style = Type.quote, color = LifeTheme.palette.text)
+}
+
+@Composable
+fun AroundTheMountain(why: String?, by: String?) {
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = Space.side, vertical = Space.tiny),
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Box(Modifier.fillMaxWidth(SHARE_FOR_THE_QUOTE)) { why?.let { Quote(it) } }
+        by?.let { Text(it, style = Type.link, color = LifeTheme.palette.bright) }
+    }
 }

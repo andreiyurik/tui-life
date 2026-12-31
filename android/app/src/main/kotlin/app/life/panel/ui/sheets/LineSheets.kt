@@ -2,25 +2,20 @@ package app.life.panel.ui.sheets
 
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.RowScope
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.offset
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalUriHandler
-import androidx.compose.ui.unit.dp
 import app.life.core.EntryLine
 import app.life.core.Home
-import app.life.core.ItemKind
 import app.life.core.ItemLine
 import app.life.core.LifeException
 import app.life.core.LineKind
@@ -41,20 +36,20 @@ import app.life.panel.ui.parts.Rule
 import app.life.panel.ui.parts.SheetTitle
 import app.life.panel.ui.parts.told
 import app.life.panel.ui.theme.LifeTheme
+import app.life.panel.ui.theme.Space
 import app.life.panel.ui.theme.Type
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.temporal.TemporalAdjusters
 
-private const val MOVES_TO_NOTICE = 1
-
 @Composable
 fun ChooseSheet(home: Home, question: String, actions: LifeActions) {
+    LaunchedEffect(home.offers.isEmpty()) { if (home.offers.isEmpty()) actions.route.close() }
     SheetTitle(question)
     Column {
         home.offers.forEachIndexed { index, offer ->
             if (index > 0) Rule()
-            OfferRow(offer, onChoose = { actions.chooseOne(offer.reference) })
+            OfferRow(offer, actions)
         }
     }
 }
@@ -76,17 +71,17 @@ fun EntrySheet(reference: String, today: LocalDate, actions: LifeActions) {
     var problem by remember { mutableStateOf<String?>(null) }
     val isChanged = text.isNotBlank() && text != entry.text
     fun rename() {
-        if (isChanged) actions.desk.act(route::close, { problem = it }) { life, _ -> life.renameEntry(reference, text) }
+        if (isChanged) actions.rename(reference, text) { problem = it }
     }
 
     SheetTitle(
-        entry.kind.name.lowercase().replaceFirstChar(Char::uppercase),
+        entry.kind.title,
         listOfNotNull(entry.day?.told(today), entry.time).joinToString(", ").ifEmpty { null },
     )
     LifeField(text, { text = it }, "Text", focusKey = null, onDone = ::rename)
     Problem(problem)
-    if (entry.moves > MOVES_TO_NOTICE) {
-        Text("Moved ${entry.moves} times. Drop it, or make it smaller?", style = Type.note, color = palette.warn)
+    entry.movedOften?.let {
+        Text("$it. Drop it, or make it smaller?", style = Type.note, color = palette.warn)
     }
     Buttons { each ->
         when {
@@ -103,11 +98,7 @@ fun EntrySheet(reference: String, today: LocalDate, actions: LifeActions) {
         }
         LifeButton("Move", { route.open(Sheet.Move(reference)) }, each, ButtonLook.Line, Icons.Days)
     }
-    LinkButton(
-        "Drop",
-        { actions.desk.act(route::close) { life, _ -> life.dropEntry(reference) } },
-        color = palette.bad,
-    )
+    LinkButton("Drop", { actions.drop(reference) }, color = palette.bad)
 }
 
 @Composable
@@ -115,30 +106,15 @@ fun MoveSheet(reference: String, panel: Panel, actions: LifeActions) {
     val today = panel.today
     val move = { day: LocalDate -> actions.move(reference, day) }
     SheetTitle("Move to a day")
-    FlowRow(Modifier.offset(x = (-10).dp)) {
+    FlowRow(Modifier.offset(x = -Space.insideLink)) {
         LinkButton("Today", { move(today) })
         LinkButton("Tomorrow", { move(today.plusDays(1)) })
         LinkButton("Next Monday", { move(today.with(TemporalAdjusters.next(DayOfWeek.MONDAY))) })
     }
-    Column { MonthPicker(panel.marks, today, today, move) { title, turns -> MonthName(title, turns) } }
+    Column { MonthPicker(panel.marks, today, today, move) }
 }
 
-@Composable
-private fun MonthName(title: String, turns: @Composable RowScope.() -> Unit) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text(title, Modifier.weight(1f), style = Type.head, color = LifeTheme.palette.bright)
-        turns()
-    }
-}
-
-private val ItemKind.title: String get() = name.lowercase().replaceFirstChar(Char::uppercase)
-
-private val Shelf.title: String
-    get() = when (this) {
-        Shelf.WANT -> "Want"
-        Shelf.NOW -> "Now"
-        Shelf.DONE -> "Done"
-    }
+private val Enum<*>.title: String get() = name.lowercase().replaceFirstChar(Char::uppercase)
 
 @Composable
 fun ItemSheet(item: ItemLine, actions: LifeActions) {

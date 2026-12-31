@@ -62,7 +62,7 @@ fn a_typed_city_is_kept_after_a_restart() {
     let found = phone.life.find_places("syd".to_owned());
     assert_eq!((found[0].name.as_str(), found[0].aside.as_str()), ("Sydney", "Australia"));
     assert!(phone.life.choose_place("Atlantis".to_owned()).is_err());
-    assert_eq!(phone.life.choose_place("Sydney".to_owned()).unwrap(), "Sun times for Sydney");
+    assert_eq!(phone.life.choose_place("Sydney".to_owned()).unwrap().text, "Sun times for Sydney");
     phone.keep_state();
     let place = phone.now(12, 0).place.unwrap();
     assert_eq!((place.name.as_str(), place.is_a_guess), ("Sydney", false));
@@ -83,7 +83,7 @@ fn the_one_thing_is_offered_chosen_and_replaced_as_one_change() {
 
     let first = home.offers[0].clone();
     assert_eq!(
-        phone.life.choose_one_thing(first.reference.clone(), TODAY).unwrap(),
+        phone.life.choose_one_thing(first.reference.clone(), TODAY).unwrap().text,
         format!("The one thing: {}", first.text)
     );
     let home = phone.panel().home;
@@ -94,7 +94,7 @@ fn the_one_thing_is_offered_chosen_and_replaced_as_one_change() {
     let second = home.offers[0].clone();
     phone.life.choose_one_thing(second.reference.clone(), TODAY).unwrap();
     assert_eq!(phone.panel().home.one.unwrap().reference, second.reference);
-    phone.life.undo().unwrap();
+    phone.undo();
     assert_eq!(phone.panel().home.one.unwrap().reference, first.reference);
 }
 
@@ -112,9 +112,9 @@ fn a_habit_with_an_amount_grows_by_its_portion() {
     let phone = Phone::with_samples();
     let water = || phone.panel().home.habits.iter().find(|habit| habit.title == "Water").unwrap().clone();
     assert_eq!((water().progress.as_deref(), water().share), (Some("3/8 glasses"), 0.375));
-    assert_eq!(phone.life.press_habit(water().reference, TODAY).unwrap(), "Water: 4/8 glasses");
+    assert_eq!(phone.life.press_habit(water().reference, TODAY).unwrap().text, "Water: 4/8 glasses");
     assert_eq!(water().share, 0.5);
-    phone.life.undo().unwrap();
+    phone.undo();
     assert_eq!(water().progress.as_deref(), Some("3/8 glasses"));
 }
 
@@ -122,9 +122,9 @@ fn a_habit_with_an_amount_grows_by_its_portion() {
 fn a_plain_habit_turns_on_and_off() {
     let phone = Phone::with_samples();
     let habit = || phone.panel().home.habits[0].clone();
-    assert_eq!(phone.life.press_habit(habit().reference, TODAY).unwrap(), "Done: Train");
+    assert_eq!(phone.life.press_habit(habit().reference, TODAY).unwrap().text, "Done: Train");
     assert_eq!((habit().done_today, habit().share), (true, 1.0));
-    assert_eq!(phone.life.press_habit(habit().reference, TODAY).unwrap(), "Not done: Train");
+    assert_eq!(phone.life.press_habit(habit().reference, TODAY).unwrap().text, "Not done: Train");
     assert!(!habit().done_today);
 }
 
@@ -176,10 +176,10 @@ fn goals_show_their_state_and_a_milestone_turns_there_and_back() {
     let milestone = goal.milestones.iter().find(can_turn).unwrap().clone();
     let turn =
         || phone.life.finish_milestone(goal.reference.clone(), milestone.reference.clone(), TODAY).unwrap();
-    assert_eq!(turn(), format!("Passed: {}", milestone.title));
+    assert_eq!(turn().text, format!("Passed: {}", milestone.title));
     let now = phone.panel().goals.big.into_iter().find(|one| one.reference == goal.reference).unwrap();
     assert!(now.share > goal.share);
-    assert_eq!(turn(), format!("Open again: {}", milestone.title));
+    assert_eq!(turn().text, format!("Open again: {}", milestone.title));
 }
 
 #[test]
@@ -190,7 +190,7 @@ fn a_step_added_to_a_goal_becomes_its_next_step() {
     let goal = phone.life.begin_big_goal(TODAY).unwrap().goal;
     assert_eq!(phone.panel().goals.big[0].without_a_step, "No next step");
     let said = phone.life.add_step(goal.clone(), "Visit three owners".to_owned(), TODAY).unwrap();
-    assert_eq!(said, "Next step: Visit three owners, without a date");
+    assert_eq!(said.text, "Next step: Visit three owners, without a date");
     let step = phone.panel().goals.big[0].step.clone().unwrap();
     assert_eq!(step.text, "Visit three owners");
     assert!(phone.life.add_step(goal, "  ".to_owned(), TODAY).is_err());

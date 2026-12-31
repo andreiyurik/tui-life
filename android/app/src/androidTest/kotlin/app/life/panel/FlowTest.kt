@@ -361,12 +361,18 @@ class FlowTest {
     @Test
     fun aMilestoneIsPassedAndOpenedAgain() {
         phone.showSamples()
+        fun milestone() = phone.app.vault.sample(phone.today).panel(phone.today).goals.big
+            .single { it.title == "Live from my own product" }
+            .milestones.single { it.title == "10 people pay" }
+        val wasDone = milestone().isDone
         phone.goTab("Goals")
         phone.tap("Live from my own product")
         phone.tap("10 people pay")
         phone.see("Undo")
+        phone.wait("the turned milestone") { milestone().isDone != wasDone }
         phone.tap("Undo")
         phone.see("Undone")
+        assertEquals(wasDone, milestone().isDone)
     }
 
     @Test

@@ -58,7 +58,7 @@ private const val SPINE_PALENESS = 0.3f
 fun ColumnScope.LibraryPage(library: LibraryPage, actions: LifeActions) {
     val shelves = library.items.groupBy { it.shelf }
     PageHead("Books and films", actions.route::back)
-    LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(bottom = Space.underNotice)) {
+    LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(bottom = Space.side)) {
         if (library.items.isEmpty()) {
             item { AskToWrite("What do you want to read or watch?", actions, "book ") }
         }
@@ -95,8 +95,8 @@ private fun ItemRow(item: ItemLine, verb: String, onOpen: () -> Unit, onPut: () 
                 .weight(1f)
                 .clip(Shape.field)
                 .clickable(role = Role.Button, onClick = onOpen)
-                .heightIn(min = 66.dp),
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                .heightIn(min = Space.tallRow),
+            horizontalArrangement = Arrangement.spacedBy(Space.apart),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             when (item.kind) {
@@ -109,7 +109,7 @@ private fun ItemRow(item: ItemLine, verb: String, onOpen: () -> Unit, onPut: () 
                 item.by?.let { Text(it, style = Type.note, color = palette.muted) }
             }
         }
-        LinkButton(verb, onPut, Modifier.offset(x = 10.dp), spoken = "$verb: ${item.title}")
+        LinkButton(verb, onPut, Modifier.offset(x = Space.insideLink), spoken = "$verb: ${item.title}")
     }
 }
 
@@ -122,14 +122,14 @@ private fun DoneShelf(items: List<ItemLine>, finishedThisYear: Int, actions: Lif
     LazyRow(
         Modifier.fillMaxWidth().padding(top = Space.small).height(SHELF_HEIGHT.dp),
         contentPadding = PaddingValues(horizontal = Space.side),
-        horizontalArrangement = Arrangement.spacedBy(2.dp),
+        horizontalArrangement = Arrangement.spacedBy(Space.hair),
         verticalAlignment = Alignment.Bottom,
     ) {
         itemsIndexed(items, key = { _, item -> item.reference }) { index, item ->
             Spine(item, index) { actions.route.open(Sheet.Item(item.reference)) }
         }
     }
-    Box(Modifier.padding(horizontal = Space.gap).fillMaxWidth().height(7.dp).background(palette.scene.shelf))
+    Box(Modifier.padding(horizontal = Space.gap).fillMaxWidth().height(6.dp).background(palette.scene.shelf))
 }
 
 @Composable

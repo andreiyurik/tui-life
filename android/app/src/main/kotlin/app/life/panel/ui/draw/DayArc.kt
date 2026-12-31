@@ -32,6 +32,7 @@ import app.life.core.LightKind
 import app.life.core.NowPage
 import app.life.panel.ui.theme.LifeTheme
 import app.life.panel.ui.theme.Palette
+import app.life.panel.ui.theme.Space
 import app.life.panel.ui.theme.Type
 import app.life.panel.ui.theme.isTextLarge
 import app.life.panel.ui.theme.mix
@@ -42,7 +43,6 @@ import kotlin.math.sin
 private const val HALF_CIRCLE = 180f
 private const val SEAM = 0.003f
 private val RoomBesideTheFigure = 0.25f..0.75f
-private const val SMALL_WINDOW = 380
 
 private class Arc(val middle: Offset, val radius: Float, val thickness: Float) {
     fun at(share: Float, inside: Float): Offset {
@@ -71,7 +71,7 @@ fun DayArc(now: NowPage, inside: @Composable BoxScope.() -> Unit) {
     val measurer = rememberTextMeasurer()
     val isLargeText = isTextLarge()
     BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val isSmall = isLargeText || maxWidth < SMALL_WINDOW.dp
+        val isSmall = isLargeText || maxWidth < Space.smallWindow
         val radius = if (isSmall) min(maxWidth / 2 - 26.dp, 150.dp) else min(maxWidth / 2 - 20.dp, 200.dp)
         val thickness: Dp = if (isSmall) 20.dp else 24.dp
         Box(Modifier.fillMaxWidth().height(radius + 18.dp), contentAlignment = Alignment.BottomCenter) {

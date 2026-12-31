@@ -4,6 +4,8 @@ import android.accessibilityservice.AccessibilityService
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.doubleClick
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
@@ -16,6 +18,7 @@ import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.performTouchInput
 import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
@@ -29,6 +32,7 @@ private const val PATIENCE = 10_000L
 private const val SHORT_WAIT = 2_000L
 private const val NOTICE_STAYS = 11_000L
 private const val STILL_FOR = 120L
+private const val SAVING_TAKES = 1_500L
 
 class Phone : ExternalResource() {
     val today: LocalDate = LocalDate.of(2026, 12, 27)
@@ -85,7 +89,10 @@ class Phone : ExternalResource() {
         seeNo(text)
     }
 
-    private fun press(matcher: SemanticsMatcher) {
+    private fun press(
+        matcher: SemanticsMatcher,
+        act: SemanticsNodeInteraction.() -> Unit = { performClick() },
+    ) {
         val button = matcher.and(hasClickAction())
         fun reachable() = if (shows(isDialog())) button.and(hasAnyAncestor(isDialog())) else button
         wait("reach ${matcher.description}") { shows(reachable()) }
@@ -93,7 +100,7 @@ class Phone : ExternalResource() {
         val target = compose.onAllNodes(found).onFirst()
         if (shows(found.and(hasAnyAncestor(hasScrollAction())))) target.performScrollTo()
         waitUntilStill(found)
-        target.performClick()
+        target.act()
     }
 
     private fun waitUntilStill(matcher: SemanticsMatcher) {
@@ -108,6 +115,12 @@ class Phone : ExternalResource() {
     }
 
     fun tap(text: String) = press(hasText(text, substring = true))
+
+    fun tapTwice(text: String) {
+        press(hasText(text, substring = true)) { performTouchInput { doubleClick() } }
+        compose.waitForIdle()
+        Thread.sleep(SAVING_TAKES)
+    }
 
     fun tapExactly(text: String) = press(hasText(text))
 
@@ -138,8 +151,9 @@ class Phone : ExternalResource() {
     }
 
     fun showSamples() {
-        app.vault.sample(today)
         app.settings.showsSamples = true
+        app.begin()
+        app.vault.sample(today)
         launch()
     }
 

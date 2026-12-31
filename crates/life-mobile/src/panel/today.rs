@@ -3,6 +3,7 @@ use jiff::civil::Date;
 use life_core::Snapshot;
 use life_core::goal::GoalNow;
 use life_core::health::WEIGHT;
+use life_core::money::capitalized;
 use life_core::need::NeedType;
 use life_core::one_thing::{self, Reason, late_told};
 use life_core::series::days_between;
@@ -46,7 +47,6 @@ pub enum Care {
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
 pub struct NeedLine {
     pub text: String,
-    pub is_urgent: bool,
     pub care: Care,
 }
 
@@ -55,8 +55,6 @@ pub enum LineKind {
     Task,
     Event,
     Note,
-    Deadline,
-    Bill,
 }
 
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
@@ -69,7 +67,7 @@ pub struct EntryLine {
     pub leads_to: Option<GoalMark>,
     pub late: Option<String>,
     pub is_done: bool,
-    pub moves: i32,
+    pub moved_often: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
@@ -109,7 +107,6 @@ impl Home {
                 .iter()
                 .map(|need| NeedLine {
                     text: need.text.clone(),
-                    is_urgent: need.deserves_notification(),
                     care: care_for(need.need_type, &need.about, data),
                 })
                 .collect(),
@@ -200,7 +197,7 @@ impl EntryLine {
                 .filter(|last| *last < data.today.day && entry.is_open_task())
                 .map(|last| late_told(days_between(last, data.today.day))),
             is_done: entry.state == EntryState::Done,
-            moves: count(entry.moves),
+            moved_often: entry.moved_often_told().map(|moved| capitalized(&moved)),
         }
     }
 }

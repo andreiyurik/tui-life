@@ -13,15 +13,16 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LifecycleStartEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.life.core.StepBack
 import app.life.panel.data.LifeDesk
 import app.life.panel.data.ReminderChoice
-import app.life.panel.data.StepBack
 import app.life.panel.reminder.Reminders
-import kotlinx.coroutines.flow.collectLatest
 
 private val TimeSignals = listOf(
     Intent.ACTION_TIME_TICK,
@@ -44,26 +45,34 @@ fun KeepCurrent(desk: LifeDesk) {
     }
 }
 
+private val StepBack.verb: String?
+    get() = when (this) {
+        is StepBack.Undo -> "Undo"
+        is StepBack.Redo -> "Redo"
+        StepBack.Nothing -> null
+    }
+
 @Composable
-fun TellNotices(desk: LifeDesk, messages: SnackbarHostState) {
-    LaunchedEffect(desk) {
-        desk.notices.collectLatest { notice ->
-            val action = notice.stepBack.takeIf { it != StepBack.None }?.name
-            val duration = if (action == null) SnackbarDuration.Short else SnackbarDuration.Long
-            val result = messages.showSnackbar(notice.text, action, duration = duration)
-            if (result == SnackbarResult.ActionPerformed) {
-                if (notice.stepBack == StepBack.Undo) desk.undo() else desk.redo()
-            }
-        }
+fun TellNotices(desk: LifeDesk, route: Route, messages: SnackbarHostState) {
+    val notice by desk.notice.collectAsStateWithLifecycle()
+    LaunchedEffect(route.stop) { if (route.stop.isWholeScreen) desk.forget(desk.notice.value) }
+    LaunchedEffect(notice) {
+        val told = notice ?: return@LaunchedEffect
+        val result = messages.showSnackbar(told.text, told.back.verb, duration = SnackbarDuration.Short)
+        desk.forget(told)
+        if (result == SnackbarResult.ActionPerformed) desk.step(told.back)
     }
 }
 
 @Composable
-fun rememberReminderSwitch(desk: LifeDesk): (Boolean) -> Unit {
+fun rememberReminderSwitch(desk: LifeDesk, route: Route): (Boolean) -> Unit {
     val context = LocalContext.current
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { isGranted ->
         desk.chooseReminder(if (isGranted) ReminderChoice.On else ReminderChoice.Off)
-        if (!isGranted) desk.tell("Notifications are off for Life. You can allow them in the phone's settings")
+        if (!isGranted) {
+            route.close()
+            desk.tell("Notifications are off for Life. You can allow them in the phone's settings")
+        }
     }
     return remember(context, desk) {
         { isOn ->

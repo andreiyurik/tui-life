@@ -23,7 +23,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.unit.dp
+import app.life.core.Life
 import app.life.core.PlaceFound
 import app.life.core.PlaceLine
 import app.life.panel.data.ReminderChoice
@@ -67,7 +67,7 @@ fun MenuSheet(shown: Shown, actions: LifeActions) {
             desk.undo()
         }
         MenuRow(Icons.Samples, if (shown.showsSamples) "Leave sample data" else "Look around with sample data") {
-            route.toToday()
+            route.close()
             desk.showSamples(!shown.showsSamples)
         }
     }
@@ -92,8 +92,8 @@ private fun MenuRowFrame(
 ) {
     val palette = LifeTheme.palette
     Row(
-        modifier.fillMaxWidth().heightIn(min = 54.dp),
-        horizontalArrangement = Arrangement.spacedBy(18.dp),
+        modifier.fillMaxWidth().heightIn(min = Space.shortRow),
+        horizontalArrangement = Arrangement.spacedBy(Space.card),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Picture(icon, palette.accent)
@@ -110,22 +110,19 @@ fun PlaceSheet(place: PlaceLine?, actions: LifeActions) {
     LaunchedEffect(typed) {
         found = if (typed.isBlank()) emptyList() else actions.desk.ask { life, _ -> life.findPlaces(typed) }
     }
-    val choose = { name: String ->
-        actions.desk.act(actions.route::close) { life, _ -> life.choosePlace(name) }
-    }
     SheetTitle(
         "Where are you?",
         place?.let { if (it.isAGuess) "Sun times are for ${it.name}, guessed from the time zone" else "Now: ${it.name}" },
     )
-    LifeField(typed, { typed = it }, "City", placeholder = "London", onDone = { choose(typed) })
+    LifeField(typed, { typed = it }, "City", placeholder = "London", onDone = { actions.choosePlace(typed) })
     Column {
         found.forEachIndexed { index, city ->
             if (index > 0) Rule()
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .clickable(role = Role.Button) { choose(city.name) }
-                    .heightIn(min = 52.dp),
+                    .clickable(role = Role.Button) { actions.choosePlace(city.name) }
+                    .heightIn(min = Space.shortRow),
                 horizontalArrangement = Arrangement.spacedBy(Space.small),
                 verticalAlignment = Alignment.CenterVertically,
             ) {

@@ -24,6 +24,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import app.life.core.BigGoalLine
+import app.life.core.Care
 import app.life.core.GoalLine
 import app.life.core.GoalsPage
 import app.life.panel.ui.LifeActions
@@ -42,8 +43,10 @@ import app.life.panel.ui.parts.SectionHead
 import app.life.panel.ui.parts.TickBox
 import app.life.panel.ui.theme.LifeTheme
 import app.life.panel.ui.theme.Shape
+import app.life.panel.ui.theme.Size
 import app.life.panel.ui.theme.Space
 import app.life.panel.ui.theme.Type
+import app.life.panel.ui.verb
 
 @Composable
 fun ColumnScope.GoalsPage(goals: GoalsPage, actions: LifeActions) {
@@ -68,7 +71,7 @@ fun ColumnScope.GoalsPage(goals: GoalsPage, actions: LifeActions) {
         }
         if (goals.small.isNotEmpty()) {
             SectionHead("Small goals")
-            LinesOf(goals.small) { goal -> SmallGoalRow(goal) { actions.take(goal.care) } }
+            LinesOf(goals.small) { SmallGoalRow(it, actions) }
         }
     }
 }
@@ -102,12 +105,12 @@ private fun BigGoalRow(goal: BigGoalLine, actions: LifeActions) {
         }
         when {
             step != null ->
-                TickBox(false, "Done: ${step.text}", { actions.finish(step.reference) }, Modifier.offset(x = 12.dp))
-            goal.isWaiting -> Picture(Icons.Next, palette.muted, size = 18.dp)
+                TickBox(false, "Done: ${step.text}", { actions.finishStep(step, goal) }, Modifier.offset(x = Space.gap))
+            goal.isWaiting -> Picture(Icons.Next, palette.muted, size = Size.smallIcon)
             else -> LinkButton(
                 "Add",
                 { actions.route.open(Sheet.Write(goal = goal.reference)) },
-                Modifier.offset(x = 10.dp),
+                Modifier.offset(x = Space.insideLink),
                 spoken = "Add a next step: ${goal.title}",
             )
         }
@@ -115,12 +118,14 @@ private fun BigGoalRow(goal: BigGoalLine, actions: LifeActions) {
 }
 
 @Composable
-private fun SmallGoalRow(goal: GoalLine, onOpen: () -> Unit) {
+private fun SmallGoalRow(goal: GoalLine, actions: LifeActions) {
     val palette = LifeTheme.palette
+    val isReached = goal.care is Care.Reached
+    val open = Modifier.clickable(role = Role.Button) { actions.take(goal.care) }
     Column(
         Modifier
             .fillMaxWidth()
-            .clickable(role = Role.Button, onClick = onOpen)
+            .then(if (isReached) Modifier else open)
             .heightIn(min = Space.row)
             .padding(vertical = Space.gap),
         verticalArrangement = Arrangement.spacedBy(Space.small),
@@ -135,6 +140,14 @@ private fun SmallGoalRow(goal: GoalLine, onOpen: () -> Unit) {
                     .fillMaxWidth(goal.progress.toFloat().coerceIn(0f, 1f))
                     .fillMaxHeight()
                     .background(palette.good),
+            )
+        }
+        if (isReached) {
+            LinkButton(
+                goal.care.verb,
+                { actions.take(goal.care) },
+                Modifier.align(Alignment.End).offset(x = Space.insideLink),
+                spoken = "${goal.care.verb}: ${goal.title}",
             )
         }
     }

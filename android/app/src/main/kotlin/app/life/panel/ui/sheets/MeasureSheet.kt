@@ -40,6 +40,7 @@ import app.life.core.Measured
 import app.life.panel.ui.LifeActions
 import app.life.panel.ui.Stop
 import app.life.panel.ui.draw.Ruler
+import app.life.panel.ui.draw.TICKS_IN_ONE
 import app.life.panel.ui.parts.Icons
 import app.life.panel.ui.parts.LifeButton
 import app.life.panel.ui.parts.LinkButton
@@ -52,11 +53,10 @@ import app.life.panel.ui.theme.TextNoLargerThan
 import app.life.panel.ui.theme.Type
 import kotlin.math.roundToInt
 
-private const val TICKS_IN_ONE = 10
 private const val LARGEST_FIGURE = 1.2f
 
 private fun ticksOf(typed: String): Int? =
-    typed.trim().replace(',', '.').toDoubleOrNull()?.let { (it * TICKS_IN_ONE).roundToInt() }
+    typed.trim().replace(',', '.').toDoubleOrNull()?.takeIf(Double::isFinite)?.let { (it * TICKS_IN_ONE).roundToInt() }
 
 private fun told(ticks: Int): String = "${ticks / TICKS_IN_ONE}.${ticks % TICKS_IN_ONE}"
 
@@ -68,18 +68,9 @@ fun MeasureSheet(field: MeasureField, actions: LifeActions) {
         mutableStateOf(field.lastValue?.let { told((it * TICKS_IN_ONE).roundToInt()) }.orEmpty())
     }
     var problem by remember { mutableStateOf<String?>(null) }
-    var isSaving by remember { mutableStateOf(false) }
     val ticks = ticksOf(typed)?.takeIf(range::contains)
     fun save() {
-        if (isSaving || ticks == null) return
-        isSaving = true
-        val refuse = { reason: String ->
-            problem = reason
-            isSaving = false
-        }
-        actions.desk.act(actions.route::close, refuse) { life, today ->
-            life.measure(listOf(Measured(field.name, typed)), today)
-        }
+        if (ticks != null) actions.measure(Measured(field.name, typed)) { problem = it }
     }
     fun turnTo(next: Int) {
         typed = told(next.coerceIn(range))
@@ -97,7 +88,7 @@ fun MeasureSheet(field: MeasureField, actions: LifeActions) {
         }
     }
     Problem(problem)
-    LifeButton("Save", ::save, Modifier.fillMaxWidth(), icon = Icons.Check, isEnabled = ticks != null && !isSaving)
+    LifeButton("Save", ::save, Modifier.fillMaxWidth(), icon = Icons.Check, isEnabled = ticks != null)
     if (actions.route.stop != Stop.Health) {
         Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
             LinkButton("All of Health", { actions.route.go(Stop.Health) })

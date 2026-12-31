@@ -13,7 +13,7 @@ import app.life.panel.ui.theme.Space
 @Composable
 fun ColumnScope.PageBody(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
     Column(
-        modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = Space.underNotice),
+        modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = Space.side),
         content = content,
     )
 }
