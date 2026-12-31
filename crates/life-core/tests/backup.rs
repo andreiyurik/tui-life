@@ -87,10 +87,14 @@ impl Desk {
         copies_in(&self.place()).unwrap().0.remove(0).folder
     }
 
-    fn month(&self) -> PathBuf {
+    fn months(&self) -> Vec<PathBuf> {
         let logs = fs::read_dir(self.root().join("events/desktop")).unwrap();
-        let mut logs = logs.map(|entry| entry.unwrap().path());
-        logs.find(|path| path.extension().is_some_and(|extension| extension == "jsonl")).unwrap()
+        let logs = logs.map(|entry| entry.unwrap().path());
+        logs.filter(|path| path.extension().is_some_and(|extension| extension == "jsonl")).collect()
+    }
+
+    fn month(&self) -> PathBuf {
+        self.months().remove(0)
     }
 
     fn restore(&self, source: &Source) -> restore::Restored {
@@ -508,7 +512,7 @@ fn a_restore_does_with_changes_of_a_newer_life_what_it_said_before() {
     go_away.sort();
     assert_eq!(go_away, ["\"Both\"", "\"New\""]);
     desk.restore(&source(&made));
-    let text = fs::read_to_string(&month).unwrap() + &fs::read_to_string(desk.month()).unwrap();
+    let text: String = desk.months().iter().map(|month| fs::read_to_string(month).unwrap()).collect();
     let is_undone = |second: u32| text.contains(&format!(r#""target":"2026-12-27T10:00:{second:02}.000Z"#));
     assert_eq!([1, 2, 3, 4].map(is_undone), [false, false, true, true]);
     assert_eq!(desk.texts(), ["Write"]);

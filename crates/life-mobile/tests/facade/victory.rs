@@ -1,7 +1,10 @@
 use crate::phone::{Phone, TODAY};
+use jiff::{ToSpan, Zoned};
+use life_core::big_goal::time_told;
 use life_mobile::{BigGoalLine, BirthQuestion, StepBack, drawings};
 
 const PRODUCT: &str = "Live from my own product";
+const PRODUCT_BEGAN_DAYS_AGO: i32 = 200;
 
 fn goal(phone: &Phone, title: &str) -> BigGoalLine {
     phone.panel().goals.big.into_iter().find(|goal| goal.title == title).unwrap()
@@ -31,7 +34,9 @@ fn a_goal_with_every_milestone_passed_asks_for_the_top_and_becomes_a_peak() {
     let goals = phone.panel().goals;
     assert!(goals.big.iter().all(|goal| goal.reference != ready.reference));
     let [peak] = goals.peaks.as_slice() else { panic!("{:?}", goals.peaks) };
-    assert!(peak.when.starts_with("Reached on ") && peak.when.ends_with(", after 6 months"), "{}", peak.when);
+    let took = (Zoned::now().date() - TODAY.saturating_sub(PRODUCT_BEGAN_DAYS_AGO.days())).get_days();
+    let after = format!(", after {}", time_told(took.into()));
+    assert!(peak.when.starts_with("Reached on ") && peak.when.ends_with(&after), "{}", peak.when);
     assert!(peak.sums.ends_with("5 milestones"), "{}", peak.sums);
     assert_eq!(peak.why.as_deref(), Some("I choose what I work on"));
 
