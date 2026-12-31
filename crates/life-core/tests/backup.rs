@@ -2,6 +2,7 @@ use jiff::civil::date;
 use jiff::tz::TimeZone;
 use jiff::{ToSpan, Zoned};
 use life_core::backup::{Copy, Made, Origin, Why, copies_in, make, place_in};
+use life_core::event::Value;
 use life_core::restore::{self, Source};
 use life_core::{Author, Change, Snapshot, Store, export, fields};
 use std::fs;
@@ -80,6 +81,10 @@ impl Desk {
 
     fn names(&self) -> Vec<String> {
         copies_in(&self.place()).unwrap().0.iter().map(Copy::name).collect()
+    }
+
+    fn copy_folder(&self) -> PathBuf {
+        copies_in(&self.place()).unwrap().0.remove(0).folder
     }
 
     fn month(&self) -> PathBuf {
@@ -237,7 +242,64 @@ fn damaged_or_poorer_data_is_copied_and_pushes_nothing_out() {
     desk.copy(&noon(12));
     fs::write(&month, &whole).unwrap();
     let poorer = desk.copy(&noon(13));
-    assert_eq!((poorer.fewer_than.unwrap().about.changes, poorer.removed), (2, 0));
+    assert_eq!((poorer.lost.unwrap().changes, poorer.removed), (1, 0));
+}
+
+fn hours(after: i32) -> Zoned {
+    noon(0).checked_add(after.hours()).unwrap()
+}
+
+fn add_from_the_phone(desk: &Desk, text: &str) {
+    Store::open(desk.root(), "phone").unwrap().commit(Author::Me, vec![task(text)]).unwrap();
+}
+
+#[test]
+fn copies_that_hold_a_lost_change_outlive_new_work_and_it_is_told_once() {
+    let desk = Desk::new();
+    desk.add("Here");
+    let normal = desk.copy(&hours(-1)).copy;
+    add_from_the_phone(&desk, "Only in an old copy");
+    let holding = desk.copy(&hours(0)).copy;
+    fs::remove_dir_all(desk.root().join("events/phone")).unwrap();
+    let lost = desk.copy(&hours(8)).lost.unwrap();
+    assert_eq!((lost.changes, lost.still_in), (1, holding.clone()));
+    for number in 0..5 {
+        desk.add(&format!("New work {number}"));
+    }
+    let next = desk.copy(&noon(10));
+    assert!(next.is_sound() && next.removed == 1, "{next:?}");
+    assert!(!normal.folder.exists() && holding.folder.exists());
+    for day in 11..440 {
+        assert!(desk.copy(&noon(day)).is_sound());
+    }
+    let text = Store::open(holding.data(), "desktop").unwrap();
+    assert!(text.records("entry").any(|entry| entry.fields["text"] == "Only in an old copy"));
+}
+
+#[test]
+fn changes_moved_to_the_right_time_do_not_count_as_lost() {
+    let desk = Desk::new();
+    desk.add("Right clock");
+    desk.store().with_clock(a_year_ahead).commit(Author::Me, vec![task("Wrong clock")]).unwrap();
+    let before = desk.copy(&hours(0)).copy;
+    desk.copy(&hours(1));
+    desk.store().put_right_after_a_wrong_clock().unwrap().unwrap();
+    let after = desk.copy(&noon(10));
+    assert_eq!((after.lost.clone(), after.removed), (None, 1), "{after:?}");
+    assert!(!before.folder.exists());
+}
+
+#[test]
+fn two_computers_with_the_same_folder_name_do_not_touch_each_others_copies() {
+    let desk = Desk::new();
+    desk.add("Here");
+    let root = desk.root();
+    let laptop = Origin { device: "laptop", ..desk.origin(&root) };
+    let of_the_laptop = [0, 1].map(|hour| make(laptop, &desk.place(), Why::Asked, &hours(hour)).unwrap());
+    desk.copy(&hours(2));
+    let made = desk.copy(&noon(10));
+    assert!(made.is_sound() && made.removed == 0, "{made:?}");
+    assert!(of_the_laptop.iter().all(|made| made.copy.folder.exists()));
 }
 
 #[test]
@@ -276,6 +338,9 @@ fn a_copy_that_cannot_be_written_leaves_nothing_behind() {
     assert_eq!(files_in(&desk.place()), before);
     let usb = desk.folder.path().join("usb");
     assert!(place_in(&usb).unwrap_err().to_string().contains("Is its disk connected?"));
+    for inside in [desk.copy_folder(), desk.copy_folder().join("data")] {
+        assert!(place_in(&inside).unwrap_err().to_string().contains("is itself a copy"));
+    }
     let inside = make(desk.origin(&desk.root()), &desk.root().join("copies"), Why::Asked, &noon(1));
     assert!(inside.unwrap_err().to_string().contains("is inside the data of Life itself"));
 }
@@ -399,7 +464,127 @@ fn what_a_newer_life_wrote_survives_a_copy_and_a_restore() {
     let text = fs::read_to_string(&month).unwrap();
     assert!(text.contains(newer) && text.contains(unknown), "{text}");
     let outlook = restore::outlook(desk.origin(&desk.root()), &source(&made)).unwrap();
-    assert_eq!(outlook.of_a_newer_life, 2);
+    assert!(outlook.is_nothing_to_do(), "{outlook:?}");
+}
+
+fn line(second: u32, rest: &str) -> String {
+    format!(r#"{{"id":"2026-12-27T10:00:{second:02}.000Z/0/desktop","by":"me",{rest}}}"#) + "\n"
+}
+
+#[test]
+fn a_restore_does_with_changes_of_a_newer_life_what_it_said_before() {
+    let desk = Desk::new();
+    desk.add("Write");
+    let made = desk.copy(&noon(0));
+    let month = desk.root().join("events/desktop/2026-12.jsonl");
+    let whole = r#""do":"set","kind":"entry","ref":"n","fields":{"type":"task","text":"New","state":"open","mood":"x"}"#;
+    let batch = r#""batch":"2026-12-27T10:00:04.000Z/0/desktop""#;
+    let known =
+        r#""do":"set","kind":"entry","ref":"b","fields":{"type":"task","text":"Both","state":"open"}"#;
+    let added = [
+        line(1, r#""do":"set","kind":"dream","ref":"a","fields":{"text":"Flying"}"#),
+        line(2, r#""do":"join","kind":"entry""#),
+        line(3, whole),
+        line(4, &format!("{batch},{known}")),
+        line(5, &format!(r#"{batch},"do":"join","kind":"entry""#)),
+    ];
+    let before = fs::read_to_string(&month).unwrap_or_default();
+    fs::write(&month, before + &added.concat()).unwrap();
+    let outlook = restore::outlook(desk.origin(&desk.root()), &source(&made)).unwrap();
+    assert_eq!((outlook.of_a_newer_life_and_stays, outlook.of_a_newer_life_and_goes), (2, 2));
+    let mut go_away = outlook.differences.go_away;
+    go_away.sort();
+    assert_eq!(go_away, ["\"Both\"", "\"New\""]);
+    desk.restore(&source(&made));
+    let text = fs::read_to_string(&month).unwrap() + &fs::read_to_string(desk.month()).unwrap();
+    let is_undone = |second: u32| text.contains(&format!(r#""target":"2026-12-27T10:00:{second:02}.000Z"#));
+    assert_eq!([1, 2, 3, 4].map(is_undone), [false, false, true, true]);
+    assert_eq!(desk.texts(), ["Write"]);
+    let again = restore::outlook(desk.origin(&desk.root()), &source(&made)).unwrap();
+    assert!(again.is_nothing_to_do() && again.of_a_newer_life_and_stays == 2, "{again:?}");
+}
+
+#[test]
+fn what_is_foreseen_is_what_a_restore_does() {
+    let desk = Desk::new();
+    let mut store = desk.store();
+    life_core::demo::fill(&mut store, Zoned::now().date()).unwrap();
+    let made = desk.copy(&noon(0));
+    let entries: Vec<String> = store.records("entry").map(|entry| entry.reference.clone()).collect();
+    for (number, entry) in entries.iter().take(12).enumerate() {
+        let change = match number % 2 {
+            0 => Change::drop("entry", entry),
+            _ => Change::set("entry", entry, fields! { "details": "Changed" }),
+        };
+        store.commit(Author::Me, vec![change]).unwrap();
+    }
+    desk.add("Added");
+    let foreseen = restore::outlook(desk.origin(&desk.root()), &source(&made)).unwrap().differences;
+    let counts = [foreseen.come_back.len(), foreseen.change_back.len(), foreseen.go_away.len()];
+    assert_eq!(counts, [6, 6, 1]);
+    desk.restore(&source(&made));
+    assert_same_state(&desk.store(), &Store::open(made.copy.data(), "desktop").unwrap());
+}
+
+#[test]
+fn a_restore_that_stops_in_a_new_folder_tells_what_was_written() {
+    let desk = Desk::new();
+    desk.add("Write");
+    let by_hand = desk.folder.path().join("by-hand");
+    fs::rename(desk.root(), &by_hand).unwrap();
+    fs::write(by_hand.join("closed.md"), "x").unwrap();
+    fs::set_permissions(by_hand.join("closed.md"), fs::Permissions::from_mode(0o000)).unwrap();
+    let root = desk.root();
+    let by_hand = Source::ByHand(by_hand);
+    let stopped = restore::perform(desk.origin(&root), &by_hand, &desk.place(), &Zoned::now()).unwrap_err();
+    let written = stopped.written.unwrap();
+    assert!(stopped.aside.is_none());
+    assert_eq!((written.changes_added, written.files_put_back.len(), written.has_gone_back), (1, 0, false));
+    let away = desk.folder.path().join("away/life");
+    let stopped = restore::perform(desk.origin(&away), &by_hand, &desk.place(), &Zoned::now()).unwrap_err();
+    assert!(stopped.written.is_none());
+}
+
+#[test]
+fn files_come_back_with_the_rights_they_had() {
+    let desk = Desk::new();
+    desk.add("Write");
+    let rights = |name: &str| fs::metadata(desk.root().join(name)).unwrap().permissions().mode() & 0o777;
+    for (name, mode) in [("changed.sh", 0o755), ("gone.sh", 0o750), ("private.md", 0o600)] {
+        fs::write(desk.root().join(name), "old").unwrap();
+        fs::set_permissions(desk.root().join(name), fs::Permissions::from_mode(mode)).unwrap();
+    }
+    let made = desk.copy(&noon(0));
+    fs::write(desk.root().join("changed.sh"), "new").unwrap();
+    fs::remove_file(desk.root().join("gone.sh")).unwrap();
+    fs::remove_file(desk.root().join("private.md")).unwrap();
+    desk.restore(&source(&made));
+    assert_eq!(fs::read_to_string(desk.root().join("changed.sh")).unwrap(), "old");
+    assert_eq!([rights("changed.sh"), rights("gone.sh"), rights("private.md")], [0o755, 0o750, 0o600]);
+}
+
+#[test]
+fn a_preview_names_things_by_the_words_of_the_person() {
+    let desk = Desk::new();
+    desk.add("Write");
+    let habit = Change::create(
+        "habit",
+        fields! { "title": "Read", "per_week": 7, "since": "2026-12-01", "state": "active" },
+    );
+    let habit = desk.store().commit(Author::Me, vec![habit]).unwrap().remove(0);
+    let made = desk.copy(&noon(0));
+    let day = "2026-12-30";
+    let check = Change::create("check", fields! { "habit": habit, "day": day, "done": true });
+    let focus = Change::create("focus", fields! { "habit": habit, "day": day, "minutes": 25 });
+    let weight = Change::create("measure", fields! { "name": "weight", "day": day, "value": 70 });
+    desk.store().commit(Author::Me, vec![check, focus, weight]).unwrap();
+    let outlook = restore::outlook(desk.origin(&desk.root()), &source(&made)).unwrap();
+    let expected = [
+        "\"Read\" (habit done, 2026-12-30)",
+        "\"weight\" (measure, 2026-12-30)",
+        "\"Read\" (focus time, 2026-12-30)",
+    ];
+    assert_eq!(outlook.differences.go_away, expected);
 }
 
 #[test]
@@ -447,14 +632,39 @@ fn the_newest_whole_copy_is_chosen_and_a_damaged_one_is_refused_by_name() {
     let old = desk.copy(&noon(0)).copy;
     let torn = desk.copy(&noon(1)).copy;
     fs::remove_dir_all(torn.data()).unwrap();
-    let found = restore::find(&desk.place(), None).unwrap();
+    let root = desk.root();
+    let find = |named: Option<&Path>| restore::find(&desk.place(), named, desk.origin(&root));
+    let found = find(None).unwrap();
     assert_eq!((found.source, found.passed_over.len()), (Source::Checked(old.clone()), 1));
-    let refused = restore::find(&desk.place(), Some(Path::new(&torn.name()))).unwrap_err().to_string();
+    let refused = find(Some(Path::new(&torn.name()))).unwrap_err().to_string();
     assert!(refused.contains("not whole") && refused.contains("life backup list"), "{refused}");
     fs::remove_dir_all(old.data()).unwrap();
-    assert!(restore::find(&desk.place(), None).unwrap_err().to_string().contains("no copy in"));
+    assert!(find(None).unwrap_err().to_string().contains("no copy in"));
     let itself = Source::ByHand(desk.root());
     assert!(restore::outlook(desk.origin(&desk.root()), &itself).is_err());
+}
+
+#[test]
+fn a_copy_of_other_data_is_taken_only_when_it_is_named() {
+    let desk = Desk::new();
+    desk.add("Mine");
+    let other = desk.folder.path().join("other");
+    Store::open(&other, "desktop").unwrap().commit(Author::Me, vec![task("Sample")]).unwrap();
+    let root = desk.root();
+    let find = |named: Option<&Path>, device| {
+        restore::find(&desk.place(), named, Origin { root: &root, device, settings: &[] })
+    };
+    let sample = make(desk.origin(&other), &desk.place(), Why::Asked, &noon(5)).unwrap().copy;
+    let refused = find(None, "desktop").unwrap_err().to_string();
+    assert!(refused.contains("only of other data"), "{refused}");
+    assert!(refused.ends_with(&format!("life restore {}", sample.name())), "{refused}");
+    let own = desk.copy(&noon(0)).copy;
+    assert_eq!(find(None, "desktop").unwrap().source, Source::Checked(own.clone()));
+    assert!(find(None, "laptop").is_err());
+    let named = find(Some(Path::new(&sample.name())), "desktop").unwrap().source;
+    assert!(named.is_of_other_data_than(desk.origin(&root)));
+    fs::rename(&root, desk.folder.path().join("lost")).unwrap();
+    assert_eq!(find(None, "desktop").unwrap().source, Source::Checked(own));
 }
 
 #[test]
@@ -490,14 +700,38 @@ fn exported(desk: &Desk, folder: &Path) -> life_core::Result<export::Exported> {
     export::write(&store, &Snapshot::of(&store, now.date(), now.date()), folder, &now)
 }
 
+fn is_told(line: &str, below: &str, name: &str, value: &Value) -> bool {
+    match value {
+        _ if name == "url" => !line.contains(value.as_str().unwrap()),
+        Value::String(text) if text.contains('\n') => {
+            let lines: String = text.split('\n').map(|line| format!("    {line}\n")).collect();
+            below.contains(&format!("  {name}:\n{lines}"))
+        }
+        Value::String(text) => {
+            let at_the_end_or_named = [format!("; {name}: {text};"), format!("; {name}: {text} (")];
+            let (head, _) = line.split_once(" | ref: ").unwrap();
+            line.ends_with(&format!("; {name}: {text}"))
+                || at_the_end_or_named.iter().any(|told| line.contains(told))
+                || head.strip_prefix("- ").unwrap().split(' ').next() == Some(text)
+                || head.ends_with(text)
+        }
+        Value::Array(all) if all.iter().all(Value::is_string) => {
+            let all: Vec<&str> = all.iter().filter_map(Value::as_str).collect();
+            format!("{line};").contains(&format!("; {name}: {};", all.join(", ")))
+        }
+        Value::Null => true,
+        other => format!("{line};").contains(&format!("; {name}: {other};")),
+    }
+}
+
 #[test]
-fn an_export_has_every_record_with_every_field() {
+fn an_export_has_every_record_with_the_value_of_every_field() {
     let desk = Desk::new();
     let mut store = desk.store();
     life_core::demo::fill(&mut store, Zoned::now().date()).unwrap();
-    let long = "First line\n\nLast line, ".to_owned() + &"long ".repeat(3_000) + "end of it";
-    let note =
-        fields! { "type": "note", "text": "A dream", "state": "open", "day": "2026-01-02", "details": long };
+    let long =
+        "list:\n- a\n    - nested\n\n        code(1,  2)\n".to_owned() + &"long ".repeat(3_000) + "end";
+    let note = fields! { "type": "note", "text": "Two  spaces", "state": "open", "day": "2026-01-02", "details": long };
     store.commit(Author::Me, vec![Change::create("entry", note)]).unwrap();
     let folder = desk.folder.path().join("export");
     let written = exported(&desk, &folder).unwrap();
@@ -505,23 +739,24 @@ fn an_export_has_every_record_with_every_field() {
     let text = files.iter().map(|(_, bytes)| String::from_utf8(bytes.clone()).unwrap()).collect::<String>();
     let mut count = 0;
     for kind in life_core::schema::KINDS {
+        let title = format!("## Every record: {}, ", kind.name.replace('_', " "));
         for record in store.records(kind.name) {
             count += 1;
-            let line = text.lines().find(|line| {
-                line.starts_with("- ")
-                    && line.contains(&format!("| ref: {}", record.reference))
-                    && record.fields.iter().all(|(name, value)| {
-                        let is_title = ["day", "text", "title", "name", "category", "path", "week"]
-                            .contains(&name.as_str());
-                        let is_long = value.as_str().is_some_and(|value| value.contains('\n'));
-                        is_title || is_long || line.contains(&format!("; {name}: "))
-                    })
+            let told = text.split(&title).skip(1).any(|part| {
+                let part = part.split("\n#").next().unwrap();
+                part.split("\n- ").skip(1).any(|told| {
+                    let (line, below) = told.split_once('\n').unwrap_or((told, ""));
+                    let line = format!("- {line}");
+                    let mark = format!(" | ref: {}", record.reference);
+                    let is_it = line.ends_with(&mark) || line.contains(&(mark + "; "));
+                    let below = format!("{below}\n");
+                    is_it && record.fields.iter().all(|(name, value)| is_told(&line, &below, name, value))
+                })
             });
-            assert!(line.is_some(), "{} {} is not whole in the export", kind.name, record.reference);
+            assert!(told, "{} {} is not whole in the export", kind.name, record.reference);
         }
     }
     assert_eq!(written.records, count);
-    assert!(text.contains("end of it") && text.contains("\n  First line"));
     let first = fs::read_to_string(folder.join("README.md")).unwrap();
     assert!(first.contains("does not come back into Life"));
     for link in store.records("link") {
@@ -545,10 +780,15 @@ fn an_export_writes_only_over_its_own_untouched_files() {
     assert_eq!(fs::read_to_string(&tasks).unwrap(), "my own words");
     let foreign = desk.folder.path().join("documents");
     fs::create_dir_all(&foreign).unwrap();
+    fs::write(foreign.join("mine.txt"), "mine").unwrap();
     assert!(refused(&foreign).contains("was not made by life export"));
+    let empty = desk.folder.path().join("empty");
+    fs::create_dir(&empty).unwrap();
+    exported(&desk, &empty).unwrap();
+    assert!(empty.join("README.md").exists());
     let link = desk.folder.path().join("link");
     symlink(&foreign, &link).unwrap();
     assert!(refused(&link).contains("is not a folder"));
     assert!(refused(&desk.root().join("export")).contains("inside the data of Life"));
-    assert_eq!(fs::read_dir(&foreign).unwrap().count(), 0);
+    assert_eq!(fs::read_dir(&foreign).unwrap().count(), 1);
 }

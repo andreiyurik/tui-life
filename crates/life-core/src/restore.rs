@@ -1,14 +1,16 @@
 use crate::backup::{
     COPY, Copy, Made, Origin, Unusable, Why, copies_in, entries_of, is_part_of_life, make, place_in,
-    refuse_inside, told,
+    refuse_inside,
 };
 use crate::error::{Error, Result};
+use crate::files::from_home as told;
 use crate::parcel::{place_of, take_in, whole_logs};
 use crate::sealed::has_seal;
 use crate::store::{Differences, Store, log_paths};
 use jiff::{Timestamp, Zoned};
-use std::fs::{self, File};
-use std::path::{Path, PathBuf};
+use std::fs::{self, File, Permissions};
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Component, Path, PathBuf};
 
 const FRESH: &str = ".restored.new";
 
@@ -23,6 +25,17 @@ impl Source {
         match self {
             Self::Checked(copy) => copy.data(),
             Self::ByHand(folder) => folder.clone(),
+        }
+    }
+
+    pub fn is_of_other_data_than(&self, origin: Origin<'_>) -> bool {
+        matches!(self, Self::Checked(copy) if !copy.is_of(origin))
+    }
+
+    fn rights_of(&self, relative: &Path) -> Option<u32> {
+        match self {
+            Self::Checked(copy) => copy.about.rights.get(relative.to_str()?).copied(),
+            Self::ByHand(_) => None,
         }
     }
 }
@@ -40,7 +53,8 @@ pub struct Outlook {
     pub changes_made_since: usize,
     pub files: Vec<String>,
     pub damaged_in_the_copy: usize,
-    pub of_a_newer_life: usize,
+    pub of_a_newer_life_and_stays: usize,
+    pub of_a_newer_life_and_goes: usize,
     pub had_data: bool,
 }
 
@@ -57,19 +71,45 @@ pub struct Restored {
     pub changes_left_alone: usize,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Written {
+    pub changes_added: usize,
+    pub files_put_back: Vec<String>,
+    pub has_gone_back: bool,
+}
+
 #[derive(Debug)]
 pub struct Stopped {
     pub why: Error,
     pub aside: Option<Box<Copy>>,
+    pub written: Option<Written>,
 }
 
 fn looks_like_data(folder: &Path) -> bool {
     folder.join("events").is_dir()
 }
 
-fn newest_in(place: &Path) -> Result<Option<Found>> {
-    let (copies, mut passed_over) = copies_in(place)?;
-    for copy in copies.into_iter().filter(|copy| copy.about.why == Why::Asked) {
+fn newest_in(place: &Path, origin: Origin<'_>, is_named: bool) -> Result<Option<Found>> {
+    let (mut copies, mut passed_over) = copies_in(place)?;
+    copies.retain(|copy| copy.about.why == Why::Asked);
+    match copies.iter().any(|copy| copy.is_of(origin)) {
+        true => copies.retain(|copy| copy.is_of(origin)),
+        false => {
+            if let Some(newest) = copies.first().filter(|_| !is_named) {
+                return Err(Error::invalid(format!(
+                    "there is no copy of {} on \"{}\" yet, only of other data: {}, of {} on \"{}\". \
+                     To go back to that one, name it: life restore {}",
+                    told(origin.root),
+                    origin.device,
+                    newest.name(),
+                    told(Path::new(&newest.about.from)),
+                    newest.about.device,
+                    newest.name()
+                )));
+            }
+        }
+    }
+    for copy in copies {
         match Copy::checked(&copy.folder) {
             Ok(copy) => return Ok(Some(Found { source: Source::Checked(copy), passed_over })),
             Err(problem) => passed_over.push(problem),
@@ -83,13 +123,19 @@ fn newest_in(place: &Path) -> Result<Option<Found>> {
     }
 }
 
-pub fn find(usual_place: &Path, named: Option<&Path>) -> Result<Found> {
+fn is_one_plain_name(named: &Path) -> bool {
+    let mut parts = named.components();
+    matches!((parts.next(), parts.next()), (Some(Component::Normal(name)), None) if name == named.as_os_str())
+}
+
+pub fn find(usual_place: &Path, named: Option<&Path>, origin: Origin<'_>) -> Result<Found> {
     let Some(named) = named else {
         let nothing = || Error::invalid("there is no copy yet. life backup makes one");
-        return newest_in(usual_place)?.ok_or_else(nothing);
+        return newest_in(usual_place, origin, false)?.ok_or_else(nothing);
     };
     let beside_the_others = usual_place.join(named);
-    let folder = if beside_the_others.is_dir() { beside_the_others } else { named.to_owned() };
+    let is_beside_the_others = is_one_plain_name(named) && beside_the_others.is_dir();
+    let folder = if is_beside_the_others { beside_the_others } else { named.to_owned() };
     if has_seal(COPY, &folder) {
         let folder = fs::canonicalize(&folder).map_err(Error::io(&folder))?;
         return match Copy::checked(&folder) {
@@ -102,13 +148,14 @@ pub fn find(usual_place: &Path, named: Option<&Path>) -> Result<Found> {
         };
     }
     if looks_like_data(&folder) {
+        let folder = fs::canonicalize(&folder).map_err(Error::io(&folder))?;
         return Ok(Found { source: Source::ByHand(folder), passed_over: Vec::new() });
     }
     if !folder.is_dir() {
         let named = told(named);
         return Err(Error::invalid(format!("there is no copy {named}. To see them: life backup list")));
     }
-    newest_in(&place_in(&folder)?)?
+    newest_in(&place_in(&folder)?, origin, true)?
         .ok_or_else(|| Error::invalid(format!("there is no copy of Life in {}", told(&folder))))
 }
 
@@ -139,14 +186,16 @@ pub fn outlook(origin: Origin<'_>, source: &Source) -> Result<Outlook> {
     if copy.event_count() == 0 {
         return Err(Error::invalid("nothing in this copy can be read. Nothing was changed"));
     }
-    let files = files_to_bring(&source.data(), origin.root)?;
+    let files = files_to_bring(source, origin.root)?;
+    let (foreseen, way) = now.foreseen(&copy);
     Ok(Outlook {
-        differences: now.differences_to(&copy),
+        differences: now.differences_to(&foreseen),
         changes_missing_here: now.lacks_changes_of(&copy),
-        changes_made_since: now.way_back_to(&copy, &now).len(),
+        changes_made_since: way.steps(),
         files: files.into_iter().map(|file| file.relative.to_string_lossy().into_owned()).collect(),
         damaged_in_the_copy: copy.damaged_lines(),
-        of_a_newer_life: now.lines_of_a_newer_life(),
+        of_a_newer_life_and_stays: way.not_understood_and_stays,
+        of_a_newer_life_and_goes: way.not_understood_and_goes,
         had_data: now.event_count() > 0,
     })
 }
@@ -157,7 +206,7 @@ pub fn perform(
     place: &Path,
     now: &Zoned,
 ) -> std::result::Result<Restored, Stopped> {
-    let untouched = |why| Stopped { why, aside: None };
+    let untouched = |why| Stopped { why, aside: None, written: None };
     let root = origin.root;
     outlook(origin, source).map_err(untouched)?;
     refuse_inside(place, root).map_err(untouched)?;
@@ -165,32 +214,47 @@ pub fn perform(
     let aside = is_anything_there.then(|| make(origin, place, Why::BeforeRestore, now)).transpose();
     let aside = aside.map_err(untouched)?;
     let copy_aside = aside.as_ref().map(|made| made.copy.clone());
-    let (files_left_alone, changes_left_alone) = bring_back(origin, source, copy_aside.as_ref())
-        .map_err(|why| Stopped { why, aside: copy_aside.map(Box::new) })?;
+    let mut written = None;
+    let (files_left_alone, changes_left_alone) =
+        bring_back(origin, source, copy_aside.as_ref(), &mut written).map_err(|why| Stopped {
+            why,
+            aside: copy_aside.map(Box::new),
+            written,
+        })?;
     Ok(Restored { aside, files_left_alone, changes_left_alone })
 }
 
-fn bring_back(origin: Origin<'_>, source: &Source, aside: Option<&Copy>) -> Result<(Vec<String>, usize)> {
+fn bring_back(
+    origin: Origin<'_>,
+    source: &Source,
+    aside: Option<&Copy>,
+    written: &mut Option<Written>,
+) -> Result<(Vec<String>, usize)> {
     let (root, data) = (origin.root, source.data());
     let copy = Store::open(&data, origin.device)?;
+    let before = Store::open(aside.map_or_else(|| data.clone(), Copy::data), origin.device)?;
+    let logs = whole_logs(&data)?;
+    let written = written.insert(Written::default());
     let events = root.join("events");
     fs::create_dir_all(&events).map_err(Error::io(&events))?;
     let nothing_is_too_far_ahead = Timestamp::MAX;
     let mut changes_left_alone = 0;
-    for log in whole_logs(&data)? {
-        changes_left_alone += take_in(root, &log, nothing_is_too_far_ahead)?.clashes;
+    for log in logs {
+        let taken = take_in(root, &log, nothing_is_too_far_ahead)?;
+        changes_left_alone += taken.clashes;
+        written.changes_added += taken.added;
     }
     let mut left_alone = Vec::new();
-    for file in files_to_bring(&data, root)? {
-        if !file.is_brought_into(root)? {
-            left_alone.push(file.relative.to_string_lossy().into_owned());
-        }
+    for file in files_to_bring(source, root)? {
+        let is_put_back = file.is_brought_into(root)?;
+        let files = if is_put_back { &mut written.files_put_back } else { &mut left_alone };
+        files.push(file.relative.to_string_lossy().into_owned());
     }
-    let before = Store::open(aside.map_or(data, Copy::data), origin.device)?;
     let mut store = Store::open(root, origin.device)?;
     store.go_back_to(&copy, &before)?;
+    written.has_gone_back = true;
     let is_as_in_the_copy =
-        store.lacks_changes_of(&copy) == 0 && store.way_back_to(&copy, &before).is_empty();
+        store.lacks_changes_of(&copy) == 0 && store.way_back_to(&copy, &before).is_walked();
     match is_as_in_the_copy {
         true => Ok((left_alone, changes_left_alone)),
         false => Err(Error::invalid("the data was read again and is not as in the copy")),
@@ -200,17 +264,19 @@ fn bring_back(origin: Origin<'_>, source: &Source, aside: Option<&Copy>) -> Resu
 struct FileOfTheCopy {
     path: PathBuf,
     relative: PathBuf,
+    rights: Option<u32>,
 }
 
-fn files_to_bring(data: &Path, root: &Path) -> Result<Vec<FileOfTheCopy>> {
-    let logs = log_paths(data)?;
+fn files_to_bring(source: &Source, root: &Path) -> Result<Vec<FileOfTheCopy>> {
+    let data = source.data();
+    let logs = log_paths(&data)?;
     let is_taken_line_by_line = |path: &PathBuf| logs.contains(path) && place_of(path).is_some();
     let mut files = Vec::new();
-    let mut folders = vec![data.to_owned()];
+    let mut folders = vec![data.clone()];
     while let Some(folder) = folders.pop() {
         for path in entries_of(&folder)? {
             let is_link = fs::symlink_metadata(&path).is_ok_and(|path| path.is_symlink());
-            let relative = path.strip_prefix(data).unwrap_or(&path).to_owned();
+            let relative = path.strip_prefix(&data).unwrap_or(&path).to_owned();
             let here = root.join(&relative);
             if path.is_dir() && !is_link {
                 folders.push(path);
@@ -220,7 +286,9 @@ fn files_to_bring(data: &Path, root: &Path) -> Result<Vec<FileOfTheCopy>> {
                 && (fs::symlink_metadata(&here).is_err()
                     || (!is_part_of_life(&relative) && !have_same_bytes(&path, &here)))
             {
-                files.push(FileOfTheCopy { path, relative });
+                let present = fs::metadata(&here).map(|here| here.permissions().mode()).ok();
+                let rights = present.or_else(|| source.rights_of(&relative));
+                files.push(FileOfTheCopy { path, relative, rights });
             }
         }
     }
@@ -245,8 +313,13 @@ impl FileOfTheCopy {
         }
         fs::create_dir_all(folder).map_err(Error::io(folder))?;
         let fresh = folder.join(FRESH);
+        let set_rights = || match self.rights {
+            Some(rights) => fs::set_permissions(&fresh, Permissions::from_mode(rights)),
+            None => Ok(()),
+        };
         let copied = fs::copy(&self.path, &fresh)
             .and_then(|_| File::open(&fresh)?.sync_all())
+            .and_then(|()| set_rights())
             .and_then(|()| fs::rename(&fresh, &target));
         copied.map_err(Error::io(&target))?;
         Ok(true)

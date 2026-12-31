@@ -286,6 +286,10 @@ pub fn text_of_path(path: &Path, home: &Path) -> String {
     }
 }
 
+pub fn from_home(path: &Path) -> String {
+    std::env::home_dir().map_or_else(|| path.display().to_string(), |home| text_of_path(path, &home))
+}
+
 pub fn size_told(bytes: u64) -> String {
     let size = bytes as f64;
     match bytes {

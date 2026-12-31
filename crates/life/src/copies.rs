@@ -3,10 +3,10 @@ use crate::output::{complain, say, say_json};
 use jiff::tz::TimeZone;
 use jiff::{Timestamp, Zoned};
 use life_core::backup::{Copy, Made, Origin, Unusable, Why, copies_in, make, place_in, usual_place};
-use life_core::files::{size_told, text_of_path};
+use life_core::files::{from_home as told, size_told};
 use life_core::location::{Location, own_folder, state_folder};
 use life_core::need::counted;
-use life_core::restore::{self, Outlook, Restored, Source, Stopped};
+use life_core::restore::{self, Outlook, Restored, Source, Stopped, Written};
 use life_core::{Snapshot, Store, export};
 use life_sync::ago;
 use serde_json::json;
@@ -18,10 +18,6 @@ use std::process::ExitCode;
 const TITLES_NAMED: usize = 3;
 const YES: &str = "yes";
 const NOT_IN_A_COPY: &str = "Not in the copy: keys, the list of your devices and the settings of this computer, and files that Life only points to.";
-
-fn told(path: &Path) -> String {
-    std::env::home_dir().map_or_else(|| path.display().to_string(), |home| text_of_path(path, &home))
-}
 
 fn moment(made: Timestamp) -> String {
     made.to_zoned(TimeZone::system()).strftime("%A, %-d %B %Y, %H:%M").to_string()
@@ -62,7 +58,11 @@ pub fn back_up(
         format!("No copy was made: {problem}\nYour data and the older copies are as they were.")
     })?;
     if wants_json {
-        say_json(&as_json(&made.copy, None));
+        let mut told = as_json(&made.copy, None);
+        told["lost_changes"] = made.lost.as_ref().map_or(0, |lost| lost.changes).into();
+        told["still_in"] = made.lost.as_ref().map(|lost| lost.still_in.name()).into();
+        told["not_copied"] = made.not_copied.clone().into();
+        say_json(&told);
     } else {
         say_made(&made, folder.is_some());
     }
@@ -78,12 +78,12 @@ fn say_made(made: &Made, is_elsewhere: bool) {
             "But your data has {lines}, and so has this copy. No old copy was removed. To see them: life check"
         ));
     }
-    if let Some(fuller) = &made.fewer_than {
-        let fewer = counted((fuller.about.changes - copy.about.changes) as i64, "change");
+    if let Some(lost) = &made.lost {
         say(format!(
-            "But it has {fewer} less than the copy of {}. Life never deletes a change, so something else did. No old copy was removed. To bring them back: {}",
-            moment(fuller.about.made),
-            how_to_restore(fuller)
+            "But {} from the copy of {} can no longer be found in your data. Life never deletes a change, so something else did. The older copies that still have what was lost stay until you delete them yourself. You are told this only once. To go back to the last of them: {}",
+            counted(lost.changes as i64, "change"),
+            moment(lost.still_in.about.made),
+            how_to_restore(&lost.still_in)
         ));
     }
     if made.removed > 0 {
@@ -114,6 +114,8 @@ fn as_json(copy: &Copy, problem: Option<&str>) -> serde_json::Value {
         "folder": copy.folder.display().to_string(),
         "made": copy.about.made,
         "why": copy.about.why,
+        "from": copy.about.from,
+        "device": copy.about.device,
         "changes": copy.about.changes,
         "damaged_lines": copy.about.damaged,
         "bytes": copy.bytes,
@@ -121,7 +123,12 @@ fn as_json(copy: &Copy, problem: Option<&str>) -> serde_json::Value {
     })
 }
 
-pub fn list(folder: Option<&Path>, wants_json: bool) -> Result<ExitCode, Box<dyn Error>> {
+pub fn list(
+    folder: Option<&Path>,
+    location: &Location,
+    wants_json: bool,
+) -> Result<ExitCode, Box<dyn Error>> {
+    let origin = Origin { root: &location.root, device: &location.device, settings: &[] };
     let place = place_for(folder)?;
     let (copies, unreadable) = copies_in(&place)?;
     let looked_at = copies.into_iter().map(|copy| {
@@ -140,13 +147,17 @@ pub fn list(folder: Option<&Path>, wants_json: bool) -> Result<ExitCode, Box<dyn
         say(format!("There is no copy in {} yet. life backup makes one", told(&place)));
     } else {
         say(format!("In {}, the newest first:", told(&place)));
-        looked_at.iter().for_each(|(copy, problem)| say(line_of(copy, problem.as_deref())));
+        looked_at.iter().for_each(|(copy, problem)| say(line_of(copy, origin, problem.as_deref())));
         unreadable.iter().for_each(|one| say(format!("  {}", not_whole(one))));
     }
     Ok(if is_every_one_whole { ExitCode::SUCCESS } else { ExitCode::FAILURE })
 }
 
-fn line_of(copy: &Copy, problem: Option<&str>) -> String {
+fn whose(copy: &Copy) -> String {
+    format!("{} on \"{}\"", told(Path::new(&copy.about.from)), copy.about.device)
+}
+
+fn line_of(copy: &Copy, origin: Origin<'_>, problem: Option<&str>) -> String {
     let state = match problem {
         Some(problem) => format!("NOT WHOLE: {problem}"),
         None if copy.about.damaged > 0 => {
@@ -154,7 +165,8 @@ fn line_of(copy: &Copy, problem: Option<&str>) -> String {
         }
         None => "whole".to_owned(),
     };
-    format!("  {}  {}, {}", copy.name(), contents(copy), state)
+    let other = if copy.is_of(origin) { String::new() } else { format!(", of other data: {}", whose(copy)) };
+    format!("  {}  {}, {}{other}", copy.name(), contents(copy), state)
 }
 
 fn not_whole(one: &Unusable) -> String {
@@ -162,10 +174,10 @@ fn not_whole(one: &Unusable) -> String {
     format!("{name}  NOT WHOLE: {}", one.problem)
 }
 
-pub fn last_backup(root: &Path) -> String {
-    let root = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_owned());
+pub fn last_backup(root: &Path, device: &str) -> String {
+    let origin = Origin { root, device, settings: &[] };
     let copies = copies_in(&usual_place()).map(|(copies, _)| copies).unwrap_or_default();
-    let is_of_this = |copy: &&Copy| copy.about.why == Why::Asked && Path::new(&copy.about.from) == root;
+    let is_of_this = |copy: &&Copy| copy.about.why == Why::Asked && copy.is_of(origin);
     match copies.iter().find(is_of_this) {
         Some(copy) => format!("last backup on this computer: {}", ago(copy.about.made, Timestamp::now())),
         None => "no backup on this computer yet: life backup makes one".to_owned(),
@@ -176,13 +188,21 @@ pub fn restore(named: Option<&Path>, location: &Location) -> Result<ExitCode, Bo
     let settings = settings_here();
     let origin = Origin { root: &location.root, device: &location.device, settings: &settings };
     let place = usual_place();
-    let found = restore::find(&place, named)?;
+    let found = restore::find(&place, named, origin)?;
     for one in &found.passed_over {
-        complain(format!("passed over a newer copy, {}", not_whole(one)));
+        complain(format!("passed over this copy: {}", not_whole(one)));
     }
     let outlook = restore::outlook(origin, &found.source)?;
     say(told_source(&found.source));
+    if let Source::Checked(copy) = &found.source
+        && found.source.is_of_other_data_than(origin)
+    {
+        let own = format!(" Yours is {} on \"{}\".", told(&location.root), location.device);
+        let own = if outlook.had_data { own } else { String::new() };
+        say(format!("Mind: this is a copy of other data, of {}.{own}", whose(copy)));
+    }
     if outlook.is_nothing_to_do() {
+        say_newer(&outlook);
         say("Your data is already as in this copy. Nothing was changed.");
         return Ok(ExitCode::SUCCESS);
     }
@@ -192,7 +212,8 @@ pub fn restore(named: Option<&Path>, location: &Location) -> Result<ExitCode, Bo
         say("Nothing was changed.");
         return Ok(ExitCode::SUCCESS);
     }
-    let restored = restore::perform(origin, &found.source, &place, &Zoned::now()).map_err(stopped)?;
+    let restored = restore::perform(origin, &found.source, &place, &Zoned::now())
+        .map_err(|problem| stopped(&location.root, problem))?;
     say_restored(&restored, &others);
     Ok(ExitCode::SUCCESS)
 }
@@ -229,9 +250,9 @@ fn say_outlook(outlook: &Outlook, location: &Location, others: &[String]) {
             some_of("go away", &differences.go_away),
             some_of("change back", &differences.change_back),
             some_of("files put back", &outlook.files),
-            differences
-                .is_nothing()
-                .then(|| "  nothing you see changes, only the history gets complete".to_owned()),
+            differences.is_nothing().then(|| {
+                "  nothing on your pages changes, only older changes missing here are added".to_owned()
+            }),
         ];
         lines.into_iter().flatten().for_each(say);
     } else {
@@ -244,17 +265,31 @@ fn say_outlook(outlook: &Outlook, location: &Location, others: &[String]) {
         let lines = counted(outlook.damaged_in_the_copy as i64, "line");
         say(format!("{lines} of the copy cannot be read and will be missing."));
     }
-    if outlook.of_a_newer_life > 0 {
-        let things = counted(outlook.of_a_newer_life as i64, "thing");
-        say(format!(
-            "A newer Life wrote {things} that this one cannot read. That stays as it is now. Better update Life first."
-        ));
-    }
+    say_newer(outlook);
     if outlook.had_data {
         say("What you have now is copied first and stays until you delete it. Life may stay open.");
     }
     if let Some(told) = told_to_the_others(outlook.had_data, others) {
         say(told);
+    }
+}
+
+fn say_newer(outlook: &Outlook) {
+    let (stays, goes) = (outlook.of_a_newer_life_and_stays, outlook.of_a_newer_life_and_goes);
+    if stays > 0 {
+        let changes = counted(stays as i64, "change");
+        say(format!(
+            "Since then a newer Life made {changes} that this one cannot read. What it made stays as it is now."
+        ));
+    }
+    if goes > 0 {
+        let changes = counted(goes as i64, "change");
+        say(format!(
+            "Since then a newer Life made {changes} that this one can read only in part. What it made there is taken back with the rest."
+        ));
+    }
+    if stays + goes > 0 {
+        say("Better answer no, update Life and restore then.");
     }
 }
 
@@ -279,15 +314,30 @@ fn is_yes() -> io::Result<bool> {
     Ok(answer.trim().eq_ignore_ascii_case(YES))
 }
 
-fn stopped(Stopped { why, aside }: Stopped) -> String {
-    match aside {
-        None => format!("Nothing was changed: {why}"),
+fn stopped(root: &Path, Stopped { why, aside, written }: Stopped) -> String {
+    let Some(written) = written else { return format!("Nothing was changed: {why}") };
+    let way_back = match aside {
         Some(aside) => format!(
-            "The restore stopped half way: {why}.\nNothing is lost: what you had is in {}. When the reason is gone, run the same command again, or go back with: {}",
+            "Nothing is lost: what you had is in {}. When the reason is gone, run the same command again, or go back with: {}",
             told(&aside.folder),
             how_to_restore(&aside)
         ),
-    }
+        None => format!(
+            "There was no data in {} before, so nothing of yours is lost, and the copy is as it was. When the reason is gone, run the same command again.",
+            told(root)
+        ),
+    };
+    format!("The restore stopped half way: {why}.\n{}\n{way_back}", told_written(&written))
+}
+
+fn told_written(written: &Written) -> String {
+    let changes = counted(written.changes_added as i64, "missing change");
+    let files = counted(written.files_put_back.len() as i64, "file");
+    let rest = match written.has_gone_back {
+        true => "Newer changes were taken back too, but the check at the end failed.",
+        false => "Not done: the rest of the copy, and no newer change was taken back.",
+    };
+    format!("Done so far: {changes} added, {files} put back. {rest}")
 }
 
 fn say_restored(restored: &Restored, others: &[String]) {
@@ -297,7 +347,7 @@ fn say_restored(restored: &Restored, others: &[String]) {
     }
     if restored.changes_left_alone > 0 {
         let changes = counted(restored.changes_left_alone as i64, "change");
-        say(format!("{changes} of the copy stand otherwise in your data and were left as they are here."));
+        say(format!("{changes} differ between the copy and your data. Yours stayed."));
     }
     if let Some(aside) = &restored.aside {
         say_not_copied(aside);

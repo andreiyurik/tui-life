@@ -1,8 +1,7 @@
-use crate::files::text_of_path;
-use std::env;
+use crate::files::from_home as told;
 use std::fmt;
 use std::io::ErrorKind;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 #[derive(Debug)]
 pub enum Error {
@@ -32,10 +31,6 @@ impl Error {
         let path = path.into();
         move |source| Self::Io { path, source }
     }
-}
-
-fn told(path: &Path) -> String {
-    env::home_dir().map_or_else(|| path.display().to_string(), |home| text_of_path(path, &home))
 }
 
 fn reason(source: &std::io::Error) -> String {

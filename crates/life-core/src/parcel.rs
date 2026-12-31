@@ -217,5 +217,9 @@ fn lines_by_stamp(bytes: &[u8], device: &str) -> BTreeMap<Stamp, Value> {
 }
 
 fn print_of(bytes: &[u8]) -> String {
-    Sha256::digest(bytes).iter().map(|byte| format!("{byte:02x}")).collect()
+    in_hex(&Sha256::digest(bytes))
+}
+
+pub(crate) fn in_hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
