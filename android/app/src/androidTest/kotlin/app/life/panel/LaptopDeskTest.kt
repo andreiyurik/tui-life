@@ -79,6 +79,18 @@ class LaptopDeskTest {
     }
 
     @Test
+    fun aLaptopForgottenDuringATryLeavesNoTroubleBehind() = within {
+        link.laptop = Laptop("desktop", null, null, 0)
+        val failing = async(Dispatchers.Default) { desk.meet() }
+        while (link.meetings.get() == 0) delay(20)
+        desk.forget()
+        desk.partner.first { it.laptop == null }
+        link.firstMeetingEnds.countDown()
+        failing.await()
+        assertNull(desk.partner.value.trouble)
+    }
+
+    @Test
     fun aJoinCutAfterTheWelcomeCountsAsJoinedAndNotReachable() = within {
         link.refusal = LinkException.NotReachable()
         desk.join("LIFE:")
