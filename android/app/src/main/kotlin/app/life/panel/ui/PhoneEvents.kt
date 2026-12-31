@@ -62,7 +62,9 @@ fun TellNotices(desk: LifeDesk, route: Route, messages: SnackbarHostState) {
     LaunchedEffect(notice) {
         val told = notice ?: return@LaunchedEffect
         do {
-            val result = messages.showSnackbar(told.text, told.back.verb, duration = SnackbarDuration.Short)
+            val verb = told.back.verb
+            val stays = if (verb == null) SnackbarDuration.Short else SnackbarDuration.Long
+            val result = messages.showSnackbar(told.text, verb, duration = stays)
             val isTooEarly = result == SnackbarResult.ActionPerformed && !desk.step(told.back)
         } while (isTooEarly)
         desk.forget(told)
