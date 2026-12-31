@@ -11,7 +11,7 @@ use crate::range::hue_of;
 use crate::screen::{Hit, RowId, Screen};
 use life_core::big_goal::BigGoal;
 use life_core::goal::GoalNow;
-use life_core::one_thing::{Candidate, Reason};
+use life_core::one_thing::{self, Candidate, Reason};
 use life_core::series::days_between;
 use life_core::text::{short_length, value_text};
 use life_core::today::{Entry, EntryState};
@@ -251,7 +251,7 @@ fn paint_candidate(canvas: &mut Canvas<'_, '_>, place: Area, screen: &Screen, ca
 }
 
 fn question(screen: &Screen) -> &'static str {
-    if screen.is_closing() { "What is tomorrow's one thing?" } else { "What is the one thing today?" }
+    if screen.is_closing() { one_thing::ASKS_TOMORROW } else { one_thing::ASKS_TODAY }
 }
 
 pub fn title_of_the_list(screen: &Screen) -> String {

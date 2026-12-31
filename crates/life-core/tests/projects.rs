@@ -3,6 +3,7 @@ use jiff::ToSpan;
 use jiff::civil::{Date, date};
 use life_core::action::as_meant;
 use life_core::brief::{self, Brief, Reader};
+use life_core::caller::Caller;
 use life_core::capture::{CaptureKind, Known, Target, parse, parse_into, parse_lines, refusal_into};
 use life_core::exchange;
 use life_core::lists::drop_list;
@@ -10,6 +11,7 @@ use life_core::need::NeedType;
 use life_core::project::{
     Project, Stage, attach, put_in_stage, put_to_wait, take_off_the_board, tasks_by_step,
 };
+use life_core::short;
 use life_core::tasks::new_list;
 use life_core::text::length_text;
 use life_core::{Author, Change, Fields, Snapshot, Store, fields};
@@ -922,4 +924,56 @@ fn open_tasks_are_counted_in_one_way_and_a_subtask_of_a_dropped_task_is_not_lost
     desk.save(vec![Change::set("entry", "Parent", fields! { "state": "open" })]);
     assert_eq!(counts(&desk), (2, 2, 2));
     assert_eq!(desk.seen().tasks.find("Parent").unwrap().subtasks.len(), 3);
+}
+
+#[test]
+fn a_brief_of_a_large_project_keeps_to_five_thousand_letters_on_any_day() {
+    let mut desk = Desk::new();
+    let first = date(2026, 1, 1);
+    let task = |at: i64, state: &str| {
+        Change::create(
+            "entry",
+            fields! {
+                "type": "task", "text": format!("Prepare the page about prices and the letter to every client of last year, part {at}"), "state": state,
+                "list": "work", "section": "Website", "day": first.saturating_add((at % 300).days()),
+                "details": "Ask Olga for the numbers of the last month and compare them.\n".repeat(4),
+            },
+        )
+    };
+    let note = |at: usize| {
+        let text = format!(
+            "What we agreed about the prices and the text with every client of last year, number {at}"
+        );
+        let tags = [["decision"], ["fact"], ["idea"]][at % 3];
+        let day = "2026-11-02";
+        let fields = fields! { "type": "note", "text": text, "state": "open", "day": day, "list": "work", "tags": tags };
+        Change::create("entry", fields)
+    };
+    let open = (0..60).map(|at| task(at, "open"));
+    let tasks = open.chain((0..300).map(|at| task(at, "done"))).chain((0..90).map(note));
+    desk.save(std::iter::once(new_list("Work", &[])).chain(tasks).collect());
+    for day in date(2026, 12, 20).series(1.day()).take(30) {
+        let seen = Snapshot::of(&desk.store, day, day);
+        for caller in [Caller::Command, Caller::Tool] {
+            let letters = short::told(&seen, "project", Some("work"), caller).unwrap().chars().count();
+            assert!((2000..5000).contains(&letters), "{letters} on {day}");
+        }
+    }
+}
+
+#[test]
+fn a_task_is_moved_often_from_the_second_move_on() {
+    let mut desk = Desk::new();
+    desk.save(vec![Change::set(
+        "entry",
+        "letters",
+        fields! { "type": "task", "text": "Letters", "state": "open", "day": TODAY },
+    )]);
+    let mut told = Vec::new();
+    for days in 1..=3 {
+        let day = TODAY.saturating_add(days.days());
+        desk.save(vec![Change::set("entry", "letters", fields! { "day": day })]);
+        told.push(desk.seen().entry("letters").unwrap().moved_often_told());
+    }
+    assert_eq!(told, [None, Some("moved 2 times".to_owned()), Some("moved 3 times".to_owned())]);
 }

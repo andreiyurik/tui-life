@@ -517,9 +517,8 @@ fn facts(palette: Palette, screen: &Screen, entry: &Entry, done: bool) -> Vec<(S
         facts.extend(place(palette, screen, entry));
         return facts;
     }
-    if entry.moves >= 2 && !done {
-        facts.push((format!("moved {} times", entry.moves), Ink::new(palette.warn)));
-    }
+    let moved = entry.moved_often_told().filter(|_| !done);
+    facts.extend(moved.map(|moved| (moved, Ink::new(palette.warn))));
     let is_under_its_task = entry.parent.is_some() && !entry.has_date();
     let is_under_its_project = screen.is_on_projects() && entry.parent.is_none();
     let place = place(palette, screen, entry).filter(|_| !is_under_its_task && !is_under_its_project);

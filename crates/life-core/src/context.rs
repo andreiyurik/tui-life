@@ -18,7 +18,6 @@ use std::collections::BTreeSet;
 pub const FORM: &str = "life.context/1";
 pub const LARGE: &str = "large";
 const DAYS_NEXT: i64 = 6;
-const MOVED_OFTEN: u32 = 3;
 const LETTERS_OF_A_PLAN: usize = 160;
 const LETTERS_OF_A_HABIT: usize = 40;
 
@@ -310,7 +309,7 @@ impl Stuck {
             let month = entry.month.as_ref()?;
             Some(format!("planned for {month}"))
         });
-        let moved = (entry.moves >= MOVED_OFTEN).then(|| format!("moved {} times", entry.moves));
+        let moved = entry.moved_often_told();
         Self {
             kind: StuckKind::Task,
             text: shortened(&entry.text, short::LETTERS_OF_A_TITLE),
