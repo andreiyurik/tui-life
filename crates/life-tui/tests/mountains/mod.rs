@@ -190,15 +190,15 @@ fn twelve_goals_show_the_front_ones_and_name_the_rest() {
 fn a_goal_without_a_step_offers_one_under_its_mountain() {
     let stage = Stage::mountains((130, 40));
     assert!(stage.shows("add a next step"), "{}", stage.app.text());
-    let tube = stage.big(TUBE).reference;
-    stage.click(&Hit::OnBigGoal(OnBigGoal::Do(Act::AddList), tube));
+    let ride = stage.big(JAPAN).reference;
+    stage.click(&Hit::OnBigGoal(OnBigGoal::Do(Act::AddList), ride));
     assert!(stage.ui.is_typing());
-    stage.enter("Write the script");
+    stage.enter("Choose the route");
     let saved = stage.saved();
-    let entry = saved.tasks.open.iter().find(|entry| entry.text == "Write the script").unwrap();
-    assert_eq!(saved.big_goals.of_task(entry).unwrap().title, TUBE);
+    let entry = saved.tasks.open.iter().find(|entry| entry.text == "Choose the route").unwrap();
+    assert_eq!(saved.big_goals.of_task(entry).unwrap().title, JAPAN);
     stage.press(&["u"]);
-    assert!(stage.big(TUBE).lists.is_empty(), "the list, the tie and the task are one step");
+    assert!(stage.big(JAPAN).lists.is_empty(), "the list, the tie and the task are one step");
 }
 
 #[test]

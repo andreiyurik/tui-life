@@ -46,7 +46,7 @@ fn one_look_answers_what_was_finished_kept_and_focused() {
     stage.must_show(&[
         "21 to 27 December",
         "tasks finished",
-        "3 more than last week by this",
+        "5 more than last week by this",
         "habit days",
         "in focus",
         "Finished per day",

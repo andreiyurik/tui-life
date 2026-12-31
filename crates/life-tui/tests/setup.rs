@@ -599,7 +599,7 @@ fn the_days_of_a_life_are_set_in_the_settings_and_counted_at_once() {
     stage.must_show(&[
         "Days of your life",
         "Birth date",
-        "not set",
+        "31 May 1990",
         "Years to plan for",
         "80",
         "Sleep a day",

@@ -656,7 +656,7 @@ fn too_many_things_say_how_many_and_open_the_day() {
 fn what_is_shown_is_switched_and_remembered_and_a_sign_says_so() {
     let stage = Stage::demo();
     stage.must_show("Hosting, 24 USD");
-    stage.press(&["shift+s", "2"]);
+    stage.press(&["shift+s", "down", "enter"]);
     assert_eq!(stage.ui.offered()[..2], ["Finished", "Bills"]);
     stage.press(&["escape"]);
     assert!(!stage.shows("Hosting, 24 USD"));
@@ -664,7 +664,7 @@ fn what_is_shown_is_switched_and_remembered_and_a_sign_says_so() {
     let stage = stage.opened_again();
     assert!(!stage.shows("Hosting, 24 USD"));
     stage.click(&Hit::Act(Act::Arrange));
-    stage.press(&["2", "escape"]);
+    stage.press(&["down", "enter", "escape"]);
     stage.must_show("Hosting, 24 USD");
     assert!(!stage.shows("hidden"));
 }

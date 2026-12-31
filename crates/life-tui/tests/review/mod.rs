@@ -10,9 +10,12 @@ const DUE: Date = date(2026, 12, 21);
 impl Stage {
     fn review(size: (u16, u16), born: Option<Date>) -> Self {
         let stage = Self::new(size.0, size.1, Page::Review, true);
-        if let Some(born) = born {
-            stage.add(&format!("born {born}"));
-            stage.press(&["escape"]);
+        match born {
+            Some(born) => {
+                stage.add(&format!("born {born}"));
+                stage.press(&["escape"]);
+            }
+            None => stage.commit(vec![Change::drop("setting", "born")]),
         }
         stage
     }
@@ -312,7 +315,7 @@ fn old_weeks_speak_of_the_past() {
 
 #[test]
 fn a_goal_a_habit_and_a_page_open_and_esc_comes_back_to_the_week() {
-    let stage = Stage::demo(Page::Review);
+    let stage = Stage::review((130, 40), None);
     stage.press(&["h"]);
     let week = stage.week();
     let is_link = |hit: &Hit| matches!(hit, Hit::OnReview(OnReview::Visit(..)));

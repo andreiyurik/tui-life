@@ -290,9 +290,9 @@ fn three_columns_show_lists_tasks_and_details_at_once() {
     let lists = [
         "Today 5",
         "Tomorrow 1",
-        "Next 7 days 6",
+        "Next 7 days 7",
         "Inbox 6",
-        "All 17",
+        "All 18",
         "Done 0",
         "[Filters]",
         "Work this week 4",
@@ -303,6 +303,9 @@ fn three_columns_show_lists_tasks_and_details_at_once() {
         "  Home 3",
         "  Groceries 2",
         "Shop sign 0",
+        "Videos 1",
+        "Berth map 0",
+        "Name and logo 0",
         "[Tags]",
         "#calls 2",
         "#writing 1",
@@ -357,7 +360,7 @@ fn moving_through_the_lists_shows_their_tasks_at_once() {
     assert_eq!(days[0], "v Today, 27 December 3");
     assert!(days.contains(&"v Tomorrow, 28 December 1".to_owned()), "{days:?}");
     stage.press(&["j"]);
-    let inbox = ["v Left from earlier 2", "v Next 7 days 1", "v Later 2", "v Without a date 1", "> Done 7"];
+    let inbox = ["v Left from earlier 2", "v Next 7 days 1", "v Later 2", "v Without a date 1", "> Done 8"];
     let groups = |rows: Vec<String>| -> Vec<String> {
         rows.into_iter().filter(|row| row.starts_with(['v', '>'])).collect()
     };
@@ -775,7 +778,18 @@ fn subtasks_are_ticked_added_renamed_and_ordered_in_the_details() {
 fn a_task_is_moved_to_a_list_or_a_new_one_with_a_few_letters() {
     let stage = Stage::demo();
     stage.press(&["shift+m"]);
-    let offered = ["Inbox", "Work", "Website", "Clients", "Home", "Groceries", "Shop sign"];
+    let offered = [
+        "Inbox",
+        "Work",
+        "Website",
+        "Clients",
+        "Home",
+        "Groceries",
+        "Shop sign",
+        "Videos",
+        "Berth map",
+        "Name and logo",
+    ];
     assert_eq!(stage.ui.offered(), offered);
     stage.app.type_text("gro");
     stage.press(&["enter"]);

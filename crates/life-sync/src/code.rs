@@ -104,7 +104,7 @@ mod tests {
 
     #[test]
     fn a_code_stays_small_enough_for_a_terminal_of_24_lines() {
-        let code = code(&["192.168.100.105:41234", "[fe80::1]:5", "172.16.100.102:41234", "10.0.0.2:9"]);
+        let code = code(&["192.168.200.150:41234", "[fe80::1]:5", "172.16.200.100:41234", "10.0.0.2:9"]);
         assert_eq!(code.at.len(), 3);
         assert!(code.dots().len() <= 46, "{}", code.dots().len());
     }

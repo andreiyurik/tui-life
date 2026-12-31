@@ -636,6 +636,7 @@ fn clicks_inside_an_open_field_do_nothing() {
         stage.enter("7");
         assert!(stage.value_of(Place::Waist).is_some(), "{}", stage.app.text());
         let stage = Stage::new(size.0, size.1, Page::Health, true);
+        stage.select(row(Place::Waist));
         stage.press(&["tab", "k", "i"]);
         let (x, y) = stage.place_of(&Hit::Row(stage.selected()));
         for x in x..x + 20 {

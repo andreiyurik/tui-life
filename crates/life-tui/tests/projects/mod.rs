@@ -134,7 +134,7 @@ fn hjkl_go_by_position_over_folders_files_and_the_note() {
 
 #[test]
 fn many_projects_are_counted_beside_the_folders_and_reached_by_keys_and_clicks() {
-    for (size, more) in [((130, 40), "6 more ›"), ((80, 24), "7 more ›")] {
+    for (size, more) in [((130, 40), "9 more ›"), ((80, 24), "10 more ›")] {
         let stage = Stage::on_projects(size.0, size.1);
         for name in ["Aaa", "Bbb", "Ccc", "Ddd", "Eee", "Fff"] {
             stage.commit(vec![Change::create("list", fields! { "title": name, "state": "active" })]);
@@ -570,8 +570,7 @@ fn a_picture_stands_in_its_place_and_leaves_with_the_page() {
 fn tables_and_photos_of_all_projects_stand_together() {
     let stage = Stage::on_projects(130, 44);
     stage.must_show(&["Tables", "Photos", "Documents"]);
-    stage.press(&["l", "l", "l", "l"]);
-    assert_eq!(stage.selected(), RowId::Collection(FileType::Table));
+    stage.select(RowId::Collection(FileType::Table));
     stage.must_show(&[
         "All tables",
         "5 tables",

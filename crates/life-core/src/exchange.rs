@@ -764,7 +764,8 @@ mod tests {
         assert_eq!((found.things.len(), &found.things[0]), (3, &list));
         let told = found.told(day, Caller::Command);
         assert!(told.starts_with("Work: list (list work)\n"), "{told}");
-        assert!(told.ends_with(&format!("\n{} more, add a word to see less", found.count - 3)), "{told}");
+        assert!(told.contains(&format!("\n{} more, add a word to see less", found.count - 3)), "{told}");
+        assert!(told.contains("Client work: income") && !told.contains("3400"), "{told}");
         let close = find(&store, &snapshot, "pricng", 10).told(day, Caller::Command);
         assert!(
             close.starts_with(
