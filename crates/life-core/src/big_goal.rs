@@ -1,10 +1,12 @@
 mod days;
 mod draft;
+mod fireworks;
 mod look;
 mod pictures;
 mod ridge;
 mod signs;
 mod typed;
+mod victory;
 
 use crate::capture::is_known_currency;
 use crate::event::{Change, Fields, Value};
@@ -26,16 +28,18 @@ use crate::text::value_text;
 use crate::today::{Entry, EntryState, EntryType};
 pub use days::{DAY_WANTED, by_from_text, unclear_day, unclear_day_at_the_end};
 pub use draft::{DAY_OFFERS, Draft, NO_DAY, Question, text_of_offer};
+pub use fireworks::{outline_of_sign, ring};
 use jiff::ToSpan;
 use jiff::civil::Date;
 pub use look::{HUES, SHAPES, free_look, number_of};
-pub use pictures::{CLIMBER, TENT, picture_of_sign};
+pub use pictures::{CHEER, CLIMBER, TENT, picture_of_sign};
 pub use ridge::{Form, Peak, Slope, edge_of_dome, edge_of_fuji};
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 pub use signs::{SIGNS, name_of_sign, sign_for};
 use std::collections::{BTreeMap, BTreeSet};
 pub use typed::{Aim, MOST_TO_REACH, Plan, aim_in, aim_typed, milestones_from_text};
+pub use victory::{DayOfVictory, time_told};
 
 pub const BIG_GOAL: &str = "big_goal";
 pub const MILESTONE: &str = "milestone";

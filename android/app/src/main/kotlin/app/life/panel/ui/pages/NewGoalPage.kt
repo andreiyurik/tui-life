@@ -33,13 +33,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.unit.Constraints
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.min
 import androidx.lifecycle.compose.LifecycleStartEffect
@@ -61,19 +58,19 @@ import app.life.panel.ui.parts.Icons
 import app.life.panel.ui.parts.LifeButton
 import app.life.panel.ui.parts.LifeField
 import app.life.panel.ui.parts.LinkButton
+import app.life.panel.ui.parts.MostScene
 import app.life.panel.ui.parts.PageHead
 import app.life.panel.ui.parts.Problem
+import app.life.panel.ui.parts.SceneAboveWords
+import app.life.panel.ui.parts.ToTheMountains
 import app.life.panel.ui.theme.LifeTheme
 import app.life.panel.ui.theme.Shape
 import app.life.panel.ui.theme.Space
 import app.life.panel.ui.theme.Type
-import kotlin.math.max
 
 const val SCENE_OF_A_NEW_GOAL = "scene"
 private const val SIGNS_IN_A_ROW = 5
-private val LeastScene = 72.dp
 private val LeastSceneWithWords = 160.dp
-private val MostScene = 400.dp
 
 private fun BirthQuestion.asked(): String = when (this) {
     BirthQuestion.WHAT -> "What do you want?"
@@ -108,7 +105,7 @@ fun NewGoalPage(actions: LifeActions) {
     val begin = { model.begin { born -> route.toGoals(Stop.Born(born.goal, born.change)) } }
     BirthHead(birth, onBack = back, onSave = begin)
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        SceneAboveQuestion(
+        SceneAboveWords(
             maxHeight,
             Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
             scene = { Scene(birth) },
@@ -130,27 +127,6 @@ fun NewGoalPage(actions: LifeActions) {
                     isEnabled = birth.hasAName,
                 )
             }
-        }
-    }
-}
-
-@Composable
-private fun SceneAboveQuestion(
-    room: Dp,
-    modifier: Modifier,
-    scene: @Composable () -> Unit,
-    question: @Composable () -> Unit,
-) {
-    Layout(listOf(scene, question), modifier) { (scenes, questions), limits ->
-        val loose = limits.copy(minHeight = 0, maxHeight = Constraints.Infinity)
-        val asked = questions.single().measure(loose)
-        val left = room.roundToPx() - asked.height
-        val height = left.coerceAtMost(MostScene.roundToPx()).takeIf { left >= LeastScene.roundToPx() }
-        val drawn = height?.let { scenes.single().measure(Constraints.fixed(limits.maxWidth, it)) }
-        val whole = max(room.roundToPx(), asked.height)
-        layout(limits.maxWidth, whole) {
-            drawn?.place(0, 0)
-            asked.place(0, if (drawn == null) 0 else whole - asked.height)
         }
     }
 }
@@ -297,11 +273,5 @@ fun ColumnScope.BornPage(goal: BigGoalLine?, change: String?, actions: LifeActio
             goal.step?.let { Text("First step: ${it.text}", style = Type.body, color = palette.text) }
         }
     }
-    Column(
-        Modifier.padding(horizontal = Space.wide, vertical = Space.gap),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        LifeButton("To the mountains", { route.toGoals() }, Modifier.fillMaxWidth())
-        change?.let { LinkButton("Undo", { actions.desk.undo(it) { route.toGoals() } }) }
-    }
+    ToTheMountains(change, actions, onUndone = { route.toGoals() })
 }

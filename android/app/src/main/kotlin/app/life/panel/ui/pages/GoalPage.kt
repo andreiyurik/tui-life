@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
@@ -21,13 +22,16 @@ import app.life.core.BigGoalLine
 import app.life.core.MilestoneLine
 import app.life.panel.ui.LifeActions
 import app.life.panel.ui.Sheet
+import app.life.panel.ui.Stop
 import app.life.panel.ui.draw.GoalMountain
+import app.life.panel.ui.parts.ActionRow
 import app.life.panel.ui.parts.AroundTheMountain
 import app.life.panel.ui.parts.DecisionCard
 import app.life.panel.ui.parts.FactRow
 import app.life.panel.ui.parts.Icons
 import app.life.panel.ui.parts.LifeButton
 import app.life.panel.ui.parts.LinesOf
+import app.life.panel.ui.parts.LinkButton
 import app.life.panel.ui.parts.PageBody
 import app.life.panel.ui.parts.PageHead
 import app.life.panel.ui.parts.SectionHead
@@ -38,8 +42,16 @@ import app.life.panel.ui.theme.Space
 import app.life.panel.ui.theme.Type
 import app.life.panel.ui.theme.isTextLarge
 
+private const val I_AM_AT_THE_TOP = "I am at the top"
+
+private class Seen(var goal: BigGoalLine?)
+
 @Composable
-fun ColumnScope.GoalPage(goal: BigGoalLine?, actions: LifeActions) {
+fun ColumnScope.GoalPage(current: BigGoalLine?, actions: LifeActions) {
+    val seen = remember { Seen(current) }
+    if (current != null) seen.goal = current
+    val isLeaving = actions.route.stop !is Stop.Goal
+    val goal = current ?: seen.goal.takeIf { isLeaving }
     PageHead(goal?.title ?: "Goal", actions::back, under = goal?.by)
     PageBody {
         if (goal == null) {
@@ -49,13 +61,21 @@ fun ColumnScope.GoalPage(goal: BigGoalLine?, actions: LifeActions) {
                 GoalMountain(goal, Modifier.fillMaxWidth().height(if (isTextLarge()) 230.dp else 262.dp))
                 AroundTheMountain(goal.why, by = null)
             }
-            NextStep(goal, actions)
+            val top = goal.atTheTop
+            if (top == null) NextStep(goal, actions) else AtTheTop(goal, top, actions)
             goal.number?.let {
                 FactRow("So far", it, Modifier.padding(horizontal = Space.side))
             }
             if (goal.milestones.isNotEmpty()) {
                 SectionHead("Milestones")
                 LinesOf(goal.milestones) { MilestoneRow(it) { actions.finish(it, goal) } }
+            } else if (goal.atTheTop == null) {
+                LinkButton(
+                    I_AM_AT_THE_TOP,
+                    { actions.reachTheTop(goal) },
+                    Modifier.padding(horizontal = Space.close),
+                    color = LifeTheme.palette.muted,
+                )
             }
         }
     }
@@ -65,6 +85,30 @@ fun ColumnScope.GoalPage(goal: BigGoalLine?, actions: LifeActions) {
 private fun GoalIsGone() {
     DecisionCard(Modifier.padding(top = Space.side)) {
         Text("This goal is reached or no longer here", style = Type.question, color = LifeTheme.palette.bright)
+    }
+}
+
+@Composable
+private fun AtTheTop(goal: BigGoalLine, told: String, actions: LifeActions) {
+    DecisionCard(Modifier.offset(y = (-18).dp)) {
+        Text(told, style = Type.question, color = LifeTheme.palette.bright)
+        LifeButton(
+            I_AM_AT_THE_TOP,
+            { actions.reachTheTop(goal) },
+            Modifier.fillMaxWidth().padding(top = Space.small),
+            icon = Icons.Goals,
+        )
+    }
+    goal.step?.let { step ->
+        Column(Modifier.padding(horizontal = Space.side)) {
+            ActionRow(
+                step.text,
+                "Done",
+                { actions.finish(step.reference, isDone = true) },
+                note = "Next step",
+                reference = step.reference,
+            )
+        }
     }
 }
 

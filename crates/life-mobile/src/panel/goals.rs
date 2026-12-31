@@ -2,7 +2,8 @@ use super::today::care_for_goal;
 use super::{Care, count};
 use life_core::Snapshot;
 use life_core::big_goal::{
-    BigGoal, CLIMBER, Form, Next, SHAPES, SIGNS, Slope, State, TENT, by_told, name_of_sign, picture_of_sign,
+    BigGoal, CHEER, CLIMBER, DayOfVictory, Form, Next, SHAPES, SIGNS, Slope, State, TENT, Way, by_told,
+    name_of_sign, outline_of_sign, picture_of_sign, ring,
 };
 use life_core::goal::GoalNow;
 use life_core::money::capitalized;
@@ -11,7 +12,21 @@ use life_core::text::value_text;
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
 pub struct GoalsPage {
     pub big: Vec<BigGoalLine>,
+    pub peaks: Vec<Peak>,
+    pub have_northern_lights: bool,
     pub small: Vec<GoalLine>,
+}
+
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct Peak {
+    pub reference: String,
+    pub title: String,
+    pub sign: String,
+    pub hue: i32,
+    pub shape: String,
+    pub why: Option<String>,
+    pub when: String,
+    pub sums: String,
 }
 
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
@@ -24,6 +39,7 @@ pub struct BigGoalLine {
     pub share: f64,
     pub is_waiting: bool,
     pub is_still: bool,
+    pub at_the_top: Option<String>,
     pub step: Option<StepLine>,
     pub without_a_step: String,
     pub by: Option<String>,
@@ -52,6 +68,7 @@ pub struct SignPicture {
     pub name: String,
     pub spoken: String,
     pub rows: Vec<String>,
+    pub outline: Vec<Spot>,
 }
 
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
@@ -99,7 +116,9 @@ impl GoalLine {
 pub struct Drawings {
     pub signs: Vec<SignPicture>,
     pub mountains: Vec<MountainForm>,
-    pub climber: Vec<String>,
+    pub climber: Vec<Vec<String>>,
+    pub cheer: Vec<Vec<String>>,
+    pub burst: Vec<Spot>,
     pub tent: Vec<String>,
 }
 
@@ -107,9 +126,18 @@ fn rows_of(picture: &str) -> Vec<String> {
     picture.split('/').map(str::to_owned).collect()
 }
 
+fn sparks(points: Vec<(f32, f32)>) -> Vec<Spot> {
+    points.into_iter().map(|(x, down)| Spot { x, height: -down }).collect()
+}
+
 impl SignPicture {
     fn of(name: &str) -> Self {
-        Self { name: name.to_owned(), spoken: name_of_sign(name), rows: rows_of(picture_of_sign(name)) }
+        Self {
+            name: name.to_owned(),
+            spoken: name_of_sign(name),
+            rows: rows_of(picture_of_sign(name)),
+            outline: sparks(outline_of_sign(name)),
+        }
     }
 }
 
@@ -128,12 +156,16 @@ impl MountainForm {
     }
 }
 
+const BURST: [(usize, f32); 3] = [(34, 1.0), (24, 0.7), (12, 0.38)];
+
 #[uniffi::export]
 pub fn drawings() -> Drawings {
     Drawings {
         signs: SIGNS.into_iter().map(SignPicture::of).collect(),
         mountains: SHAPES.into_iter().map(MountainForm::of).collect(),
-        climber: rows_of(CLIMBER[0]),
+        climber: CLIMBER.map(rows_of).into(),
+        cheer: CHEER.map(rows_of).into(),
+        burst: BURST.into_iter().flat_map(|(count, radius)| sparks(ring(count, radius))).collect(),
         tent: rows_of(TENT),
     }
 }
@@ -142,9 +174,36 @@ impl GoalsPage {
     pub(super) fn of(data: &Snapshot) -> Self {
         Self {
             big: data.big_goals.ahead().into_iter().map(|goal| BigGoalLine::of(goal, data)).collect(),
+            peaks: data.big_goals.reached().into_iter().map(Peak::of).collect(),
+            have_northern_lights: data.big_goals.have_northern_lights(),
             small: data.today.goals.iter().map(GoalLine::of).collect(),
         }
     }
+}
+
+impl Peak {
+    fn of(goal: &BigGoal) -> Self {
+        let DayOfVictory { title, why, when, sums } = goal.day_of_victory();
+        Self {
+            reference: goal.reference.clone(),
+            title,
+            sign: goal.sign.clone(),
+            hue: count(goal.hue),
+            shape: goal.shape.clone(),
+            why: Some(why).filter(|why| !why.is_empty()),
+            when,
+            sums,
+        }
+    }
+}
+
+fn told_at_the_top(goal: &BigGoal) -> Option<String> {
+    let told = match goal.way {
+        Way::Milestones if goal.milestones.len() == 1 => "The milestone is passed. Is this the top?",
+        Way::Milestones => "Every milestone is passed. Is this the top?",
+        _ => "The top is reached",
+    };
+    goal.is_at_its_target().then(|| told.to_owned())
 }
 
 impl BigGoalLine {
@@ -169,6 +228,7 @@ impl BigGoalLine {
             share: goal.share.unwrap_or_default(),
             is_waiting: goal.state == State::Waiting,
             is_still: goal.is_still(),
+            at_the_top: told_at_the_top(goal),
             step: step.map(|step| StepLine { reference: step.reference, text: step.text }),
             without_a_step: capitalized(&match waits {
                 Some(waits) => waits,

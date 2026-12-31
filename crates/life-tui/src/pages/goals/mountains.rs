@@ -10,7 +10,7 @@ use crate::range::{EDGE, RAYS, Range, Rays, Shown, Sky, Standing, fitting, hue_o
 use crate::raster::Size;
 use crate::screen::{Hit, RowId, Screen, counted};
 use jiff::civil::Date;
-use life_core::big_goal::{BigGoal, MOST_IN_FRONT, Milestone, Next, State, WEEKS_OF_WORK, Way};
+use life_core::big_goal::{BigGoal, MOST_IN_FRONT, Milestone, Next, State, WEEKS_OF_WORK, Way, time_told};
 use life_core::text::{short_length, value_text};
 
 const ADD_A_STEP: &str = "add a next step";
@@ -25,7 +25,6 @@ const ROWS_OF_LABELS: i32 = 7;
 const LEAST_FOR_A_PICTURE: (i32, i32) = (50, 13);
 const LABEL: i32 = 11;
 const SPARK: &str = " ▁▂▃▄▅▆▇█";
-const LIGHTS_FROM: usize = 5;
 
 #[derive(Clone, Copy)]
 struct Heights {
@@ -182,7 +181,7 @@ fn paint_range(
         Some(Rays { over, step: lit.ray().filter(|step| *step < RAYS)? })
     });
     let sky = match screen.shows_peaks() {
-        true if goals.len() >= LIGHTS_FROM => Sky::Lights,
+        true if screen.data.big_goals.have_northern_lights() => Sky::Lights,
         true => Sky::Dawn,
         false => Sky::Night,
     };
@@ -630,20 +629,6 @@ fn told_of_a_peak(goal: &BigGoal) -> Vec<String> {
     let hours = (goal.minutes_in_all >= 60).then(|| counted(goal.minutes_in_all as usize / 60, "hour"));
     let steps = (goal.steps_done > 0).then(|| counted(goal.steps_done, "step"));
     [day, Some(took), hours, steps].into_iter().flatten().collect()
-}
-
-pub fn time_told(days: i64) -> String {
-    let count = |count: i64, unit: &str| counted(count as usize, unit);
-    match days {
-        ..=1 => "1 day".to_owned(),
-        2..=60 => count(days, "day"),
-        61..=364 => count(days * 12 / 365, "month"),
-        _ => {
-            let (years, months) = (days / 365, days % 365 * 12 / 365);
-            let years = count(years, "year");
-            if months > 0 { format!("{years} {}", count(months, "month")) } else { years }
-        }
-    }
 }
 
 fn paint_peak(

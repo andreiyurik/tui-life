@@ -1,5 +1,5 @@
 use life_core::big_goal::picture_of_sign;
-pub use life_core::big_goal::{CLIMBER, TENT};
+pub use life_core::big_goal::{CHEER as BIG_CHEER, CLIMBER, TENT};
 
 pub type Art = &'static str;
 
@@ -42,10 +42,6 @@ pub const MAN: [Art; 2] =
     ["..##../..##../.####./#.##.#/..##../.#..#./.#..#.", "..##../..##../.####./.####./..##../..##../.#.#.."];
 pub const CHEER: [Art; 2] =
     ["#.##.#/######/.####./..##../..##../.#..#./.#..#.", "..##../#.##.#/######/..##../..##../.#..#./.#..#."];
-pub const BIG_CHEER: [Art; 2] = [
-    ".JJ.HHH.JJ../.JJ.HHH.JJ../..JJHHHJJ.../..JJJJJJJ.../...JJJJJ..../...JJJJJ..../...JJJJJ..../...JJJJJ..../...JJJJJ..../...LLLLL..../...LL.LL..../...LL.LL..../...LL.LL..../..LLL.LLL...",
-    "....HHH...../....HHH...../JJ..HHH..JJ./.JJJJJJJJJ../..JJJJJJJ.../...JJJJJ..../...JJJJJ..../...JJJJJ..../...JJJJJ..../...LLLLL..../...LL.LL..../...LL.LL..../...LL.LL..../..LLL.LLL...",
-];
 pub const TINY: Art = ".##./.##./####/.##./#..#";
 pub const TENT_SMALL: Art = "..####../.#o####./#ooo####/#ooo####";
 
