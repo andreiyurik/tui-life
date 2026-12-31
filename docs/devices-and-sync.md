@@ -2,7 +2,7 @@
 
 Joining a phone or a computer, sync, what relays can see. [All guides](README.md)
 
-Every device keeps all your data and works alone. When two of them meet, each one gives the other the lines it does not have yet. No change is ever lost by this.
+Every device keeps all your data and works alone. When two of them meet, each one gives the other the lines it does not have yet. No change is ever lost by this. When you go back to a backup on one device, the others [go back too](data-and-backup.md#copy-and-restore).
 
 ```sh
 life devices add

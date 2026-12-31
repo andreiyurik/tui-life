@@ -160,8 +160,8 @@ fn first_page(store: &Store, now: &Zoned) -> String {
     };
     format!(
         "# Life, a copy to read\n\n\
-         Made on {}. **This is only a copy. What you change here does not come back into Life**, and the next \
-         `life export` writes all files anew.\n\n\
+         Made on {}. **This is only a copy. What you change here does not come back into Life**. The next \
+         `life export` replaces these files, but only when nobody changed them.\n\n\
          ## Files\n\n{}- [{REST}]({REST}): settings and the rest\n\n\
          ## How to read them\n\n\
          A file begins with a summary where there is one. Below it every record stands on a line of its own: its \

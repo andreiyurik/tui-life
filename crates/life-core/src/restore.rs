@@ -60,7 +60,7 @@ pub struct Restored {
 #[derive(Debug)]
 pub struct Stopped {
     pub why: Error,
-    pub aside: Option<Copy>,
+    pub aside: Option<Box<Copy>>,
 }
 
 fn looks_like_data(folder: &Path) -> bool {
@@ -165,8 +165,8 @@ pub fn perform(
     let aside = is_anything_there.then(|| make(origin, place, Why::BeforeRestore, now)).transpose();
     let aside = aside.map_err(untouched)?;
     let copy_aside = aside.as_ref().map(|made| made.copy.clone());
-    let (files_left_alone, changes_left_alone) =
-        bring_back(origin, source, copy_aside.as_ref()).map_err(|why| Stopped { why, aside: copy_aside })?;
+    let (files_left_alone, changes_left_alone) = bring_back(origin, source, copy_aside.as_ref())
+        .map_err(|why| Stopped { why, aside: copy_aside.map(Box::new) })?;
     Ok(Restored { aside, files_left_alone, changes_left_alone })
 }
 

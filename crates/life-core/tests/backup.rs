@@ -403,6 +403,44 @@ fn what_a_newer_life_wrote_survives_a_copy_and_a_restore() {
 }
 
 #[test]
+fn a_restore_cut_by_a_power_failure_is_finished_by_doing_it_again() {
+    let desk = Desk::new();
+    desk.add("Kept");
+    let made = desk.copy(&noon(0));
+    for number in 0..6 {
+        desk.add(&format!("Later {number}"));
+    }
+    desk.restore(&source(&made));
+    let whole = fs::read_to_string(desk.month()).unwrap();
+    let lines: Vec<&str> = whole.split_inclusive('\n').collect();
+    let torn = lines[..lines.len() - 3].concat() + &lines[lines.len() - 3][..20];
+    fs::write(desk.month(), torn).unwrap();
+    assert_eq!(desk.texts().len(), 4);
+    desk.restore(&source(&made));
+    assert_eq!(desk.texts(), ["Kept"]);
+}
+
+fn a_year_ahead() -> jiff::Timestamp {
+    jiff::Timestamp::now() + jiff::SignedDuration::from_hours(24 * 365)
+}
+
+#[test]
+fn a_copy_from_the_time_of_a_wrong_clock_gives_every_change_back_once() {
+    let desk = Desk::new();
+    desk.add("Right clock");
+    desk.store().with_clock(a_year_ahead).commit(Author::Me, vec![task("Wrong clock")]).unwrap();
+    let made = desk.copy(&noon(0));
+    assert_eq!(desk.store().put_right_after_a_wrong_clock().unwrap().unwrap().changes, 1);
+    desk.add("Later");
+    desk.restore(&source(&made));
+    desk.store().put_right_after_a_wrong_clock().unwrap();
+    assert_eq!(desk.texts(), ["Right clock", "Wrong clock"]);
+    assert_eq!(desk.store().issues(), []);
+    desk.add("Goes on");
+    assert_eq!(desk.texts().len(), 3);
+}
+
+#[test]
 fn the_newest_whole_copy_is_chosen_and_a_damaged_one_is_refused_by_name() {
     let desk = Desk::new();
     desk.add("Write");
