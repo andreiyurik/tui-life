@@ -684,6 +684,38 @@ fn a_space_in_the_middle_of_fast_letters_does_not_turn_on_the_microphone() {
 }
 
 #[test]
+fn leaving_life_during_a_recording_begun_with_space_ends_it_and_leaves_no_file() {
+    for is_slow in [false, true] {
+        let daemon = Daemon::ready();
+        if is_slow {
+            fs::write(daemon.folder().join("starts-slowly"), "").unwrap();
+        }
+        let stage = daemon.stage(Page::Tasks);
+        stage.app.wait_until(Duration::from_millis(60), || false);
+        stage.press(&["a", "space"]);
+        stage.app.idle(Duration::from_millis(50));
+        if !is_slow {
+            stage.waits_for("● Listening");
+        }
+        let file = daemon.voxtype().file_for_words();
+        fs::write(&file, "half a sentence").unwrap();
+        stage.ui.keep_what_is_typed();
+        assert_eq!(daemon.asked(), ["record start", "record cancel"]);
+        assert_eq!((daemon.voxtype().phase(), file.exists()), (Phase::Silent, false));
+    }
+}
+
+#[test]
+fn leaving_life_does_not_end_a_recording_that_life_did_not_begin() {
+    let daemon = Daemon::ready();
+    let stage = daemon.stage(Page::Tasks);
+    stage.hears(&daemon);
+    stage.ui.keep_what_is_typed();
+    thread::sleep(Duration::from_millis(60));
+    assert!(daemon.asked().is_empty());
+}
+
+#[test]
 fn a_voxtype_that_does_not_start_is_said() {
     let daemon = Daemon::ready();
     daemon.refuses();

@@ -335,6 +335,15 @@ impl Ui {
         self.0.app.focused().is_none()
     }
 
+    pub(super) fn end_an_own_recording(&self) {
+        let voice = &self.0.voice;
+        let unwanted = voice.unwanted.take().filter(|(until, _)| self.0.app.now() < *until);
+        let file = voice.file.take().or(unwanted.map(|(_, file)| file));
+        if let Some((orders, file)) = voice.orders.as_ref().zip(file) {
+            orders.cancel_for_good(&file);
+        }
+    }
+
     fn end_the_voice(&self, reason: &'static str) {
         let voice = &self.0.voice;
         if self.is_voice_arriving() {

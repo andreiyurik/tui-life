@@ -611,6 +611,7 @@ impl Ui {
     }
 
     pub fn keep_what_is_typed(&self) {
+        self.end_an_own_recording();
         self.settle_nudges();
         self.finish_writing();
         self.finish_answer();
