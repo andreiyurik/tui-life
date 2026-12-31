@@ -264,12 +264,108 @@ fn escape_cancels_the_recording_and_what_still_comes_is_dropped() {
     daemon.becomes("transcribing");
     thread::sleep(Duration::from_millis(60));
     stage.app.type_text(DANGEROUS);
-    assert!(!stage.ui.is_typing() && stage.shows("Keys wait"), "{}", stage.app.text());
+    assert!(
+        !stage.ui.is_typing() && stage.shows("Keys act again when voxtype has ended"),
+        "{}",
+        stage.app.text()
+    );
     stage.is_told_that_it_ended(&daemon);
     assert_eq!(stage.saved_events(), events);
     stage.press(&["2", "7"]);
     assert_eq!(stage.page(), Page::Money);
     stage.hears(&daemon);
+}
+
+#[test]
+fn a_voxtype_that_hangs_is_asked_to_cancel_once_and_the_keys_come_back_after_two_seconds() {
+    for state in ["recording", "transcribing"] {
+        let daemon = Daemon::ready();
+        let stage = daemon.stage(Page::Tasks);
+        daemon.refuses();
+        daemon.becomes(state);
+        assert!(stage.app.wait_until(PATIENCE, || stage.ui.is_typing()));
+        for key in ["escape", "7", "d", "d", "escape", "x"] {
+            stage.app.press(key);
+        }
+        assert_eq!(stage.page(), Page::Tasks);
+        assert!(stage.shows("after 2 seconds at most"), "{}", stage.app.text());
+        stage.app.idle(Duration::from_secs(2));
+        stage.press(&["7"]);
+        stage.app.idle(Duration::from_millis(50));
+        assert_eq!(stage.page(), Page::Money, "{state}");
+        stage.press(&["a"]);
+        stage.app.idle(Duration::from_millis(50));
+        stage.app.type_text("Buy milk");
+        stage.app.idle(Duration::from_millis(50));
+        stage.press(&["enter"]);
+        assert!(stage.saved().today.entries.iter().any(|entry| entry.text == "Buy milk"));
+        assert!(stage.app.wait_until(PATIENCE, || !daemon.asked().is_empty()));
+        assert_eq!(daemon.asked(), ["record cancel"]);
+    }
+}
+
+#[test]
+fn text_that_a_hung_voxtype_types_after_all_never_acts_on_the_page() {
+    let daemon = Daemon::ready();
+    let stage = daemon.stage(Page::Tasks);
+    let events = stage.saved_events();
+    daemon.refuses();
+    stage.hears(&daemon);
+    stage.press(&["escape"]);
+    stage.app.idle(Duration::from_secs(60));
+    stage.app.type_text(DANGEROUS);
+    stage.app.type_text("\ndd\n");
+    stage.app.idle(Duration::from_millis(50));
+    assert_eq!((stage.saved_events(), stage.page(), stage.ui.is_typing()), (events, Page::Tasks, false));
+}
+
+#[test]
+fn a_dictation_that_never_ends_gives_the_keys_back_without_escape_and_loses_no_late_word() {
+    let daemon = Daemon::ready();
+    let stage = daemon.stage(Page::Tasks);
+    let events = stage.saved_events();
+    stage.hears(&daemon);
+    stage.writes(&daemon);
+    stage.app.type_text("Buy milk");
+    stage.app.idle(Duration::from_secs(121));
+    assert!(stage.shows("voxtype does not answer"), "{}", stage.app.text());
+    stage.press(&["enter"]);
+    assert!(!stage.ui.is_typing() && stage.saved_events() > events);
+    let events = stage.saved_events();
+    stage.app.idle(Duration::from_secs(1));
+    stage.app.type_text(DANGEROUS);
+    stage.is_told_that_it_ended(&daemon);
+    assert_eq!((stage.ui.capture_text().as_str(), stage.saved_events()), (DANGEROUS, events));
+}
+
+#[test]
+fn ctrl_c_leaves_life_also_while_voxtype_hangs() {
+    let daemon = Daemon::ready();
+    let stage = daemon.stage(Page::Tasks);
+    daemon.refuses();
+    stage.hears(&daemon);
+    stage.app.press("ctrl+c");
+    assert!(!stage.ui.is_typing() && !stage.app.is_quitting());
+    stage.app.press("ctrl+c");
+    assert!(stage.app.is_quitting());
+}
+
+#[test]
+fn escape_before_voxtype_has_begun_cancels_the_recording_when_it_begins() {
+    let daemon = Daemon::ready();
+    fs::write(daemon.folder().join("starts-slowly"), "").unwrap();
+    let stage = daemon.stage(Page::Tasks);
+    stage.app.wait_until(Duration::from_millis(60), || false);
+    stage.press(&["a", "space"]);
+    stage.app.idle(Duration::from_millis(50));
+    stage.press(&["escape"]);
+    assert!(daemon.asked().is_empty());
+    assert!(stage.app.wait_until(PATIENCE, || daemon.asked() == ["record start", "record cancel"]));
+    stage.gives_the_news_time();
+    assert!(!stage.ui.is_typing() && daemon.voxtype().phase() == Phase::Silent);
+    stage.press(&["7"]);
+    assert_eq!(stage.page(), Page::Money);
+    assert_eq!(daemon.asked().len(), 2);
 }
 
 #[test]
