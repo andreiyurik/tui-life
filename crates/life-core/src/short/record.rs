@@ -97,12 +97,15 @@ fn field_told(store: &Store, kind: &str, name: &str, value: &Value) -> Piece {
 }
 
 pub(crate) fn line_in_full(store: &Store, kind: &str, record: &Record) -> String {
-    let title = TITLES.iter().find_map(|name| Some((*name, record.fields.get(*name)?.as_str()?)));
-    let is_title = |name: &str| title.is_some_and(|(known, _)| known == name);
-    let fields = record.fields.iter().filter(|(name, value)| !value.is_null() && !is_title(name));
+    let text = |name: &str| record.fields.get(name)?.as_str().filter(|text| !text.contains('\n'));
+    let title = TITLES.iter().copied().find(|name| text(name).is_some());
+    let in_front = [Some("day"), title];
+    let head: Vec<String> = in_front.into_iter().flatten().filter_map(text).map(one_line).collect();
+    let head = if head.is_empty() { record.reference.clone() } else { head.join(" ") };
+    let is_in_front = |name: &str| in_front.contains(&Some(name)) && text(name).is_some();
+    let fields = record.fields.iter().filter(|(name, value)| !value.is_null() && !is_in_front(name));
     let (long, short): (Vec<_>, Vec<_>) =
         fields.partition(|(_, value)| value.as_str().is_some_and(|text| text.contains('\n')));
-    let head = title.map_or_else(|| record.reference.clone(), |(_, title)| one_line(title));
     let short =
         short.into_iter().map(|(name, value)| format!("{name}: {}", value_told(store, kind, name, value)));
     let facts =

@@ -511,8 +511,8 @@ fn an_export_has_every_record_with_every_field() {
                 line.starts_with("- ")
                     && line.contains(&format!("| ref: {}", record.reference))
                     && record.fields.iter().all(|(name, value)| {
-                        let is_title =
-                            ["text", "title", "name", "category", "path", "week"].contains(&name.as_str());
+                        let is_title = ["day", "text", "title", "name", "category", "path", "week"]
+                            .contains(&name.as_str());
                         let is_long = value.as_str().is_some_and(|value| value.contains('\n'));
                         is_title || is_long || line.contains(&format!("; {name}: "))
                     })
