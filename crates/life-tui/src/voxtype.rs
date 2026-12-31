@@ -6,7 +6,9 @@ use std::ffi::OsString;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::Duration;
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 use std::{env, fs, process, thread};
 
 const FOLDER: &str = "voxtype";
@@ -21,6 +23,9 @@ const CHANGES: WatchFlags = WatchFlags::ONLYDIR
     .union(WatchFlags::DELETE_SELF);
 const BETWEEN_LOOKS_WHILE_BUSY: Timespec = Timespec { tv_sec: 0, tv_nsec: 500_000_000 };
 const BETWEEN_LOOKS_WITHOUT_NEWS: Duration = Duration::from_millis(100);
+const BETWEEN_LOOKS_AT_AN_ORDER: Duration = Duration::from_millis(5);
+const LONGEST_ORDER: Duration = Duration::from_secs(3);
+const FOLLOWER: &str = "follow-voxtype";
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Phase {
@@ -71,52 +76,112 @@ impl Voxtype {
     fn is_alive(&self) -> bool {
         let number = fs::read_to_string(self.folder.join(LOCK)).ok();
         let number = number.and_then(|number| number.trim().parse::<u32>().ok());
-        number.is_some_and(|number| Path::new("/proc").join(number.to_string()).exists())
-    }
-
-    pub fn follow(self, tell: impl Fn(Phase) -> bool + Send + 'static) {
-        thread::spawn(move || {
-            let mut news = News::open();
-            let mut told = Phase::Absent;
-            while news.watch(&self.folder) {
-                let phase = self.phase();
-                if phase != told && !tell(phase) {
-                    return;
-                }
-                told = phase;
-                news.wait(phase.is_busy());
-            }
-        });
+        let name = number.and_then(|number| fs::read_to_string(format!("/proc/{number}/comm")).ok());
+        name.is_some_and(|name| name.contains(PROGRAM))
     }
 
     pub fn file_for_words(&self) -> PathBuf {
         self.folder.join(format!("life-{}.txt", process::id()))
     }
 
-    pub fn start_into(&self, file: &Path, on_failure: impl FnOnce() + Send + 'static) {
-        let mut into = OsString::from("--file=");
-        into.push(file);
-        self.tell_daemon(vec!["start".into(), into], on_failure);
-    }
-
-    pub fn stop(&self) {
-        self.tell_daemon(vec!["stop".into()], || {});
-    }
-
-    pub fn cancel(&self) {
-        self.tell_daemon(vec!["cancel".into()], || {});
-    }
-
-    fn tell_daemon(&self, words: Vec<OsString>, on_failure: impl FnOnce() + Send + 'static) {
+    fn asked_to(&self, words: impl IntoIterator<Item = OsString>) -> Command {
         let mut command = Command::new(&self.program);
         command.arg("record").args(words);
         command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
-        thread::spawn(move || {
-            if !command.status().is_ok_and(|status| status.success()) {
+        command
+    }
+}
+
+pub struct Watch {
+    voxtype: Voxtype,
+    told: Mutex<Phase>,
+    tell: Box<dyn Fn(Phase) -> bool + Send + Sync>,
+}
+
+impl Watch {
+    pub fn over(voxtype: Voxtype, tell: impl Fn(Phase) -> bool + Send + Sync + 'static) -> Arc<Self> {
+        let watch = Arc::new(Self { voxtype, told: Mutex::default(), tell: Box::new(tell) });
+        let follower = watch.clone();
+        let _ = thread::Builder::new().name(FOLLOWER.to_owned()).spawn(move || follower.follow());
+        watch
+    }
+
+    pub fn look(&self) -> Option<Phase> {
+        let mut told = self.told.lock().unwrap_or_else(PoisonError::into_inner);
+        let phase = self.voxtype.phase();
+        let is_heard = *told == phase || (self.tell)(phase);
+        *told = phase;
+        is_heard.then_some(phase)
+    }
+
+    fn follow(&self) {
+        let mut news = News::open();
+        while news.watch(&self.voxtype.folder) {
+            let Some(phase) = self.look() else { return };
+            news.wait(phase.is_busy());
+        }
+    }
+}
+
+struct Order {
+    command: Command,
+    told: Box<dyn FnOnce(bool) + Send>,
+}
+
+pub struct Orders {
+    voxtype: Voxtype,
+    queue: Sender<Order>,
+}
+
+impl Orders {
+    pub fn to(voxtype: Voxtype) -> Self {
+        let (queue, orders) = channel();
+        thread::spawn(move || carry_out(&orders));
+        Self { voxtype, queue }
+    }
+
+    pub fn start_into(&self, file: &Path, on_failure: impl FnOnce() + Send + 'static) {
+        let mut into = OsString::from("--file=");
+        into.push(file);
+        self.give(vec!["start".into(), into], |is_done| {
+            if !is_done {
                 on_failure();
             }
         });
     }
+
+    pub fn stop(&self) {
+        self.give(vec!["stop".into()], |_| {});
+    }
+
+    pub fn cancel(&self) {
+        self.give(vec!["cancel".into()], |_| {});
+    }
+
+    fn give(&self, words: Vec<OsString>, told: impl FnOnce(bool) + Send + 'static) {
+        let _ = self.queue.send(Order { command: self.voxtype.asked_to(words), told: Box::new(told) });
+    }
+}
+
+fn carry_out(orders: &Receiver<Order>) {
+    for Order { mut command, told } in orders {
+        told(is_done_in_time(&mut command));
+    }
+}
+
+fn is_done_in_time(command: &mut Command) -> bool {
+    let Ok(mut running) = command.spawn() else { return false };
+    let began = Instant::now();
+    while began.elapsed() < LONGEST_ORDER {
+        match running.try_wait() {
+            Ok(Some(status)) => return status.success(),
+            Ok(None) => thread::sleep(BETWEEN_LOOKS_AT_AN_ORDER),
+            Err(_) => return false,
+        }
+    }
+    let _ = running.kill();
+    let _ = running.wait();
+    false
 }
 
 pub fn take_words(file: &Path) -> io::Result<String> {
