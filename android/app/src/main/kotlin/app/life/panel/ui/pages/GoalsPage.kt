@@ -107,7 +107,7 @@ private fun BigGoalRow(goal: BigGoalLine, actions: LifeActions) {
         }
         when {
             step != null ->
-                TickBox(false, "Done: ${step.text}", { actions.finish(step.reference) }, Modifier.offset(x = Space.gap))
+                TickBox(false, "Done: ${step.text}", { actions.finish(step.reference, isDone = true) }, Modifier.offset(x = Space.gap))
             goal.isWaiting -> Picture(Icons.Next, palette.muted, size = Size.smallIcon)
             else -> LinkButton(
                 "Add",

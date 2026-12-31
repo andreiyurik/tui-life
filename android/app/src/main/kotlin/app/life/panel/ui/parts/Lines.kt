@@ -101,7 +101,7 @@ fun TickMark(isDone: Boolean, color: Color = LifeTheme.palette.muted) {
 }
 
 @Composable
-fun TaskRow(entry: EntryLine, onFinish: (String) -> Unit, onOpen: (String) -> Unit) {
+fun TaskRow(entry: EntryLine, onFinish: (reference: String, isDone: Boolean) -> Unit, onOpen: (String) -> Unit) {
     val palette = LifeTheme.palette
     Row(
         Modifier.fadedWhileLeaving(entry.reference).fillMaxWidth().heightIn(min = Space.row),
@@ -111,7 +111,7 @@ fun TaskRow(entry: EntryLine, onFinish: (String) -> Unit, onOpen: (String) -> Un
             TickBox(
                 entry.isDone,
                 entry.text,
-                { onFinish(entry.reference) },
+                { onFinish(entry.reference, !entry.isDone) },
                 Modifier.offset(x = (-13).dp),
                 if (entry.late == null) palette.muted else palette.warn,
             )
@@ -188,7 +188,7 @@ fun OfferRow(offer: Offer, actions: LifeActions) {
         Modifier.fadedWhileLeaving(offer.reference).fillMaxWidth().heightIn(min = Space.tallRow),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        TickBox(false, "Done: ${offer.text}", { actions.finish(offer.reference) })
+        TickBox(false, "Done: ${offer.text}", { actions.finish(offer.reference, isDone = true) })
         Row(
             Modifier
                 .weight(1f)

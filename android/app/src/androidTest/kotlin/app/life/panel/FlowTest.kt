@@ -55,6 +55,31 @@ class FlowTest {
         phone.wait("the open task again") { !home().one!!.isDone }
     }
 
+    private fun turnTheBoxOfThreeTimes(text: String, reference: String) = listOf(true, false, true).forEach { isDone ->
+        phone.tapNamed(text)
+        phone.wait("$text to be ${if (isDone) "done" else "open"}") {
+            phone.app.vault.real().entry(reference, phone.today).isDone == isDone
+        }
+        phone.see((if (isDone) "Finished: " else "Open again: ") + text)
+    }
+
+    @Test
+    fun theBoxOfATaskTurnsBothWaysOnToday() {
+        phone.has("One", "Two", "Three", "Four", "Five")
+        phone.launch()
+        phone.see("Also today")
+        val task = home().others.first()
+        turnTheBoxOfThreeTimes(task.text, task.reference)
+    }
+
+    @Test
+    fun theBoxOfATaskTurnsBothWaysOnDays() {
+        phone.has("Buy film")
+        phone.launch()
+        phone.go("Days")
+        turnTheBoxOfThreeTimes("Buy film", home().offers.single().reference)
+    }
+
     @Test
     fun aCommandWithoutValuesCannotBeSavedAndASuggestionCompletesIt() {
         phone.launch()

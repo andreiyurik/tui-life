@@ -77,7 +77,7 @@ private fun NextStep(goal: BigGoalLine, actions: LifeActions) {
         if (step != null) {
             Text("Next step", style = Type.name, color = palette.muted)
             Text(step.text, style = Type.question, color = palette.bright)
-            LifeButton("Done", { actions.finish(step.reference) }, wide, icon = Icons.Check)
+            LifeButton("Done", { actions.finish(step.reference, isDone = true) }, wide, icon = Icons.Check)
         } else {
             val ink = if (goal.isStill) palette.warn else palette.bright
             Text(goal.withoutAStep, style = Type.head, color = ink)

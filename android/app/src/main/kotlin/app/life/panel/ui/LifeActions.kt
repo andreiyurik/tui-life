@@ -22,7 +22,7 @@ class LifeActions(
         desk.once(Route::class) { step() }
     }
 
-    fun finish(reference: String, isDone: Boolean = true) =
+    fun finish(reference: String, isDone: Boolean) =
         desk.letGo(reference, route::close) { life, today -> life.markEntry(reference, isDone, today) }
 
     fun press(habit: HabitLine) {
