@@ -24,7 +24,7 @@ const VOXTYPE_IS_GONE: &str = "voxtype has stopped, so nothing was written. Type
 const NOT_STARTED: &str = "voxtype did not start to listen. Type it here";
 const THROWN_AWAY: &str = "Thrown away. Keys act again when voxtype has ended, after 2 seconds at most";
 const NO_ANSWER: &str = "voxtype does not answer, so the keys act again";
-const KEPT: &str = "What you said is kept. Press a, then Up";
+const KEPT: &str = "What you said is kept. Close any open window. Press a, then Up";
 
 struct Wake;
 
@@ -242,6 +242,18 @@ impl Ui {
         !is_plain
     }
 
+    pub(super) fn is_kept_for_later(&self, pasted: &str) -> bool {
+        self.look_before_a_key_acts();
+        let is_ours = self.is_voice_arriving() && self.0.app.focused().is_none();
+        if is_ours {
+            self.0.voice.last_sign.set(Some(self.0.app.now()));
+            for typed in pasted.chars().map(|typed| if typed.is_control() { ' ' } else { typed }) {
+                self.keep_without_a_place(typed);
+            }
+        }
+        is_ours
+    }
+
     fn look_before_a_key_acts(&self) {
         let voice = &self.0.voice;
         if let Some(watch) = voice.watch.get() {
@@ -341,8 +353,7 @@ impl Ui {
             return;
         }
         if self.is_typing() {
-            *self.0.left_line.borrow_mut() = words;
-            self.0.is_left_line_told.set(false);
+            self.keep_beside_the_left_one(&words);
             self.say(KEPT);
         } else {
             self.open_capture(Typing::New, &words);
