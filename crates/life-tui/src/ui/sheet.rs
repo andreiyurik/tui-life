@@ -28,6 +28,7 @@ struct Wake;
 enum News {
     Standing(Agent, Standing),
     SavedKey(String, Option<String>),
+    KeyForgotten(String, Result<(), String>, Option<String>),
     KeySaved(u64, Agent, Result<(), String>),
     Report(u64, Report),
 }
@@ -387,8 +388,9 @@ impl Ui {
                 News::SavedKey(place, hint)
             }),
             Wish::ForgetKey(place) => self.find_out(move || {
-                keys.forget(&place);
-                News::SavedKey(place.clone(), keys.find(&place).as_ref().map(Secret::hint))
+                let forgotten = keys.forget_the_shown(&place);
+                let left = keys.find(&place).as_ref().map(Secret::hint);
+                News::KeyForgotten(place, forgotten, left)
             }),
             Wish::Connect(agent, key) => {
                 self.end_trial();
@@ -443,6 +445,9 @@ impl Ui {
                 }
                 News::SavedKey(place, hint) => {
                     self.tell_connections(|connections| connections.hear_saved_key(&place, hint));
+                }
+                News::KeyForgotten(place, forgotten, left) => {
+                    self.tell_connections(|connections| connections.hear_forgotten(&place, forgotten, left));
                 }
                 News::KeySaved(number, agent, saved) if number == now => match saved {
                     Ok(()) => self.try_agent(agent),

@@ -120,7 +120,7 @@ fn changes_from(text: &str) -> Result<Vec<Change>, String> {
 }
 
 fn check_garmin(location: Location) -> Result<(), String> {
-    let keys = Arc::new(Keys::Keyring);
+    let keys = Arc::new(Keys::keyring());
     let garmin = Garmin::new(state_folder(), location.root, location.device, keys);
     for (kind, found) in garmin.check()? {
         say(kind);

@@ -55,7 +55,7 @@ fn notify_in_background(title: &str, text: &str) {
 }
 
 fn assistant(folder: PathBuf) -> io::Result<Assistant> {
-    let keys = Arc::new(Keys::Keyring);
+    let keys = Arc::new(Keys::keyring());
     let connector = Arc::new(Connector { folder: folder.clone(), keys: keys.clone() });
     let asked = connector.clone();
     Ok(Assistant {
@@ -91,7 +91,7 @@ fn run(arguments: &Arguments) -> Result<(), Box<dyn Error>> {
         None => {
             let location = Location::from_environment()?;
             let (root, device) = (location.root.clone(), location.device.clone());
-            watch = Some(Arc::new(Garmin::new(state_folder(), root, device, Arc::new(Keys::Keyring))));
+            watch = Some(Arc::new(Garmin::new(state_folder(), root, device, Arc::new(Keys::keyring()))));
             Store::open(location.root, &location.device)?
         }
     };

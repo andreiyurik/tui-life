@@ -61,7 +61,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         preferences.prefer_address(agent, address);
     }
     preferences.save(&work)?;
-    let (link, opening) = Connector { folder: work, keys: Keys::Keyring.into() }.connect(agent, &tools)?;
+    let (link, opening) = Connector { folder: work, keys: Keys::keyring().into() }.connect(agent, &tools)?;
     let (reports, inbox) = mpsc::channel();
     let started = Instant::now();
     let session = Session::open(link, opening, move |report| {

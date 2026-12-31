@@ -306,7 +306,6 @@ impl Details {
                 return self.choose_service((self.service + by) % SERVICES.len());
             }
             () if key.matches("ctrl+d") && blank == Some(Blank::Key) && self.key.is_empty() => {
-                self.saved_key = None;
                 return self.place().map_or(Wish::Nothing, Wish::ForgetKey);
             }
             () => return if blank.is_some() { Wish::PassOn } else { Wish::Nothing },
@@ -409,6 +408,17 @@ impl Connections {
             && details.place().as_deref() == Some(place)
         {
             details.saved_key = hint;
+        }
+    }
+
+    pub fn hear_forgotten(&mut self, place: &str, forgotten: Result<(), String>, left: Option<String>) {
+        if let View::Details(details) = &mut self.view
+            && details.place().as_deref() == Some(place)
+        {
+            details.saved_key = left;
+            if !matches!(details.progress, Progress::Connecting(_)) {
+                details.progress = forgotten.map_or_else(Progress::Failed, |()| Progress::Filling);
+            }
         }
     }
 

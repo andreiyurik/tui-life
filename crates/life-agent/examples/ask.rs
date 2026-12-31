@@ -152,7 +152,7 @@ fn ask(question: &Question, wanted: &Wanted) -> Result<Talk, Box<dyn Error>> {
         preferences.prefer_address(wanted.agent, address);
     }
     preferences.save(&work)?;
-    let connector = Connector { folder: work, keys: Keys::Keyring.into() };
+    let connector = Connector { folder: work, keys: Keys::keyring().into() };
     let (link, opening) = connector.connect(wanted.agent, &tools)?;
     let (reports, inbox) = mpsc::channel();
     let started = Instant::now();

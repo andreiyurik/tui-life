@@ -495,7 +495,7 @@ fn without_a_state_file_the_password_storage_is_not_asked() {
 fn a_locked_password_storage_is_told() {
     let server = Server::start(usual);
     let stage = Stage::connected(&server);
-    stage.keys.forget(PLACE);
+    stage.keys.forget(PLACE).unwrap();
     assert_eq!(stage.fetch().1, [Trouble::Locked]);
     assert!(stage.told().contains("Unlock it and press r"));
     assert_eq!(server.count("/"), 0);
