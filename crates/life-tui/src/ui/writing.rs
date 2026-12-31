@@ -23,8 +23,8 @@ struct Writing {
 }
 
 pub(super) struct Writer {
-    line: Input,
-    text: Textarea,
+    pub(super) line: Input,
+    pub(super) text: Textarea,
     writing: RefCell<Option<Writing>>,
 }
 

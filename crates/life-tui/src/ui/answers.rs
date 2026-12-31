@@ -11,7 +11,7 @@ use opentui::prelude::*;
 const NAMES: [&str; 3] = ["went_well", "change", "focus"];
 
 pub(super) struct Answerer {
-    text: Textarea,
+    pub(super) text: Textarea,
 }
 
 impl Answerer {

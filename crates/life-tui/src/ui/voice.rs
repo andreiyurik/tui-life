@@ -1,5 +1,8 @@
+mod cursor;
+
 use super::{Typing, Ui};
 use crate::voxtype::{Orders, Phase, Voxtype, Watch, take_words};
+use cursor::{LastMove, moves_the_cursor};
 use opentui::input::KeyEventKind;
 use opentui::prelude::*;
 use std::cell::{Cell, OnceCell, RefCell};
@@ -39,6 +42,7 @@ pub(super) struct Voice {
     phase: Cell<Phase>,
     last_sign: Cell<Option<Instant>>,
     last_key: Cell<Option<Instant>>,
+    last_move: Cell<Option<LastMove>>,
     thrown_away: Cell<Option<Instant>>,
     is_given_up: Cell<bool>,
     held: Cell<Option<KeyEvent>>,
@@ -62,6 +66,7 @@ impl Voice {
             phase: Cell::default(),
             last_sign: Cell::new(None),
             last_key: Cell::new(None),
+            last_move: Cell::new(None),
             thrown_away: Cell::new(None),
             is_given_up: Cell::new(false),
             held: Cell::new(None),
@@ -149,6 +154,7 @@ impl Ui {
         let voice = &self.0.voice;
         voice.thrown_away.set(None);
         voice.is_given_up.set(false);
+        self.put_the_cursor_back();
         let unwanted = voice.unwanted.take().filter(|(until, _)| self.0.app.now() < *until);
         if let Some((_, file)) = unwanted {
             voice.file.replace(Some(file));
@@ -215,13 +221,16 @@ impl Ui {
             return self.is_a_stray(key, is_in_a_burst);
         }
         if !self.is_voice_arriving() {
+            self.note_the_cursor_before(key);
             return false;
         }
         let quits = key.matches("ctrl+c");
         if quits || key.matches("escape") {
             return self.throw_the_voice_away() && !quits;
         }
-        let Some(typed) = letter_of(key) else { return self.0.app.focused().is_none() };
+        let Some(typed) = letter_of(key) else {
+            return self.0.app.focused().is_none() || moves_the_cursor(key);
+        };
         if self.0.app.focused().is_none() {
             self.keep_without_a_place(typed);
             return true;

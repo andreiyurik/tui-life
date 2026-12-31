@@ -17,7 +17,7 @@ const HINT: &str = "Enter picks, Esc cancels";
 pub(super) struct Chooser {
     panel: View,
     title: Text,
-    input: Input,
+    pub(super) input: Input,
     list: Custom<ChoiceList>,
     hint: Text,
     targets: RefCell<Vec<String>>,
