@@ -126,6 +126,13 @@ impl Stage {
         self.is_told_that_it_ended(daemon);
     }
 
+    fn place_of_words(&self, words: &str) -> (u16, u16) {
+        let frame = self.app.text();
+        let found = frame.lines().zip(0..).find_map(|(row, y)| Some((row.split_once(words)?.0, y)));
+        let (before, y) = found.unwrap_or_else(|| panic!("no {words:?} in\n{frame}"));
+        (before.chars().count() as u16 + 1, y)
+    }
+
     fn looks_away(&self, is_away: bool) {
         self.app.event(Event::Focus(!is_away));
     }
@@ -613,6 +620,45 @@ fn space_on_an_empty_line_starts_and_ends_speaking_and_the_file_writes_once() {
     assert_eq!(daemon.voxtype().phase(), Phase::Silent);
     let file = daemon.voxtype().file_for_words();
     assert!(!file.exists() && !file.with_extension("txt.done").exists());
+}
+
+#[test]
+fn speaking_is_told_in_the_border_and_in_the_list_of_keys_only_beside_voxtype() {
+    let daemon = Daemon::ready();
+    daemon.will_hear("Call Olga");
+    let stage = daemon.stage(Page::Tasks);
+    stage.gives_the_news_time();
+    stage.press(&["?"]);
+    assert!(stage.shows("a Space speak instead of typing"), "{}", stage.app.text());
+    stage.press(&["escape", "a"]);
+    let (x, y) = stage.place_of_words("Space speak");
+    stage.app.click(x, y);
+    stage.waits_for("● Listening. Space ends it");
+    let (x, y) = stage.place_of_words("Space stop");
+    stage.app.click(x, y);
+    assert!(stage.app.wait_until(PATIENCE, || stage.ui.capture_text() == "Call Olga"));
+    stage.app.idle(AFTER_THE_LAST_LETTER);
+    assert!(!stage.shows("Space speak") && !stage.shows("Space stop"));
+    stage.press(&["escape"]);
+    stage.hears(&daemon);
+    assert!(stage.shows("End it with your dictation key") && !stage.shows("Space stop"));
+    let without = Stage::demo(Page::Tasks);
+    without.press(&["?"]);
+    assert!(without.shows("add anything") && !without.shows("speak instead"));
+    without.press(&["escape", "a"]);
+    assert!(!without.shows("Space speak"));
+}
+
+#[test]
+fn a_click_on_close_throws_the_dictation_away_like_escape() {
+    let daemon = Daemon::ready();
+    let stage = daemon.stage(Page::Tasks);
+    stage.hears(&daemon);
+    let (x, y) = stage.place_of_words("Esc close");
+    stage.app.click(x, y);
+    assert!(stage.app.wait_until(PATIENCE, || daemon.asked() == ["record cancel"]));
+    stage.gives_the_news_time();
+    assert!(!stage.ui.is_typing());
 }
 
 #[test]
