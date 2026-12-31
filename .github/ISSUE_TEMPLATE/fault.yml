@@ -1,0 +1,53 @@
+name: Something is wrong
+description: Life did something else than you expected
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Everybody can read this.** Please paste no real health, money, names, keys or lines from `~/life`. Try to repeat it with `life --demo` and describe that.
+  - type: textarea
+    id: happened
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can it be repeated?
+      description: The keys you pressed, best from the start of `life --demo`.
+      placeholder: |
+        1. life --demo
+        2. 5, then D
+        3. ...
+    validations:
+      required: true
+  - type: dropdown
+    id: part
+    attributes:
+      label: Where?
+      options:
+        - Terminal app
+        - life command
+        - Assistant or MCP
+        - Sync
+        - Android app
+        - Building it
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: Your system
+      description: System, terminal and its size, or phone and Android version. The commit from `git rev-parse --short HEAD`.
+      placeholder: Arch Linux, foot, 130x40, 2e94fd1
+    validations:
+      required: true
+  - type: checkboxes
+    id: private
+    attributes:
+      label: Private data
+      options:
+        - label: There is nothing private in my text and pictures.
+          required: true

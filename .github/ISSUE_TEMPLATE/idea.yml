@@ -1,0 +1,30 @@
+name: An idea
+description: Something Life could do better
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Everybody can read this.** Please use invented examples, not your own health, money or plans.
+  - type: textarea
+    id: need
+    attributes:
+      label: What do you want to get done?
+      description: The situation matters more than the solution.
+    validations:
+      required: true
+  - type: textarea
+    id: today
+    attributes:
+      label: How do you do it today?
+  - type: textarea
+    id: idea
+    attributes:
+      label: What could Life do?
+  - type: checkboxes
+    id: private
+    attributes:
+      label: Private data
+      options:
+        - label: There is nothing private in my text and pictures.
+          required: true
