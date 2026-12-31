@@ -49,6 +49,7 @@ pub(super) struct Voice {
     is_given_up: Cell<bool>,
     held: Cell<Option<KeyEvent>>,
     is_let_through: Cell<bool>,
+    has_a_space_before: Cell<bool>,
     unwanted: RefCell<Option<(Instant, PathBuf)>>,
     without_a_place: RefCell<String>,
     file: RefCell<Option<PathBuf>>,
@@ -73,6 +74,7 @@ impl Voice {
             is_given_up: Cell::new(false),
             held: Cell::new(None),
             is_let_through: Cell::new(false),
+            has_a_space_before: Cell::new(false),
             unwanted: RefCell::default(),
             without_a_place: RefCell::default(),
             file: RefCell::default(),
@@ -220,6 +222,9 @@ impl Ui {
     pub(super) fn is_taken_by_the_voice(&self, key: &KeyEvent) -> bool {
         if key.kind == KeyEventKind::Release || self.0.voice.is_let_through.take() {
             return false;
+        }
+        if self.0.voice.has_a_space_before.take() {
+            self.0.capture.input.insert(" ");
         }
         self.look_before_a_key_acts();
         let is_in_a_burst = self.feel_the_burst();
@@ -433,9 +438,10 @@ impl Ui {
         match voice.phase.get() {
             Phase::Listening if is_ours => orders.stop(),
             Phase::Silent if !self.is_voice_arriving() && self.capture_text().is_empty() => {
-                let (ui, pressed) = (self.clone(), voice.last_key.get());
+                voice.has_a_space_before.set(true);
+                let ui = self.clone();
                 self.0.app.set_timeout(FASTER_THAN_A_HAND, move |_| {
-                    if ui.0.voice.last_key.get() == pressed {
+                    if ui.0.voice.has_a_space_before.take() {
                         ui.start_to_speak();
                     }
                 });

@@ -681,6 +681,7 @@ fn a_space_in_the_middle_of_fast_letters_does_not_turn_on_the_microphone() {
     stage.app.type_text(" hello");
     stage.gives_the_news_time();
     assert!(daemon.asked().is_empty());
+    assert_eq!(stage.ui.capture_text(), " hello");
 }
 
 #[test]
@@ -728,7 +729,7 @@ fn a_voxtype_that_does_not_start_is_said() {
 }
 
 #[test]
-fn following_voxtype_wakes_nothing_and_paints_nothing_while_it_is_silent() {
+fn a_silent_voxtype_wakes_the_interface_no_more_than_none() {
     let daemon = Daemon::ready();
     let (with, without) = (daemon.stage(Page::Cockpit), Stage::demo(Page::Cockpit));
     let minute = Duration::from_secs(60);
