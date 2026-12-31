@@ -1,0 +1,70 @@
+# Assistant
+
+Which assistants work, what they see, what waits for your yes, MCP. [All guides](README.md)
+
+`s` chooses who answers:
+
+| Choice | What it needs | Where your questions go |
+| --- | --- | --- |
+| Claude Code | The Claude Code app, signed in, and the adapter below | Anthropic, on your Claude plan |
+| OpenCode | The OpenCode app | The service you connected in OpenCode |
+| Claude API | A key from the Claude Console | Anthropic, paid by use |
+| Other API | OpenAI, OpenRouter or another service with the OpenAI protocol, and its key | That service |
+| Local model | Ollama, LM Studio or llama.cpp running, with a model that can use tools | Nowhere, unless the model you choose runs in the cloud |
+
+Keys are kept in the password storage of the computer through `secret-tool`, never in `~/life`. `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` and `OPENROUTER_API_KEY` work too. A key is sent only over https or to a server on your own network. "Ask before every change" makes small additions wait for your `Enter` as well.
+
+`c` opens a chat with the assistant beside the page. It knows the page and the selected line, so `Move this to Friday` works.
+
+- Small things are saved at once and shown in the chat: tasks, notes, measurements, books, an amount of a habit, a new countdown, moving or finishing a task. `u` on the page undoes them.
+- Money, goals, big goals, links, a changed habit, deletions, rewritten text and any reminder for a habit wait for you: `Enter` saves, `Esc` refuses, and a typed answer such as `it was 13.50` asks for a better version.
+- The agent has only Life's own tools. It cannot run commands, open files or browse. Of a project it sees the attached paths, not the files in them.
+
+`Enter` sends, `Alt+Enter` starts a new line, `PageUp` and `PageDown` scroll, `Ctrl+C` stops the answer, `Esc` goes back to the page and a second `Esc` closes the chat.
+
+| Command | What it does |
+| --- | --- |
+| `/morning` | Plans today in three steps |
+| `/week` | Looks back at the week and saves your review |
+| `/new` | Starts a new conversation |
+| `/agent` | Chooses who answers: `claude`, `opencode`, `claude-api`, `api` or `local` |
+| `/model` | Chooses the model |
+| `/settings` | Opens the same settings as `s` |
+
+The adapter for Claude Code:
+
+```sh
+npm install --prefix ~/.local/share/life/agents/claude @agentclientprotocol/claude-agent-acp
+```
+
+What the assistant reads to answer you, including health and money, goes where the table says. Claude Code and OpenCode also keep their own history of the conversation.
+
+With the Claude API, Life uses Claude Opus 5.6 unless you choose another model. When Claude declines a question for safety reasons, the API may answer it with another Claude model.
+
+### Assistants outside Life
+
+Claude Desktop, Claude Code and other apps can work with your days too:
+
+```sh
+life mcp --setup
+```
+
+prints what to copy into each app and changes nothing itself. The app gets the same tools as the assistant in Life, and nothing else of your computer from Life. An assistant that runs commands can use `life` itself: tell it to begin with `life context` and `life guide`, and to put `--llm` into every command that changes something.
+
+- Small things are saved at once, as in the chat.
+- Money, goals, deletions and the other big changes wait for you. The Cockpit says so first under "Needs you", every page shows `1 change waits ga` in the last line, and `life due` tells it too. Life never opens the question by itself.
+- `ga` opens it: what would change, in plain words and made from your data of this moment. Text of the change stands behind a bar `│`; what stands outside the bar is said by Life. The name of the app is what the app calls itself.
+
+| Key | What it does |
+| --- | --- |
+| `Enter` | Saves exactly what the window shows, and one `u` takes it back. It works once the question has been open for a moment, and a held key answers one question only |
+| `r` | Refuses. A line opens for a reason such as `it was 13.50`; `Enter` refuses with or without words, `Esc` goes back. `u` right after it takes the refusal back |
+| `l` | Goes to the next question |
+| `Esc` | Later: the window closes and all keep waiting. A click beside the window and the back button do the same |
+| `j` `k` | Scroll a long one |
+
+If the change is another one by the time you press `Enter`, nothing is saved and the window shows it anew. Two equal requests are two questions, unless the app only sent the same one again.
+
+A question waits 7 days on the computer where it was asked. `life waiting` lists what waits and tells what became of it, but only Life itself can say yes. An assistant can undo only its own small changes while they are the last one, never yours, never those of another assistant and never one you approved. A question that still waits it can take back.
+
+What the app reads goes to the company behind its model. The general account, `life context`, leaves money and health out and says so; they are told when they are asked for by name. `life find` names what it found there without the sums. This goes by the kind of a record: a task called "Pay back Marta 200" is a task. Other programs that run as you can write to `~/life` without Life, so all this stops mistakes, not an attacker.
