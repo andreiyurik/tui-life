@@ -5,7 +5,7 @@ mod panel;
 mod typing;
 
 pub use birth::{Birth, BirthQuestion, Born, DayOffer};
-pub use life::{Life, LifeError, Measured, Reminder};
+pub use life::{Life, LifeError, Measured, Reminder, Said, StepBack};
 pub use moment::*;
 pub use panel::*;
 pub use typing::*;

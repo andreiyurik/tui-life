@@ -23,6 +23,11 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
@@ -35,6 +40,16 @@ import app.life.panel.ui.theme.LifeTheme
 import app.life.panel.ui.theme.Shape
 import app.life.panel.ui.theme.Space
 import app.life.panel.ui.theme.Type
+
+private val Enters = setOf(Key.Enter, Key.NumPadEnter)
+
+private fun Modifier.onEnter(onDone: (() -> Unit)?) = if (onDone == null) this else onPreviewKeyEvent { event ->
+    val isEnter = event.key in Enters
+    if (isEnter && event.type == KeyEventType.KeyDown && event.nativeKeyEvent.repeatCount == 0) onDone()
+    isEnter
+}
+
+private fun TextFieldValue.inOneLine() = if ('\n' in text) copy(text = text.replace('\n', ' ')) else this
 
 @Composable
 fun LifeField(
@@ -58,11 +73,12 @@ fun LifeField(
     BasicTextField(
         value = shown,
         onValueChange = {
-            kept = it
-            if (it.text != text) onChange(it.text)
+            kept = if (onDone == null) it else it.inOneLine()
+            if (kept.text != text) onChange(kept.text)
         },
         modifier = modifier
             .fillMaxWidth()
+            .onEnter(onDone)
             .focusRequester(focus)
             .onFocusChanged { isFocused = it.isFocused }
             .semantics { contentDescription = label },
@@ -78,7 +94,7 @@ fun LifeField(
             Box(
                 Modifier
                     .background(palette.base, Shape.field)
-                    .border(2.dp, if (isFocused) palette.accent else palette.faint, Shape.field)
+                    .border(Space.border, if (isFocused) palette.accent else palette.faint, Shape.field)
                     .heightIn(min = minHeight)
                     .padding(Space.wide),
                 contentAlignment = if (minHeight > 58.dp) Alignment.TopStart else Alignment.CenterStart,

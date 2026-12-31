@@ -1,4 +1,4 @@
-use super::{EntryLine, LineKind, count};
+use super::{EntryLine, count};
 use jiff::civil::Date;
 use life_core::Snapshot;
 use life_core::calendar::{Plan, PlanKind};
@@ -16,7 +16,6 @@ pub struct DayMarks {
 
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
 pub struct DueLine {
-    pub kind: LineKind,
     pub text: String,
     pub is_expected: bool,
     pub bill: Option<String>,
@@ -48,7 +47,6 @@ impl DayMarks {
 impl DayPage {
     pub(crate) fn of(day: Date, entries: &[Entry], golden: Option<String>, data: &Snapshot) -> Self {
         let dues = data.calendar.due_on(day).map(|plan| DueLine {
-            kind: if plan.kind == PlanKind::Bill { LineKind::Bill } else { LineKind::Deadline },
             text: plan.text.clone(),
             is_expected: plan.expected,
             bill: (plan.kind == PlanKind::Bill && !plan.expected).then(|| plan.reference.clone()),

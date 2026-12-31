@@ -25,9 +25,14 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -60,12 +65,17 @@ private const val TURN = 160
 @Composable
 fun LifeScreen(desk: LifeDesk) {
     val shown by desk.shown.collectAsStateWithLifecycle()
+    KeepCurrent(desk)
+    key(shown.showsSamples) { DataSetScreen(desk, shown) }
+}
+
+@Composable
+private fun DataSetScreen(desk: LifeDesk, shown: Shown) {
     val route = rememberRoute()
-    val remind = rememberReminderSwitch(desk)
+    val remind = rememberReminderSwitch(desk, route)
     val actions = remember(desk, route, remind) { LifeActions(desk, route, remind) }
     val messages = remember { SnackbarHostState() }
-    KeepCurrent(desk)
-    TellNotices(desk, messages)
+    TellNotices(desk, route, messages)
     BackHandler(route.canGoBack, route::back)
 
     val isWholeScreen = route.stop.isWholeScreen
@@ -80,10 +90,8 @@ fun LifeScreen(desk: LifeDesk) {
             val (panel, now) = shown.panel to shown.now
             shown.failure?.let { FailurePage(it) }
             if (panel != null && now != null) Pages(shown, panel, now, actions)
-            SnackbarHost(messages, Modifier.align(Alignment.BottomCenter)) { message ->
-                Snackbar(message, shape = Shape.field)
-            }
         }
+        SnackbarHost(messages, Modifier.widthIn(max = Space.widest)) { message -> Snackbar(message, shape = Shape.field) }
         if (shown.panel != null && !isWholeScreen) LifeBar(route)
     }
     shown.panel?.let { panel -> route.sheet?.let { OpenSheet(it, panel, shown, actions) } }
@@ -93,13 +101,19 @@ fun LifeScreen(desk: LifeDesk) {
 private fun Pages(shown: Shown, panel: Panel, now: NowPage, actions: LifeActions) {
     val route = actions.route
     val states = rememberSaveableStateHolder()
+    var opened by rememberSaveable { mutableStateOf(route.places.map(Place::toString)) }
+    LaunchedEffect(route.places) {
+        val open = route.places.map(Place::toString)
+        (opened - open.toSet()).forEach(states::removeState)
+        opened = open
+    }
     AnimatedContent(
-        route.depth to route.stop,
+        route.places.last(),
         transitionSpec = { fadeIn(tween(TURN)) togetherWith fadeOut(tween(TURN)) },
         label = "page",
-    ) { (depth, stop) ->
-        states.SaveableStateProvider("$depth $stop") {
-            Column(Modifier.fillMaxSize()) { PageAt(stop, shown, panel, now, actions) }
+    ) { place ->
+        states.SaveableStateProvider(place.toString()) {
+            Column(Modifier.fillMaxSize()) { PageAt(place.stop, shown, panel, now, actions) }
         }
     }
 }
@@ -112,7 +126,7 @@ private fun ColumnScope.PageAt(stop: Stop, shown: Shown, panel: Panel, now: NowP
         is Stop.Goal -> GoalPage(panel.goals.big.find { it.reference == stop.reference }, actions)
         Stop.NewGoal -> NewGoalPage(actions)
         Stop.Signs -> SignsPage(actions)
-        is Stop.Born -> BornPage(panel.goals.big.find { it.reference == stop.reference }, actions)
+        is Stop.Born -> BornPage(panel.goals.big.find { it.reference == stop.reference }, stop.change, actions)
         Stop.Days -> DaysPage(panel, actions)
         Stop.Money -> MoneyPage(panel.money, panel.today, actions)
         Stop.Health -> HealthPage(panel.health, actions)

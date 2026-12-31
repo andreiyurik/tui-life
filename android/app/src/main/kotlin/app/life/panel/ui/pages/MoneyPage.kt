@@ -19,7 +19,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.unit.dp
 import app.life.core.AccountLine
 import app.life.core.BillLine
 import app.life.core.MoneyPage
@@ -37,6 +36,7 @@ import app.life.panel.ui.parts.Rule
 import app.life.panel.ui.parts.SectionHead
 import app.life.panel.ui.parts.ahead
 import app.life.panel.ui.theme.LifeTheme
+import app.life.panel.ui.theme.Size
 import app.life.panel.ui.theme.Space
 import app.life.panel.ui.theme.TextNoLargerThan
 import app.life.panel.ui.theme.Type
@@ -107,7 +107,7 @@ private fun AllYouOwn(netWorth: String, accounts: List<AccountLine>) {
     ) {
         Text("All you own", Modifier.weight(1f), style = Type.strong, color = palette.bright)
         Text(netWorth, style = Type.sum, color = palette.bright)
-        Picture(if (isOpen) Icons.Down else Icons.Next, palette.muted, size = 18.dp)
+        Picture(if (isOpen) Icons.Down else Icons.Next, palette.muted, size = Size.smallIcon)
     }
     if (isOpen) LinesOf(accounts) { FactRow(it.title, it.balance) }
 }

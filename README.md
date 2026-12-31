@@ -821,7 +821,7 @@ The phone shows what matters now and takes one line at a time. It has two places
 - **Today**: the time left in the day with the light of the sun, the golden hour, the next event, the one thing to do, habits, money left and weight.
 - **Goals**: every big goal as a mountain with its sign and its next step. A new goal takes four short questions.
 
-Days, Money and Health open with one tap from Today. Books and films, the look back at the week, the city for sun times, the daily reminder and undo are in the menu. Every tap that saves can be undone.
+Days, Money and Health open with one tap from Today. Books and films, the look back at the week, the city for sun times, the daily reminder and undo are in the menu. Every tap that changes your data can be undone.
 
 It installs on Android 9 or newer and is tested on Android 17. It has no internet permission, so its data stays on the phone until sync exists. The data uses the same `events/<device>/<year-month>.jsonl` files, and data from older versions of the app opens unchanged.
 

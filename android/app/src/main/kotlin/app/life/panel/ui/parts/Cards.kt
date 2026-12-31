@@ -22,7 +22,7 @@ import app.life.panel.ui.theme.Type
 @Composable
 fun DecisionCard(
     modifier: Modifier = Modifier,
-    inside: PaddingValues = PaddingValues(horizontal = Space.side, vertical = 18.dp),
+    inside: PaddingValues = PaddingValues(horizontal = Space.side, vertical = Space.card),
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val palette = LifeTheme.palette

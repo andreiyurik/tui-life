@@ -22,6 +22,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -65,7 +66,6 @@ fun MonthPicker(
     today: LocalDate,
     chosen: LocalDate,
     onChoose: (LocalDate) -> Unit,
-    head: @Composable (title: String, turns: @Composable RowScope.() -> Unit) -> Unit,
 ) {
     val origin = YearMonth.from(today)
     fun pageOf(day: LocalDate) = MONTHS_EACH_WAY + ChronoUnit.MONTHS.between(origin, YearMonth.from(day)).toInt()
@@ -73,7 +73,7 @@ fun MonthPicker(
     val pager = rememberPagerState(pageOf(chosen)) { MONTHS_EACH_WAY * 2 + 1 }
     val byDay = marks.associateBy { it.day }
     LaunchedEffect(chosen) { pager.animateScrollToPage(pageOf(chosen)) }
-    head(monthAt(pager.currentPage).title()) { Turns(pager, pageOf(today)) }
+    MonthTurns(monthAt(pager.currentPage).title(), pager, pageOf(today))
     TextNoLargerThan(LARGEST_DAY) {
         Column(Modifier.padding(horizontal = Space.gap)) {
             Row(Modifier.clearAndSetSemantics {}) {
@@ -112,15 +112,35 @@ fun MonthPicker(
 }
 
 @Composable
-private fun RowScope.Turns(pager: PagerState, pageOfToday: Int) {
+private fun MonthTurns(title: String, pager: PagerState, pageOfToday: Int) {
+    val palette = LifeTheme.palette
     val scope = rememberCoroutineScope()
     fun turnTo(page: Int) {
         scope.launch { pager.animateScrollToPage(page) }
     }
-    if (pager.currentPage != pageOfToday) LinkButton("Today", { turnTo(pageOfToday) }, spoken = "This month")
-    IconButton(Icons.Back, "Previous month", { turnTo(pager.currentPage - 1) })
-    IconButton(Icons.Next, "Next month", { turnTo(pager.currentPage + 1) })
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = Space.gap, vertical = Space.tiny),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        TurnButton(Icons.Earlier, "Previous month") { turnTo(pager.currentPage - 1) }
+        Row(
+            Modifier.weight(1f),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(title, Modifier.weight(1f, fill = false), style = Type.head, color = palette.bright)
+            if (pager.currentPage != pageOfToday) {
+                LinkButton("Today", { turnTo(pageOfToday) }, spoken = "This month")
+            }
+        }
+        TurnButton(Icons.Next, "Next month") { turnTo(pager.currentPage + 1) }
+    }
 }
+
+@Composable
+private fun TurnButton(icon: ImageVector, spoken: String, onTurn: () -> Unit) =
+    IconButton(icon, spoken, onTurn, Modifier.background(LifeTheme.palette.selection, Shape.round))
 
 @Composable
 private fun RowScope.DayCell(
@@ -138,7 +158,7 @@ private fun RowScope.DayCell(
         Modifier
             .weight(1f)
             .selectable(isChosen, role = Role.Button, onClick = onChoose)
-            .heightIn(min = 54.dp)
+            .heightIn(min = Space.shortRow)
             .semantics { contentDescription = spoken.joinToString(", ") },
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
@@ -147,7 +167,7 @@ private fun RowScope.DayCell(
             Modifier
                 .size(38.dp)
                 .background(if (isChosen) palette.accent else Color.Transparent, Shape.round)
-                .then(if (isToday) Modifier.border(2.dp, palette.accent, Shape.round) else Modifier),
+                .then(if (isToday) Modifier.border(Space.border, palette.accent, Shape.round) else Modifier),
             contentAlignment = Alignment.Center,
         ) {
             Text(
@@ -163,6 +183,6 @@ private fun RowScope.DayCell(
             )
         }
         val dot = if (marks?.hasSomethingAhead() == true) palette.accent else Color.Transparent
-        Box(Modifier.padding(top = 3.dp).size(6.dp).background(dot, Shape.round))
+        Box(Modifier.padding(top = Space.hair).size(6.dp).background(dot, Shape.round))
     }
 }

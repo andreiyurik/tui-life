@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
 pub struct HealthPage {
+    pub weight_name: String,
     pub measures: Vec<MeasureLine>,
     pub fields: Vec<MeasureField>,
     pub facts: Vec<Fact>,
@@ -81,8 +82,9 @@ impl HealthPage {
         };
         let measures = health.weight.iter().chain(&health.tape);
         Self {
+            weight_name: WEIGHT.to_owned(),
             measures: measures.map(MeasureLine::of).collect(),
-            fields: std::iter::once(field("weight", "kg"))
+            fields: std::iter::once(field(WEIGHT, "kg"))
                 .chain(TAPE_MEASURES.iter().map(|name| field(name, "cm")))
                 .collect(),
             facts: facts(health),

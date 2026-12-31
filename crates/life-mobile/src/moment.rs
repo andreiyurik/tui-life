@@ -1,11 +1,12 @@
+use jiff::ToSpan;
 use jiff::civil::{Date, Time};
 use jiff::tz::{Offset, TimeZone};
-use jiff::{Timestamp, ToSpan};
 use life_core::Snapshot;
 use life_core::day_left::{DayLeft, share_of_day};
 use life_core::daylight::Light;
 use life_core::hours::clock;
 use life_core::light_of_day::{LightOfDay, Piece, Told};
+use life_core::one_thing;
 use life_core::place::{Cities, Found, Place};
 
 const HOURS_SHOWN: [i32; 5] = [9, 12, 15, 18, 21];
@@ -30,11 +31,6 @@ impl Moment {
     fn time(&self) -> Time {
         let minute = self.minute.clamp(0, 24 * 60 - 1);
         Time::midnight().wrapping_add(minute.minutes())
-    }
-
-    fn timestamp(&self) -> Timestamp {
-        let moment = self.day.to_datetime(self.time()).to_zoned(self.zone());
-        moment.map(|moment| moment.timestamp()).unwrap_or_default()
     }
 }
 
@@ -152,12 +148,6 @@ fn clock_of(minute: i32) -> String {
     clock(minute.unsigned_abs())
 }
 
-fn golden_line(light: &LightOfDay, now: Timestamp) -> Option<String> {
-    let [_, _, line] = light.line_from_long_to_short(now);
-    let [_, time] = line.as_slice() else { return None };
-    Some(time.text.trim().to_owned())
-}
-
 impl NowPage {
     pub(crate) fn of(moment: &Moment, sky: &Sky, data: &Snapshot) -> Self {
         let day = DayLeft::of(&data.today.entries, &data.today.from_last_night, moment.time());
@@ -174,8 +164,8 @@ impl NowPage {
             is_evening: day.is_evening(),
             is_sun_up: light.as_ref().is_some_and(|light| light.daylight.is_up_at(day.now)),
             question: match day.now {
-                ..MORNING_ENDS => "What is the one thing today?".to_owned(),
-                _ => "What is the one thing now?".to_owned(),
+                ..MORNING_ENDS => one_thing::ASKS_TODAY.to_owned(),
+                _ => one_thing::ASKS_NOW.to_owned(),
             },
             bands: light.iter().flat_map(|light| light.pieces(day.now)).map(Band::from).collect(),
             events: on_the_dial
@@ -188,7 +178,7 @@ impl NowPage {
             hours: HOURS_SHOWN
                 .map(|hour| HourMark { at: share_of_day(hour * 60), text: format!("{hour:02}") })
                 .to_vec(),
-            golden: light.as_ref().and_then(|light| golden_line(light, moment.timestamp())),
+            golden: light.as_ref().and_then(|light| light.golden_hour_told_after(day.now)),
             next: next
                 .into_iter()
                 .map(|one| NextEvent { title: one.title, time: clock_of(one.at), told: one.when })

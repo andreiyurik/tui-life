@@ -30,7 +30,7 @@ fun GoalRange(goals: List<BigGoalLine>, modifier: Modifier = Modifier) {
     Canvas(modifier) {
         drawSky(palette, size.height, size.height * 0.42f)
         val mountains = goals.mapIndexed { index, goal -> goal to mountainInRange(goal, index, goals.size) }
-        val farFirst = mountains.indices.sortedByDescending { TopsInTheRange[it % TopsInTheRange.size] }.reversed()
+        val farFirst = mountains.indices.sortedBy { TopsInTheRange[it % TopsInTheRange.size] }
         farFirst.map(mountains::get).forEach { (goal, mountain) ->
             val mist = if (goal.isWaiting) WAITING_MIST else 0f
             mountain.draw(this, palette, palette.hue(goal.hue), goal.share.toFloat(), mist)

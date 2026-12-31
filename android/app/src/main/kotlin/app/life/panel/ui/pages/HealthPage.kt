@@ -58,13 +58,13 @@ private val LabelsOnTheBody = listOf(
 fun ColumnScope.HealthPage(health: HealthPage, actions: LifeActions) {
     val measure = { name: String -> actions.route.open(Sheet.Measure(name)) }
     val known = health.measures.associateBy { it.name }
-    val weight = known[WEIGHT]
-    val shownOnTheBody = LabelsOnTheBody.map { it.name } + WEIGHT
+    val weight = known[health.weightName]
+    val shownOnTheBody = LabelsOnTheBody.map { it.name } + health.weightName
     PageHead("Health", actions.route::back)
     PageBody {
-        if (weight == null) AskForWeight { measure(WEIGHT) }
+        if (weight == null) AskForWeight { measure(health.weightName) }
         Body(health, known, measure)
-        if (weight != null) WeightCard(weight) { measure(WEIGHT) }
+        if (weight != null) WeightCard(weight) { measure(health.weightName) }
         LinesOf(health.facts, Modifier.padding(top = Space.small)) { FactRow(it.title, it.value) }
         LinesOf(health.measures.filter { it.name !in shownOnTheBody }) { line ->
             FactRow(line.title, line.value, Modifier.clickable(role = Role.Button) { measure(line.name) })
@@ -100,7 +100,7 @@ private fun BodyLabel(title: String, value: String?, modifier: Modifier, align: 
                 .clip(Shape.field)
                 .clickable(onClickLabel = "Measure", role = Role.Button, onClick = onMeasure)
                 .width(112.dp)
-                .heightIn(min = 52.dp)
+                .heightIn(min = Space.shortRow)
                 .padding(horizontal = Space.small, vertical = Space.tiny),
         ) {
             Text(title, Modifier.fillMaxWidth(), style = Type.name, color = palette.muted, textAlign = align)
@@ -141,7 +141,7 @@ private fun WeightCard(weight: MeasureLine, onMeasure: () -> Unit) {
         Row(horizontalArrangement = Arrangement.spacedBy(Space.small), verticalAlignment = Alignment.Bottom) {
             Text(weight.value, Modifier.weight(1f), style = Type.total, color = palette.bright)
             weight.toGo?.let {
-                Text(it, Modifier.padding(bottom = 10.dp), style = Type.body, color = palette.text)
+                Text(it, Modifier.padding(bottom = Space.close), style = Type.body, color = palette.text)
             }
         }
         if (weight.points.size > 1 || weight.targetValue != null) WeightLine(weight)

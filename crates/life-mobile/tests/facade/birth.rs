@@ -32,12 +32,11 @@ fn a_big_goal_is_born_with_four_questions_and_undone_as_one() {
     assert_eq!(goes_on(&phone), BirthQuestion::FirstStep);
     answered(&phone, BirthQuestion::FirstStep, "Write to three owners");
     let born = phone.life.begin_big_goal(TODAY).unwrap();
-    assert_eq!(born.said, "New goal: Open a bakery");
     let goal = phone.panel().goals.big[0].clone();
     assert_eq!((goal.reference, goal.why.as_deref()), (born.goal, Some("Мой запах утра")));
     assert_eq!(goal.step.unwrap().text, "Write to three owners");
     assert_eq!(phone.life.birth(TODAY).unwrap().what, "");
-    phone.life.undo().unwrap();
+    assert_eq!(phone.life.undo(Some(born.change)).unwrap().text.split(':').next(), Some("Undone"));
     assert!(phone.panel().goals.big.is_empty() && phone.panel().home.others.is_empty());
 }
 
@@ -48,9 +47,9 @@ fn a_name_that_says_the_day_skips_that_question_and_back_shows_it() {
     let birth = answered(&phone, BirthQuestion::What, "Save 60000 usd by 2031");
     assert_eq!((birth.sign.as_str(), birth.by.as_deref()), ("bag", Some("by 2031")));
     assert_eq!(goes_on(&phone), BirthQuestion::Why);
-    assert_eq!(phone.life.go_back_in_birth(TODAY).unwrap().unwrap().at, BirthQuestion::ByWhen);
-    assert_eq!(phone.life.go_back_in_birth(TODAY).unwrap().unwrap().at, BirthQuestion::What);
-    assert_eq!(phone.life.go_back_in_birth(TODAY).unwrap(), None);
+    assert_eq!(phone.life.go_back_in_birth(TODAY).unwrap().at, BirthQuestion::ByWhen);
+    assert_eq!(phone.life.go_back_in_birth(TODAY).unwrap().at, BirthQuestion::What);
+    assert_eq!(phone.life.go_back_in_birth(TODAY).unwrap().at, BirthQuestion::What);
 }
 
 #[test]

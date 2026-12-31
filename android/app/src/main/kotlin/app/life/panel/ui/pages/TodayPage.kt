@@ -53,6 +53,7 @@ import app.life.panel.ui.parts.ButtonLook
 import app.life.panel.ui.parts.Buttons
 import app.life.panel.ui.parts.DecisionCard
 import app.life.panel.ui.parts.GoalName
+import app.life.panel.ui.parts.GoldenHourLine
 import app.life.panel.ui.parts.IconButton
 import app.life.panel.ui.parts.Icons
 import app.life.panel.ui.parts.LifeButton
@@ -68,6 +69,7 @@ import app.life.panel.ui.parts.brief
 import app.life.panel.ui.parts.struck
 import app.life.panel.ui.theme.LifeTheme
 import app.life.panel.ui.theme.Shape
+import app.life.panel.ui.theme.Size
 import app.life.panel.ui.theme.Space
 import app.life.panel.ui.theme.TextNoLargerThan
 import app.life.panel.ui.theme.Type
@@ -78,15 +80,19 @@ private const val LARGEST_HABIT = 1.3f
 private const val HABITS_IN_A_ROW = 4
 private const val HABITS_IN_A_ROW_OF_LARGE_TEXT = 2
 
-const val WEIGHT = "weight"
-
 @Composable
 fun ColumnScope.TodayPage(shown: Shown, panel: Panel, now: NowPage, actions: LifeActions) {
     val route = actions.route
     TodayHead(panel, actions)
     PageBody {
         DayArc(now) { TimeLeft(now) }
-        now.golden?.let { Golden(it) { route.open(Sheet.Place) } }
+        now.golden?.let {
+            val changePlace = Modifier
+                .fillMaxWidth()
+                .clickable(onClickLabel = "Change the place", role = Role.Button) { route.open(Sheet.Place) }
+                .heightIn(min = Space.touch)
+            GoldenHourLine(it, changePlace, Arrangement.Center)
+        }
         now.next.forEach { NextEventLine(it) { route.go(Stop.Days) } }
         if (panel.isEmpty) {
             FirstLines(onTake = { route.open(Sheet.Write(it)) }, onSamples = { actions.desk.showSamples(true) })
@@ -125,7 +131,7 @@ private fun TodayHead(panel: Panel, actions: LifeActions) {
                 style = Type.head,
                 color = palette.bright,
             )
-            Picture(Icons.Next, palette.muted, size = 18.dp)
+            Picture(Icons.Next, palette.muted, size = Size.smallIcon)
         }
         IconButton(Icons.More, "More", { actions.route.open(Sheet.Menu) })
     }
@@ -144,23 +150,6 @@ private fun TimeLeft(now: NowPage) = TextNoLargerThan(LARGEST_FIGURE) {
 }
 
 @Composable
-private fun Golden(told: String, onChangePlace: () -> Unit) {
-    val palette = LifeTheme.palette
-    FlowRow(
-        Modifier
-            .fillMaxWidth()
-            .clickable(onClickLabel = "Change the place", role = Role.Button, onClick = onChangePlace)
-            .heightIn(min = Space.touch)
-            .padding(horizontal = Space.side),
-        horizontalArrangement = Arrangement.spacedBy(Space.small, Alignment.CenterHorizontally),
-        verticalArrangement = Arrangement.Center,
-    ) {
-        Text("Golden hour", style = Type.link, color = palette.goldText)
-        Text(told, style = Type.note, color = palette.text)
-    }
-}
-
-@Composable
 private fun NextEventLine(event: NextEvent, onOpen: () -> Unit) {
     val palette = LifeTheme.palette
     Row(
@@ -169,7 +158,7 @@ private fun NextEventLine(event: NextEvent, onOpen: () -> Unit) {
             .clickable(onClickLabel = "Open the day", role = Role.Button, onClick = onOpen)
             .heightIn(min = Space.touch)
             .padding(horizontal = Space.side),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(Space.close),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(Modifier.size(width = 4.dp, height = 28.dp).background(palette.cool, Shape.round))
@@ -195,7 +184,7 @@ private fun FirstLines(onTake: (String) -> Unit, onSamples: () -> Unit) {
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(line, Modifier.weight(1f), style = Type.strong, color = palette.bright)
-                Picture(Icons.Next, palette.accent, size = 20.dp)
+                Picture(Icons.Next, palette.accent, size = Size.icon)
             }
         }
     }
@@ -210,26 +199,26 @@ private fun TheOneThing(home: Home, now: NowPage, actions: LifeActions) {
     val one = home.one
     val choose = { actions.route.open(Sheet.Choose) }
     if (one == null) {
-        if (home.offers.isEmpty()) return
-        DecisionCard(inside = PaddingValues(start = Space.gap, end = Space.gap, top = 18.dp, bottom = 10.dp)) {
+        if (home.offers.isEmpty()) return NothingPlanned(home, now, actions)
+        DecisionCard(inside = PaddingValues(start = Space.tiny, end = Space.gap, top = Space.card, bottom = Space.close)) {
             Text(
                 now.question,
-                Modifier.padding(horizontal = Space.small),
+                Modifier.padding(horizontal = Space.wide),
                 style = Type.question,
                 color = palette.bright,
             )
             home.offers.forEachIndexed { index, offer ->
                 if (index > 0) Rule()
-                OfferRow(offer, onChoose = { actions.chooseOne(offer.reference) })
+                OfferRow(offer, actions)
             }
         }
         return
     }
     DecisionCard {
         if (one.isDone) {
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(horizontalArrangement = Arrangement.spacedBy(Space.close), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.size(28.dp).background(palette.good, Shape.round), contentAlignment = Alignment.Center) {
-                    Picture(Icons.Check, palette.onAccent, size = 20.dp)
+                    Picture(Icons.Check, palette.onAccent, size = Size.icon)
                 }
                 Text(one.text, style = Type.question.struck(true), color = palette.muted)
             }
@@ -255,7 +244,7 @@ private fun TheOneThing(home: Home, now: NowPage, actions: LifeActions) {
             one.leadsTo?.let { GoalName(it) }
             one.late?.let { Text(it, style = Type.note, color = palette.warn) }
             Buttons(Modifier.padding(top = Space.small)) { each ->
-                LifeButton("Done", { actions.finish(one.reference) }, each, icon = Icons.Check)
+                LifeButton("Done", { actions.finishTheOneThing(one.reference) }, each, icon = Icons.Check)
                 if (now.isEvening || home.offers.isEmpty()) {
                     LifeButton("Tomorrow", { actions.putOff(one.reference) }, each, ButtonLook.Line)
                 } else {
@@ -263,6 +252,23 @@ private fun TheOneThing(home: Home, now: NowPage, actions: LifeActions) {
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun NothingPlanned(home: Home, now: NowPage, actions: LifeActions) {
+    val hasOtherPlans = home.others.isNotEmpty() || now.events.isNotEmpty() || now.next.isNotEmpty()
+    FlowRow(
+        Modifier.fillMaxWidth().padding(horizontal = Space.side),
+        horizontalArrangement = Arrangement.Center,
+        itemVerticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            if (hasOtherPlans) "Nothing else planned today" else "Nothing planned today",
+            style = Type.body,
+            color = LifeTheme.palette.muted,
+        )
+        LinkButton("Write one thing", { actions.route.open(Sheet.Write()) })
     }
 }
 
@@ -312,11 +318,11 @@ private data class Figure(val title: String, val value: String, val onOpen: () -
 
 @Composable
 private fun Figures(panel: Panel, actions: LifeActions) {
-    val weight = panel.health.measures.find { it.name == WEIGHT }
+    val weight = panel.health.measures.find { it.name == panel.health.weightName }
     val money = panel.money.figure
     val figures = listOfNotNull(
         Figure(money.title, money.value) { actions.route.go(Stop.Money) }.takeIf { panel.money.hasMoved },
-        weight?.let { Figure(it.title, it.value) { actions.route.open(Sheet.Measure(WEIGHT)) } },
+        weight?.let { Figure(it.title, it.value) { actions.route.open(Sheet.Measure(it.name)) } },
     )
     if (figures.isEmpty()) return
     val palette = LifeTheme.palette
@@ -344,14 +350,14 @@ private fun FigureTile(figure: Figure, modifier: Modifier) {
         modifier
             .clickable(role = Role.Button, onClick = figure.onOpen)
             .heightIn(min = 72.dp)
-            .padding(start = Space.side, end = Space.small, top = 10.dp, bottom = 10.dp),
+            .padding(start = Space.side, end = Space.small, top = Space.close, bottom = Space.close),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
             Text(figure.title, style = Type.name, color = palette.muted)
             Text(figure.value, style = Type.tile, color = palette.bright)
         }
-        Picture(Icons.Next, palette.muted, size = 18.dp)
+        Picture(Icons.Next, palette.muted, size = Size.smallIcon)
     }
 }
 

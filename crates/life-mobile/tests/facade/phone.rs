@@ -1,5 +1,5 @@
 use jiff::civil::{Date, date};
-use life_mobile::{DayPage, EntryLine, Life, Moment, NowPage, Panel};
+use life_mobile::{DayPage, EntryLine, Life, Moment, NowPage, Panel, Said};
 use std::sync::Arc;
 
 pub const TODAY: Date = date(2026, 12, 27);
@@ -36,7 +36,11 @@ impl Phone {
     }
 
     pub fn add_on(&self, text: &str, day: Date) -> String {
-        self.life.add(text.to_owned(), day, TODAY).unwrap()
+        self.life.add(text.to_owned(), day, TODAY).unwrap().text
+    }
+
+    pub fn undo(&self) -> Said {
+        self.life.undo(None).unwrap()
     }
 
     pub fn panel(&self) -> Panel {

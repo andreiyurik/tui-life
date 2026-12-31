@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -26,10 +27,12 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.max
+import androidx.compose.ui.unit.min
 import app.life.core.Stream
 import app.life.core.StreamKind
 import app.life.panel.ui.theme.LifeTheme
@@ -42,8 +45,13 @@ private val Bank = 9.dp
 private val LeastPitch = 48.dp
 private val GapOfSources = 18.dp
 private val Edge = 8.dp
+private val Pool = 44.dp
+private val NarrowPool = 24.dp
+private val LeastWater = 56.dp
 private const val WATER = 0.42f
 private const val DIMMED = 0.25f
+private const val MOST_FOR_SOURCES = 0.28f
+private const val LARGEST_PITCH = 1.6f
 
 private data class Bed(val stream: Stream, val color: Color, val width: Dp, val from: Dp, val to: Dp, val space: Dp)
 
@@ -55,6 +63,21 @@ private fun Palette.colorOf(stream: Stream): Color = when (stream.kind) {
 
 private fun widthOf(stream: Stream) = max(WholeWidth * stream.share.toFloat(), 2.dp)
 
+private val TitleStyle = Type.name.copy(fontWeight = FontWeight.SemiBold)
+private val SourceStyle = Type.amount.copy(fontWeight = FontWeight.Bold)
+
+@Composable
+private fun widthOf(streams: List<Stream>, most: Dp): Dp {
+    val measurer = rememberTextMeasurer()
+    val widest = streams.maxOfOrNull { stream ->
+        val amounts = listOfNotNull(stream.amount, stream.over, stream.budget)
+        val words = amounts.map { measurer.measure(it, SourceStyle) } + measurer.measure(stream.title, TitleStyle)
+        words.maxOf { it.size.width }
+    }
+    val width = with(LocalDensity.current) { (widest ?: 0).toDp() } + 1.dp
+    return min(width, most)
+}
+
 @Composable
 fun River(
     sources: List<Stream>,
@@ -62,16 +85,17 @@ fun River(
 ) {
     var chosen by rememberSaveable { mutableStateOf<String?>(null) }
     val palette = LifeTheme.palette
-    val pitch = LeastPitch * LocalDensity.current.fontScale.coerceIn(1f, 1.35f)
+    val pitch = LeastPitch * LocalDensity.current.fontScale.coerceIn(1f, LARGEST_PITCH)
     val fullHeight = max(
         branches.fold(Edge * 2) { height, stream -> height + max(widthOf(stream) + Space.wide, pitch) },
         sources.fold(Edge * 2) { height, stream -> height + max(widthOf(stream) + GapOfSources, pitch) },
     )
     BoxWithConstraints(Modifier.fillMaxWidth().height(fullHeight)) {
-        val isNarrow = maxWidth < 380.dp
-        val left = if (isNarrow) 96.dp else 108.dp
-        val trunk = left + 44.dp
-        val right = maxWidth - if (isNarrow) 144.dp else 160.dp
+        val left = Space.side + widthOf(sources, maxWidth * MOST_FOR_SOURCES) + Bank + Space.small
+        val trunk = left + if (maxWidth < Space.smallWindow) NarrowPool else Pool
+        val afterRight = Bank + Space.small
+        val names = widthOf(branches, maxWidth - Space.side - afterRight - LeastWater - trunk)
+        val right = maxWidth - Space.side - names - afterRight
         val trunkTop = (fullHeight - WholeWidth) / 2
         val incoming = bedsOf(sources, palette, trunkTop) { max(widthOf(it) + GapOfSources, pitch) }
             .centredIn(fullHeight)
@@ -87,11 +111,12 @@ fun River(
             }
         }
         incoming.forEach { bed ->
-            SourceName(bed.stream, palette, Modifier.offset(14.dp, bed.from + bed.width / 2 - 20.dp).width(left - 26.dp))
+            val place = Modifier.offset(Space.side, bed.from + bed.width / 2 - Space.side)
+            SourceName(bed.stream, palette, place.width(left - Space.side - Bank))
         }
         outgoing.forEach { bed ->
             val isChosen = chosen == bed.stream.title
-            Box(Modifier.offset(right + 14.dp, bed.from + bed.width / 2 - pitch / 2).width(maxWidth - right - 14.dp)) {
+            Box(Modifier.offset(right + afterRight, bed.from + bed.width / 2 - pitch / 2).width(names)) {
                 BranchName(bed.stream, isChosen, pitch) { chosen = if (isChosen) null else bed.stream.title }
             }
         }
@@ -149,7 +174,7 @@ private fun SourceName(stream: Stream, palette: Palette, modifier: Modifier) {
     Column(modifier) {
         Text(stream.title, style = Type.note, color = palette.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
         val color = if (stream.kind == StreamKind.INCOME) palette.good else palette.muted
-        Text(stream.amount, style = Type.amount.copy(fontWeight = FontWeight.Bold), color = color)
+        Text(stream.amount, style = SourceStyle, color = color)
     }
 }
 
@@ -159,12 +184,16 @@ private fun BranchName(stream: Stream, isChosen: Boolean, height: Dp, onChoose: 
     val over = stream.over
     val amount = if (isChosen) stream.budget ?: stream.amount else over ?: stream.amount
     Column(
-        Modifier.clickable(role = Role.Button, onClick = onChoose).fillMaxWidth().height(height),
+        Modifier
+            .clickable(role = Role.Button, onClick = onChoose)
+            .fillMaxWidth()
+            .height(height)
+            .wrapContentHeight(unbounded = true),
         verticalArrangement = Arrangement.Center,
     ) {
         Text(
             stream.title,
-            style = Type.name.copy(fontWeight = FontWeight.SemiBold),
+            style = TitleStyle,
             color = if (stream.kind == StreamKind.STAYS) palette.good else palette.bright,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -173,7 +202,7 @@ private fun BranchName(stream: Stream, isChosen: Boolean, height: Dp, onChoose: 
             amount,
             style = Type.amount,
             color = if (over == null) palette.muted else palette.bad,
-            maxLines = 1,
+            maxLines = if (isChosen) 2 else 1,
             overflow = TextOverflow.Ellipsis,
         )
     }

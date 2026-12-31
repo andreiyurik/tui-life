@@ -5,6 +5,8 @@ import app.life.core.LifeException
 import app.life.core.Moment
 import app.life.core.NowPage
 import app.life.core.Panel
+import app.life.core.Said
+import app.life.core.StepBack
 import app.life.panel.reminder.Reminders
 import java.time.LocalDate
 import java.time.ZonedDateTime
@@ -12,17 +14,16 @@ import java.time.temporal.ChronoField
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private const val SECONDS_IN_A_MINUTE = 60
+private const val SECOND_TAP = 300L
 
 data class Shown(
     val panel: Panel? = null,
@@ -32,9 +33,9 @@ data class Shown(
     val failure: String? = null,
 )
 
-enum class StepBack { None, Undo, Redo }
+class Notice(val text: String, val back: StepBack = StepBack.Nothing)
 
-data class Notice(val text: String, val stepBack: StepBack = StepBack.None)
+class Visit(val number: Int, val isInSamples: Boolean)
 
 fun ZonedDateTime.toMoment() = Moment(
     day = toLocalDate(),
@@ -51,40 +52,86 @@ class LifeDesk(
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val oneAtATime = Dispatchers.IO.limitedParallelism(1)
-    private val shownNow = MutableStateFlow(Shown())
-    private val told = Channel<Notice>(Channel.BUFFERED)
+    private val shownNow = MutableStateFlow(Shown(showsSamples = settings.showsSamples))
+    private val noticeNow = MutableStateFlow<Notice?>(null)
+    private val beingDone = mutableSetOf<Any>()
+
+    var visit = Visit(0, settings.showsSamples)
+        private set
 
     val shown: StateFlow<Shown> = shownNow.asStateFlow()
-    val notices: Flow<Notice> = told.receiveAsFlow()
+    val notice: StateFlow<Notice?> = noticeNow.asStateFlow()
 
     fun refresh() {
         scope.launch { load() }
     }
 
-    suspend fun <Answer> ask(question: (Life, Moment) -> Answer): Answer =
-        withContext(oneAtATime) { question(current(), clock().toMoment()) }
+    suspend fun <Answer> ask(question: (Life, Moment) -> Answer): Answer = visit.let { here ->
+        withContext(oneAtATime) { question(lifeOf(here), clock().toMoment()) }
+    }
+
+    fun once(what: Any, work: suspend () -> Unit) {
+        if (!beingDone.add(what)) return
+        scope.launch {
+            work()
+            delay(SECOND_TAP)
+            beingDone.remove(what)
+        }
+    }
 
     fun act(
+        what: Any,
         onDone: () -> Unit = {},
         onRefused: (String) -> Unit = ::tell,
-        isQuiet: Boolean = false,
-        work: (Life, LocalDate) -> String,
-    ) = run(StepBack.Undo, onDone, onRefused, isQuiet, work)
+        work: (Life, LocalDate) -> Said,
+    ) = carryOut(what, work, onRefused) { said ->
+        noticeNow.value = Notice(said.text, said.back)
+        onDone()
+    }
 
-    fun undo(onDone: () -> Unit = {}) = run(StepBack.Redo, onDone) { life, _ -> life.undo() }
+    fun <Answer> carryOut(
+        what: Any,
+        work: (Life, LocalDate) -> Answer,
+        onRefused: (String) -> Unit,
+        onDone: (Answer) -> Unit,
+    ) {
+        val here = visit
+        once(what) {
+            val then: () -> Unit = try {
+                val answer = ask { life, moment -> work(life, moment.day) };
+                { onDone(answer) }
+            } catch (error: LifeException.Refused) {
+                { onRefused(error.reason) }
+            }
+            load()
+            if (here === visit) then()
+        }
+    }
 
-    fun redo() = run(StepBack.Undo) { life, _ -> life.redo() }
+    fun undo(change: String? = null, onDone: () -> Unit = {}) =
+        act(StepBack::class, onDone) { life, _ -> life.undo(change) }
+
+    fun step(back: StepBack) = when (back) {
+        is StepBack.Undo -> undo(back.change)
+        is StepBack.Redo -> act(StepBack::class) { life, _ -> life.redo(back.change) }
+        StepBack.Nothing -> Unit
+    }
 
     fun tell(text: String) {
-        told.trySend(Notice(text))
+        noticeNow.value = Notice(text)
+    }
+
+    fun forget(notice: Notice?) {
+        noticeNow.compareAndSet(notice, null)
     }
 
     fun showSamples(isShown: Boolean) {
+        visit = Visit(visit.number + 1, isShown)
+        settings.showsSamples = isShown
+        noticeNow.value = null
+        shownNow.value = Shown(showsSamples = isShown, reminder = settings.reminder)
         scope.launch {
-            withContext(oneAtATime) {
-                if (!isShown) vault.forgetSample()
-                settings.showsSamples = isShown
-            }
+            withContext(oneAtATime) { if (!isShown) vault.forgetSample() }
             load()
         }
     }
@@ -95,39 +142,17 @@ class LifeDesk(
         shownNow.update { it.copy(reminder = choice) }
     }
 
-    private fun run(
-        stepBack: StepBack,
-        onDone: () -> Unit = {},
-        onRefused: (String) -> Unit = ::tell,
-        isQuiet: Boolean = false,
-        work: (Life, LocalDate) -> String?,
-    ) {
-        scope.launch {
-            try {
-                val said = ask { life, moment -> work(life, moment.day) }
-                load()
-                if (!isQuiet) told.send(if (said == null) Notice("Nothing to change") else Notice(said, stepBack))
-                onDone()
-            } catch (error: LifeException.Refused) {
-                load()
-                onRefused(error.reason)
-            }
-        }
-    }
-
-    private fun current(): Life =
-        if (settings.showsSamples) vault.sample(clock().toLocalDate()) else vault.real()
+    private fun lifeOf(visit: Visit): Life =
+        if (visit.isInSamples) vault.sample(clock().toLocalDate()) else vault.real()
 
     private suspend fun load() {
-        shownNow.value = withContext(oneAtATime) {
-            val shown = Shown(showsSamples = settings.showsSamples, reminder = settings.reminder)
-            try {
-                val moment = clock().toMoment()
-                val life = current()
-                shown.copy(panel = life.panel(moment.day), now = life.now(moment))
-            } catch (error: LifeException.Refused) {
-                shown.copy(failure = error.reason)
-            }
+        val here = visit
+        val shown = Shown(showsSamples = here.isInSamples, reminder = settings.reminder)
+        val read = try {
+            ask { life, moment -> shown.copy(panel = life.panel(moment.day), now = life.now(moment)) }
+        } catch (error: LifeException.Refused) {
+            shown.copy(failure = error.reason)
         }
+        if (here === visit) shownNow.value = read
     }
 }
