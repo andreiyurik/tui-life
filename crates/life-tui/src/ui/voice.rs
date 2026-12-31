@@ -17,7 +17,9 @@ const LONGEST_START: Duration = Duration::from_secs(5);
 const LONGEST_FAREWELL: Duration = Duration::from_secs(2);
 const LONGEST_LISTENING: Duration = Duration::from_secs(600);
 const LONGEST_WRITING: Duration = Duration::from_secs(120);
-const LISTENING: &str = "● Listening. The words come here when you stop, Esc throws them away";
+const LISTENING: &str = "● Listening. End it with your dictation key, or Esc throws it away";
+const LISTENING_AFTER_SPACE: &str =
+    "● Listening. Space ends it and the words come here, Esc throws them away";
 const WRITING: &str = "Writing it down";
 const NOTHING_CAME: &str = "Nothing was heard. Say it once more or type it";
 const VOXTYPE_IS_GONE: &str = "voxtype has stopped, so nothing was written. Type it here";
@@ -125,6 +127,10 @@ impl Ui {
     fn follow_the_voice(&self, phase: Phase) {
         let voice = &self.0.voice;
         let before = voice.phase.replace(phase);
+        let is_there = phase != Phase::Absent;
+        if is_there != self.0.screen.with(|screen| screen.hears_voxtype) {
+            self.0.screen.update(|screen| screen.hears_voxtype = is_there);
+        }
         if phase.is_busy() || before.is_busy() {
             voice.turn.set(voice.turn.get() + 1);
         }
@@ -372,10 +378,39 @@ impl Ui {
         let voice = &self.0.voice;
         match voice.phase.get() {
             phase if phase.is_busy() && voice.is_given_up.get() => None,
+            Phase::Listening if voice.file.borrow().is_some() => Some(LISTENING_AFTER_SPACE),
             Phase::Listening => Some(LISTENING),
             Phase::Writing => Some(WRITING),
             _ if text.trim().is_empty() => voice.outcome.get(),
             _ => None,
+        }
+    }
+
+    pub(super) fn what_space_does(&self, text: &str) -> Option<&'static str> {
+        let voice = &self.0.voice;
+        let is_new = *self.0.typing.borrow() == Typing::New;
+        match voice.phase.get() {
+            _ if !is_new || voice.is_given_up.get() => None,
+            Phase::Listening if voice.file.borrow().is_some() => Some("stop"),
+            Phase::Silent if text.is_empty() && !self.is_voice_arriving() => Some("speak"),
+            _ => None,
+        }
+    }
+
+    pub(super) fn speak_or_stop(&self) {
+        let voice = &self.0.voice;
+        self.look_before_a_key_acts();
+        match (voice.phase.get(), &voice.orders) {
+            (Phase::Listening, Some(orders)) => orders.stop(),
+            (Phase::Silent, _) => self.start_to_speak(),
+            _ => {}
+        }
+    }
+
+    pub(super) fn close_the_ear(&self) {
+        self.look_before_a_key_acts();
+        if self.is_voice_arriving() {
+            self.throw_the_voice_away();
         }
     }
 

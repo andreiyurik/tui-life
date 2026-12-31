@@ -236,6 +236,7 @@ pub struct Screen {
     pub reveal: f32,
     pub sweep: Option<(RowId, f32)>,
     pub help: bool,
+    pub hears_voxtype: bool,
     pub message: Option<Message>,
     pub is_line_below: bool,
     pub cover: Cover,
@@ -311,6 +312,7 @@ impl Screen {
             reveal: 1.0,
             sweep: None,
             help: false,
+            hears_voxtype: false,
             message: None,
             is_line_below: false,
             cover: Cover::Nothing,
@@ -1792,6 +1794,9 @@ impl Screen {
     }
 
     pub fn is_told(&self, told: Where) -> bool {
+        if told == Where::BesideVoxtype {
+            return self.hears_voxtype && !self.is_focused;
+        }
         told.holds(
             self.page,
             self.is_focused,

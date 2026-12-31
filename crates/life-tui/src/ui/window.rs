@@ -408,7 +408,9 @@ impl Ui {
             _ => words,
         };
         self.0.capture.input.placeholder(placeholder);
+        let speak = self.what_space_does(text);
         self.0.capture.window.update(|window| {
+            window.speak = speak;
             window.reading = Reading { understood, words };
             if !is_the_refused_one {
                 window.outcome = Outcome::Open;
@@ -462,7 +464,11 @@ impl Ui {
                     Some(Press::Enter) if ui.0.capture.list.with(SuggestionList::is_chosen) => ui.accept(),
                     Some(Press::Enter) => ui.submit(&ui.capture_text()),
                     Some(Press::More) => ui.offer_every_command(),
-                    Some(Press::Close) => ui.leave_capture(),
+                    Some(Press::Speak) => ui.speak_or_stop(),
+                    Some(Press::Close) => {
+                        ui.close_the_ear();
+                        ui.leave_capture();
+                    }
                     None => {}
                 }
             }

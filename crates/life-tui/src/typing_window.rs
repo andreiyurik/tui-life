@@ -43,6 +43,7 @@ pub enum Outcome {
 pub enum Press {
     Enter,
     More,
+    Speak,
     Close,
 }
 
@@ -67,6 +68,7 @@ pub struct TypingWindow {
     pub is_showing_more: bool,
     pub is_taking: bool,
     pub enter: &'static str,
+    pub speak: Option<&'static str>,
     pub drawn: f32,
     pub outcome: Outcome,
     presses: RefCell<Vec<(Area, Press)>>,
@@ -87,6 +89,7 @@ impl TypingWindow {
             is_showing_more: false,
             is_taking: false,
             enter: "save",
+            speak: None,
             drawn: REVEALED,
             outcome: Outcome::Open,
             presses: RefCell::default(),
@@ -147,10 +150,17 @@ impl TypingWindow {
         let enter = Area::new(2, y, width("Enter", does), 1);
         let close = width("Esc", "close");
         self.label(canvas, enter, ("Enter", does, Press::Enter));
-        self.label(canvas, Area::new(area.width - 2 - close, y, close, 1), ("Esc", "close", Press::Close));
-        if self.is_showing_more {
-            let more = Area::new(enter.right() + 1, y, width("Tab", "shows more"), 1);
-            self.label(canvas, more, ("Tab", "shows more", Press::More));
+        let close = Area::new(area.width - 2 - close, y, close, 1);
+        self.label(canvas, close, ("Esc", "close", Press::Close));
+        let more = self.is_showing_more.then_some(("Tab", "shows more", Press::More));
+        let speak = self.speak.map(|does| ("Space", does, Press::Speak));
+        let mut x = enter.right() + 1;
+        for (key, does, press) in more.into_iter().chain(speak) {
+            let place = Area::new(x, y, width(key, does), 1);
+            if place.right() < close.x {
+                self.label(canvas, place, (key, does, press));
+                x = place.right() + 1;
+            }
         }
     }
 

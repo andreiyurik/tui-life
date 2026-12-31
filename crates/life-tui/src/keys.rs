@@ -148,6 +148,7 @@ pub enum Where {
     OnCockpit,
     Elsewhere,
     WithHabits,
+    BesideVoxtype,
     InFocus,
     OutsideFocus,
 }
@@ -169,6 +170,7 @@ impl Where {
             Self::NotOnCalendar if is_focused => true,
             _ if is_focused => false,
             Self::OutsideFocus => true,
+            Self::BesideVoxtype => false,
             Self::OnTasks => page == Page::Tasks,
             Self::OnTimeline => page == Page::Tasks && is_timeline,
             Self::OnOtherViews => page == Page::Tasks && !is_timeline,
@@ -423,6 +425,7 @@ pub const SHORTCUTS: &[Shortcut] = &[
     on_calendar(Act::Fold, "z", "show the night hours"),
     outside(shortcut(Act::Focus, &["f"], "f", "focus, with a timer")),
     shortcut(Act::Add, &["a"], "a", "add anything"),
+    told(Where::BesideVoxtype, shortcut(Act::Add, &[], "a Space", "speak instead of typing")),
     with_next(told(Where::OnOtherViews, shortcut(Act::AddList, &["o"], "o", "new list"))),
     told(Where::OnOtherViews, shortcut(Act::AddFilter, &["shift+o"], "O", "new filter")),
     shortcut(Act::AddSubtask, &["shift+a"], "A", "add a subtask"),
