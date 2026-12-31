@@ -201,10 +201,18 @@ pub struct OldLaptop {
 
 impl OldLaptop {
     pub async fn stays() -> Self {
-        Self::speaking(LANGUAGE).await
+        Self::of(LANGUAGE, true).await
     }
 
     pub async fn speaking(language: &[u8]) -> Self {
+        Self::of(language, true).await
+    }
+
+    pub async fn silent_after_the_welcome() -> Self {
+        Self::of(LANGUAGE, false).await
+    }
+
+    async fn of(language: &[u8], is_answering: bool) -> Self {
         let endpoint = Endpoint::builder(presets::Minimal).relay_mode(RelayMode::Disabled);
         let endpoint = endpoint.alpns(vec![language.to_vec()]).bind().await.unwrap();
         let port = endpoint.bound_sockets().iter().find(|socket| socket.is_ipv4()).unwrap().port();
@@ -213,17 +221,20 @@ impl OldLaptop {
         tokio::spawn(async move {
             let Ok(connection) = staying.accept().await.unwrap().await else { return };
             while let Ok((send, recv)) = connection.accept_bi().await {
-                answer_as_before(Talk { send, recv }).await;
+                answer_as_before(Talk { send, recv }, is_answering).await;
             }
         });
         Self { code: code.parse().unwrap(), _endpoint: endpoint }
     }
 }
 
-async fn answer_as_before(mut talk: Talk) {
+async fn answer_as_before(mut talk: Talk, is_answering: bool) {
     let card = json!({ "name": "laptop", "at": [] });
     if talk.hear().await.unwrap()["say"] == "pair" {
         return talk.say(&json!({ "say": "welcome", "card": card })).await;
+    }
+    if !is_answering {
+        return sleep(PATIENCE).await;
     }
     talk.say(&json!({ "say": "sync", "card": card, "held": [] })).await;
     talk.say(&json!({ "say": "done", "added": 0 })).await;
