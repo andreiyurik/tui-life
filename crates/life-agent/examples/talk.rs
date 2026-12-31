@@ -1,9 +1,11 @@
 use life_agent::agent::{Agent, Connector, ToolServer};
-use life_agent::desk::{Answer, Desk, Note};
+use life_agent::desk::{Desk, Note};
 use life_agent::keys::Keys;
+use life_agent::on_this_computer::{DESK_VARIABLE, OnThisComputer};
+use life_agent::person::Answer;
 use life_agent::preferences::Preferences;
 use life_agent::session::{Report, Session};
-use life_agent::tools::{DESK_VARIABLE, Tools};
+use life_agent::tools::Tools;
 use life_core::{Author, Store, demo};
 use std::error::Error;
 use std::io;
