@@ -25,6 +25,7 @@ const BETWEEN_LOOKS_WHILE_BUSY: Timespec = Timespec { tv_sec: 0, tv_nsec: 500_00
 const BETWEEN_LOOKS_WITHOUT_NEWS: Duration = Duration::from_millis(100);
 const BETWEEN_LOOKS_AT_AN_ORDER: Duration = Duration::from_millis(5);
 const LONGEST_ORDER: Duration = Duration::from_secs(3);
+const LONGEST_GOODBYE: Duration = Duration::from_millis(500);
 const FOLLOWER: &str = "follow-voxtype";
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -156,6 +157,21 @@ impl Orders {
 
     pub fn cancel(&self) {
         self.give(vec!["cancel".into()], |_| {});
+    }
+
+    pub fn cancel_for_good(&self, file: &Path) {
+        let (tell, told) = channel();
+        self.give(vec!["cancel".into()], move |is_done| {
+            let _ = tell.send(is_done);
+        });
+        if told.recv_timeout(LONGEST_GOODBYE).is_err() {
+            let _ = self.voxtype.asked_to(["cancel".into()]).spawn();
+        }
+        let began = Instant::now();
+        while self.voxtype.phase().is_busy() && began.elapsed() < LONGEST_GOODBYE {
+            thread::sleep(BETWEEN_LOOKS_AT_AN_ORDER);
+        }
+        let _ = take_words(file);
     }
 
     fn give(&self, words: Vec<OsString>, told: impl FnOnce(bool) + Send + 'static) {
