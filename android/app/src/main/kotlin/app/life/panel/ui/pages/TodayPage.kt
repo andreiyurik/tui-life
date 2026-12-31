@@ -21,7 +21,6 @@ import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -40,7 +39,6 @@ import app.life.core.NeedLine
 import app.life.core.NextEvent
 import app.life.core.NowPage
 import app.life.core.Panel
-import app.life.core.firstLines
 import app.life.panel.data.ReminderChoice
 import app.life.panel.data.Shown
 import app.life.panel.ui.LifeActions
@@ -59,6 +57,7 @@ import app.life.panel.ui.parts.Icons
 import app.life.panel.ui.parts.LifeButton
 import app.life.panel.ui.parts.LinesOf
 import app.life.panel.ui.parts.LinkButton
+import app.life.panel.ui.parts.LinesToStartWith
 import app.life.panel.ui.parts.OfferRow
 import app.life.panel.ui.parts.PageBody
 import app.life.panel.ui.parts.Picture
@@ -66,6 +65,7 @@ import app.life.panel.ui.parts.Rule
 import app.life.panel.ui.parts.SectionHead
 import app.life.panel.ui.parts.TaskRow
 import app.life.panel.ui.parts.brief
+import app.life.panel.ui.parts.fadedWhileLeaving
 import app.life.panel.ui.parts.struck
 import app.life.panel.ui.theme.LifeTheme
 import app.life.panel.ui.theme.Shape
@@ -174,7 +174,7 @@ private fun FirstLines(onTake: (String) -> Unit, onSamples: () -> Unit) {
     DecisionCard(Modifier.padding(top = Space.small)) {
         Text("What is on your mind?", style = Type.question, color = palette.bright)
         Text("Write one line. Life puts it in its place.", style = Type.note, color = palette.text)
-        remember { firstLines() }.forEachIndexed { index, line ->
+        LinesToStartWith.forEachIndexed { index, line ->
             if (index > 0) Rule()
             Row(
                 Modifier
@@ -214,7 +214,7 @@ private fun TheOneThing(home: Home, now: NowPage, actions: LifeActions) {
         }
         return
     }
-    DecisionCard {
+    DecisionCard(Modifier.fadedWhileLeaving(one.reference)) {
         if (one.isDone) {
             Row(horizontalArrangement = Arrangement.spacedBy(Space.close), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.size(28.dp).background(palette.good, Shape.round), contentAlignment = Alignment.Center) {
@@ -244,7 +244,7 @@ private fun TheOneThing(home: Home, now: NowPage, actions: LifeActions) {
             one.leadsTo?.let { GoalName(it) }
             one.late?.let { Text(it, style = Type.note, color = palette.warn) }
             Buttons(Modifier.padding(top = Space.small)) { each ->
-                LifeButton("Done", { actions.finishTheOneThing(one.reference) }, each, icon = Icons.Check)
+                LifeButton("Done", { actions.finish(one.reference) }, each, icon = Icons.Check)
                 if (now.isEvening || home.offers.isEmpty()) {
                     LifeButton("Tomorrow", { actions.putOff(one.reference) }, each, ButtonLook.Line)
                 } else {

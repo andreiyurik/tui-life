@@ -1,6 +1,9 @@
 package app.life.panel
 
 import android.accessibilityservice.AccessibilityService
+import android.os.SystemClock
+import android.view.InputDevice
+import android.view.MotionEvent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
@@ -24,6 +27,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
 import java.time.LocalDate
 import java.time.ZoneId
+import kotlin.concurrent.thread
 import org.junit.rules.ExternalResource
 import org.junit.rules.RuleChain
 import org.junit.rules.TestRule
@@ -33,11 +37,14 @@ private const val SHORT_WAIT = 2_000L
 private const val NOTICE_STAYS = 11_000L
 private const val STILL_FOR = 120L
 private const val SAVING_TAKES = 1_500L
+private const val BETWEEN_TWO_TAPS = 200L
+private const val ONE_LOOK = 20L
 
 class Phone : ExternalResource() {
     val today: LocalDate = LocalDate.of(2026, 12, 27)
     val app: LifeApp
         get() = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as LifeApp
+    private val uiAutomation get() = InstrumentationRegistry.getInstrumentation().uiAutomation
     val compose = createEmptyComposeRule()
     val rules: TestRule = RuleChain.outerRule(this).around(compose)
     lateinit var scenario: ActivityScenario<MainActivity>
@@ -97,10 +104,14 @@ class Phone : ExternalResource() {
         fun reachable() = if (shows(isDialog())) button.and(hasAnyAncestor(isDialog())) else button
         wait("reach ${matcher.description}") { shows(reachable()) }
         val found = reachable()
-        val target = compose.onAllNodes(found).onFirst()
-        if (shows(found.and(hasAnyAncestor(hasScrollAction())))) target.performScrollTo()
+        bringOut(found)
+        compose.onAllNodes(found).onFirst().act()
+    }
+
+    private fun bringOut(found: SemanticsMatcher) {
+        val canScroll = shows(found.and(hasAnyAncestor(hasScrollAction())))
+        if (canScroll) compose.onAllNodes(found).onFirst().performScrollTo()
         waitUntilStill(found)
-        target.act()
     }
 
     private fun waitUntilStill(matcher: SemanticsMatcher) {
@@ -122,13 +133,65 @@ class Phone : ExternalResource() {
         Thread.sleep(SAVING_TAKES)
     }
 
+    fun tapTwiceInPlace(name: String) = tapTwiceInPlace(buttonNamed(name))
+
+    fun tapTwiceInPlace(button: SemanticsMatcher) {
+        wait("reach ${button.description}") { shows(button) }
+        bringOut(button)
+        tapAt(placeOf(button).let { listOf(it, it) })
+    }
+
+    fun tapQuickly(vararg names: String) {
+        val buttons = names.map(::buttonNamed)
+        buttons.forEach { button ->
+            wait("reach ${button.description}") { shows(button) }
+            bringOut(button)
+        }
+        tapAt(buttons.map(::placeOf))
+    }
+
+    private fun buttonNamed(name: String) = hasContentDescription(name, substring = true).and(hasClickAction())
+
+    private fun placeOf(button: SemanticsMatcher): Offset {
+        val seen = compose.onAllNodes(button).onFirst().fetchSemanticsNode()
+        check(!seen.boundsInRoot.isEmpty) { "${button.description} is out of the screen" }
+        return seen.boundsInRoot.center
+    }
+
+    private fun tapAt(places: List<Offset>) {
+        val finger = thread {
+            places.forEach { place ->
+                touch(MotionEvent.ACTION_DOWN, place)
+                touch(MotionEvent.ACTION_UP, place)
+                Thread.sleep(BETWEEN_TWO_TAPS)
+            }
+        }
+        while (finger.isAlive) letTheScreenLive(ONE_LOOK)
+        letTheScreenLive(SAVING_TAKES)
+    }
+
+    private fun letTheScreenLive(howLong: Long) {
+        val end = SystemClock.uptimeMillis() + howLong
+        while (SystemClock.uptimeMillis() < end) {
+            compose.waitForIdle()
+            Thread.sleep(ONE_LOOK)
+        }
+    }
+
+    private fun touch(action: Int, place: Offset) {
+        val now = SystemClock.uptimeMillis()
+        val event = MotionEvent.obtain(now, now, action, place.x, place.y, 0)
+        event.source = InputDevice.SOURCE_TOUCHSCREEN
+        check(uiAutomation.injectInputEvent(event, false))
+        event.recycle()
+    }
+
     fun tapExactly(text: String) = press(hasText(text))
 
     fun tapNamed(name: String) = press(hasContentDescription(name, substring = true))
 
     fun goBack() {
-        InstrumentationRegistry.getInstrumentation().uiAutomation
-            .performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
+        uiAutomation.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
         compose.waitForIdle()
     }
 

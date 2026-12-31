@@ -102,10 +102,11 @@ fun NewGoalPage(actions: LifeActions) {
         model.load()
         onStopOrDispose { model.keep() }
     }
-    BackHandler { model.goBack(route::back) }
+    val back = { actions.back { model.goBack(route::back) } }
+    BackHandler(onBack = back)
     val birth = state.birth ?: return
     val begin = { model.begin { born -> route.toGoals(Stop.Born(born.goal, born.change)) } }
-    BirthHead(birth, onBack = { model.goBack(route::back) }, onSave = begin)
+    BirthHead(birth, onBack = back, onSave = begin)
     BoxWithConstraints(Modifier.fillMaxSize()) {
         SceneAboveQuestion(
             maxHeight,
@@ -250,7 +251,7 @@ private fun ChangeSign(birth: Birth, onChange: () -> Unit) {
 @Composable
 fun SignsPage(actions: LifeActions) {
     val palette = LifeTheme.palette
-    val back = actions.route::back
+    val back: () -> Unit = actions::back
     val model = birthModel(actions)
     val state by model.state.collectAsStateWithLifecycle()
     LaunchedEffect(model) { model.load() }
@@ -278,14 +279,14 @@ fun SignsPage(actions: LifeActions) {
 }
 
 @Composable
-fun ColumnScope.BornPage(goal: BigGoalLine?, change: String, actions: LifeActions) {
+fun ColumnScope.BornPage(goal: BigGoalLine?, change: String?, actions: LifeActions) {
     val palette = LifeTheme.palette
     val route = actions.route
     if (goal == null) {
         LaunchedEffect(Unit) { route.toGoals() }
         return
     }
-    BackHandler { route.toGoals() }
+    BackHandler { actions.back { route.toGoals() } }
     Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
         Box(Modifier.padding(top = Space.side)) {
             BornScene(goal, Modifier.fillMaxWidth().height(MostScene))
@@ -301,6 +302,6 @@ fun ColumnScope.BornPage(goal: BigGoalLine?, change: String, actions: LifeAction
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         LifeButton("To the mountains", { route.toGoals() }, Modifier.fillMaxWidth())
-        LinkButton("Undo", { actions.desk.undo(change) { route.toGoals() } })
+        change?.let { LinkButton("Undo", { actions.desk.undo(it) { route.toGoals() } }) }
     }
 }

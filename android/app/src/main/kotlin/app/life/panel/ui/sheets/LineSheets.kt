@@ -34,6 +34,7 @@ import app.life.panel.ui.parts.OfferRow
 import app.life.panel.ui.parts.Problem
 import app.life.panel.ui.parts.Rule
 import app.life.panel.ui.parts.SheetTitle
+import app.life.panel.ui.parts.title
 import app.life.panel.ui.parts.told
 import app.life.panel.ui.theme.LifeTheme
 import app.life.panel.ui.theme.Space
@@ -104,7 +105,7 @@ fun EntrySheet(reference: String, today: LocalDate, actions: LifeActions) {
 @Composable
 fun MoveSheet(reference: String, panel: Panel, actions: LifeActions) {
     val today = panel.today
-    val move = { day: LocalDate -> actions.move(reference, day) }
+    val move: (LocalDate) -> Unit = { actions.move(reference, it) }
     SheetTitle("Move to a day")
     FlowRow(Modifier.offset(x = -Space.insideLink)) {
         LinkButton("Today", { move(today) })
@@ -113,8 +114,6 @@ fun MoveSheet(reference: String, panel: Panel, actions: LifeActions) {
     }
     Column { MonthPicker(panel.marks, today, today, move) }
 }
-
-private val Enum<*>.title: String get() = name.lowercase().replaceFirstChar(Char::uppercase)
 
 @Composable
 fun ItemSheet(item: ItemLine, actions: LifeActions) {

@@ -61,7 +61,7 @@ pub struct Birth {
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
 pub struct Born {
     pub goal: String,
-    pub change: String,
+    pub change: Option<String>,
 }
 
 impl Birth {

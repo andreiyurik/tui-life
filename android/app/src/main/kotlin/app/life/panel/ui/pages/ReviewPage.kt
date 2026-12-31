@@ -39,13 +39,14 @@ data class Answers(
 
 @Composable
 fun ColumnScope.ReviewPage(review: ReviewPage, today: LocalDate, actions: LifeActions) {
-    var typed by rememberSaveable { mutableStateOf<Answers?>(null) }
+    var typed by actions.unsavedAnswers
+    val openedIn = rememberSaveable { review.week }
     var problem by remember { mutableStateOf<String?>(null) }
-    val answers = typed
+    val answers = typed?.takeUnless { it.week < openedIn }
         ?: Answers(review.week, review.lastDay, review.wentWell, review.change, review.focus)
     PageHead(
         "The week",
-        actions.route::back,
+        actions::back,
         under = "${answers.week.dayAndMonth(today)} to ${answers.lastDay.dayAndMonth(today)}",
     )
     PageBody {

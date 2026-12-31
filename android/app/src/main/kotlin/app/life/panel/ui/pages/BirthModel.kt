@@ -45,7 +45,9 @@ class BirthModel(private val desk: LifeDesk) : ViewModel() {
 
     fun chooseSign(sign: String) = turn { life, today -> life.chooseSign(sign, today) }
 
-    fun goOn() = desk.once(BirthQuestion::class) { ask { life, today -> life.goOnWithBirth(today) } }
+    fun goOn() {
+        desk.once(BirthQuestion::class) { ask { life, today -> life.goOnWithBirth(today) } }
+    }
 
     fun goBack(onLeft: () -> Unit) {
         if (states.value.birth?.isFirst == false) turn { life, today -> life.goBackInBirth(today) } else onLeft()
@@ -61,8 +63,9 @@ class BirthModel(private val desk: LifeDesk) : ViewModel() {
         }
     }
 
-    fun begin(onBorn: (Born) -> Unit) =
+    fun begin(onBorn: (Born) -> Unit) {
         desk.carryOut(BirthModel::class, { life, today -> life.beginBigGoal(today) }, ::refuse, onBorn)
+    }
 
     private fun refuse(reason: String) = turn(problem = reason) { life, today -> life.birth(today) }
 

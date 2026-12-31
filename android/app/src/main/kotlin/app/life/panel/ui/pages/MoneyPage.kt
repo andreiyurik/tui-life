@@ -48,7 +48,7 @@ private const val DAYS_TO_WARN = 1L
 @Composable
 fun ColumnScope.MoneyPage(money: MoneyPage, today: LocalDate, actions: LifeActions) {
     val palette = LifeTheme.palette
-    PageHead("Money", actions.route::back) {
+    PageHead("Money", actions::back) {
         Text(money.month, Modifier.padding(end = Space.gap), style = Type.strong, color = palette.muted)
     }
     PageBody {
@@ -87,6 +87,7 @@ private fun BillRow(bill: BillLine, today: LocalDate, actions: LifeActions) {
         note = bill.next.ahead(today),
         isUrgent = bill.daysLeft <= DAYS_TO_WARN,
         amount = bill.amount,
+        reference = bill.reference,
     )
 }
 
