@@ -47,7 +47,7 @@ private val GapOfSources = 18.dp
 private val Edge = 8.dp
 private val Pool = 44.dp
 private val NarrowPool = 24.dp
-private val LeastWater = 56.dp
+private val LeastWater = 44.dp
 private const val WATER = 0.42f
 private const val DIMMED = 0.25f
 private const val MOST_FOR_SOURCES = 0.28f
@@ -67,12 +67,12 @@ private val TitleStyle = Type.name.copy(fontWeight = FontWeight.SemiBold)
 private val SourceStyle = Type.amount.copy(fontWeight = FontWeight.Bold)
 
 @Composable
-private fun widthOf(streams: List<Stream>, most: Dp): Dp {
+private fun widthOf(streams: List<Stream>, most: Dp, partsOf: (String) -> List<String> = ::listOf): Dp {
     val measurer = rememberTextMeasurer()
     val widest = streams.maxOfOrNull { stream ->
         val amounts = listOfNotNull(stream.amount, stream.over, stream.budget)
-        val words = amounts.map { measurer.measure(it, SourceStyle) } + measurer.measure(stream.title, TitleStyle)
-        words.maxOf { it.size.width }
+        val titles = partsOf(stream.title).map { measurer.measure(it, TitleStyle) }
+        (amounts.map { measurer.measure(it, SourceStyle) } + titles).maxOf { it.size.width }
     }
     val width = with(LocalDensity.current) { (widest ?: 0).toDp() } + 1.dp
     return min(width, most)
@@ -91,8 +91,10 @@ fun River(
         sources.fold(Edge * 2) { height, stream -> height + max(widthOf(stream) + GapOfSources, pitch) },
     )
     BoxWithConstraints(Modifier.fillMaxWidth().height(fullHeight)) {
-        val left = Space.side + widthOf(sources, maxWidth * MOST_FOR_SOURCES) + Bank + Space.small
-        val trunk = left + if (maxWidth < Space.smallWindow) NarrowPool else Pool
+        val isNarrow = maxWidth < Space.smallWindow
+        val inWords = { title: String -> if (isNarrow) title.split(' ') else listOf(title) }
+        val left = Space.side + widthOf(sources, maxWidth * MOST_FOR_SOURCES, inWords) + Bank + Space.small
+        val trunk = left + if (isNarrow) NarrowPool else Pool
         val afterRight = Bank + Space.small
         val names = widthOf(branches, maxWidth - Space.side - afterRight - LeastWater - trunk)
         val right = maxWidth - Space.side - names - afterRight
