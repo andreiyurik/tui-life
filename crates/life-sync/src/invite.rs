@@ -1,7 +1,7 @@
 use crate::code::Code;
 use crate::error::{Error, Result};
 use crate::post::{Home, Post, Reach};
-use crate::state::{CODE_LASTS, Device, State};
+use crate::state::{Device, Ending, Standing, State};
 use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
@@ -10,6 +10,7 @@ use tokio::time::{Instant, sleep};
 
 const GLANCE: Duration = Duration::from_millis(300);
 const FIRST_SYNC_ELSEWHERE: Duration = Duration::from_secs(30);
+const LAST_ANSWER: Duration = Duration::from_secs(3);
 const PLACE_IN_FILE: &str = "the program that keeps devices in sync has not started yet: try again";
 
 pub fn wait_for<F: Future>(future: F) -> Result<F::Output> {
@@ -28,6 +29,7 @@ pub enum Invited {
     Synced(Device),
     Joined(Device),
     TriedWrongly,
+    SameName,
     Nobody,
 }
 
@@ -53,21 +55,26 @@ async fn await_someone(state: &State, own: Option<&Post>, mut tell: impl FnMut(S
     let known = state.devices()?;
     let invitation = state.invite()?.ok_or_else(|| Error::Broken(PLACE_IN_FILE.to_owned()))?;
     tell(Step::Code(&invitation.code));
-    let start = Instant::now();
     let device = loop {
         sleep(GLANCE).await;
-        let is_open = state.is_invitation_open()?;
+        let standing = state.invitation_stands()?;
         let is_new =
             |device: &Device| !known.iter().any(|known| known.id == device.id && known.since == device.since);
-        match state.devices()?.into_iter().find(is_new) {
-            Some(device) => break device,
-            None if is_open => {}
-            None if start.elapsed() < CODE_LASTS.unsigned_abs() => return Ok(Invited::TriedWrongly),
-            None => {
-                state.end_invitation()?;
-                return Ok(Invited::Nobody);
-            }
+        if let Some(device) = state.devices()?.into_iter().find(is_new) {
+            break device;
         }
+        let ended = match standing {
+            Standing::Open => continue,
+            Standing::Ended(Ending::TriedWrongly) => Invited::TriedWrongly,
+            Standing::Ended(Ending::SameName) => Invited::SameName,
+            Standing::Over => Invited::Nobody,
+        };
+        let end = Instant::now() + LAST_ANSWER;
+        while own.is_some_and(Post::is_talking) && Instant::now() < end {
+            sleep(GLANCE).await;
+        }
+        state.end_invitation()?;
+        return Ok(ended);
     };
     tell(Step::Joined(&device));
     let joined = Instant::now();

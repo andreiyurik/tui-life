@@ -1,10 +1,12 @@
 package app.life.panel.data
 
+import app.life.core.Joined
 import app.life.core.Laptop
 import app.life.core.Life
 import app.life.core.LifeException
 import app.life.core.LinkInterface
 import app.life.core.LinkException
+import app.life.core.Met
 import app.life.panel.sync.Rounds
 import java.time.LocalDate
 import kotlinx.coroutines.CoroutineScope
@@ -31,10 +33,12 @@ data class Partner(
     val trouble: LinkException? = null,
     val hasMet: Boolean = false,
     val isLookedFor: Boolean = false,
+    val hasLooked: Boolean = false,
     val joining: Joining = Joining.NotYet,
 ) {
     val hasWaiting get() = laptop != null && waiting.isNotEmpty()
     val isInSync get() = laptop != null && hasMet && trouble == null && waiting.isEmpty()
+    val isKnownToBeAlone get() = hasLooked && laptop == null
     val isWorthAnotherTry get() = hasWaiting && trouble !is LinkException.Forgotten
 }
 
@@ -44,6 +48,7 @@ class LaptopDesk(
     private val link: () -> LinkInterface,
     private val life: () -> Life,
     private val showWhatCame: suspend () -> Unit,
+    private val tell: (String) -> Unit,
 ) {
     private val partnerNow = MutableStateFlow(Partner())
     private var meeting: Deferred<Boolean>? = null
@@ -58,12 +63,17 @@ class LaptopDesk(
             val waiting = laptop?.let { life().waiting(it, today) }.orEmpty()
             if (laptop != null && before == null) rounds.begin()
             partnerNow.update {
-                it.copy(laptop = laptop, waiting = waiting, trouble = it.trouble.takeIf { laptop != null })
+                it.copy(
+                    laptop = laptop,
+                    waiting = waiting,
+                    trouble = it.trouble.takeIf { laptop != null },
+                    hasLooked = true,
+                )
             }
         } catch (error: LinkException) {
-            partnerNow.update { it.copy(trouble = error) }
+            partnerNow.update { it.copy(trouble = error, hasLooked = false) }
         } catch (error: LifeException.Refused) {
-            partnerNow.update { it.copy(trouble = LinkException.Broken(error.reason)) }
+            partnerNow.update { it.copy(trouble = LinkException.Broken(error.reason), hasLooked = false) }
         }
     }
 
@@ -87,21 +97,21 @@ class LaptopDesk(
     }
 
     fun join(code: String) {
-        val before = partnerNow.value
-        if (before.joining == Joining.Trying) return
+        if (partnerNow.value.joining == Joining.Trying) return
         partnerNow.update { it.copy(joining = Joining.Trying) }
         scope.launch {
-            val refusal = troubleOf { it.join(code) }
+            var joined: Joined? = null
+            val refusal = troubleOf { joined = it.join(code) }
             showWhatCame()
+            val first = joined
             partnerNow.update {
-                val isLetIn = it.laptop != null && it.laptop.name != before.laptop?.name
                 when {
-                    refusal is LinkException.Left -> it.copy(joining = Joining.NotYet)
-                    refusal == null || isLetIn ->
-                        it.copy(joining = Joining.Done, trouble = refusal, hasMet = refusal == null)
-                    else -> it.copy(joining = Joining.Refused(refusal))
+                    refusal != null -> it.copy(joining = Joining.Refused(refusal))
+                    first == null -> it.copy(joining = Joining.NotYet)
+                    else -> it.copy(joining = Joining.Done, trouble = first.trouble, hasMet = first.trouble == null)
                 }
             }
+            first?.clock?.let(tell)
         }
     }
 
@@ -122,9 +132,11 @@ class LaptopDesk(
     private suspend fun meetWhileWanted(): Boolean {
         do {
             isWantedAgain = false
-            val trouble = troubleOf(LinkInterface::sync)
+            var met: Met? = null
+            val trouble = troubleOf { met = it.sync() }
             partnerNow.update { it.copy(trouble = trouble, hasMet = trouble == null) }
             showWhatCame()
+            met?.clock?.let(tell)
         } while (isWantedAgain)
         return partnerNow.value.trouble == null
     }

@@ -4,7 +4,7 @@ use iroh::EndpointId;
 use jiff::{SignedDuration, Timestamp};
 use life_core::{Author, Change, fields};
 use life_sync::{
-    Code, Company, Error, Invited, LeftOut, Met, News, Post, Reach, Refusal, State, Step, invite,
+    BroughtBack, Code, Company, Error, Invited, LeftOut, Met, News, Post, Reach, Refusal, State, Step, invite,
 };
 use serde_json::json;
 use side::{Device, OldLaptop, Stranger, days, next, task};
@@ -25,7 +25,7 @@ async fn a_scanned_code_joins_two_devices_and_both_get_everything() {
     let hand = phone.post().await;
     let invited = desktop.invite();
     let code: Code = invited.code.to_string().parse().unwrap();
-    assert_eq!(hand.join(&code, Company::Many).await.unwrap(), met("desktop", 2, 1));
+    assert_eq!(hand.join(&code, Company::Many).await.unwrap().first.unwrap(), met("desktop", 2, 1));
     assert_eq!(next(&mut news).await, News::Paired("phone".to_owned()));
     assert_eq!(next(&mut news).await, News::Synced(met("phone", 1, 2)));
     assert_eq!(phone.texts(), ["Call", "Read", "Write"]);
@@ -134,16 +134,17 @@ async fn a_clock_that_is_two_years_ahead_is_told_and_its_lines_wait_with_their_w
     phone.store().with_clock(two_years_ahead).commit(Author::Me, vec![task("From the future")]).unwrap();
     let wrong = phone.home().with_clock(two_years_ahead);
     let hand = Post::open(wrong, Reach::Nearby).await.unwrap();
-    let told = hand.join(&desktop.invite().code, Company::One).await.unwrap();
+    let told = hand.join(&desktop.invite().code, Company::One).await.unwrap().first.unwrap();
     assert_eq!((told.sent, told.left_there), (0, left_out("phone", 1)));
     assert_eq!(desktop.texts().len(), 0);
     hand.close().await;
     drop(hand);
 
     let known = phone.state().devices().unwrap().remove(0);
-    assert_eq!(known.has, None);
+    assert_eq!((&known.has, known.seen), (&None, None));
     let hand = phone.post().await;
-    assert_eq!(hand.sync_with(&known).await.unwrap(), met("desktop", 0, 1));
+    let brought_back = Some(BroughtBack { changes: 1, days_ahead: 730 });
+    assert_eq!(hand.sync_with(&known).await.unwrap(), Met { brought_back, ..met("desktop", 0, 1) });
     assert_eq!(
         (desktop.texts(), phone.texts()),
         (vec!["From the future".into()], vec!["From the future".into()])
@@ -194,7 +195,7 @@ async fn a_laptop_of_before_is_told_as_outdated_and_what_it_got_still_waits() {
     let phone = Device::new("phone");
     phone.add("Call");
     let laptop = OldLaptop::stays().await;
-    let told = phone.post().await.join(&laptop.code, Company::One).await.unwrap();
+    let told = phone.post().await.join(&laptop.code, Company::One).await.unwrap().first.unwrap();
     assert!(told.is_outdated);
     let known = phone.state().devices().unwrap().remove(0);
     assert!(known.is_outdated && known.has.is_none() && known.seen.is_some());
@@ -274,4 +275,61 @@ async fn five_wrong_tries_are_told_and_end_the_waiting() {
         assert_eq!(talk.hear().await.unwrap()["why"], "oldcode");
     }
     assert_eq!(inviting.await.unwrap().unwrap(), Invited::TriedWrongly);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_right_code_with_a_name_in_use_is_not_told_as_wrong_tries() {
+    let desktop = Device::new("desktop");
+    let (shown, mut codes) = tokio::sync::mpsc::unbounded_channel();
+    let inviting = tokio::spawn(invite(desktop.home(), Reach::Nearby, move |step| {
+        if let Step::Code(code) = step {
+            shown.send(code.clone()).unwrap();
+        }
+    }));
+    let other = Device::new("desktop");
+    let refused = other.post().await.join(&codes.recv().await.unwrap(), Company::Many).await;
+    assert!(matches!(refused, Err(Error::Refused { why: Refusal::SameName, .. })), "{refused:?}");
+    assert_eq!(inviting.await.unwrap().unwrap(), Invited::SameName);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn data_that_was_left_out_is_not_told_as_all_there() {
+    let (desktop, phone) = (Device::new("desktop"), Device::new("phone"));
+    phone.store().with_clock(two_years_ahead).commit(Author::Me, vec![task("From the future")]).unwrap();
+    let (shown, mut codes) = tokio::sync::mpsc::unbounded_channel();
+    let inviting = tokio::spawn(invite(desktop.home(), Reach::Nearby, move |step| {
+        if let Step::Code(code) = step {
+            shown.send(code.clone()).unwrap();
+        }
+    }));
+    let wrong = phone.home().with_clock(two_years_ahead);
+    let hand = Post::open(wrong, Reach::Nearby).await.unwrap();
+    hand.join(&codes.recv().await.unwrap(), Company::One).await.unwrap().first.unwrap();
+    hand.close().await;
+    let told = inviting.await.unwrap().unwrap();
+    assert!(matches!(told, Invited::Joined(_)), "{told:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_device_that_calls_itself_otherwise_at_every_sync_is_still_forgotten() {
+    let desktop = Device::new("desktop");
+    let (_desk, _news) = desktop.stay().await;
+    let invited = desktop.invite();
+    let mut stranger = Stranger::holding(&invited.code).await;
+    let mut talk = stranger.talk().await;
+    talk.say(&stranger.pair(&invited.code)).await;
+    talk.hear().await.unwrap();
+    for name in ["innocent", "another"] {
+        stranger.name = name;
+        let mut talk = stranger.talk().await;
+        talk.say(&stranger.sync()).await;
+        talk.say(&json!({ "say": "done", "added": 0 })).await;
+        while talk.hear().await.unwrap()["say"] != "done" {}
+        while desktop.state().devices().unwrap()[0].name != name {
+            sleep(Duration::from_millis(20)).await;
+        }
+    }
+    assert!(desktop.state().forget("phone").unwrap());
+    stranger.wait_until_cut_off().await;
+    assert_eq!(desktop.state().devices().unwrap(), []);
 }

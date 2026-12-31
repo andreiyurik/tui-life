@@ -195,6 +195,9 @@ fn run(command: Command, author: Author, wants_json: bool) -> Result<ExitCode, B
         return Err(life_core::Error::NoFolder(location.root).into());
     }
     let mut store = Store::open(location.root, &location.device)?;
+    if let Some(back) = store.put_right_after_a_wrong_clock()? {
+        complain(back.told("laptop"));
+    }
     let day = Zoned::now().date();
     match command {
         Command::Add(lines) => {

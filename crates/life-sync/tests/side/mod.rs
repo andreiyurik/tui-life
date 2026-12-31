@@ -101,6 +101,11 @@ pub fn framed(message: &Value) -> Vec<u8> {
     [&u32::try_from(bytes.len()).unwrap().to_be_bytes()[..], &bytes].concat()
 }
 
+fn part_of(code: &Code, index: usize) -> String {
+    let text = code.to_string();
+    text.strip_prefix("LIFE:").unwrap().split('/').nth(index).unwrap().to_owned()
+}
+
 pub struct Stranger {
     pub name: &'static str,
     connection: Connection,
@@ -114,9 +119,30 @@ impl Stranger {
         let id = EndpointId::from_z32(&parts.next().unwrap().to_ascii_lowercase()).unwrap();
         let at = parts.skip(1).map(|part| TransportAddr::Ip(part.parse().unwrap()));
         let endpoint = Endpoint::builder(presets::Minimal).relay_mode(RelayMode::Disabled);
-        let endpoint = endpoint.bind().await.unwrap();
-        let connection = endpoint.connect(EndpointAddr::from_parts(id, at), LANGUAGE).await.unwrap();
-        Self { name: "phone", connection, _endpoint: endpoint }
+        Self::reaching(endpoint.bind().await.unwrap(), EndpointAddr::from_parts(id, at)).await.unwrap()
+    }
+
+    pub async fn on_a_relay_only(code: &Code) -> Self {
+        let id = EndpointId::from_z32(&part_of(code, 0).to_ascii_lowercase()).unwrap();
+        let far = Endpoint::builder(presets::N0).clear_ip_transports().bind().await.unwrap();
+        let reaching = async {
+            loop {
+                match Self::reaching(far.clone(), EndpointAddr::new(id)).await {
+                    Some(stranger) => return stranger,
+                    None => sleep(Duration::from_secs(1)).await,
+                }
+            }
+        };
+        timeout(3 * PATIENCE, reaching).await.unwrap()
+    }
+
+    async fn reaching(endpoint: Endpoint, laptop: EndpointAddr) -> Option<Self> {
+        let connection = endpoint.connect(laptop, LANGUAGE).await.ok()?;
+        Some(Self { name: "phone", connection, _endpoint: endpoint })
+    }
+
+    pub fn ways(&self) -> Vec<TransportAddr> {
+        self.connection.paths().iter().map(|path| path.remote_addr().clone()).collect()
     }
 
     pub fn card(&self) -> Value {
@@ -124,8 +150,7 @@ impl Stranger {
     }
 
     pub fn pair(&self, code: &Code) -> Value {
-        let text = code.to_string();
-        json!({ "say": "pair", "secret": text.split('/').nth(1).unwrap(), "card": self.card() })
+        json!({ "say": "pair", "secret": part_of(code, 1), "card": self.card() })
     }
 
     pub fn sync(&self) -> Value {

@@ -11,7 +11,7 @@ class LaptopWorker(context: Context, parameters: WorkerParameters) : CoroutineWo
         val laptops = (applicationContext as LifeApp).desk.laptops
         val hasMet = laptops.meet()
         val partner = laptops.partner.value
-        if (partner.laptop == null) Rounds(applicationContext).end()
+        if (partner.isKnownToBeAlone) Rounds(applicationContext).end()
         return if (hasMet || !partner.isWorthAnotherTry) Result.success() else Result.retry()
     }
 }

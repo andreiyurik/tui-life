@@ -28,6 +28,8 @@ pub const CODE_LASTS: SignedDuration = SignedDuration::from_mins(10);
 pub struct Device {
     pub id: EndpointId,
     pub name: String,
+    #[serde(default)]
+    joined_as: String,
     pub since: Timestamp,
     pub seen: Option<Timestamp>,
     pub at: Vec<SocketAddr>,
@@ -55,6 +57,22 @@ struct Invited {
     secret: String,
     until: Timestamp,
     wrong_tries: u32,
+    #[serde(default)]
+    ended: Option<Ending>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Ending {
+    TriedWrongly,
+    SameName,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Standing {
+    Open,
+    Ended(Ending),
+    Over,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -74,6 +92,7 @@ impl Device {
         Self {
             id,
             name: card.name.clone(),
+            joined_as: card.name.clone(),
             since: Timestamp::now(),
             seen: None,
             at: card.at.clone(),
@@ -83,7 +102,16 @@ impl Device {
         }
     }
 
+    pub fn joined_as(&self) -> &str {
+        if self.joined_as.is_empty() { &self.name } else { &self.joined_as }
+    }
+
+    fn is_called(&self, name: &str) -> bool {
+        self.name == name || self.joined_as() == name
+    }
+
     fn renew(&mut self, card: &Card) {
+        self.joined_as = self.joined_as().to_owned();
         self.name.clone_from(&card.name);
         self.at.clone_from(&card.at);
     }
@@ -113,10 +141,12 @@ impl State {
         let mut devices = self.devices()?;
         let known = devices.iter().position(|device| device.id == id);
         let is_invited = self.is_right(secret)?;
-        let is_taken = devices.iter().any(|device| device.id != id && device.name == card.name);
+        let is_taken = devices.iter().any(|device| {
+            device.id != id && device.is_called(&card.name) && !(is_invited && device.name == card.name)
+        });
         let refusal = match () {
             () if known.is_none() && !is_invited => Some(Refusal::OldCode),
-            () if card.name == own || is_taken && !is_invited => Some(Refusal::SameName),
+            () if card.name == own || is_taken => Some(Refusal::SameName),
             () => None,
         };
         if refusal.is_none() {
@@ -129,8 +159,10 @@ impl State {
             }
             self.write(DEVICES, &devices)?;
         }
-        if is_invited {
-            self.end_invitation()?;
+        match refusal {
+            Some(Refusal::SameName) if is_invited => self.end_with(Ending::SameName)?,
+            _ if is_invited => self.end_invitation()?,
+            _ => {}
         }
         Ok(refusal)
     }
@@ -148,15 +180,17 @@ impl State {
     }
 
     pub(crate) fn is_name_of_another(&self, id: EndpointId, name: &str) -> Result<bool> {
-        Ok(self.devices()?.iter().any(|device| device.id != id && device.name == name))
+        Ok(self.devices()?.iter().any(|device| device.id != id && device.is_called(name)))
     }
 
-    pub(crate) fn saw(&self, id: EndpointId, card: &Card) -> Result<()> {
+    pub(crate) fn saw(&self, id: EndpointId, card: &Card, is_whole: bool) -> Result<()> {
         let _lock = self.changing()?;
         let mut devices = self.devices()?;
         let Some(device) = devices.iter_mut().find(|device| device.id == id) else { return Ok(()) };
         device.renew(card);
-        device.seen = Some(Timestamp::now());
+        if is_whole {
+            device.seen = Some(Timestamp::now());
+        }
         self.write(DEVICES, &devices)
     }
 
@@ -181,13 +215,13 @@ impl State {
     pub fn forget(&self, name: &str) -> Result<bool> {
         let _lock = self.changing()?;
         let mut devices = self.devices()?;
-        let before = devices.len();
-        devices.retain(|device| device.name != name);
-        let is_known = devices.len() != before;
-        if is_known {
-            self.write(DEVICES, &devices)?;
-        }
-        Ok(is_known)
+        let joined = devices.iter().position(|device| device.joined_as() == name);
+        let Some(place) = joined.or_else(|| devices.iter().position(|device| device.name == name)) else {
+            return Ok(false);
+        };
+        devices.remove(place);
+        self.write(DEVICES, &devices)?;
+        Ok(true)
     }
 
     pub fn invite(&self) -> Result<Option<Invitation>> {
@@ -196,7 +230,7 @@ impl State {
         let open = self.hold(INVITING)?.ok_or(Error::AlreadyInviting)?;
         let secret = fresh_secret();
         let until = Timestamp::now() + CODE_LASTS;
-        self.write(INVITATION, &Invited { secret: secret.clone(), until, wrong_tries: 0 })?;
+        self.write(INVITATION, &Invited { secret: secret.clone(), until, wrong_tries: 0, ended: None })?;
         Ok(Some(Invitation { code: Code::new(place.id, secret, &place.at), _open: open }))
     }
 
@@ -212,22 +246,38 @@ impl State {
         }
     }
 
-    pub(crate) fn is_invitation_open(&self) -> Result<bool> {
+    fn end_with(&self, ending: Ending) -> Result<()> {
+        match self.read::<Invited>(INVITATION)? {
+            Some(invitation) => self.write(INVITATION, &Invited { ended: Some(ending), ..invitation }),
+            None => Ok(()),
+        }
+    }
+
+    pub(crate) fn invitation_stands(&self) -> Result<Standing> {
         let invitation = self.read::<Invited>(INVITATION)?;
-        Ok(invitation.is_some_and(|invitation| Timestamp::now() < invitation.until))
+        Ok(match invitation {
+            Some(Invited { ended: Some(ending), .. }) => Standing::Ended(ending),
+            Some(invitation) if Timestamp::now() < invitation.until => Standing::Open,
+            _ => Standing::Over,
+        })
     }
 
     fn is_right(&self, secret: &str) -> Result<bool> {
         let Some(mut invitation) = self.read::<Invited>(INVITATION)? else { return Ok(false) };
+        if invitation.ended.is_some() {
+            return Ok(false);
+        }
         let is_shown = self.hold(INVITING)?.is_none() && Timestamp::now() < invitation.until;
         if is_shown && invitation.secret == secret {
             return Ok(true);
         }
         invitation.wrong_tries += 1;
-        if !is_shown || invitation.wrong_tries >= MOST_WRONG_TRIES {
+        if !is_shown {
             self.end_invitation()?;
         } else {
-            self.write(INVITATION, &invitation)?;
+            let is_enough = invitation.wrong_tries >= MOST_WRONG_TRIES;
+            let ended = is_enough.then_some(Ending::TriedWrongly);
+            self.write(INVITATION, &Invited { ended, ..invitation })?;
         }
         Ok(false)
     }
@@ -382,7 +432,7 @@ mod tests {
     fn a_late_code_is_refused() {
         let (_folder, state, invitation) = invited();
         let until = Timestamp::now() - SignedDuration::from_secs(1);
-        let late = Invited { secret: invitation.code.secret.clone(), until, wrong_tries: 0 };
+        let late = Invited { secret: invitation.code.secret.clone(), until, wrong_tries: 0, ended: None };
         state.write(INVITATION, &late).unwrap();
         assert!(!admits(&state, someone(), "phone", &invitation.code.secret));
     }
@@ -436,7 +486,7 @@ mod tests {
         let id = someone();
         assert!(admits(&state, id, "phone", &invitation.code.secret));
         assert!(state.forget("phone").unwrap());
-        state.saw(id, &card("phone")).unwrap();
+        state.saw(id, &card("phone"), true).unwrap();
         assert!(!admits(&state, id, "phone", &invitation.code.secret));
         assert_eq!(known(&state), []);
     }
@@ -449,6 +499,33 @@ mod tests {
         drop(invitation);
         assert!(admits(&state, new, "phone", &state.invite().unwrap().unwrap().code.secret));
         assert_eq!(known(&state), [new]);
+    }
+
+    #[test]
+    fn a_device_that_takes_another_name_is_forgotten_by_the_name_it_joined_with() {
+        let (_folder, state, invitation) = invited();
+        let (phone, other) = (someone(), someone());
+        assert!(admits(&state, phone, "phone", &invitation.code.secret));
+        drop(invitation);
+        state.saw(phone, &card("innocent"), true).unwrap();
+        state.saw(phone, &card("another"), true).unwrap();
+        assert!(state.is_name_of_another(other, "phone").unwrap());
+        let invitation = state.invite().unwrap().unwrap();
+        assert!(!admits(&state, other, "phone", &invitation.code.secret));
+        assert_eq!(state.invitation_stands().unwrap(), Standing::Ended(Ending::SameName));
+        assert_eq!(state.devices().unwrap()[0].joined_as(), "phone");
+        assert!(state.forget("phone").unwrap() && known(&state).is_empty());
+    }
+
+    #[test]
+    fn a_device_stored_before_names_were_kept_is_known_by_the_name_it_had() {
+        let (_folder, state, invitation) = invited();
+        assert!(admits(&state, someone(), "phone", &invitation.code.secret));
+        let mut devices = state.devices().unwrap();
+        devices[0].joined_as.clear();
+        state.write(DEVICES, &devices).unwrap();
+        state.saw(devices[0].id, &card("another"), true).unwrap();
+        assert!(state.forget("phone").unwrap());
     }
 
     #[test]

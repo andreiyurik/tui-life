@@ -1,6 +1,7 @@
 use jiff::civil::Date;
 use jiff::{SignedDuration, Timestamp, Zoned};
 use life_core::parcel::{Parcel, bytes_held, held, latest_of, parcels_for, take_in};
+use life_core::store::{BroughtBack, confirm, device_of_the_watch};
 use life_core::{Author, Change, Store, Today, fields};
 use std::fs::{self, OpenOptions};
 use std::io::Write;
@@ -224,14 +225,61 @@ fn a_writer_brings_its_lines_back_in_time_and_loses_none() {
     store.undo(Author::Me).unwrap();
     let old = logs_of(left.path(), "phone").max().unwrap();
     let written = fs::read_to_string(&old).unwrap();
-    assert_eq!(store.bring_own_lines_back_in_time().unwrap(), 4);
-    assert_eq!(store.bring_own_lines_back_in_time().unwrap(), 0);
+    let back = store.put_right_after_a_wrong_clock().unwrap().unwrap();
+    assert_eq!(back, BroughtBack { changes: 4, days_ahead: 730 });
+    assert_eq!(
+        back.told("phone"),
+        "The clock of this phone was about 2 years ahead. 4 changes from then now count as made today."
+    );
+    assert_eq!(store.put_right_after_a_wrong_clock().unwrap(), None);
     assert_eq!(fs::read_to_string(old.with_extension("ahead")).unwrap(), written);
     assert_eq!(texts(left.path()), ["Before", "One", "Two"]);
     let parcels = parcels_for(left.path(), &[]).unwrap();
     let taken = parcels.iter().map(|parcel| take_in(right.path(), parcel, Timestamp::now()).unwrap());
     assert_eq!(taken.map(|taken| taken.added).sum::<usize>(), 5);
     assert_eq!(texts(right.path()), texts(left.path()));
+}
+
+#[test]
+fn a_clock_that_is_behind_moves_no_line() {
+    fn two_years_ago() -> Timestamp {
+        Timestamp::now() - SignedDuration::from_hours(2 * 365 * 24)
+    }
+    let long_ago = |root: &Path, device: &str| Store::open(root, device).unwrap().with_clock(two_years_ago);
+    let early = |root: &Path, device: &str| {
+        let task = fields! { "type": "task", "text": "Early", "state": "open", "day": *TODAY };
+        long_ago(root, device).commit(Author::Me, vec![Change::create("entry", task)]).unwrap();
+    };
+
+    let alone = TempDir::new().unwrap();
+    add(alone.path(), "phone", "Right");
+    assert_eq!(long_ago(alone.path(), "phone").put_right_after_a_wrong_clock().unwrap(), None);
+
+    let with_another = TempDir::new().unwrap();
+    early(with_another.path(), "phone");
+    add(with_another.path(), "phone", "Right");
+    add(with_another.path(), "desktop", "Also right");
+    assert_eq!(long_ago(with_another.path(), "phone").put_right_after_a_wrong_clock().unwrap(), None);
+
+    let known_elsewhere = TempDir::new().unwrap();
+    early(known_elsewhere.path(), "phone");
+    add(known_elsewhere.path(), "phone", "Right");
+    let latest = latest_of(known_elsewhere.path(), "phone").unwrap().unwrap();
+    confirm(known_elsewhere.path(), "phone", &latest).unwrap();
+    assert_eq!(long_ago(known_elsewhere.path(), "phone").put_right_after_a_wrong_clock().unwrap(), None);
+    assert_eq!(texts(known_elsewhere.path()), ["Early", "Right"]);
+}
+
+#[test]
+fn the_watch_shares_the_clock_of_its_computer() {
+    let root = TempDir::new().unwrap();
+    let watch = device_of_the_watch("desktop");
+    add(root.path(), "desktop", "Before");
+    write_with_a_wrong_clock(root.path(), &watch, &["Of the watch"]);
+    write_with_a_wrong_clock(root.path(), "desktop", &["Of the computer"]);
+    let mut store = Store::open(root.path(), "desktop").unwrap();
+    assert_eq!(store.put_right_after_a_wrong_clock().unwrap().unwrap().changes, 2);
+    assert_eq!(texts(root.path()), ["Before", "Of the computer", "Of the watch"]);
 }
 
 #[test]

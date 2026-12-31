@@ -14,6 +14,7 @@ use jiff::Timestamp;
 use life_core::Store;
 use life_core::clock::is_device_name;
 use life_core::parcel::{Held, LeftOut, Parcel, Taken, bytes_held, held, latest_of, parcels_for, take_in};
+use life_core::store::{BroughtBack, confirm};
 use std::collections::BTreeMap;
 use std::fs::File;
 use std::net::{Ipv4Addr, SocketAddr};
@@ -77,9 +78,20 @@ pub struct Met {
     pub left_here: LeftOut,
     pub left_there: LeftOut,
     pub is_outdated: bool,
+    pub brought_back: Option<BroughtBack>,
+}
+
+#[derive(Debug)]
+pub struct Joined {
+    pub name: String,
+    pub first: Result<Met>,
 }
 
 impl Met {
+    fn is_whole(&self) -> bool {
+        self.left_here.is_empty() && self.left_there.is_empty() && self.clashes == 0
+    }
+
     fn is_settled(&self) -> bool {
         self.left_here.is_empty() && self.left_there.is_empty() && !self.is_outdated
     }
@@ -154,7 +166,7 @@ impl Post {
         self.endpoint.close().await;
     }
 
-    pub async fn join(&self, code: &Code, company: Company) -> Result<Met> {
+    pub async fn join(&self, code: &Code, company: Company) -> Result<Joined> {
         let connection = self.connect(THE_OTHER, code.id, &code.at).await?;
         let (mut send, mut recv) = connection.open_bi().await.map_err(Error::broken)?;
         say(&mut send, &Message::Pair { secret: code.secret.clone(), card: self.card() }).await?;
@@ -165,12 +177,14 @@ impl Post {
         };
         check(&card)?;
         self.home.state.keep(self.endpoint.id(), code.id, &card, company)?;
-        self.meet(&connection, &card.name).await
+        let first = self.meet(&connection, &card.name).await;
+        Ok(Joined { name: card.name, first })
     }
 
     pub async fn sync_with(&self, device: &Device) -> Result<Met> {
         self.still_knows(device.id, &device.name)?;
         let connection = self.connect(&device.name, device.id, &device.at).await?;
+        self.still_knows(device.id, &device.name)?;
         self.meet(&connection, &device.name).await
     }
 
@@ -238,7 +252,7 @@ impl Post {
     }
 
     fn met(&self, id: EndpointId, card: &Card, bytes: u64, met: &Met) -> Result<()> {
-        self.home.state.saw(id, card)?;
+        self.home.state.saw(id, card, met.is_whole())?;
         let round = match met.is_settled() {
             true => Round { bytes: Some(bytes), failures: 0, next: Instant::now() },
             false => Round { bytes: None, failures: 0, next: Instant::now() + LONGEST_PAUSE },
@@ -275,8 +289,8 @@ impl Post {
         let meeting = async {
             let met = self.ask(connection, name).await?;
             match self.bring_lines_back(&met.left_there)? {
-                true => self.ask(connection, name).await,
-                false => Ok(met),
+                Some(back) => Ok(Met { brought_back: Some(back), ..self.ask(connection, name).await? }),
+                None => Ok(met),
             }
         };
         let met = tokio::select! {
@@ -297,9 +311,20 @@ impl Post {
         }
     }
 
-    fn bring_lines_back(&self, left_there: &LeftOut) -> Result<bool> {
-        let is_ours = left_there.contains_key(&self.home.name);
-        Ok(is_ours && self.home.store()?.bring_own_lines_back_in_time()? > 0)
+    fn bring_lines_back(&self, left_there: &LeftOut) -> Result<Option<BroughtBack>> {
+        if left_there.is_empty() {
+            return Ok(None);
+        }
+        let mut store = self.home.store()?;
+        let is_ours = store.devices_of_this_clock().iter().any(|own| left_there.contains_key(own));
+        Ok(if is_ours { store.bring_own_lines_back_in_time()? } else { None })
+    }
+
+    fn note_what_they_have(&self, card: &Card, receipt: &Receipt) -> Result<()> {
+        match receipt.has.as_ref().filter(|_| card.revision >= REVISION) {
+            Some(has) => Ok(confirm(&self.home.root, &self.home.name, has)?),
+            None => Ok(()),
+        }
     }
 
     async fn ask(&self, connection: &Connection, name: &str) -> Result<Met> {
@@ -323,6 +348,7 @@ impl Post {
             message => return Err(refusal(message, name)),
         };
         self.home.state.gave(id, &card, &receipt)?;
+        self.note_what_they_have(&card, &receipt)?;
         let met = met(&card, &taken, &receipt);
         self.met(id, &card, bytes + taken.bytes, &met)?;
         Ok(met)
@@ -421,8 +447,9 @@ impl Post {
         let (taken, theirs) = self.take(recv, id, &card.name).await?;
         let of_a_newer_life = self.home.store()?.lines_of_a_newer_life();
         say(send, &Message::Done(Receipt { of_a_newer_life, ..self.receipt(&taken, card)? })).await?;
-        let met = met(card, &taken, &theirs);
-        self.bring_lines_back(&met.left_there)?;
+        self.note_what_they_have(card, &theirs)?;
+        let mut met = met(card, &taken, &theirs);
+        met.brought_back = self.bring_lines_back(&met.left_there)?;
         self.met(id, card, bytes + taken.bytes, &met)?;
         Ok(met)
     }
@@ -543,5 +570,6 @@ fn met(card: &Card, taken: &Taken, theirs: &Receipt) -> Met {
         left_here: taken.too_far_ahead.clone(),
         left_there: theirs.too_far_ahead.clone(),
         is_outdated: card.revision < REVISION,
+        brought_back: None,
     }
 }

@@ -1,3 +1,4 @@
+use crate::life::THIS;
 use crate::panel::count;
 use jiff::Timestamp;
 use life_sync::{Code, Company, Device, Error, Home, Post, Reach, Refusal, State, ago, wait_for};
@@ -6,7 +7,7 @@ use std::fmt;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 
-#[derive(Debug, PartialEq, uniffi::Error)]
+#[derive(Clone, Debug, PartialEq, uniffi::Error)]
 pub enum LinkError {
     NotACode,
     OldCode,
@@ -17,7 +18,6 @@ pub enum LinkError {
     LaptopCannotSave,
     WrongDates { devices: String },
     TwoOfOneName { left_out: i32 },
-    Left,
     Broken { reason: String },
 }
 
@@ -36,10 +36,9 @@ impl From<Error> for LinkError {
             Error::NoConnection(_) | Error::Broken(_) => Self::NotReachable,
             Error::Refused { why: Refusal::OldCode, .. } => Self::OldCode,
             Error::Refused { why: Refusal::SameName, .. } => Self::SameName,
-            Error::Refused { why: Refusal::Stranger, .. } => Self::Forgotten,
+            Error::Refused { why: Refusal::Stranger, .. } | Error::Forgotten(_) => Self::Forgotten,
             Error::Refused { why: Refusal::Unknown, .. } | Error::OtherVersion => Self::OtherVersion,
             Error::Refused { why: Refusal::CannotSave, .. } => Self::LaptopCannotSave,
-            Error::Forgotten(_) => Self::Left,
             Error::Life(_)
             | Error::State { .. }
             | Error::AlreadyRunning
@@ -74,6 +73,25 @@ impl Laptop {
 pub struct Met {
     pub got: i32,
     pub sent: i32,
+    pub clock: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct Joined {
+    pub trouble: Option<LinkError>,
+    pub clock: Option<String>,
+}
+
+fn unless_left_here<Told>(told: life_sync::Result<Told>) -> Result<Option<Told>, LinkError> {
+    match told {
+        Ok(told) => Ok(Some(told)),
+        Err(Error::Forgotten(_)) => Ok(None),
+        Err(error) => Err(error.into()),
+    }
+}
+
+fn clock_of(met: &life_sync::Met) -> Option<String> {
+    met.brought_back.as_ref().map(|back| back.told(THIS))
 }
 
 impl Met {
@@ -87,7 +105,7 @@ impl Met {
         match () {
             () if met.is_outdated => Err(LinkError::OtherVersion),
             () if met.clashes > 0 => Err(LinkError::TwoOfOneName { left_out: count(met.clashes) }),
-            () => Ok(Self { got: count(met.got), sent: count(met.sent) }),
+            () => Ok(Self { got: count(met.got), sent: count(met.sent), clock: clock_of(met) }),
         }
     }
 }
@@ -113,14 +131,14 @@ impl Link {
     fn talk<Told>(
         &self,
         talk: impl AsyncFnOnce(&Post) -> life_sync::Result<Told>,
-    ) -> Result<Told, LinkError> {
+    ) -> life_sync::Result<Told> {
         let _turn = self.one_at_a_time.lock().unwrap_or_else(PoisonError::into_inner);
-        Ok(wait_for(async {
+        wait_for(async {
             let post = Post::open(self.home.clone(), self.reach).await?;
             let told = talk(&post).await;
             post.close().await;
             told
-        })??)
+        })?
     }
 }
 
@@ -135,18 +153,21 @@ impl Link {
         Ok(self.device()?.map(|device| Laptop::of(device, self.home.name.clone())))
     }
 
-    pub fn join(&self, code: String) -> Result<Met, LinkError> {
+    pub fn join(&self, code: String) -> Result<Option<Joined>, LinkError> {
         let code: Code = code.parse()?;
-        self.talk(async |post| post.join(&code, Company::One).await).and_then(|met| Met::of(&met))
+        let joined = unless_left_here(self.talk(async |post| post.join(&code, Company::One).await))?;
+        let Some(joined) = joined else { return Ok(None) };
+        Ok(match unless_left_here(joined.first) {
+            Ok(None) => None,
+            Ok(Some(met)) => Some(Joined { trouble: Met::of(&met).err(), clock: clock_of(&met) }),
+            Err(trouble) => Some(Joined { trouble: Some(trouble), clock: None }),
+        })
     }
 
     pub fn sync(&self) -> Result<Option<Met>, LinkError> {
         let Some(device) = self.device()? else { return Ok(None) };
-        match self.talk(async |post| post.sync_with(&device).await) {
-            Ok(met) => Met::of(&met).map(Some),
-            Err(LinkError::Left) => Ok(None),
-            Err(error) => Err(error),
-        }
+        let met = unless_left_here(self.talk(async |post| post.sync_with(&device).await))?;
+        met.map(|met| Met::of(&met)).transpose()
     }
 
     pub fn forget(&self) -> Result<(), LinkError> {
@@ -171,7 +192,7 @@ mod tests {
     #[test]
     fn an_exchange_that_left_something_out_is_not_told_as_in_sync() {
         let met = life_sync::Met::default();
-        assert_eq!(Met::of(&met), Ok(Met { got: 0, sent: 0 }));
+        assert_eq!(Met::of(&met), Ok(Met { got: 0, sent: 0, clock: None }));
         assert_eq!(refused(life_sync::Met { is_outdated: true, ..met.clone() }), LinkError::OtherVersion);
         assert_eq!(
             refused(life_sync::Met { clashes: 2, ..met.clone() }),

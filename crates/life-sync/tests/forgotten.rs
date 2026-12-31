@@ -87,7 +87,7 @@ async fn a_phone_that_forgets_its_laptop_ends_the_sync_that_runs() {
         sleep(Duration::from_millis(20)).await;
     }
     phone.state().forget_everyone().unwrap();
-    let ended = timeout(Duration::from_secs(3), joining).await.unwrap().unwrap();
+    let ended = timeout(Duration::from_secs(3), joining).await.unwrap().unwrap().unwrap().first;
     assert!(matches!(ended, Err(Error::Forgotten(_))), "{ended:?}");
     assert_eq!(phone.state().devices().unwrap(), []);
 }

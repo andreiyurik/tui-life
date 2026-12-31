@@ -1,6 +1,7 @@
 use crate::arguments::{Devices, Staying};
 use crate::output::{complain, say, say_as_it_is_laid_out, say_json};
 use jiff::Timestamp;
+use life_core::Store;
 use life_core::location::{Location, state_folder};
 use life_sync::{
     Code, Company, Device, Error, Home, Invited, LeftOut, Met, News, Post, Reach, Result, State, Step, ago,
@@ -13,21 +14,25 @@ use tokio::sync::mpsc::unbounded_channel;
 
 const BLACK_ON_WHITE: &str = "\x1b[38;5;16;48;5;231m";
 const USUAL_COLORS: &str = "\x1b[0m";
+const THIS: &str = "laptop";
 const STAY_IN_SYNC: &str = "To stay in sync, keep this running: life sync";
 
-fn home(location: Location) -> Home {
+fn home(location: Location) -> Result<Home> {
+    if let Some(back) = Store::open(&location.root, &location.device)?.put_right_after_a_wrong_clock()? {
+        complain(back.told(THIS));
+    }
     let state = State::in_folder(state_folder().join("sync"));
-    Home::new(location.root, &location.device, state)
+    Ok(Home::new(location.root, &location.device, state))
 }
 
 pub fn run(asked: Devices, location: Location, wants_json: bool) -> Result<()> {
-    let home = home(location);
+    let home = home(location)?;
     match asked {
         Devices::List if wants_json => {
             let devices = home.state.devices()?;
             let devices: Vec<_> = devices
                 .iter()
-                .map(|device| json!({ "name": device.name, "since": device.since, "seen": device.seen }))
+                .map(|device| json!({ "name": device.name, "joined_as": device.joined_as(), "since": device.since, "seen": device.seen }))
                 .collect();
             say_json(&json!({ "this": home.name, "others": devices }));
         }
@@ -46,17 +51,26 @@ pub fn run(asked: Devices, location: Location, wants_json: bool) -> Result<()> {
                     "somebody tried wrong codes, so this one no longer works. For a new one: life devices add",
                 );
             }
+            Invited::SameName => say(
+                "a device with the name of another one tried to join, so this code no longer works. Every device needs its own name",
+            ),
             Invited::Nobody => say("no device came, and the code no longer works"),
         },
         Devices::Join(code) => {
             let code: Code = code.parse()?;
-            let met = wait_for(async {
+            let joined = wait_for(async {
                 let post = Post::open(home, Reach::World).await?;
-                let met = post.join(&code, Company::Many).await;
+                let joined = post.join(&code, Company::Many).await;
                 post.close().await;
-                met
+                joined
             })??;
-            say(told(&met));
+            match joined.first {
+                Ok(met) => say(told(&met)),
+                Err(error) => {
+                    say(format!("connected to {}, but not in sync yet: {error}", joined.name));
+                    say(STAY_IN_SYNC);
+                }
+            }
         }
         Devices::Forget(name) => {
             if home.state.forget(&name)? {
@@ -70,7 +84,7 @@ pub fn run(asked: Devices, location: Location, wants_json: bool) -> Result<()> {
 }
 
 pub fn sync(staying: &Staying, location: Location) -> Result<()> {
-    let home = home(location);
+    let home = home(location)?;
     if *staying == Staying::Once {
         return wait_for(once(home))?;
     }
@@ -133,6 +147,7 @@ fn told(met: &Met) -> String {
         vec![format!("{}: got {}, sent {}{clash}", met.name, changes(met.got), changes(met.sent))];
     lines.extend(left_out("this device", &met.left_here));
     lines.extend(left_out(&met.name, &met.left_there));
+    lines.extend(met.brought_back.as_ref().map(|back| back.told(THIS)));
     if met.is_outdated {
         lines.push(format!("{} runs an older Life: update it", met.name));
     }
@@ -148,7 +163,9 @@ fn left_out(taker: &str, left: &LeftOut) -> Vec<String> {
 }
 
 fn has_news(met: &Met) -> bool {
-    met.got + met.sent + met.clashes + met.left_here.len() + met.left_there.len() > 0 || met.is_outdated
+    met.got + met.sent + met.clashes + met.left_here.len() + met.left_there.len() > 0
+        || met.is_outdated
+        || met.brought_back.is_some()
 }
 
 fn listed(name: &str, devices: &[Device], now: Timestamp) -> String {
@@ -156,7 +173,11 @@ fn listed(name: &str, devices: &[Device], now: Timestamp) -> String {
     for device in devices {
         let seen =
             device.seen.map_or("not synced yet".to_owned(), |seen| format!("synced {}", ago(seen, now)));
-        lines.push_str(&format!("{}, {seen}\n", device.name));
+        let renamed = match device.joined_as() == device.name {
+            true => String::new(),
+            false => format!(" (now calls itself {})", device.name),
+        };
+        lines.push_str(&format!("{}{renamed}, {seen}\n", device.joined_as()));
     }
     if devices.is_empty() {
         lines.push_str("no other devices yet: life devices add\n");

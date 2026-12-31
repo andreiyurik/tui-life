@@ -64,7 +64,7 @@ class LifeDesk(
     private var stillLeaving = 0
     private var passingOn: Job? = null
 
-    val laptops = LaptopDesk(scope, rounds, vault::link, vault::real, ::load)
+    val laptops = LaptopDesk(scope, rounds, vault::link, vault::real, ::load, ::tell)
 
     var visit = Visit(0, settings.showsSamples)
         private set
@@ -200,8 +200,10 @@ class LifeDesk(
         if (stillLeaving > 0) return
         val here = visit
         val shown = Shown(showsSamples = here.isInSamples, reminder = settings.reminder)
+        var clock: String? = null
         val read = try {
             ask { life, moment ->
+                clock = life.putRightAfterAWrongClock()
                 val panel = life.panel(moment.day)
                 laptops.look(moment.day)
                 shown.copy(panel = panel, now = life.now(moment))
@@ -211,6 +213,7 @@ class LifeDesk(
         }
         if (here === visit && stillLeaving == 0) {
             shownNow.value = read
+            clock?.let(::tell)
             val gone = leavingNow.value
             scope.launch {
                 delay(SCREEN_FOLLOWS)

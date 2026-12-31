@@ -21,6 +21,8 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 const CLOCK_TOLERANCE_MILLIS: i64 = 10 * 60 * 1000;
+const HALF_A_DAY_MILLIS: i64 = 12 * 60 * 60 * 1000;
+const CONFIRMED: &str = ".confirmed";
 const GONE: [&str; 3] = ["dropped", "stopped", "closed"];
 const ACTIONS: &[&str] = &["set", "drop", "undo"];
 
@@ -82,6 +84,29 @@ pub struct Reverted {
 pub struct Unsent {
     pub change: Reverted,
     pub is_undo: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BroughtBack {
+    pub changes: usize,
+    pub days_ahead: i64,
+}
+
+impl BroughtBack {
+    pub fn told(&self, whose: &str) -> String {
+        let ahead = match self.days_ahead {
+            ..2 => "more than a day".to_owned(),
+            days @ 2..60 => format!("{days} days"),
+            days @ 60..330 => format!("about {} months", (days + 15) / 30),
+            330..548 => "about a year".to_owned(),
+            days => format!("about {} years", (days + 182) / 365),
+        };
+        let changes = match self.changes {
+            1 => "1 change from then now counts".to_owned(),
+            count => format!("{count} changes from then now count"),
+        };
+        format!("The clock of this {whose} was {ahead} ahead. {changes} as made today.")
+    }
 }
 
 #[derive(Default)]
@@ -270,13 +295,58 @@ impl Store {
         Ok(all)
     }
 
-    pub fn bring_own_lines_back_in_time(&mut self) -> Result<usize> {
-        let _lock = self.lock()?;
-        self.refresh()?;
+    pub fn put_right_after_a_wrong_clock(&mut self) -> Result<Option<BroughtBack>> {
         let now = (self.clock)().as_millisecond();
-        let device = self.device.clone();
+        let is_newest_ahead = self.events.keys().next_back().is_some_and(|id| id.is_too_far_ahead(now));
+        if !is_newest_ahead {
+            return Ok(None);
+        }
+        let own = self.devices_of_this_clock();
+        let is_an_earlier_line_known = self.events.keys().next().is_some_and(|id| !id.is_too_far_ahead(now));
+        let is_another_ahead = self
+            .events
+            .keys()
+            .rev()
+            .take_while(|id| id.is_too_far_ahead(now))
+            .any(|id| !own.contains(&id.device));
+        match is_an_earlier_line_known && !is_another_ahead {
+            true => self.bring_own_lines_back_in_time(),
+            false => Ok(None),
+        }
+    }
+
+    pub fn bring_own_lines_back_in_time(&mut self) -> Result<Option<BroughtBack>> {
+        let now = (self.clock)().as_millisecond();
+        if confirmed(&self.root, &self.device)?.is_some_and(|known| known.is_too_far_ahead(now)) {
+            return Ok(None);
+        }
+        let mut all: Option<BroughtBack> = None;
+        for device in self.devices_of_this_clock() {
+            let Some(back) = self.bring_lines_back(&device, now)? else { continue };
+            all = Some(match all {
+                Some(known) => BroughtBack {
+                    changes: known.changes + back.changes,
+                    days_ahead: known.days_ahead.max(back.days_ahead),
+                },
+                None => back,
+            });
+        }
+        Ok(all)
+    }
+
+    pub fn devices_of_this_clock(&self) -> [String; 2] {
+        [self.device.clone(), device_of_the_watch(&self.device)]
+    }
+
+    fn bring_lines_back(&mut self, device: &str, now: i64) -> Result<Option<BroughtBack>> {
+        let folder = self.root.join("events").join(device);
+        if !folder.is_dir() {
+            return Ok(None);
+        }
+        let _lock = locked(&folder.join(".lock"))?;
+        self.refresh()?;
         let stamp_ahead =
-            |line: &[u8]| LogLine::read(line, &device).stamp().filter(|id| id.is_too_far_ahead(now));
+            |line: &[u8]| LogLine::read(line, device).stamp().filter(|id| id.is_too_far_ahead(now));
         let own = log_paths(&self.root)?.into_iter().filter(|path| device_of(path) == device);
         let own: Vec<PathBuf> = own.collect();
         let mut ahead = BTreeMap::new();
@@ -288,16 +358,20 @@ impl Store {
                 }
             }
         }
-        let count = ahead.len();
+        let Some(last) = ahead.keys().next_back() else { return Ok(None) };
+        let days_ahead = (last.millis - now + HALF_A_DAY_MILLIS) / (2 * HALF_A_DAY_MILLIS);
+        let changes: BTreeSet<&str> =
+            ahead.values().filter_map(|said| said.get("batch").or(said.get("id"))?.as_str()).collect();
+        let back = BroughtBack { changes: changes.len(), days_ahead };
         let latest = self.events.keys().rfind(|id| !id.is_too_far_ahead(now)).cloned();
-        if let Some((month, lines)) = stamped_again(ahead, now, latest, &device)? {
-            append_lines(&self.device_folder().join(format!("{month}.jsonl")), lines.as_bytes())?;
+        if let Some((month, lines)) = stamped_again(ahead, now, latest, device)? {
+            append_lines(&folder.join(format!("{month}.jsonl")), lines.as_bytes())?;
         }
         for path in &own {
             set_aside(path, "ahead", |line| stamp_ahead(line).is_some())?;
         }
         self.refresh()?;
-        Ok(count)
+        Ok(Some(back))
     }
 
     pub fn validate(&self, changes: &[Change]) -> Result<()> {
@@ -820,6 +894,26 @@ impl Store {
         }
         append_lines(&path, lines.as_bytes()).map(|_| ())
     }
+}
+
+fn confirmed(root: &Path, device: &str) -> Result<Option<Stamp>> {
+    let path = root.join("events").join(device).join(CONFIRMED);
+    match fs::read_to_string(&path) {
+        Ok(text) => Ok(text.trim().parse().ok()),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(Error::io(&path)(error)),
+    }
+}
+
+pub fn confirm(root: &Path, device: &str, has: &Stamp) -> Result<()> {
+    if has.device != device || confirmed(root, device)?.is_some_and(|known| known >= *has) {
+        return Ok(());
+    }
+    let folder = root.join("events").join(device);
+    fs::create_dir_all(&folder).map_err(Error::io(&folder))?;
+    let _lock = locked(&folder.join(".lock"))?;
+    let (path, fresh) = (folder.join(CONFIRMED), folder.join(".confirmed.new"));
+    fs::write(&fresh, has.to_string()).and_then(|()| fs::rename(&fresh, &path)).map_err(Error::io(&path))
 }
 
 pub(crate) fn append_lines(path: &Path, lines: &[u8]) -> Result<u64> {
