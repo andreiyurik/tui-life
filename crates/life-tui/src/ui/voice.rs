@@ -115,6 +115,7 @@ impl Ui {
 
     pub(super) fn is_taken_by_the_voice(&self, key: &KeyEvent) -> bool {
         self.hear_the_voice();
+        self.look_before_a_key_acts();
         self.feel_the_burst();
         if key.kind == KeyEventKind::Release || !self.is_voice_arriving() {
             return false;
@@ -137,6 +138,16 @@ impl Ui {
             self.0.app.defer(move |cx| cx.app().dispatch(Event::Key(KeyCode::Char(typed).into())));
         }
         !is_plain
+    }
+
+    fn look_before_a_key_acts(&self) {
+        let voice = &self.0.voice;
+        if voice.phase.get().is_busy() || self.0.app.focused().is_some() {
+            return;
+        }
+        if let Some(phase) = voice.voxtype.as_ref().map(Voxtype::phase).filter(|phase| phase.is_busy()) {
+            self.follow_the_voice(phase);
+        }
     }
 
     fn feel_the_burst(&self) {

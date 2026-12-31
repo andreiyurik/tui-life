@@ -129,6 +129,18 @@ fn spoken_letters_land_in_a_line_that_opens_by_itself_and_never_act_on_the_page(
 }
 
 #[test]
+fn a_letter_that_comes_together_with_the_signal_lands_in_the_line() {
+    for _ in 0..50 {
+        let daemon = Daemon::ready();
+        let stage = daemon.stage(Page::Tasks);
+        let events = stage.saved_events();
+        daemon.becomes("recording");
+        stage.app.type_text("dd");
+        assert_eq!((stage.ui.capture_text().as_str(), stage.saved_events()), ("dd", events));
+    }
+}
+
+#[test]
 fn letters_that_come_before_life_has_drawn_anything_land_in_the_line_too() {
     let daemon = Daemon::ready();
     let stage = daemon.stage(Page::Tasks);
