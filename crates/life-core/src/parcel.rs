@@ -79,6 +79,21 @@ pub fn held(root: &Path) -> Result<Vec<Held>> {
     Ok(held.collect())
 }
 
+pub(crate) fn changes_held(root: &Path) -> Result<usize> {
+    let pages = pages(root)?;
+    Ok(pages.iter().map(|page| lines_by_stamp(&page.bytes, &page.device).len()).sum())
+}
+
+pub(crate) fn whole_logs(root: &Path) -> Result<Vec<Parcel>> {
+    let mut logs = Vec::new();
+    for path in log_paths(root)? {
+        let Some((device, month)) = place_of(&path) else { continue };
+        let lines = String::from_utf8_lossy(&read(&path)?).into_owned();
+        logs.push(Parcel { device, month, lines });
+    }
+    Ok(logs)
+}
+
 pub fn parcels_for(root: &Path, theirs: &[Held]) -> Result<Vec<Parcel>> {
     let mut parcels = Vec::new();
     for Page { device, month, bytes } in pages(root)? {
@@ -169,7 +184,7 @@ fn pages(root: &Path) -> Result<Vec<Page>> {
     Ok(pages)
 }
 
-fn place_of(path: &Path) -> Option<(String, String)> {
+pub(crate) fn place_of(path: &Path) -> Option<(String, String)> {
     let device = path.parent()?.file_name()?.to_str().filter(|name| is_device_name(name))?;
     let month = path.file_stem()?.to_str().filter(|month| is_month(month))?;
     Some((device.to_owned(), month.to_owned()))

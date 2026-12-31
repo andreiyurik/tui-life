@@ -311,6 +311,10 @@ impl State {
         }
     }
 
+    pub fn belongs_to(&self, root: &Path) -> bool {
+        self.read::<PathBuf>(ROOT).is_ok_and(|known| known.is_some_and(|known| known == root))
+    }
+
     pub(crate) fn key(&self) -> Result<SecretKey> {
         let _lock = self.changing()?;
         if let Some(bytes) = self.read::<[u8; 32]>(KEY)? {

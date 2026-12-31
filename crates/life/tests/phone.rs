@@ -49,6 +49,7 @@ impl Desk {
             .args(arguments)
             .env("LIFE_DIR", self.folder.path().join("life"))
             .env("XDG_STATE_HOME", self.folder.path().join("state"))
+            .env("XDG_DATA_HOME", self.folder.path().join("share"))
             .env("LIFE_DEVICE", self.name);
         command
     }

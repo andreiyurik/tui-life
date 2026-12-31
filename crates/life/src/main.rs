@@ -1,4 +1,5 @@
 mod arguments;
+mod copies;
 mod devices;
 mod mcp;
 mod output;
@@ -80,7 +81,7 @@ fn say_how_to_undo(store: &Store, author: Author) {
     }
 }
 
-fn reads_for_an_assistant(command: &Command) -> bool {
+fn reads_only(command: &Command) -> bool {
     matches!(
         command,
         Command::Today
@@ -89,6 +90,7 @@ fn reads_for_an_assistant(command: &Command) -> bool {
             | Command::Find(_)
             | Command::List(_)
             | Command::Waiting(_)
+            | Command::Export(_)
     )
 }
 
@@ -189,9 +191,15 @@ fn run(command: Command, author: Author, wants_json: bool) -> Result<ExitCode, B
             check_garmin(location)?;
             return Ok(ExitCode::SUCCESS);
         }
+        Command::Restore(_) | Command::Export(_) if author == Author::Llm => {
+            return Err("only the person restores or exports the data, without --llm".into());
+        }
+        Command::Backup(folder) => return copies::back_up(folder.as_deref(), &location, wants_json),
+        Command::Backups(folder) => return copies::list(folder.as_deref(), wants_json),
+        Command::Restore(copy) => return copies::restore(copy.as_deref(), &location),
         command => command,
     };
-    if (author == Author::Llm || reads_for_an_assistant(&command)) && !location.root.is_dir() {
+    if (author == Author::Llm || reads_only(&command)) && !location.root.is_dir() {
         return Err(life_core::Error::NoFolder(location.root).into());
     }
     let mut store = Store::open(location.root, &location.device)?;
@@ -376,6 +384,7 @@ fn run(command: Command, author: Author, wants_json: bool) -> Result<ExitCode, B
                 None => say(format!("nothing to {verb}")),
             }
         }
+        Command::Export(folder) => copies::export(&store, folder)?,
         Command::Check { repair } => {
             if !store.root().is_dir() {
                 let folder = store.root().display();
@@ -401,6 +410,7 @@ fn run(command: Command, author: Author, wants_json: bool) -> Result<ExitCode, B
                 counted(store.issues().len() as i64, "problem"),
                 store.root().display()
             ));
+            say(copies::last_backup(store.root()));
             if store.damaged_lines() > 0 {
                 say(HOW_TO_REPAIR);
             }
@@ -418,6 +428,9 @@ fn run(command: Command, author: Author, wants_json: bool) -> Result<ExitCode, B
         | Command::Help
         | Command::Devices(_)
         | Command::GarminCheck
+        | Command::Backup(_)
+        | Command::Backups(_)
+        | Command::Restore(_)
         | Command::Sync(_) => {}
     }
     Ok(ExitCode::SUCCESS)

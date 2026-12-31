@@ -14,6 +14,7 @@ fn life(folder: &Path, arguments: &[&str]) -> Output {
         .env("LIFE_DIR", folder)
         .env("LIFE_DEVICE", "desktop")
         .env("XDG_STATE_HOME", folder.join("state"))
+        .env("XDG_DATA_HOME", folder.join("share"))
         .output()
         .unwrap()
 }
@@ -176,6 +177,7 @@ fn life_with_little_room(folder: &Path, blocks: u32) -> Command {
         .env("LIFE_DIR", folder)
         .env("LIFE_DEVICE", "desktop")
         .env("XDG_STATE_HOME", folder.join("state"))
+        .env("XDG_DATA_HOME", folder.join("share"))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -372,6 +374,7 @@ impl Desktop {
             .env("LIFE_DIR", self.folder.path().join("data"))
             .env("LIFE_DEVICE", "desktop")
             .env("XDG_STATE_HOME", self.tools.path().join("state"))
+            .env("XDG_DATA_HOME", self.tools.path().join("share"))
             .env("PATH", self.tools.path());
         command
     }
@@ -645,6 +648,7 @@ fn on_device(folder: &Path, name: &str, arguments: &[&str]) -> Command {
         .args(arguments)
         .env("LIFE_DIR", folder.join(name).join("life"))
         .env("XDG_STATE_HOME", folder.join(name).join("state"))
+        .env("XDG_DATA_HOME", folder.join(name).join("share"))
         .env("LIFE_DEVICE", name);
     command
 }
