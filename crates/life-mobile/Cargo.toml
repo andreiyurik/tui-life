@@ -18,8 +18,13 @@ bindgen = ["uniffi/cli"]
 [dependencies]
 jiff.workspace = true
 life-core.workspace = true
+life-sync.workspace = true
 rust_decimal.workspace = true
 uniffi = "0.33"
+
+[target.'cfg(target_os = "android")'.dependencies]
+iroh = { version = "1.7.0", default-features = false }
+jni = "0.21"
 
 [dev-dependencies]
 serde_json.workspace = true

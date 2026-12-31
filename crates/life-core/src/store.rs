@@ -78,6 +78,12 @@ pub struct Reverted {
     pub was_gone: bool,
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct Unsent {
+    pub change: Reverted,
+    pub is_undo: bool,
+}
+
 #[derive(Default)]
 struct LogFile {
     length: u64,
@@ -100,6 +106,7 @@ pub struct Store {
     kept_from_undo: Option<Stamp>,
     records: Records,
     records_of_a_newer_life: usize,
+    clocks_ahead: BTreeSet<String>,
     issues: Vec<Issue>,
 }
 
@@ -126,6 +133,7 @@ impl Store {
             kept_from_undo: None,
             records: Records::new(),
             records_of_a_newer_life: 0,
+            clocks_ahead: BTreeSet::new(),
             issues: Vec::new(),
         };
         store.refresh()?;
@@ -185,6 +193,10 @@ impl Store {
 
     pub fn lines_of_a_newer_life(&self) -> usize {
         self.files.values().map(|file| file.from_newer).sum::<usize>() + self.records_of_a_newer_life
+    }
+
+    pub fn devices_with_a_clock_ahead(&self) -> &BTreeSet<String> {
+        &self.clocks_ahead
     }
 
     fn check_it_is_still_there(&self) -> Result<()> {
@@ -388,6 +400,32 @@ impl Store {
         })
     }
 
+    pub fn changes_after(&self, known: Option<&Stamp>) -> Vec<Unsent> {
+        let is_new = |id: &Stamp| known.is_none_or(|known| id > known);
+        let mut told = BTreeSet::new();
+        let mut unsent = Vec::new();
+        for event in
+            self.own_events().filter(|event| is_new(&event.id) && !self.undone.contains(event.undo_key()))
+        {
+            let (subject, is_undo) = match &event.action {
+                Action::Undo { target } if is_new(target) => continue,
+                Action::Undo { target } => (self.first_undone_by(target), true),
+                _ => (event.undo_key(), false),
+            };
+            if told.insert(subject) {
+                unsent.push(Unsent { change: self.describe(subject), is_undo });
+            }
+        }
+        unsent
+    }
+
+    fn first_undone_by<'a>(&'a self, target: &'a Stamp) -> &'a Stamp {
+        match self.events.get(target).map(|event| &event.action) {
+            Some(Action::Undo { target }) => target,
+            _ => target,
+        }
+    }
+
     pub fn undo_word(&self) -> Option<String> {
         self.last_change().map(|event| event.undo_key().short_code())
     }
@@ -470,9 +508,21 @@ impl Store {
             .copied()
             .unwrap_or(("change", ""));
         let title = |kind: &str, reference: &str| {
-            let fields = &self.once_known(kind, reference)?.fields;
-            let text = ["text", "title", "name"].iter().find_map(|name| fields.get(*name)?.as_str())?;
-            Some(text.to_owned())
+            let named = |fields: &Fields| {
+                let text = ["text", "title", "name"].iter().find_map(|name| fields.get(*name)?.as_str())?;
+                Some(text.to_owned())
+            };
+            let written = || {
+                self.events.range(subject.clone()..).find_map(|(_, event)| match &event.action {
+                    Action::Set { kind: known, reference: own, fields }
+                        if known == kind && own == reference =>
+                    {
+                        named(fields)
+                    }
+                    _ => None,
+                })
+            };
+            self.once_known(kind, reference).and_then(|record| named(&record.fields)).or_else(written)
         };
         let about_focus = || {
             let text = |name: &str| self.once_known("focus", reference)?.fields.get(name)?.as_str();
@@ -637,11 +687,11 @@ impl Store {
         self.events.clear();
         self.issues.clear();
         let horizon = (self.clock)().as_millisecond() + CLOCK_TOLERANCE_MILLIS;
-        let mut fast_clocks = BTreeSet::new();
+        self.clocks_ahead.clear();
         for (path, file) in &self.files {
             self.issues.extend(file.issues.iter().cloned());
             for event in &file.events {
-                if event.id.millis > horizon && fast_clocks.insert(event.id.device.clone()) {
+                if event.id.millis > horizon && self.clocks_ahead.insert(event.id.device.clone()) {
                     self.issues.push(Issue {
                         place: self.relative(path),
                         problem: format!(
@@ -703,7 +753,7 @@ impl Store {
                     file.events.push(*event);
                     continue;
                 }
-                LogLine::FromNewerLife(problem) => {
+                LogLine::FromNewerLife(_, problem) => {
                     file.from_newer += 1;
                     problem
                 }
@@ -770,10 +820,10 @@ fn from_newer(words: &str) -> String {
     format!("\"{words}\" was written by a newer Life, update this one")
 }
 
-enum LogLine {
+pub(crate) enum LogLine {
     Empty,
     Holds(Box<Event>),
-    FromNewerLife(String),
+    FromNewerLife(Stamp, String),
     Damaged(String),
 }
 
@@ -798,7 +848,15 @@ impl Envelope {
 }
 
 impl LogLine {
-    fn read(line: &[u8], device: &str) -> Self {
+    pub(crate) fn stamp(self) -> Option<Stamp> {
+        match self {
+            Self::Holds(event) => Some(event.id),
+            Self::FromNewerLife(id, _) => Some(id),
+            Self::Empty | Self::Damaged(_) => None,
+        }
+    }
+
+    pub(crate) fn read(line: &[u8], device: &str) -> Self {
         let line = String::from_utf8_lossy(line);
         let line = line.trim_end_matches(['\n', '\r']);
         if line.trim().is_empty() {
@@ -815,7 +873,7 @@ impl LogLine {
         let envelope = serde_json::from_str::<Envelope>(line).ok();
         match envelope.as_ref().and_then(|envelope| Some((envelope, envelope.unknown_word()?))) {
             Some((envelope, _)) if envelope.id.device != device => of_another(&envelope.id),
-            Some((_, word)) => Self::FromNewerLife(from_newer(word)),
+            Some((envelope, word)) => Self::FromNewerLife(envelope.id.clone(), from_newer(word)),
             None => Self::Damaged(format!("this line is not a valid event: {error}")),
         }
     }

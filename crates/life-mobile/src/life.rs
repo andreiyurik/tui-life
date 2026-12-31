@@ -1,6 +1,7 @@
 use crate::birth::{ASKED, Birth, BirthQuestion, Born};
+use crate::link::Laptop;
 use crate::moment::{Moment, NowPage, PlaceFound, Sky};
-use crate::panel::{DayPage, EntryLine, Panel, Shelf};
+use crate::panel::{DataHealth, DayPage, EntryLine, Panel, Shelf};
 use crate::typing::{Understanding, is_unfinished_command, understand, whole};
 use jiff::Zoned;
 use jiff::civil::Date;
@@ -45,6 +46,7 @@ impl From<life_core::Error> for LifeError {
     }
 }
 
+const UNDONE: &str = "Undone";
 const NEEDS_A_NAME: &str = "A name with a letter or a digit is enough";
 
 #[derive(Clone, Debug, PartialEq, uniffi::Enum)]
@@ -148,18 +150,22 @@ impl Desk {
         find_entry(&self.store, reference, self.today)
             .ok_or_else(|| LifeError::new("This line is no longer here"))
     }
+}
 
-    fn told(&self, verb: &str, reverted: &Reverted) -> String {
-        let owner = reverted.text.split('/').next().unwrap_or_default();
-        let subject = match reverted.kind.as_str() {
-            "measure" | "balance" => capitalized(owner),
-            "review" => "your week".to_owned(),
-            _ => reverted.text.clone(),
-        };
-        match reverted.count {
-            0 | 1 => format!("{verb}: {subject}"),
-            count => format!("{verb}: {subject} and {} more", count - 1),
-        }
+fn told(verb: &str, reverted: &Reverted) -> String {
+    format!("{verb}: {}", subject_of(reverted))
+}
+
+fn subject_of(reverted: &Reverted) -> String {
+    let owner = reverted.text.split('/').next().unwrap_or_default();
+    let subject = match reverted.kind.as_str() {
+        "measure" | "balance" => capitalized(owner),
+        "review" => "your week".to_owned(),
+        _ => reverted.text.clone(),
+    };
+    match reverted.count {
+        0 | 1 => subject,
+        count => format!("{subject} and {} more", count - 1),
     }
 }
 
@@ -223,8 +229,10 @@ impl Life {
     pub fn panel(&self, today: Date) -> Result<Panel, LifeError> {
         let mut desk = self.desk();
         desk.data(today)?;
-        let (unreadable, is_empty) = (desk.store.issues().len(), desk.store.event_count() == 0);
-        Ok(Panel::of(desk.data(today)?, unreadable, is_empty))
+        desk.data(today)?;
+        let health = DataHealth::of(&desk.store);
+        let is_empty = desk.store.event_count() == 0;
+        Ok(Panel::of(desk.data(today)?, health, is_empty))
     }
 
     pub fn now(&self, moment: Moment) -> Result<NowPage, LifeError> {
@@ -537,7 +545,7 @@ impl Life {
         let reverted = desk.store.undo_if(Author::Me, |store| is_still_last(change, store.undo_word()))?;
         let reverted = reverted.ok_or_else(|| LifeError::new("Nothing to undo"))?;
         let back = desk.store.redo_word().map_or(StepBack::Nothing, |change| StepBack::Redo { change });
-        Ok(Said { text: desk.told("Undone", &reverted), back })
+        Ok(Said { text: told(UNDONE, &reverted), back })
     }
 
     pub fn redo(&self, change: String) -> Answered {
@@ -546,7 +554,19 @@ impl Life {
         let reverted =
             desk.store.redo_if(Author::Me, |store| is_still_last(Some(change), store.redo_word()))?;
         let reverted = reverted.ok_or_else(|| LifeError::new("Nothing to redo"))?;
-        Ok(Said { text: desk.told("Redone", &reverted), back: desk.undo_of_the_last_change() })
+        Ok(Said { text: told("Redone", &reverted), back: desk.undo_of_the_last_change() })
+    }
+
+    pub fn waiting(&self, laptop: Laptop, today: Date) -> Result<Vec<String>, LifeError> {
+        let mut desk = self.desk();
+        desk.data(today)?;
+        let known = laptop.has.and_then(|stamp| stamp.parse().ok());
+        let unsent = desk.store.changes_after(known.as_ref());
+        let told = unsent.iter().map(|unsent| match unsent.is_undo {
+            true => told(UNDONE, &unsent.change),
+            false => capitalized(&subject_of(&unsent.change)),
+        });
+        Ok(told.collect())
     }
 
     pub fn reminder(&self, today: Date) -> Result<Option<Reminder>, LifeError> {

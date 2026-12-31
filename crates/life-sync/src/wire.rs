@@ -20,12 +20,30 @@ pub(crate) struct Card {
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "say", rename_all = "lowercase")]
 pub(crate) enum Message {
-    Pair { secret: String, card: Card },
-    Welcome { card: Card },
-    Sync { card: Card, held: Vec<Held> },
-    Parcel { parcel: Parcel },
-    Done { added: usize },
-    Refused { why: Refusal },
+    Pair {
+        secret: String,
+        card: Card,
+    },
+    Welcome {
+        card: Card,
+    },
+    Sync {
+        card: Card,
+        held: Vec<Held>,
+    },
+    Parcel {
+        parcel: Parcel,
+    },
+    Done {
+        added: usize,
+        #[serde(default)]
+        of_a_newer_life: usize,
+    },
+    Refused {
+        why: Refusal,
+    },
+    #[serde(other)]
+    Unknown,
 }
 
 pub(crate) async fn say(send: &mut SendStream, message: &Message) -> Result<()> {
@@ -51,4 +69,19 @@ pub(crate) async fn hear(recv: &mut RecvStream, most: usize) -> Result<Message> 
         serde_json::from_slice(&bytes).map_err(Error::broken)
     };
     timeout(PATIENCE, hearing).await.map_err(Error::broken)?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn words_of_a_newer_life_are_heard_as_unknown_and_not_as_a_broken_line() {
+        let request: Message = serde_json::from_str(r#"{"say":"request","text":"Move it"}"#).unwrap();
+        assert_eq!(request, Message::Unknown);
+        let refused: Message = serde_json::from_str(r#"{"say":"refused","why":"asleep"}"#).unwrap();
+        assert_eq!(refused, Message::Refused { why: Refusal::Unknown });
+        let done: Message = serde_json::from_str(r#"{"say":"done","added":2}"#).unwrap();
+        assert_eq!(done, Message::Done { added: 2, of_a_newer_life: 0 });
+    }
 }

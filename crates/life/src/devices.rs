@@ -1,8 +1,8 @@
 use crate::arguments::{Devices, Staying};
 use crate::output::{complain, say, say_as_it_is_laid_out, say_json};
-use jiff::{Timestamp, Unit};
+use jiff::Timestamp;
 use life_core::location::{Location, state_folder};
-use life_sync::{Code, Device, Error, Home, Met, News, Post, Reach, Result, State, invite, wait_for};
+use life_sync::{Code, Device, Error, Home, Met, News, Post, Reach, Result, State, ago, invite, wait_for};
 use serde_json::json;
 use std::io::{self, IsTerminal};
 use std::sync::Arc;
@@ -29,7 +29,10 @@ pub fn run(asked: Devices, location: Location, wants_json: bool) -> Result<()> {
         }
         Devices::List => say_as_it_is_laid_out(listed(&home.name, &home.state.devices()?, Timestamp::now())),
         Devices::Add => match wait_for(invite(home, Reach::World, show))?? {
-            Some(device) => say(format!("{} is connected and has your data", device.name)),
+            Some(device) => {
+                say(format!("{} is connected and has your data", device.name));
+                say("To stay in sync, keep this running: life sync");
+            }
             None => say("no device came, and the code no longer works"),
         },
         Devices::Join(code) => {
@@ -112,16 +115,6 @@ fn told(met: &Met) -> String {
         count => format!(", {} left out: two devices use one name", changes(count)),
     };
     format!("{}: got {}, sent {}{clash}", met.name, changes(met.got), changes(met.sent))
-}
-
-fn ago(moment: Timestamp, now: Timestamp) -> String {
-    let minutes = now.since(moment).ok().and_then(|span| span.total(Unit::Minute).ok()).unwrap_or(0.0);
-    match minutes {
-        ..1.0 => "just now".to_owned(),
-        ..60.0 => format!("{minutes:.0} min ago"),
-        ..1440.0 => format!("{:.0} h ago", minutes / 60.0),
-        _ => format!("{:.0} days ago", minutes / 1440.0),
-    }
 }
 
 fn listed(name: &str, devices: &[Device], now: Timestamp) -> String {

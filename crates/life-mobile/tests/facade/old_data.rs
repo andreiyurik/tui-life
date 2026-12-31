@@ -21,7 +21,7 @@ fn data_from_the_first_phone_app_opens_unchanged_and_only_grows() {
     let panel = life.panel(day).unwrap();
     let page = life.day(day, moment.clone()).unwrap();
     life.now(moment).unwrap();
-    assert_eq!(panel.unreadable_lines, 0);
+    assert_eq!(panel.health_of_data.unreadable_lines, 0);
     assert!(texts(&page).contains(&"Buy bread") && texts(&page).contains(&"The shop closes at six"));
     assert_eq!(panel.money.figure.value, "4.50 USD");
     assert_eq!(panel.money.net_worth, "900 USD");

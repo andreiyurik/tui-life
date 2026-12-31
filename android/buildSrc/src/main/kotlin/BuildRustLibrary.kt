@@ -68,6 +68,8 @@ abstract class BuildRustLibrary @Inject constructor(private val processes: ExecO
         processes.exec {
             workingDir(workspace)
             environment("CARGO_TARGET_DIR", cargoOutput.get().asFile.path)
+            environment("CC_${abi.rustTarget.replace('-', '_')}", clang.path)
+            environment("AR_${abi.rustTarget.replace('-', '_')}", File(clang.parentFile, "llvm-ar").path)
             environment("CARGO_PROFILE_RELEASE_STRIP", "none")
             environment("${variables}_LINKER", clang.path)
             environment("${variables}_RUSTFLAGS", "--remap-path-prefix=$home=$HIDDEN_HOME")

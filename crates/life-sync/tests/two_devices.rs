@@ -1,4 +1,5 @@
 use jiff::civil::{Date, date};
+use jiff::{SignedDuration, Timestamp};
 use life_core::{Author, Change, Store, Today, fields};
 use life_sync::{Code, Error, Home, Met, News, Post, Reach, Refusal, State};
 use std::path::PathBuf;
@@ -36,7 +37,7 @@ impl Device {
 
     fn texts(&self) -> Vec<String> {
         let store = Store::open(self.root(), self.name).unwrap();
-        assert_eq!(store.issues(), []);
+        assert_eq!(store.issues().len(), store.devices_with_a_clock_ahead().len());
         let mut texts: Vec<String> =
             Today::of(&store, TODAY).entries.into_iter().map(|entry| entry.text).collect();
         texts.sort();
@@ -154,4 +155,24 @@ async fn a_second_program_on_one_device_is_told_that_it_is_not_needed() {
     let _desk = desktop.post().await;
     let home = Home { root: desktop.root(), name: "desktop".to_owned(), state: desktop.state() };
     assert!(matches!(Post::open(home, Reach::Nearby).await, Err(Error::AlreadyRunning)));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_later_change_wins_also_when_the_clock_of_one_device_is_a_day_ahead() {
+    let (desktop, phone) = (Device::new("desktop"), Device::new("phone"));
+    let tomorrow = || Timestamp::now() + SignedDuration::from_hours(24);
+    let mut ahead = Store::open(desktop.root(), desktop.name).unwrap().with_clock(tomorrow);
+    let task = fields! { "type": "task", "text": "First words", "state": "open", "day": TODAY };
+    let reference = ahead.commit(Author::Me, vec![Change::create("entry", task)]).unwrap().remove(0);
+    let (_desk, _news) = desktop.stay().await;
+    let hand = phone.post().await;
+    hand.join(&desktop.code()).await.unwrap();
+    let later = Change::set("entry", &reference, fields! { "text": "Later words" });
+    Store::open(phone.root(), phone.name).unwrap().commit(Author::Me, vec![later]).unwrap();
+    let known = phone.state().devices().unwrap().remove(0);
+    hand.sync_with(&known).await.unwrap();
+    assert_eq!(
+        (desktop.texts(), phone.texts()),
+        (vec!["Later words".to_owned()], vec!["Later words".to_owned()])
+    );
 }
