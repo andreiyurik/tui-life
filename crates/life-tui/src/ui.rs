@@ -228,6 +228,7 @@ struct Inner {
     typed_for_you: RefCell<String>,
     left_line: RefCell<String>,
     is_left_line_told: Cell<bool>,
+    is_left_line_spoken: Cell<bool>,
     is_telling_left_line: Cell<bool>,
     across: Cell<i32>,
     anchor: Cell<Option<Anchor>>,
@@ -334,6 +335,7 @@ impl Ui {
             typed_for_you: RefCell::default(),
             left_line: RefCell::default(),
             is_left_line_told: Cell::new(false),
+            is_left_line_spoken: Cell::new(false),
             is_telling_left_line: Cell::new(false),
             across: Cell::new(1),
             anchor: Cell::new(None),
@@ -512,6 +514,10 @@ impl Ui {
         });
         let ui = self.clone();
         app.on_paste(move |cx, text| {
+            if ui.is_kept_for_later(text) {
+                cx.prevent_default();
+                return;
+            }
             let is_busy = ui.is_reminding() || ui.is_asking() || ui.is_born();
             if !ui.is_typing() && !is_busy && !text.trim().is_empty() {
                 let is_an_address = life_core::link::read(text).is_some_and(|(_, name)| name.is_none());

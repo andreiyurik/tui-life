@@ -487,8 +487,50 @@ fn words_said_over_a_window_without_a_line_are_kept() {
     stage.app.type_text(DANGEROUS);
     stage.is_told_that_it_ended(&daemon);
     assert_eq!(stage.saved_events(), events);
-    stage.press(&["escape", "a", "up"]);
+    stage.press(&["escape"]);
+    assert!(stage.shows("Close any open window. Press a, then Up"), "{}", stage.app.text());
+    stage.press(&["a", "up"]);
     assert_eq!(stage.ui.capture_text(), DANGEROUS);
+}
+
+#[test]
+fn no_kept_word_is_lost_to_another_dictation_or_to_a_line_that_was_left() {
+    let daemon = Daemon::ready();
+    let stage = daemon.stage(Page::Tasks);
+    stage.press(&["a"]);
+    stage.app.type_text("Old draft");
+    stage.press(&["escape"]);
+    stage.ui.perform(Act::Settings);
+    for words in ["first words", "second words"] {
+        daemon.becomes("recording");
+        thread::sleep(Duration::from_millis(60));
+        stage.app.type_text(words);
+        stage.is_told_that_it_ended(&daemon);
+    }
+    stage.press(&["escape", "a"]);
+    stage.app.type_text("Newer draft");
+    stage.press(&["escape", "a", "up"]);
+    assert_eq!(stage.ui.capture_text(), "Old draft first words second words Newer draft");
+    stage.press(&["escape", "a"]);
+    stage.app.type_text("Typed");
+    stage.press(&["escape", "a", "up"]);
+    assert_eq!(stage.ui.capture_text(), "Typed");
+}
+
+#[test]
+fn a_text_that_voxtype_pastes_over_a_window_without_a_line_is_kept() {
+    let daemon = Daemon::ready();
+    let stage = daemon.stage(Page::Tasks);
+    let events = stage.saved_events();
+    stage.ui.perform(Act::Settings);
+    daemon.becomes("recording");
+    thread::sleep(Duration::from_millis(60));
+    daemon.becomes("transcribing");
+    stage.app.paste("Call Olga\non Friday");
+    stage.is_told_that_it_ended(&daemon);
+    assert_eq!(stage.saved_events(), events);
+    stage.press(&["escape", "a", "up"]);
+    assert_eq!(stage.ui.capture_text(), "Call Olga on Friday");
 }
 
 #[test]

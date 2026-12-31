@@ -104,9 +104,23 @@ impl Ui {
         let text = self.capture_text();
         let is_own = text.trim() != self.0.typed_for_you.borrow().trim();
         if is_own && !text.trim().is_empty() && *self.0.typing.borrow() == Typing::New {
-            *self.0.left_line.borrow_mut() = text;
-            self.0.is_left_line_told.set(false);
+            if self.0.is_left_line_spoken.get() {
+                self.keep_beside_the_left_one(&text);
+            } else {
+                *self.0.left_line.borrow_mut() = text;
+                self.0.is_left_line_told.set(false);
+            }
         }
+    }
+
+    pub(super) fn keep_beside_the_left_one(&self, words: &str) {
+        let mut left = self.0.left_line.borrow_mut();
+        if !left.is_empty() && !left.ends_with(' ') {
+            left.push(' ');
+        }
+        left.push_str(words);
+        self.0.is_left_line_spoken.set(true);
+        self.0.is_left_line_told.set(false);
     }
 
     pub(super) fn hint_about_the_left_one(&self, text: &str) -> Option<String> {
@@ -119,6 +133,7 @@ impl Ui {
         let is_asked = self.capture_text().is_empty() && *self.0.typing.borrow() == Typing::New;
         let left = if is_asked { self.0.left_line.take() } else { String::new() };
         if !left.is_empty() {
+            self.0.is_left_line_spoken.set(false);
             self.0.capture.input.set_value(&left);
             self.show_preview(&left);
             self.suggest(&left);
