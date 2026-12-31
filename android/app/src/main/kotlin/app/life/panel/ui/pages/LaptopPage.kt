@@ -28,6 +28,7 @@ import app.life.panel.ui.Sheet
 import app.life.panel.ui.draw.Tie
 import app.life.panel.ui.draw.TwoScreens
 import app.life.panel.ui.mayUse
+import app.life.panel.ui.mustAskAboutDevicesNearby
 import app.life.panel.ui.parts.ButtonLook
 import app.life.panel.ui.parts.Command
 import app.life.panel.ui.parts.Icons
@@ -37,6 +38,7 @@ import app.life.panel.ui.parts.LinkButton
 import app.life.panel.ui.parts.PageBody
 import app.life.panel.ui.parts.PageHead
 import app.life.panel.ui.parts.SHOW_A_CODE
+import app.life.panel.ui.parts.STAY_IN_SYNC
 import app.life.panel.ui.parts.SectionHead
 import app.life.panel.ui.parts.changesWait
 import app.life.panel.ui.parts.counted
@@ -85,8 +87,14 @@ private fun ScanButton(actions: LifeActions) {
         if (isAllowed) actions.joinByCamera() else actions.joinByTyping(isWithoutCamera = true)
     }
     LifeButton("Scan the code", scan, Modifier.fillMaxWidth().padding(top = Space.small), icon = Icons.Scan)
-    if (!LocalContext.current.mayUse(Manifest.permission.CAMERA)) {
-        Text("The camera only reads the code, no picture is kept.", style = Type.note, color = LifeTheme.palette.muted)
+    val context = LocalContext.current
+    val reasons = listOfNotNull(
+        "The camera only reads the code, no picture is kept.".takeUnless { context.mayUse(Manifest.permission.CAMERA) },
+        "Android also asks about devices nearby: that is how Life finds your laptop at home."
+            .takeIf { context.mustAskAboutDevicesNearby() },
+    )
+    if (reasons.isNotEmpty()) {
+        Text(reasons.joinToString(" "), style = Type.note, color = LifeTheme.palette.muted)
     }
     LinkButton("Type the code", { actions.joinByTyping() }, Modifier.fillMaxWidth())
 }
@@ -191,8 +199,10 @@ fun ColumnScope.JoinedPage(actions: LifeActions) {
             LifeButton(
                 "Open today",
                 { actions.back(actions.route::toToday) },
-                Modifier.fillMaxWidth().padding(top = Space.small),
+                Modifier.fillMaxWidth().padding(vertical = Space.small),
             )
+            Words("To stay in sync, keep this running on the laptop:")
+            Command(STAY_IN_SYNC)
         }
     }
 }

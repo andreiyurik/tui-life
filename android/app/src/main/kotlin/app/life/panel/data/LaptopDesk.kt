@@ -2,7 +2,7 @@ package app.life.panel.data
 
 import app.life.core.Laptop
 import app.life.core.Life
-import app.life.core.Link
+import app.life.core.LinkInterface
 import app.life.core.LinkException
 import app.life.panel.sync.Rounds
 import java.time.LocalDate
@@ -37,7 +37,7 @@ data class Partner(
 class LaptopDesk(
     private val scope: CoroutineScope,
     private val rounds: Rounds,
-    private val link: () -> Link,
+    private val link: () -> LinkInterface,
     private val showWhatCame: suspend () -> Unit,
 ) {
     private val partnerNow = MutableStateFlow(Partner())
@@ -94,7 +94,7 @@ class LaptopDesk(
 
     fun forget() {
         scope.launch {
-            val trouble = troubleOf(Link::forget)
+            val trouble = troubleOf(LinkInterface::forget)
             if (trouble == null) rounds.end()
             partnerNow.value = Partner(trouble = trouble)
             showWhatCame()
@@ -108,14 +108,14 @@ class LaptopDesk(
     private suspend fun meetWhileWanted(): Boolean {
         do {
             isWantedAgain = false
-            val trouble = troubleOf(Link::sync)
+            val trouble = troubleOf(LinkInterface::sync)
             partnerNow.update { it.copy(trouble = trouble) }
             showWhatCame()
-        } while (trouble == null && isWantedAgain)
+        } while (isWantedAgain)
         return partnerNow.value.trouble == null
     }
 
-    private suspend fun troubleOf(talk: (Link) -> Unit): LinkException? = withContext(Dispatchers.IO) {
+    private suspend fun troubleOf(talk: (LinkInterface) -> Unit): LinkException? = withContext(Dispatchers.IO) {
         try {
             talk(link())
             null

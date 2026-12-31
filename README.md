@@ -665,7 +665,9 @@ Every device keeps all your data and works alone. When two of them meet, each on
 life devices add
 ```
 
-shows a code. It works once and for 10 minutes. On another computer type `life devices join <code>`: from then on both have the data of both. The phone app cannot read the code yet.
+shows a code. It works once and for 10 minutes. On the phone, open **Laptop** in the menu and scan it. On another computer type `life devices join <code>`. From then on both have the data of both.
+
+Whoever has the code in those 10 minutes, even as a photo, can join and read everything. After it was used or is too old, it is worth nothing.
 
 | Command | What it does |
 | --- | --- |
@@ -683,7 +685,9 @@ systemctl --user daemon-reload
 systemctl --user enable --now life-sync.service
 ```
 
-Both devices have to be on at the same time. They find each other on the home network or over the internet through [iroh](https://www.iroh.computer). The connection is encrypted from device to device, so the public relays that help when there is no direct way cannot read it. They do see the internet addresses of your devices and when they talk.
+The phone syncs when you open the app, a moment after each change and about once an hour in the background, and only while `life sync` runs on the laptop. While the laptop is away, the phone shows how many changes wait. If one of the two has an older Life, it keeps the lines it cannot read yet and says so.
+
+Both devices have to be on at the same time. They find each other on the home network or over the internet through [iroh](https://www.iroh.computer). The connection is encrypted from device to device, so the public relays that help when there is no direct way cannot read it. They do see the internet addresses of your devices, when they talk and how much. The name service of iroh sees the public key of each device and which relay it uses.
 
 The key of this device and the list of the others are in `~/.local/state/life/sync`, readable only by you, and are never sent to the other devices. They belong to one data folder: with another `LIFE_DIR`, Life refuses to sync, so sample data cannot get into your real data.
 
@@ -821,9 +825,9 @@ The phone shows what matters now and takes one line at a time. It has two places
 - **Today**: the time left in the day with the light of the sun, the golden hour, the next event, the one thing to do, habits, money left and weight.
 - **Goals**: every big goal as a mountain with its sign and its next step. A new goal takes four short questions.
 
-Days, Money and Health open with one tap from Today. Books and films, the look back at the week, the city for sun times, the daily reminder and undo are in the menu. Every tap that changes your data can be undone.
+Days, Money and Health open with one tap from Today. Books and films, the look back at the week, the city for sun times, the daily reminder, the laptop and undo are in the menu. Every tap that changes your data can be undone.
 
-It installs on Android 9 or newer and is tested on Android 17. It has no internet permission, so its data stays on the phone until sync exists. The data uses the same `events/<device>/<year-month>.jsonl` files, and data from older versions of the app opens unchanged.
+It installs on Android 9 or newer and is tested on Android 17. Your data stays on the phone until you join a laptop, and then goes only to that laptop. The camera is used only while you scan the code, and sample data is never synced. The data uses the same `events/<device>/<year-month>.jsonl` files, and data from older versions of the app opens unchanged.
 
 You need Java 21, the Android SDK with `platforms;android-37.2` and `ndk;28.2.13676358`, and two Rust targets:
 
@@ -835,7 +839,16 @@ cd android
 adb install -r app/build/outputs/apk/release/app-release.apk
 ```
 
-The release APK is for 64-bit ARM phones and is signed with this computer's debug key. An update has to be signed with the same key, or Android asks you to uninstall the app first, which deletes its data.
+The release APK is for 64-bit ARM phones and is signed with this computer's debug key. An update has to be signed with the same key, or Android asks you to uninstall the app first, which deletes its data. So before you keep real data on the phone, sign with a key of your own. Keep it and a file like this one outside the repository:
+
+```
+storeFile=life.jks
+storePassword=...
+keyAlias=life
+keyPassword=...
+```
+
+and build with `./gradlew :app:assembleRelease -Plife.signing=/full/path/life-signing.properties`, or set `LIFE_SIGNING` to that path.
 
 To test, start an emulator or connect a phone. The device tests delete the app's data, so do not run them on the phone you use:
 
@@ -844,4 +857,11 @@ cargo test -p life-mobile
 cd android
 ./gradlew :app:testDebugUnitTest :app:lintDebug
 ANDROID_SERIAL=emulator-5554 ./gradlew :app:connectedDebugAndroidTest
+```
+
+The tests of the sync need a laptop to talk to and are skipped without one. This starts one in a sample folder, reachable only from this computer and its emulators:
+
+```sh
+cargo build -p life
+scripts/sample-laptop.py target/sample-laptops
 ```

@@ -94,4 +94,16 @@ class AccessibilityTest {
         phone.see("Choose a sign")
         check("Signs")
     }
+
+    @Test
+    fun theWayToTheLaptopIsLargeEnoughAndHasLabels() {
+        phone.launch()
+        check("Empty Today")
+        phone.tap("Join the laptop")
+        phone.see("Have the same data on both")
+        check("Laptop")
+        phone.tap("Type the code")
+        phone.see("The long code is under the picture")
+        check("Type the code")
+    }
 }

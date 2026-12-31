@@ -1,4 +1,5 @@
 import com.android.build.api.variant.ApplicationVariant
+import java.util.Properties
 
 plugins {
     alias(libs.plugins.android.application)
@@ -8,6 +9,13 @@ plugins {
 val rustWorkspace = rootProject.layout.projectDirectory.dir("..")
 val rustOutput = rootProject.layout.buildDirectory.dir("rust")
 val oldestAndroid = 28
+val permanentKey: File? = providers.gradleProperty("life.signing").orElse(providers.environmentVariable("LIFE_SIGNING"))
+    .orNull?.let(::File)
+    ?.also { key ->
+        require(key.isAbsolute && key.isFile) { "life.signing has to be the full path of a file: $key" }
+        val repository = rustWorkspace.asFile.canonicalFile
+        require(!key.canonicalFile.startsWith(repository)) { "Keep the signing key outside the repository: $key" }
+    }
 
 android {
     namespace = "app.life.panel"
@@ -31,12 +39,24 @@ android {
         localeFilters += "en"
     }
 
+    signingConfigs {
+        permanentKey?.let { file ->
+            val words = Properties().apply { file.inputStream().use(::load) }
+            create("permanent") {
+                storeFile = file.resolveSibling(words.getProperty("storeFile"))
+                storePassword = words.getProperty("storePassword")
+                keyAlias = words.getProperty("keyAlias")
+                keyPassword = words.getProperty("keyPassword")
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName(if (permanentKey == null) "debug" else "permanent")
             ndk {
                 abiFilters += Abi.ARM64.folder
             }
