@@ -276,7 +276,8 @@ impl AskWindow {
         self.gap.visible(has_talk && form == Form::Framed);
         let is_apart = form == Form::Framed && !self.turns.borrow().is_empty();
         self.card.view().margin_edge(Edge::Top, u32::from(is_apart));
-        self.tips.visible(!has_talk && form == Form::Framed && self.list.with(SuggestionList::is_empty));
+        let is_untouched = !has_talk && self.input.text().is_empty();
+        self.tips.visible(is_untouched && form == Form::Framed && self.list.with(SuggestionList::is_empty));
     }
 
     fn settle_scrollbar(&self) {
