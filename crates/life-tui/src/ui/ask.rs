@@ -89,9 +89,7 @@ impl Ui {
         let ui = self.clone();
         window.input.on_change(move |_, _| {
             if !ui.is_voice_arriving() {
-                if !ui.0.talk.window.input.text().is_empty() {
-                    ui.forget_what_the_voice_told();
-                }
+                ui.forget_what_was_told_of_an_older_line();
                 ui.hear_the_line();
             }
         });
