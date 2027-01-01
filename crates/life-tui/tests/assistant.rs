@@ -1,6 +1,7 @@
 mod about;
 mod answers;
 mod asking;
+mod commands;
 mod covered;
 mod daemon;
 mod first_answer;
