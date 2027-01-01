@@ -87,7 +87,8 @@ type Key = (String, String);
 type States = BTreeMap<Key, Option<Fields>>;
 
 struct Step {
-    target: Stamp,
+    targets: Vec<Stamp>,
+    brings_about: Stamp,
     last: Stamp,
     subject: Stamp,
 }
@@ -103,6 +104,12 @@ fn key_of(event: &Event) -> Option<(&str, &str)> {
     match &event.action {
         Action::Set { kind, reference, .. } | Action::Drop { kind, reference } => Some((kind, reference)),
         Action::Undo { .. } => None,
+    }
+}
+
+impl Event {
+    fn is_of(&self, said: &str) -> bool {
+        self.origin.as_ref().and_then(|origin| origin.said.as_deref()) == Some(said)
     }
 }
 
@@ -163,18 +170,22 @@ impl Store {
     fn step_through(&mut self, said: &str, is_done_again: bool) -> Result<TakenBack> {
         let _lock = self.lock()?;
         self.refresh()?;
+        let origin = Some(Origin::default().said_in(Some(said)));
         let mut told = TakenBack { is_done_again, ..TakenBack::default() };
         let mut undos: Vec<Event> = Vec::new();
         let mut affected = BTreeSet::new();
         let mut now = self.undone.clone();
         for step in self.steps_of(said, is_done_again) {
-            let latest = undos.last().map(|undo| &undo.id).or(self.events.keys().next_back());
-            let id = Stamp::next((self.clock)().as_millisecond(), latest, &self.device);
-            let origin = Some(Origin::default().said_in(Some(said)));
-            let action = Action::Undo { target: step.target.clone() };
-            let undo = Event { id, by: Author::Me, batch: None, origin, action };
+            let mut latest = undos.last().map(|undo| &undo.id).or(self.events.keys().next_back()).cloned();
+            let mut own = Vec::new();
+            for target in step.targets.iter().cloned() {
+                let id = Stamp::next((self.clock)().as_millisecond(), latest.as_ref(), &self.device);
+                latest = Some(id.clone());
+                let (origin, action) = (origin.clone(), Action::Undo { target });
+                own.push(Event { id, by: Author::Me, batch: None, origin, action });
+            }
             let earlier = undos.iter().rev().chain(self.events.values().rev());
-            let after = undone_targets(std::iter::once(&undo).chain(earlier));
+            let after = undone_targets(own.iter().rev().chain(earlier));
             let change = self.describe(&step.subject);
             let touched = self.touched_by(&step, &now);
             let with_this: BTreeSet<Key> = affected.iter().chain(touched.0.keys()).cloned().collect();
@@ -186,7 +197,7 @@ impl Store {
                 None => {
                     affected = with_this;
                     now = after;
-                    undos.push(undo);
+                    undos.append(&mut own);
                     told.changed.push(change);
                 }
             }
@@ -201,19 +212,40 @@ impl Store {
         self.events.get(target).is_some_and(is_taken_back_by)
     }
 
+    fn undoes_a_part_of(&self, said: &str, event: &Event) -> bool {
+        let Action::Undo { target } = &event.action else { return false };
+        let mut own = self.events.range(target.clone()..).map(|(_, event)| event);
+        own.find(|event| event.id == *target || event.undo_key() == target)
+            .is_some_and(|event| event.is_of(said))
+    }
+
     fn steps_of(&self, said: &str, is_done_again: bool) -> Vec<Step> {
         let mut steps: Vec<Step> = Vec::new();
-        for event in self.events.values().rev() {
-            let is_of_it = event.origin.as_ref().and_then(|origin| origin.said.as_deref()) == Some(said);
+        for event in self.events.values().rev().filter(|event| event.is_of(said)) {
             let is_wanted = match is_done_again {
                 true => is_taken_back_by(event) && !self.is_done_again_by(event),
-                false => !is_taken_back_by(event),
+                false => !is_taken_back_by(event) && !self.undoes_a_part_of(said, event),
             };
             let target = if event.is_undo() { &event.id } else { event.undo_key() };
-            let is_known = steps.iter().any(|step| step.target == *target);
-            if is_of_it && !is_known && is_wanted && !self.undone.contains(target) {
-                let subject = self.first_changed_by(event).clone();
-                steps.push(Step { target: target.clone(), last: event.id.clone(), subject });
+            if !is_wanted || self.undone.contains(target) {
+                continue;
+            }
+            let brings_about = match &event.action {
+                Action::Undo { target } if is_done_again => target,
+                _ => target,
+            };
+            match steps.iter_mut().find(|step| step.brings_about == *brings_about) {
+                Some(step) if is_done_again => {
+                    step.targets.push(target.clone());
+                    step.last = event.id.clone();
+                }
+                Some(_) => {}
+                None => steps.push(Step {
+                    targets: vec![target.clone()],
+                    brings_about: brings_about.clone(),
+                    last: event.id.clone(),
+                    subject: self.first_changed_by(event).clone(),
+                }),
             }
         }
         steps
