@@ -3,6 +3,7 @@ use life_tools::before_and_after::{APART, BeforeAndAfter, Does, Row};
 use opentui::prelude::*;
 
 const SIGN: u32 = 3;
+const BORDER_AND_SCROLLBAR: i32 = 2;
 const LEAST_FOR_TWO_COLUMNS: i32 = 56;
 const ROOMY_FROM: i32 = 78;
 const BAR: [char; 11] = ['▌', ' ', '▌', ' ', ' ', '▌', ' ', ' ', '▌', ' ', ' '];
@@ -10,6 +11,7 @@ const BAR: [char; 11] = ['▌', ' ', '▌', ' ', ' ', '▌', ' ', ' ', '▌', ' 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Stands {
     Asked,
+    Understood,
     Saved,
     TakenBack,
 }
@@ -60,7 +62,7 @@ pub fn rows_of(
     let is_gone = stands == Stands::TakenBack;
     let (sign, sign_ink, told_ink) = match stands {
         Stands::Asked => (" ? ", palette.warn, palette.warn),
-        Stands::Saved => (" ✓ ", palette.good, palette.text),
+        Stands::Understood | Stands::Saved => (" ✓ ", palette.good, palette.text),
         Stands::TakenBack => (" × ", palette.muted, palette.muted),
     };
     let told_ink = if change.does == Does::Deletes && !is_gone { palette.warn } else { told_ink };
@@ -77,7 +79,7 @@ pub fn rows_of(
         None => line.add(&name.grow(1.0).basis(0)),
     };
     let mut is_taken = names.is_none();
-    let room = width - SIGN as i32 - names.unwrap_or_default() as i32 - 1;
+    let room = width - SIGN as i32 - names.unwrap_or_default() as i32 - BORDER_AND_SCROLLBAR;
     let rows = told.rows.into_iter().flat_map(|row| between_its_parts(row, room));
     for row in rows.filter(|row| !row.quiet.is_empty() || !row.told.is_empty()) {
         if is_taken {

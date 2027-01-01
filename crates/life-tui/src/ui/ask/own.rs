@@ -1,92 +1,98 @@
 use super::Ui;
 use crate::ask::Tone;
+use crate::ui::talk::CHANGED_MEANWHILE;
 use life_agent::talk::new_request;
 use life_core::action::one_star_a_day;
-use life_core::capture::{self, Capture, Target, understood_alone};
+use life_core::capture::understood_alone;
 use life_core::event::Origin;
-use life_core::{Author, Change, fields};
+use life_core::{Author, Change, Error, fields};
 use life_tools::before_and_after::BeforeAndAfter;
 use life_tools::describe::before_and_after;
 
 const UNDERSTOOD_ALONE: &str = "Life understood this without the assistant";
 const SAVED_WITHOUT: &str = "Saved without the assistant";
 
+pub(in crate::ui) struct Understood {
+    changes: Vec<Change>,
+    shown: Vec<BeforeAndAfter>,
+}
+
 impl Ui {
-    pub(in crate::ui) fn understood(&self, text: &str) -> Option<Capture> {
+    pub(in crate::ui) fn understood(&self, text: &str) -> Option<Understood> {
         let talk = &self.0.talk;
-        if talk.is_asking() || !talk.mentions.borrow().ranges(text).is_empty() {
+        let has_mentions = !talk.mentions.borrow().ranges(text).is_empty();
+        if talk.is_asking() || has_mentions || self.is_for_the_assistant_again(text) {
             return None;
         }
-        self.0.screen.with(|screen| understood_alone(text, screen.data.today.day, &screen.data.known))
+        let capture =
+            self.0.screen.with(|screen| understood_alone(text, screen.data.today.day, &screen.data.known))?;
+        let changes = one_star_a_day(&self.0.store.borrow(), capture.changes, self.today());
+        let shown = before_and_after(&changes, &self.0.store.borrow());
+        Some(Understood { changes, shown })
     }
 
-    pub(in crate::ui) fn told_as_understood(&self, capture: &Capture) -> String {
-        let shown = self.shown(&capture.changes);
-        let Some(shown) = shown.last() else { return String::new() };
-        let told = shown.in_two_columns(false);
-        let parts: String = told.rows.iter().map(|row| row.told.as_str()).collect::<Vec<_>>().join("   ");
-        format!("{}   {parts}", told.name)
+    pub(in crate::ui) fn show_what_is_understood(&self, text: &str) -> bool {
+        let understood = self.understood(text);
+        self.0.talk.window.show_preview(understood.as_ref().map(|understood| understood.shown.as_slice()));
+        understood.is_some()
     }
 
-    fn shown(&self, changes: &[Change]) -> Vec<BeforeAndAfter> {
-        before_and_after(changes, &self.0.store.borrow())
-    }
-
-    pub(in crate::ui) fn save_as_understood(&self, text: &str, capture: Capture) {
-        self.save_alone(text, capture, UNDERSTOOD_ALONE);
+    pub(in crate::ui) fn save_as_understood(&self, text: &str, understood: Understood) {
+        let preview = &self.0.talk.window.preview;
+        if !preview.shows(&understood.shown) {
+            self.show_hints();
+            return;
+        }
+        if let Some(wait) = preview.time_until_it_is_drawn() {
+            let (ui, text) = (self.clone(), text.to_owned());
+            self.0.app.set_timeout(wait, move |_| {
+                if ui.0.talk.is_open.get() && ui.0.talk.window.input.text().trim() == text {
+                    ui.submit_in_the_window();
+                }
+            });
+            return;
+        }
+        if !preview.may_be_saved() {
+            return;
+        }
+        let Understood { changes, shown } = understood;
+        self.keep_changes(text, changes, &shown, UNDERSTOOD_ALONE);
     }
 
     pub(in crate::ui) fn save_as_a_task(&self, text: &str) {
-        let (today, target) = (self.today(), Target::default());
-        let lines: Vec<&str> = text.lines().map(str::trim).filter(|line| !line.is_empty()).collect();
-        let several = |lines: &[&str]| {
-            self.0.screen.with(|screen| {
-                let known = &screen.data.known;
-                capture::parse_several(lines.iter().copied(), &target, today, known)
-            })
-        };
-        let plain = || {
-            let task = |line: &&str| {
-                Change::create("entry", fields! { "type": "task", "text": *line, "state": "open" })
-            };
-            lines.iter().map(task).collect::<Vec<_>>()
-        };
-        match several(&lines) {
-            Some(capture) => self.save_alone(text, capture, SAVED_WITHOUT),
-            None => {
-                self.keep_changes(text, plain(), SAVED_WITHOUT);
-            }
-        }
+        let task =
+            |line: &str| Change::create("entry", fields! { "type": "task", "text": line, "state": "open" });
+        let lines = text.lines().map(str::trim).filter(|line| !line.is_empty());
+        let changes: Vec<Change> = lines.map(task).collect();
+        let shown = before_and_after(&changes, &self.0.store.borrow());
+        self.keep_changes(text, changes, &shown, SAVED_WITHOUT);
     }
 
-    fn save_alone(&self, text: &str, capture: Capture, told: &str) {
-        if self.keep_changes(text, capture.changes, told) && capture.alarm.is_some() {
-            self.close_the_window();
-            self.tell_the_alarm(capture.alarm);
-        }
-    }
-
-    fn keep_changes(&self, text: &str, changes: Vec<Change>, told: &str) -> bool {
+    fn keep_changes(&self, text: &str, changes: Vec<Change>, shown: &[BeforeAndAfter], told: &str) {
         let talk = &self.0.talk;
         let said = new_request();
-        let changes = one_star_a_day(&self.0.store.borrow(), changes, self.today());
-        let shown = self.shown(&changes);
         let origin = Origin::default().said_in(Some(&said));
-        let saved = self.0.store.borrow_mut().commit_from(Author::Me, Some(origin), |_| Ok(changes));
+        let saved = self.0.store.borrow_mut().commit_from(Author::Me, Some(origin), |store| {
+            match before_and_after(&changes, store) == shown {
+                true => Ok(changes),
+                false => Err(Error::invalid(CHANGED_MEANWHILE)),
+            }
+        });
         if let Err(error) = saved {
             talk.window.tell(&error.not_saved(), Tone::Problem);
-            return false;
+            self.reload();
+            self.show_hints();
+            return;
         }
         self.write_in_the_line("");
         self.keep_the_line();
         self.keep_as_said(text);
         talk.window.begin(&said, text);
-        talk.window.save(&said, &shown);
+        talk.window.save(&said, shown);
         talk.window.tell_of(&said, told, Tone::Quiet);
         talk.undoing.borrow_mut().saved(&said);
         self.reload();
         self.light_what_changed_for(&said);
         self.show_hints();
-        true
     }
 }

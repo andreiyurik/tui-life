@@ -14,6 +14,7 @@ pub struct Typed {
     lines: Vec<String>,
     at: Option<usize>,
     before: String,
+    draft_of_this_window: String,
 }
 
 impl Typed {
@@ -58,23 +59,38 @@ impl Typed {
         }
     }
 
+    pub fn is_walking(&self) -> bool {
+        self.at.is_some()
+    }
+
     pub fn leave(&mut self) {
         self.at = None;
         self.before.clear();
     }
 
-    pub fn draft(&self) -> String {
+    fn draft_on_the_disk(&self) -> String {
         let path = self.folder.as_ref().map(|folder| folder.join(DRAFT));
         path.and_then(|path| fs::read_to_string(path).ok()).unwrap_or_default()
     }
 
-    pub fn keep_draft(&self, text: &str) -> Result<()> {
+    pub fn take_up_the_draft(&mut self) -> String {
+        self.draft_of_this_window = self.draft_on_the_disk();
+        self.draft_of_this_window.clone()
+    }
+
+    pub fn keep_draft(&mut self, text: &str) -> Result<()> {
         let Some(folder) = &self.folder else { return Ok(()) };
-        if text == self.draft() {
+        if text == self.draft_of_this_window {
             return Ok(());
         }
-        private_folder(folder)?;
-        replace_private_file(folder, DRAFT, text)
+        let on_the_disk = self.draft_on_the_disk();
+        let is_anothers = on_the_disk != self.draft_of_this_window;
+        if text != on_the_disk && !(text.is_empty() && is_anothers) {
+            private_folder(folder)?;
+            replace_private_file(folder, DRAFT, text)?;
+        }
+        text.clone_into(&mut self.draft_of_this_window);
+        Ok(())
     }
 }
 
@@ -118,7 +134,22 @@ mod tests {
         for file in [LINES, DRAFT] {
             assert_eq!(fs::metadata(place.join(file)).unwrap().permissions().mode() & 0o777, 0o600);
         }
-        assert_eq!(Typed::in_folder(&place).draft(), "half a thought");
+        assert_eq!(Typed::in_folder(&place).take_up_the_draft(), "half a thought");
+    }
+
+    #[test]
+    fn a_window_that_changed_nothing_leaves_the_newer_draft_of_another() {
+        let folder = TempDir::new().unwrap();
+        Typed::in_folder(folder.path()).keep_draft("old").unwrap();
+        let (mut left, mut right) = (Typed::in_folder(folder.path()), Typed::in_folder(folder.path()));
+        assert_eq!([left.take_up_the_draft(), right.take_up_the_draft()], ["old", "old"]);
+        left.keep_draft("a long thought").unwrap();
+        right.keep_draft("old").unwrap();
+        assert_eq!(right.draft_on_the_disk(), "a long thought");
+        right.keep_draft("").unwrap();
+        assert_eq!(right.draft_on_the_disk(), "a long thought", "what another wrote is not emptied");
+        right.keep_draft("typed later").unwrap();
+        assert_eq!(left.draft_on_the_disk(), "typed later");
     }
 
     #[test]

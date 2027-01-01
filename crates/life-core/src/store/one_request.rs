@@ -170,6 +170,11 @@ impl Store {
         changed.collect()
     }
 
+    pub fn still_saved_for(&self, said: &str) -> Vec<&Action> {
+        let own = self.events.values().filter(|event| event.is_of(said) && !event.is_undo());
+        own.filter(|event| !self.undone.contains(event.undo_key())).map(|event| &event.action).collect()
+    }
+
     pub fn has_saved_for(&self, said: &str) -> bool {
         !self.steps_of(said, false).is_empty()
     }

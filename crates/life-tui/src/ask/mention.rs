@@ -1,3 +1,4 @@
+use life_agent::talk::queue::Mentioned;
 use life_core::complete::{Completion, Suggestion};
 use life_core::exchange::Found;
 use life_core::text::{one_line, shortened};
@@ -7,17 +8,10 @@ pub const MARK: char = '@';
 const MOST_LETTERS: usize = 60;
 const MOST_WORDS_LOOKED_FOR: usize = 5;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct Mention {
-    shown: String,
-    kind: &'static str,
-    reference: String,
-}
-
 #[derive(Debug, Default)]
 pub struct Mentions {
-    known: Vec<Mention>,
-    offered: Vec<Mention>,
+    known: Vec<Mentioned>,
+    offered: Vec<Mentioned>,
 }
 
 pub fn typed_after_the_mark(text: &str, cursor: usize) -> Option<(usize, &str)> {
@@ -33,9 +27,9 @@ impl Mentions {
     pub fn offer(&mut self, start: usize, found: &[Found]) -> Completion {
         self.offered = found
             .iter()
-            .map(|found| Mention {
+            .map(|found| Mentioned {
                 shown: format!("{MARK}{}", shortened(&one_line(&found.title), MOST_LETTERS)),
-                kind: found.kind,
+                kind: found.kind.to_owned(),
                 reference: found.reference.clone(),
             })
             .collect();
@@ -49,13 +43,21 @@ impl Mentions {
 
     pub fn choose(&mut self, at: usize) -> Option<String> {
         let chosen = self.offered.get(at)?.clone();
-        self.known.retain(|known| known.shown != chosen.shown);
-        self.known.push(chosen.clone());
-        self.known.sort_by_key(|known| std::cmp::Reverse(known.shown.len()));
+        self.remember(vec![chosen.clone()]);
         Some(chosen.shown)
     }
 
-    fn places(&self, text: &str) -> Vec<(Range<usize>, &Mention)> {
+    pub fn remember(&mut self, mentioned: Vec<Mentioned>) {
+        self.known.retain(|known| mentioned.iter().all(|new| new.shown != known.shown));
+        self.known.extend(mentioned);
+        self.known.sort_by_key(|known| std::cmp::Reverse(known.shown.len()));
+    }
+
+    pub fn in_text(&self, text: &str) -> Vec<Mentioned> {
+        self.places(text).into_iter().map(|(_, mention)| mention.clone()).collect()
+    }
+
+    fn places(&self, text: &str) -> Vec<(Range<usize>, &Mentioned)> {
         let mut places = Vec::new();
         let mut from = 0;
         while let Some(at) = text[from..].find(MARK).map(|at| from + at) {
@@ -93,8 +95,11 @@ mod tests {
     fn with(names: &[(&str, &'static str, &str)]) -> Mentions {
         let mut mentions = Mentions::default();
         for (shown, kind, reference) in names {
-            mentions.offered =
-                vec![Mention { shown: (*shown).to_owned(), kind, reference: (*reference).to_owned() }];
+            mentions.offered = vec![Mentioned {
+                shown: (*shown).to_owned(),
+                kind: kind.to_string(),
+                reference: (*reference).to_owned(),
+            }];
             mentions.choose(0);
         }
         mentions

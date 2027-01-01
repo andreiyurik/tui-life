@@ -13,7 +13,8 @@ use life_agent::on_this_computer::{CAUTION_VARIABLE, DESK_VARIABLE};
 use life_agent::preferences::Preferences;
 use life_agent::session::{Ending, Link, Models, Report, Session, Trouble};
 use life_agent::talk::memory::Memory;
-use life_agent::talk::queue::Request;
+use life_agent::talk::queue::{Mentioned, Request};
+use life_agent::talk::repeat::Repeats;
 use life_agent::talk::typed::Typed;
 use life_agent::talk::undoing::Undoing;
 use life_agent::talk::{Talk, new_request};
@@ -36,12 +37,11 @@ use std::time::{Duration, Instant};
 const BETWEEN_PROVIDER_AND_MODEL: &str = " / ";
 const TALK_FOLDER: &str = "assistant";
 const BACK_IN_THE_LINE: &str = "What was not sent is in the line again";
-const IS_IN_THE_LINE_AGAIN: &str = "Your words are in the line again. What was saved stays saved";
 const CUT_OFF: &str = "The last request was cut off";
 const NOTHING_OF_IT_WAS_SAVED: &str = "Nothing of it was saved, and your words are in the line again";
 const SOME_OF_IT_WAS_SAVED: &str = "Something of it was saved. Ctrl+Z takes it back";
 const STOP_IT_FIRST: &str = "It is still at work. Ctrl+C stops it, then Ctrl+Z takes it back";
-const CHANGED_MEANWHILE: &str =
+pub(super) const CHANGED_MEANWHILE: &str =
     "It changed while you looked, so nothing was saved yet. This is how it is now";
 const TOOLS_ARGUMENT: &str = "tools";
 const PULSE: Duration = Duration::from_millis(120);
@@ -110,6 +110,9 @@ pub(super) struct Talking {
     turn_of_the_light: Cell<u64>,
     pub(super) mentions: RefCell<Mentions>,
     pub(super) offers_a_task: Cell<bool>,
+    pub(super) is_returned: Cell<bool>,
+    pub(super) returned: RefCell<Vec<String>>,
+    pub(super) repeats: RefCell<Repeats>,
     phase: Cell<Phase>,
     frame: Cell<usize>,
     is_pulsing: Cell<bool>,
@@ -137,6 +140,10 @@ impl Talking {
             true => (Memory::default(), Typed::default()),
             false => (Memory::in_folder(&own), Typed::in_folder(&own)),
         };
+        let mut repeats = Repeats::default();
+        for exchange in memory.exchanges().iter().filter(|one| !one.is_finished && one.at_work.is_none()) {
+            repeats.break_off(&exchange.said, &exchange.you);
+        }
         Self {
             window: AskWindow::new(app, palette),
             is_open: Cell::new(false),
@@ -149,6 +156,9 @@ impl Talking {
             turn_of_the_light: Cell::new(0),
             mentions: RefCell::default(),
             offers_a_task: Cell::new(false),
+            is_returned: Cell::new(false),
+            returned: RefCell::default(),
+            repeats: RefCell::new(repeats),
             phase: Cell::new(Phase::Resting),
             frame: Cell::new(0),
             is_pulsing: Cell::new(false),
@@ -203,7 +213,10 @@ impl Ui {
         });
         for exchange in cut_off {
             let said = &exchange.said;
-            let shown = exchange.at_work.map(|at_work| at_work.shown).unwrap_or_default();
+            talk.repeats.borrow_mut().break_off(said, &exchange.you);
+            let (shown, mentioned) =
+                exchange.at_work.map(|at_work| (at_work.shown, at_work.mentioned)).unwrap_or_default();
+            talk.mentions.borrow_mut().remember(mentioned);
             talk.window.begin(said, &exchange.you);
             talk.ended.set(Some(Ended::Failed));
             if !self.0.store.borrow().has_saved_for(said) {
@@ -225,7 +238,7 @@ impl Ui {
 
     pub(super) fn correct_the_request(&self, words: &str) {
         let talk = &self.0.talk;
-        talk.talk.borrow_mut().correct(words);
+        talk.talk.borrow_mut().correct(words, talk.mentions.borrow().in_text(words));
         if let Some(said) = self.request_at_work() {
             talk.window.correct(&said, words);
         }
@@ -290,9 +303,10 @@ impl Ui {
         talk.choices_without_an_answer.set(0);
         talk.stopped_at.set(None);
         talk.waits_for_a_call_since.set(None);
-        let at_work = self.request_at_work();
+        let at_work = talk.talk.borrow().queue().at_work().cloned();
         let never_sent = talk.talk.borrow_mut().leave_the_session();
-        if let Some(said) = at_work {
+        if let Some(Request { said, shown, .. }) = at_work {
+            talk.repeats.borrow_mut().break_off(&said, &shown);
             talk.window.finish(&said);
             self.keep_the_talk(&said);
         }
@@ -303,31 +317,18 @@ impl Ui {
     }
 
     fn end_session_after(&self, problem: &str, failed: Option<Request>) {
-        let told = if failed.is_some() { IS_IN_THE_LINE_AGAIN } else { BACK_IN_THE_LINE };
         let of_the_failed = failed.as_ref().map(|failed| failed.said.clone());
         let given_back = failed.into_iter().chain(self.end_session()).collect();
         let is_back = self.give_back(given_back);
         self.0.talk.offers_a_task.set(is_back);
         self.show_hints();
+        let told = of_the_failed.as_ref().map(|said| self.told_of_the_line_again(said));
+        let told = told.unwrap_or_else(|| BACK_IN_THE_LINE.to_owned());
         let text = if is_back { format!("{problem}\n{told}") } else { problem.to_owned() };
         match of_the_failed {
             Some(said) => self.0.talk.window.tell_of(&said, &text, Tone::Problem),
             None => self.0.talk.window.tell(&text, Tone::Problem),
         }
-    }
-
-    fn give_back(&self, never_sent: Vec<Request>) -> bool {
-        self.give_back_words(never_sent.into_iter().map(|request| request.shown).collect())
-    }
-
-    fn give_back_words(&self, mut words: Vec<String>) -> bool {
-        if words.is_empty() {
-            return false;
-        }
-        let typed = self.0.talk.window.input.text();
-        words.extend((!typed.is_empty()).then_some(typed));
-        self.write_in_the_line(&words.join("\n"));
-        true
     }
 
     fn drop_proposals(&self) {
@@ -337,13 +338,16 @@ impl Ui {
         self.show_proposal();
     }
 
-    pub(super) fn send(&self, shown: &str, message: &str) {
+    pub(super) fn send(&self, shown: &str, message: &str, mentioned: Vec<Mentioned>, again: Vec<String>) {
+        let said = new_request();
+        self.0.talk.repeats.borrow_mut().ask_again(&said, again);
         self.0.talk.talk.borrow_mut().ask(Request {
-            said: new_request(),
+            said,
             shown: shown.to_owned(),
             message: message.to_owned(),
             whereabouts: self.whereabouts(),
             topic: self.0.screen.with(topic_of),
+            mentioned,
         });
         self.take_the_next_request();
     }
@@ -420,6 +424,10 @@ impl Ui {
         talk.waits_for_a_call_since.set(None);
         talk.tell_the_desk_what_is_wanted();
         if let Some(finished) = &finished {
+            match is_answered {
+                true => talk.repeats.borrow_mut().answered(&finished.said),
+                false => talk.repeats.borrow_mut().break_off(&finished.said, &finished.shown),
+            }
             let ended = if is_answered { Ended::Answered } else { Ended::Failed };
             talk.ended.set((!talk.is_open.get()).then_some(ended));
             talk.window.finish(&finished.said);
@@ -624,7 +632,10 @@ impl Ui {
         } else if was_busy {
             let failed = self.finish_the_request(false);
             self.drop_proposals();
-            talk.window.tell(&format!("{text}\n{IS_IN_THE_LINE_AGAIN}"), Tone::Problem);
+            if let Some(Request { said, .. }) = &failed {
+                let told = self.told_of_the_line_again(said);
+                talk.window.tell_of(said, &format!("{text}\n{told}"), Tone::Problem);
+            }
             let is_back = self.give_back(failed.into_iter().collect());
             talk.offers_a_task.set(is_back);
             self.show_hints();
@@ -940,6 +951,7 @@ impl Ui {
                 talk.window.take_back(&said, undone, &back.told());
                 self.reload();
                 self.light_what_changed_for(&said);
+                self.show_hints();
             }
             Err(error) => talk.window.tell(&error.not_saved(), Tone::Problem),
         }

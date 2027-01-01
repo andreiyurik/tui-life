@@ -1,3 +1,4 @@
+use super::queue::Mentioned;
 use jiff::Timestamp;
 use life_core::location::{locked, private_folder, replace_private_file};
 use life_core::text::shortened;
@@ -34,12 +35,22 @@ pub struct Exchange {
     pub is_finished: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub at_work: Option<AtWork>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) is_forgotten: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct AtWork {
     window: String,
     pub shown: Vec<BeforeAndAfter>,
+    #[serde(default)]
+    pub mentioned: Vec<Mentioned>,
+}
+
+impl AtWork {
+    pub(super) fn on(mentioned: Vec<Mentioned>) -> Self {
+        Self { window: String::new(), shown: Vec::new(), mentioned }
+    }
 }
 
 #[derive(Debug)]
@@ -52,6 +63,10 @@ impl Exchange {
     pub(super) fn hear(&mut self, text: &str) {
         let room = LETTERS_KEPT.saturating_sub(self.answer.chars().count());
         self.answer.extend(text.chars().take(room));
+    }
+
+    fn forgotten(&self) -> Self {
+        Self { answer: String::new(), saved: Vec::new(), is_forgotten: true, ..self.clone() }
     }
 
     fn told(&self) -> String {
@@ -86,7 +101,9 @@ pub struct Memory {
 impl Memory {
     pub fn in_folder(folder: impl Into<PathBuf>) -> Self {
         let folder = folder.into();
-        Self { exchanges: read(&folder), folder: Some(folder), window: None }
+        let mut exchanges = read(&folder);
+        exchanges.retain(|exchange| !exchange.is_forgotten || exchange.at_work.is_some());
+        Self { exchanges, folder: Some(folder), window: None }
     }
 
     pub fn exchanges(&self) -> &[Exchange] {
@@ -102,7 +119,7 @@ impl Memory {
         self.exchanges.iter_mut().rfind(|exchange| exchange.said == said)
     }
 
-    fn open_window(&mut self) -> Option<AtWork> {
+    fn open_window(&mut self) -> Option<String> {
         let folder = self.folder.as_ref()?;
         if self.window.is_none() {
             let name = super::new_request();
@@ -110,8 +127,7 @@ impl Memory {
             let lock = locked(&lock_of_a_window(folder, &name)).ok()?;
             self.window = Some(OpenWindow { name, _lock: lock });
         }
-        let window = self.window.as_ref()?.name.clone();
-        Some(AtWork { window, shown: Vec::new() })
+        Some(self.window.as_ref()?.name.clone())
     }
 
     pub fn take_what_was_cut_off(&mut self) -> Result<Vec<Exchange>> {
@@ -133,14 +149,17 @@ impl Memory {
             }
         }
         if !cut_off.is_empty() {
+            all.retain(|exchange| !exchange.is_forgotten || exchange.at_work.is_some());
             write(folder, &all)?;
         }
+        all.retain(|exchange| !exchange.is_forgotten);
         self.exchanges = all;
         Ok(cut_off)
     }
 
     pub(super) fn add(&mut self, exchange: Exchange) {
-        let at_work = self.open_window();
+        let window = self.open_window();
+        let at_work = exchange.at_work.clone().zip(window).map(|(work, window)| AtWork { window, ..work });
         self.exchanges.push(Exchange { at_work, ..exchange });
         keep_the_last(&mut self.exchanges);
     }
@@ -160,10 +179,12 @@ impl Memory {
         let _lock = locked(&folder.join(LOCK))?;
         let mut all = read(folder);
         match all.iter_mut().find(|known| known.said == said) {
+            Some(known) if known.is_forgotten => *known = own.forgotten(),
             Some(known) => known.clone_from(own),
             None if is_new => all.push(own.clone()),
             None => return Ok(()),
         }
+        all.retain(|exchange| !exchange.is_forgotten || exchange.at_work.is_some());
         keep_the_last(&mut all);
         write(folder, &all)
     }
@@ -172,13 +193,19 @@ impl Memory {
         self.exchanges.clear();
         let Some(folder) = self.folder.as_ref().filter(|folder| folder.is_dir()) else { return Ok(()) };
         let _lock = locked(&folder.join(LOCK))?;
-        replace_private_file(folder, FILE, "")
+        let is_at_work_elsewhere = |exchange: &Exchange| {
+            let window = exchange.at_work.as_ref().map(|at_work| lock_of_a_window(folder, &at_work.window));
+            !self.is_at_work_here(exchange) && window.is_some_and(|window| !is_let_go(&window))
+        };
+        let at_work = read(folder).into_iter().filter(is_at_work_elsewhere);
+        write(folder, &at_work.map(|exchange| exchange.forgotten()).collect::<Vec<_>>())
     }
 
     fn still_kept(&self) -> Option<Option<BTreeSet<String>>> {
         let Some(folder) = &self.folder else { return Some(None) };
         let _lock = folder.is_dir().then(|| locked(&folder.join(LOCK))).transpose().ok()?;
-        Some(Some(read(folder).into_iter().map(|exchange| exchange.said).collect()))
+        let kept = read(folder).into_iter().filter(|exchange| !exchange.is_forgotten);
+        Some(Some(kept.map(|exchange| exchange.said).collect()))
     }
 
     pub(super) fn told_before(&self, said: &str, with: &str) -> Option<String> {
@@ -254,7 +281,8 @@ mod tests {
             answer: answer.to_owned(),
             saved: Vec::new(),
             is_finished: true,
-            at_work: None,
+            at_work: Some(AtWork::on(Vec::new())),
+            is_forgotten: false,
         }
     }
 
@@ -355,6 +383,30 @@ mod tests {
         assert!(Memory::in_folder(folder.path()).take_what_was_cut_off().unwrap().is_empty());
         let names = fs::read_dir(folder.path()).unwrap().map(|file| file.unwrap().file_name());
         assert!(names.into_iter().all(|name| !name.to_string_lossy().starts_with("window-")));
+    }
+
+    #[test]
+    fn to_forget_in_one_window_leaves_the_mark_of_a_request_at_work_in_another_and_nothing_more() {
+        let folder = TempDir::new().unwrap();
+        let mut asking = Memory::in_folder(folder.path());
+        keep(&mut asking, exchange("cut", "ask", "a secret answer"));
+        let mut other = Memory::in_folder(folder.path());
+        other.forget().unwrap();
+        let text = fs::read_to_string(folder.path().join(FILE)).unwrap();
+        assert!(text.contains("cut") && !text.contains("a secret answer"));
+        asking.of("cut").unwrap().hear("a second secret");
+        asking.write_again("cut").unwrap();
+        assert!(!fs::read_to_string(folder.path().join(FILE)).unwrap().contains("secret"));
+        drop(asking);
+        let cut = Memory::in_folder(folder.path()).take_what_was_cut_off().unwrap();
+        assert_eq!(cut.len(), 1);
+        assert_eq!(fs::read_to_string(folder.path().join(FILE)).unwrap(), "");
+        let mut asking = Memory::in_folder(folder.path());
+        keep(&mut asking, exchange("answered", "ask", ""));
+        other.forget().unwrap();
+        asking.of("answered").unwrap().at_work = None;
+        asking.write_again("answered").unwrap();
+        assert_eq!(fs::read_to_string(folder.path().join(FILE)).unwrap(), "");
     }
 
     #[test]

@@ -1,3 +1,4 @@
+mod again;
 mod line;
 mod own;
 
@@ -90,6 +91,13 @@ impl Ui {
             Pressed::Save => ui.agree(),
             Pressed::Refuse => ui.refuse(""),
             Pressed::ShowWhole => ui.0.talk.window.card.show_whole_or_short(),
+            Pressed::AskInstead => {}
+        });
+        let ui = self.clone();
+        window.preview.on_press(move |pressed| match pressed {
+            Pressed::Save => ui.submit_in_the_window(),
+            Pressed::AskInstead => ui.take_the_other_way(ui.0.talk.window.input.text().trim()),
+            Pressed::Refuse | Pressed::ShowWhole => {}
         });
         let inner = Rc::downgrade(&self.0);
         window.on_press(move |pressed| {
@@ -98,7 +106,7 @@ impl Ui {
             }
         });
         self.listen_to_the_assistant();
-        let draft = self.0.talk.typed.borrow().draft();
+        let draft = self.0.talk.typed.borrow_mut().take_up_the_draft();
         if !draft.is_empty() {
             self.write_in_the_line(&draft);
         }
@@ -276,16 +284,14 @@ impl Ui {
     fn take_the_other_way(&self, text: &str) {
         if self.understood(text).is_some() {
             self.ask_the_assistant(text);
-        } else if self.0.talk.offers_a_task.get() && !text.is_empty() {
+        } else if self.0.talk.offers_a_task.get() && !text.is_empty() && !self.is_partly_saved(text) {
             self.save_as_a_task(text);
         }
     }
 
     fn ask_the_assistant(&self, text: &str) {
-        self.write_in_the_line("");
-        self.keep_the_line();
         self.keep_as_said(text);
-        self.send(text, &self.with_refs(text));
+        self.send_the_rest(text, &self.with_refs(text));
     }
 
     fn submit_in_the_window(&self) {
@@ -302,9 +308,13 @@ impl Ui {
         }
         if order.is_none() && !talk.is_asking() {
             match self.understood(text) {
-                Some(capture) => self.save_as_understood(text, capture),
+                Some(understood) => self.save_as_understood(text, understood),
                 None => self.ask_the_assistant(text),
             }
+            return;
+        }
+        if let Some(Order::Ask(message)) = order {
+            self.send_the_rest(text, message);
             return;
         }
         self.write_in_the_line("");
@@ -315,7 +325,7 @@ impl Ui {
                 self.correct_the_request(text);
                 self.refuse(&self.with_refs(text));
             }
-            Some(Order::Ask(message)) => self.send(text, message),
+            Some(Order::Ask(_)) => {}
             Some(Order::StartAgain) => {
                 self.start_again();
                 let forgotten = talk.talk.borrow_mut().forget();
@@ -349,10 +359,7 @@ impl Ui {
         let talk = &self.0.talk;
         let text = talk.window.input.text();
         let is_asking = talk.is_asking();
-        let understood = self.understood(&text);
-        let reading =
-            understood.as_ref().map(|capture| (capture.kind.name(), self.told_as_understood(capture)));
-        talk.window.show_understood(reading.as_ref().map(|(kind, told)| (*kind, told.as_str())));
+        let is_understood = self.show_what_is_understood(&text);
         let placeholder = match () {
             () if is_asking => "or type what is wrong",
             () if talk.window.has_turns() => "type the next thing",
@@ -365,11 +372,11 @@ impl Ui {
                 pieces.push(told(BETWEEN, How::Quiet));
                 pieces.extend(key("@", "mention", Press::Mention));
             }
-        } else {
+        } else if !is_understood {
             let (does, other) = match orders::read(&text) {
                 Some(_) => ("do it", None),
                 None if is_asking => ("correct it", None),
-                None if understood.is_some() => ("save", Some("ask the assistant instead")),
+                None if self.is_partly_saved(&text) => ("ask for the rest", None),
                 None if talk.offers_a_task.get() => ("try again", Some("save it as a task")),
                 None => ("ask", None),
             };

@@ -1,4 +1,12 @@
+use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Mentioned {
+    pub shown: String,
+    pub kind: String,
+    pub reference: String,
+}
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Request {
@@ -7,6 +15,7 @@ pub struct Request {
     pub message: String,
     pub whereabouts: String,
     pub topic: Option<&'static str>,
+    pub mentioned: Vec<Mentioned>,
 }
 
 #[derive(Debug, Default)]
