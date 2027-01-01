@@ -520,6 +520,12 @@ pub fn key_of_the_window(key: &KeyEvent) -> Option<Asking> {
     found.map(|(asking, _)| *asking)
 }
 
+pub const KEY_TO_DISCARD: &str = "Ctrl+R";
+
+pub fn discards_the_note(key: &KeyEvent) -> bool {
+    on_us_layout(key).matches("ctrl+r")
+}
+
 pub fn turns_the_window(key: &KeyEvent) -> bool {
     let us = on_us_layout(key);
     let mut keys = SHORTCUTS.iter().filter(|shortcut| shortcut.act == Act::Ask).flat_map(|one| one.keys);

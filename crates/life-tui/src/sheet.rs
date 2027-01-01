@@ -1,5 +1,6 @@
 use crate::bigtext;
 use crate::canvas::{Area, Canvas, Ink};
+use crate::keys::KEY_TO_DISCARD;
 use crate::theme::{Palette, Rgb};
 use opentui::prelude::{Component, Painter};
 use std::cell::RefCell;
@@ -48,6 +49,7 @@ pub enum Row {
     Picks { index: usize, label: String, options: Vec<String>, chosen: usize, is_active: bool },
     Item(Item),
     Buttons { next: String, next_key: &'static str, back: String },
+    SaveOrDiscard { is_changed: bool },
     Fact(String, String),
     Pad,
 }
@@ -315,22 +317,38 @@ impl Sheet {
                 paint_wrapped(canvas, body, (body.x + label_width(body.width) + 1, y), text, palette.bright);
             }
             Row::Buttons { next, next_key, back } => {
-                let mut x = body.x;
-                for (text, key, spot, shade) in [
-                    (next, *next_key, Spot::Next, palette.selection),
-                    (back, "Esc", Spot::Back, palette.raised),
-                ] {
-                    if text.is_empty() {
-                        continue;
-                    }
-                    let width = canvas.width_of(text) + canvas.width_of(key) + 6;
-                    canvas.fill(Area::new(x, y, width, 1), shade);
-                    let after = canvas.text(x + 2, y, text, Ink::new(palette.bright).bold());
-                    canvas.text(after + 2, y, key, Ink::new(palette.muted));
-                    self.mark(Area::new(x, y, width, 1), spot);
-                    x += width + 2;
-                }
+                self.paint_buttons(
+                    canvas,
+                    (body.x, y),
+                    [(next, next_key, Spot::Next), (back, "Esc", Spot::Back)],
+                );
             }
+            Row::SaveOrDiscard { is_changed } => {
+                let discard = if *is_changed { "Discard changes" } else { "" };
+                let buttons = [("Save", "Esc", Spot::Next), (discard, KEY_TO_DISCARD, Spot::Back)];
+                self.paint_buttons(canvas, (body.x, y), buttons);
+            }
+        }
+    }
+
+    fn paint_buttons(
+        &self,
+        canvas: &mut Canvas<'_, '_>,
+        (x, y): (i32, i32),
+        buttons: [(&str, &str, Spot); 2],
+    ) {
+        let palette = canvas.palette;
+        let mut x = x;
+        for ((text, key, spot), shade) in buttons.into_iter().zip([palette.selection, palette.raised]) {
+            if text.is_empty() {
+                continue;
+            }
+            let width = canvas.width_of(text) + canvas.width_of(key) + 6;
+            canvas.fill(Area::new(x, y, width, 1), shade);
+            let after = canvas.text(x + 2, y, text, Ink::new(palette.bright).bold());
+            canvas.text(after + 2, y, key, Ink::new(palette.muted));
+            self.mark(Area::new(x, y, width, 1), spot);
+            x += width + 2;
         }
     }
 

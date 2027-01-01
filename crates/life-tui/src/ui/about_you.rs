@@ -52,6 +52,11 @@ impl Ui {
         }
     }
 
+    pub(super) fn discard_what_changed_in_the_note(&self) {
+        self.close_sheet_and_go_back();
+        self.say("The note stays as it was");
+    }
+
     pub(super) fn close_sheet_and_go_back(&self) {
         let is_from_the_window = self.0.overlay.is_from_the_window.take();
         self.close_sheet();
