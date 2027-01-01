@@ -1,5 +1,6 @@
 use super::Ui;
 use crate::ask::Press;
+use crate::card::had_time_to_read;
 use crate::connections::where_and_for_what;
 use crate::key_row::{BETWEEN, How, Piece, button, key, told};
 use crate::orders::{self, Order};
@@ -60,7 +61,20 @@ impl Ui {
         self.show_hints();
     }
 
+    fn is_too_soon_to_choose(&self) -> bool {
+        let talk = &self.0.talk;
+        let now = self.0.app.now();
+        let is_too_soon = talk.wants_an_answer.get() && !had_time_to_read(talk.choice_shown_at.get(), now);
+        if is_too_soon {
+            talk.choice_shown_at.set(Some(now));
+        }
+        is_too_soon
+    }
+
     pub(in crate::ui) fn choose_who_answers(&self) {
+        if self.is_voice_arriving() || self.is_too_soon_to_choose() {
+            return;
+        }
         let talk = &self.0.talk;
         let chosen = talk.window.who.with(|who| who.chosen().map(|agent| (agent, who.is_found(agent))));
         let Some((agent, is_found)) = chosen else { return };
@@ -88,6 +102,12 @@ impl Ui {
         window.show_who_could_answer(is_choosing);
         let agent = window.who.with(|who| who.chosen().map(|agent| (agent, who.is_found(agent))));
         let is_asked_already = self.0.talk.wants_an_answer.get() && is_to_be_sent(&window.input.text());
+        let choice_shown_at = &self.0.talk.choice_shown_at;
+        if !is_choosing || agent.is_none() {
+            choice_shown_at.set(None);
+        } else if choice_shown_at.get().is_none() {
+            choice_shown_at.set(Some(self.0.app.now()));
+        }
         is_choosing.then(|| {
             agent.map_or_else(Vec::new, |(agent, is_found)| {
                 let sends = is_asked_already && is_found && agent.is_own_program();

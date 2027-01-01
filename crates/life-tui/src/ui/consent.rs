@@ -1,6 +1,6 @@
 use super::pointer::Press;
 use super::{Typing, Ui};
-use crate::card::TIME_TO_READ;
+use crate::card::had_time_to_read;
 use crate::consent::{Asking, Consent, Waits};
 use crate::history::Turn;
 use crate::keys::on_us_layout;
@@ -249,8 +249,7 @@ impl Ui {
     }
 
     fn may_be_saved(&self) -> bool {
-        let shown_at = self.0.questions.shown_at.get();
-        shown_at.is_some_and(|shown| self.0.app.now().duration_since(shown) >= TIME_TO_READ)
+        had_time_to_read(self.0.questions.shown_at.get(), self.0.app.now())
             && self
                 .0
                 .screen
