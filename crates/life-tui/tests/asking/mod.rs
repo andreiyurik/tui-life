@@ -622,3 +622,21 @@ fn every_key_of_the_window_does_the_same_on_a_russian_layout() {
         assert!(shown == expected, "{russian} is not {english}\n{shown:#?}\n{expected:#?}");
     }
 }
+
+#[test]
+fn ctrl_with_a_russian_letter_works_as_foot_tells_it_through_tmux() {
+    const CTRL_DE: &[u8] = b"\x1b[1732;5u";
+    const CTRL_YA: &[u8] = b"\x1b[1745;5u";
+    let stage = Stage::new(150, 44, several);
+    stage.app.feed(CTRL_DE);
+    stage.settle();
+    assert!(stage.ui.is_window_open());
+    stage.ask("Own walk; Own talk");
+    stage.wait_for_the_end();
+    stage.app.feed(CTRL_YA);
+    stage.settle();
+    assert!(open_tasks(&stage).is_empty());
+    stage.app.feed(CTRL_DE);
+    stage.settle();
+    assert!(!stage.ui.is_window_open());
+}
