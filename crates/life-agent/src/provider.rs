@@ -6,7 +6,7 @@ mod look;
 use crate::agent::{Agent, Standing, ToolServer};
 use crate::keys::Keys;
 use crate::on_this_computer::OnThisComputer;
-use crate::session::Link;
+use crate::session::{Link, PLACE_OF_THE_WORDS};
 use address::Address;
 use chat::Chat;
 use claude::Claude;
@@ -141,6 +141,13 @@ impl Brain {
         }
     }
 
+    fn place(&self) -> String {
+        match self {
+            Self::Claude(_) => CLAUDE_PLACE.to_owned(),
+            Self::Chat(chat) => chat.place(),
+        }
+    }
+
     fn choose(&mut self, model: &str) {
         match self {
             Self::Claude(claude) => claude.choose(model),
@@ -184,7 +191,7 @@ impl Brain {
             .collect();
         json!([{
             "id": "model", "name": "Model", "category": "model", "type": "select",
-            "currentValue": self.model(), "options": choices,
+            "currentValue": self.model(), "options": choices, PLACE_OF_THE_WORDS: self.place(),
         }])
     }
 }
@@ -363,12 +370,13 @@ async fn answer_fully(
                 Ok(given) => {
                     mouth.update(&json!({ "sessionUpdate": "tool_call", "title": call.name }));
                     let (tools, name, given) = (tools.clone(), call.name.clone(), given.clone());
-                    let working = spawn_blocking(move || tools.call(&name, &given));
+                    let mut working = spawn_blocking(move || tools.call(&name, &given));
                     tokio::select! {
                         biased;
-                        done = working => done.unwrap_or_else(|error| Err(error.to_string())),
+                        done = &mut working => done.unwrap_or_else(|error| Err(error.to_string())),
                         () = inbox.stopped() => {
                             is_stopped = true;
+                            let _ = working.await;
                             Err(STOPPED.to_owned())
                         }
                     }

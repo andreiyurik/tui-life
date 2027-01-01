@@ -3,6 +3,7 @@ use life_core::location::{locked, private_folder, replace_private_file};
 use life_core::text::shortened;
 use life_core::{Error, Result};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -84,7 +85,15 @@ impl Memory {
         keep_the_last(&mut self.exchanges);
     }
 
-    pub(super) fn write(&self, said: &str) -> Result<()> {
+    pub(super) fn write_first(&self, said: &str) -> Result<()> {
+        self.write_as(said, true)
+    }
+
+    pub(super) fn write_again(&self, said: &str) -> Result<()> {
+        self.write_as(said, false)
+    }
+
+    fn write_as(&self, said: &str, is_new: bool) -> Result<()> {
         let Some(folder) = &self.folder else { return Ok(()) };
         let Some(own) = self.exchanges.iter().rfind(|exchange| exchange.said == said) else { return Ok(()) };
         private_folder(folder)?;
@@ -92,7 +101,8 @@ impl Memory {
         let mut all = read(folder);
         match all.iter_mut().find(|known| known.said == said) {
             Some(known) => known.clone_from(own),
-            None => all.push(own.clone()),
+            None if is_new => all.push(own.clone()),
+            None => return Ok(()),
         }
         keep_the_last(&mut all);
         let mut text = String::new();
@@ -110,8 +120,17 @@ impl Memory {
         replace_private_file(folder, FILE, "")
     }
 
+    fn still_kept(&self) -> Option<Option<BTreeSet<String>>> {
+        let Some(folder) = &self.folder else { return Some(None) };
+        let _lock = folder.is_dir().then(|| locked(&folder.join(LOCK))).transpose().ok()?;
+        Some(Some(read(folder).into_iter().map(|exchange| exchange.said).collect()))
+    }
+
     pub(super) fn told_before(&self, said: &str, with: &str) -> Option<String> {
-        let before = self.exchanges.iter().rev().filter(|known| known.said != said && known.with == with);
+        let kept = self.still_kept()?;
+        let is_kept = |known: &&Exchange| kept.as_ref().is_none_or(|kept| kept.contains(&known.said));
+        let before = self.exchanges.iter().rev().filter(is_kept);
+        let before = before.filter(|known| known.said != said && known.with == with);
         let mut before: Vec<String> = before.take(MOST_TOLD).map(Exchange::told).collect();
         before.reverse();
         (!before.is_empty()).then(|| {
@@ -156,7 +175,7 @@ mod tests {
     fn keep(memory: &mut Memory, exchange: Exchange) {
         let said = exchange.said.clone();
         memory.add(exchange);
-        memory.write(&said).unwrap();
+        memory.write_first(&said).unwrap();
     }
 
     fn saids(memory: &Memory) -> Vec<&str> {

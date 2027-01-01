@@ -147,7 +147,7 @@ fn models_are_read_from_plain_and_grouped_lists() {
     session.choose_model(&models.setting, "large");
     let request = far.answer("session/set_config_option", json!({ "configOptions": option("large") }));
     assert_eq!(request["params"]["value"], "large");
-    let Report::Models(models) = next(&inbox) else { panic!("no new model") };
+    let Report::ModelChosen(Some(models)) = next(&inbox) else { panic!("no new model") };
     assert_eq!(models.current_name(), "Large");
     session.choose_model(&models.setting, "gone");
     let id = far.hear()["id"].clone();

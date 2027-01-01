@@ -97,6 +97,7 @@ mod tests {
             setting: "model".to_owned(),
             current: "default".to_owned(),
             choices: vec![model("default", "Default (Opus)"), model("haiku", "Claude Haiku")],
+            place: None,
         }
     }
 
