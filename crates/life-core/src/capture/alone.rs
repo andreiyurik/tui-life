@@ -1,4 +1,5 @@
-use super::{Capture, CaptureKind, Known, Target, parse_into};
+use super::spoken::is_a_currency_in_words;
+use super::{Capture, CaptureKind, Known, SYMBOLS, Target, is_known_currency, parse_into};
 use crate::event::Change;
 use jiff::civil::Date;
 
@@ -114,42 +115,327 @@ const ASKING: &[&str] = &[
     "чем",
 ];
 const NOT_A_TITLE: &[&str] = &["a", "an", "the", "my", "our", "for", "me", "us", "it", "at"];
-const JOINING: &[&str] = &["and", "then", "also", "и", "потом", "ещё"];
+const TELLING: &[&str] = &[
+    "about",
+    "actually",
+    "almost",
+    "also",
+    "although",
+    "am",
+    "and",
+    "another",
+    "are",
+    "as",
+    "be",
+    "because",
+    "been",
+    "before",
+    "borrow",
+    "borrowed",
+    "but",
+    "cost",
+    "costs",
+    "debt",
+    "debts",
+    "didnt",
+    "doesnt",
+    "dont",
+    "cant",
+    "wont",
+    "each",
+    "else",
+    "every",
+    "except",
+    "forget",
+    "forgot",
+    "gave",
+    "get",
+    "gets",
+    "gone",
+    "got",
+    "had",
+    "he",
+    "her",
+    "hers",
+    "him",
+    "his",
+    "i",
+    "if",
+    "instead",
+    "it",
+    "its",
+    "just",
+    "lend",
+    "lent",
+    "less",
+    "let",
+    "loan",
+    "lost",
+    "maybe",
+    "me",
+    "mine",
+    "more",
+    "must",
+    "my",
+    "need",
+    "needs",
+    "neither",
+    "never",
+    "no",
+    "nobody",
+    "none",
+    "nor",
+    "not",
+    "nothing",
+    "or",
+    "our",
+    "ours",
+    "owe",
+    "owed",
+    "owes",
+    "owing",
+    "paid",
+    "pay",
+    "pays",
+    "perhaps",
+    "plus",
+    "received",
+    "refund",
+    "refunded",
+    "return",
+    "returned",
+    "said",
+    "same",
+    "save",
+    "says",
+    "sent",
+    "she",
+    "since",
+    "so",
+    "spend",
+    "spent",
+    "stop",
+    "than",
+    "that",
+    "their",
+    "them",
+    "then",
+    "there",
+    "these",
+    "they",
+    "think",
+    "this",
+    "those",
+    "though",
+    "unless",
+    "until",
+    "us",
+    "versus",
+    "vs",
+    "want",
+    "wanted",
+    "wants",
+    "we",
+    "while",
+    "without",
+    "won",
+    "wrong",
+    "yet",
+    "you",
+    "your",
+    "а",
+    "без",
+    "был",
+    "была",
+    "были",
+    "было",
+    "быть",
+    "вам",
+    "вас",
+    "весь",
+    "вместо",
+    "вы",
+    "должен",
+    "должна",
+    "должны",
+    "долг",
+    "долги",
+    "его",
+    "ее",
+    "если",
+    "ей",
+    "ему",
+    "ещё",
+    "еще",
+    "её",
+    "забудь",
+    "забыл",
+    "забыла",
+    "и",
+    "или",
+    "им",
+    "их",
+    "каждый",
+    "купил",
+    "купила",
+    "либо",
+    "мне",
+    "моя",
+    "мой",
+    "мои",
+    "мы",
+    "надо",
+    "нам",
+    "нас",
+    "не",
+    "нельзя",
+    "нет",
+    "ни",
+    "никогда",
+    "ничего",
+    "но",
+    "нужно",
+    "он",
+    "она",
+    "они",
+    "плюс",
+    "пока",
+    "потом",
+    "потому",
+    "почти",
+    "при",
+    "себе",
+    "так",
+    "также",
+    "там",
+    "тебе",
+    "то",
+    "тоже",
+    "только",
+    "ты",
+    "у",
+    "уже",
+    "хватит",
+    "хочу",
+    "чтобы",
+    "это",
+    "этот",
+    "я",
+];
+const TELLING_BEGINS: &[&str] = &[
+    "вернул",
+    "верни",
+    "взял",
+    "возвра",
+    "дал",
+    "занял",
+    "заняла",
+    "заплат",
+    "должн",
+    "одолж",
+    "оплат",
+    "отдал",
+    "отдать",
+    "перевел",
+    "перевёл",
+    "плачу",
+    "получил",
+    "потерял",
+    "потрат",
+    "прислал",
+    "спиши",
+    "стоил",
+    "стоит",
+    "сохран",
+];
+const JOINS: &[char] = &['?', ';', '+', '@', '&', '|', '=', '(', ')', '[', ']', '{', '}', '"', '«', '»', '…'];
 const MOST_WORDS: usize = 12;
 
 pub fn understood_alone(text: &str, today: Date, known: &Known) -> Option<Capture> {
     let text = text.trim();
-    let words: Vec<String> = text.split_whitespace().map(str::to_lowercase).collect();
-    let first = words.first()?.trim_matches(|letter: char| !letter.is_alphanumeric());
-    let is_for_the_assistant = ASKING.contains(&first) || asks_for_more(&words);
-    if text.contains(['?', '\n', '@']) || words.len() > MOST_WORDS || is_for_the_assistant {
+    let words: Vec<String> = text.split_whitespace().map(bare).collect();
+    if words.is_empty()
+        || words.len() > MOST_WORDS
+        || holds_several(text)
+        || words.iter().any(|word| tells(word))
+    {
         return None;
     }
     let capture = parse_into(text, &Target::default(), today, known)?;
     is_sure(&capture, &words, text).then_some(capture)
 }
 
-fn asks_for_more(words: &[String]) -> bool {
-    words.windows(2).any(|pair| {
-        let is_joined = JOINING.contains(&pair[0].as_str()) || pair[0].ends_with([',', ';', '.']);
-        is_joined && ASKING.contains(&pair[1].trim_matches(|letter: char| !letter.is_alphanumeric()))
+fn bare(word: &str) -> String {
+    let word = word.to_lowercase().replace('’', "'");
+    word.trim_matches(|letter: char| !letter.is_alphanumeric()).to_owned()
+}
+
+fn holds_several(text: &str) -> bool {
+    let after_a_sign_of_income = text.strip_prefix('+').unwrap_or(text);
+    let letters: Vec<char> = after_a_sign_of_income.chars().collect();
+    let is_digit = |at: Option<usize>| at.and_then(|at| letters.get(at)).is_some_and(char::is_ascii_digit);
+    letters.iter().enumerate().any(|(at, letter)| match letter {
+        ',' | '.' | ':' | '/' => !(is_digit(at.checked_sub(1)) && is_digit(Some(at + 1))),
+        '-' | '–' | '—' | '−' => letters.get(at + 1).is_none_or(|next| next.is_whitespace()),
+        letter => letter.is_control() || JOINS.contains(letter),
     })
+}
+
+fn tells(word: &str) -> bool {
+    let (begin, end) = word.split_once('\'').unwrap_or((word, ""));
+    let is_listed = [ASKING, TELLING].iter().any(|list| list.contains(&begin));
+    let is_drawn_together = ["t", "m", "re", "ve", "ll", "d"].contains(&end);
+    is_listed || is_drawn_together || TELLING_BEGINS.iter().any(|told| word.starts_with(told))
 }
 
 fn is_sure(capture: &Capture, words: &[String], text: &str) -> bool {
     let follows = |known: &[&str]| words.get(1).is_some_and(|word| known.contains(&word.as_str()));
+    if capture.alarm.is_some() || capture.repeats || capture.changes.is_empty() {
+        return false;
+    }
     match capture.kind {
-        CaptureKind::Task | CaptureKind::Event => has_signs(capture, text),
-        CaptureKind::Expense | CaptureKind::Income => {
-            let has_more = text.contains(", ") || words.iter().any(|word| word == "and" || word == "и");
-            capture.count <= 1 && !has_more
+        CaptureKind::Task | CaptureKind::Event => {
+            is_one_entry(&capture.changes) && has_signs(capture, text) && !names_money(text)
         }
-        CaptureKind::Measure | CaptureKind::Progress => true,
+        CaptureKind::Expense | CaptureKind::Income => {
+            capture.changes.len() == 1 && capture.changes.iter().all(is_named_without_a_number)
+        }
+        CaptureKind::Measure | CaptureKind::Progress => says_everything_once(words),
         CaptureKind::Book | CaptureKind::Film | CaptureKind::Article => {
-            words.len() > 1 && !follows(NOT_A_TITLE) && capture.when.is_none()
+            capture.changes.len() == 1 && words.len() > 1 && !follows(NOT_A_TITLE) && capture.when.is_none()
         }
         _ => false,
     }
+}
+
+fn is_named_without_a_number(change: &Change) -> bool {
+    let Change::Set { fields, .. } = change else { return false };
+    let name = fields.get("text").and_then(|text| text.as_str()).unwrap_or_default();
+    !name.is_empty() && !name.contains(|letter: char| letter.is_numeric())
+}
+
+fn names_money(text: &str) -> bool {
+    let words: Vec<&str> = text.split_whitespace().collect();
+    let is_a_number = |word: &str| word.starts_with(|letter: char| letter.is_ascii_digit());
+    let is_next_to_its_currency = words.windows(2).any(|pair| {
+        (is_a_number(pair[0]) && is_money(pair[1])) || (is_a_number(pair[1]) && is_money(pair[0]))
+    });
+    is_next_to_its_currency || SYMBOLS.iter().any(|(symbol, _)| text.contains(*symbol))
+}
+
+fn is_money(word: &str) -> bool {
+    is_known_currency(word) || is_a_currency_in_words(word)
+}
+
+fn says_everything_once(words: &[String]) -> bool {
+    let names: Vec<&String> =
+        words.iter().filter(|word| word.contains(|letter: char| letter.is_alphabetic())).collect();
+    names.iter().enumerate().all(|(at, name)| !names[..at].contains(name))
+}
+
+fn is_one_entry(changes: &[Change]) -> bool {
+    let is_entry = |change: &&Change| matches!(change, Change::Set { kind, .. } if kind == "entry");
+    changes.iter().filter(is_entry).count() == 1
 }
 
 fn has_signs(capture: &Capture, text: &str) -> bool {
@@ -173,24 +459,29 @@ mod tests {
 
     #[test]
     fn a_plain_line_with_a_sum_a_measure_or_a_day_needs_no_assistant() {
+        let mut wrong = Vec::new();
         for (text, kind) in [
             ("coffee 4.50 usd", CaptureKind::Expense),
             ("кофе 4.50 usd", CaptureKind::Expense),
-            ("Lunch with Marta was 24 usd", CaptureKind::Expense),
+            ("Lunch with Marta 24 usd", CaptureKind::Expense),
+            ("McDonald's 12.40 usd yesterday", CaptureKind::Expense),
+            ("weight 82 fat 20", CaptureKind::Measure),
+            ("bp 124/79", CaptureKind::Measure),
             ("weight 82.4", CaptureKind::Measure),
             ("book Dune", CaptureKind::Book),
             ("Call Anna tomorrow", CaptureKind::Task),
-            ("Call Anna and Marta tomorrow", CaptureKind::Task),
             ("Позвонить Анне завтра", CaptureKind::Task),
             ("Buy film #shopping", CaptureKind::Task),
             ("Fix the door ~home", CaptureKind::Task),
         ] {
-            assert_eq!(read(text), Some(kind), "{text}");
+            wrong.extend((read(text) != Some(kind)).then(|| (text, read(text))));
         }
+        assert!(wrong.is_empty(), "{wrong:?}");
     }
 
     #[test]
     fn everything_that_asks_tells_or_holds_two_things_goes_to_the_assistant() {
+        let mut wrong = Vec::new();
         for text in [
             "",
             "Call Anna",
@@ -202,6 +493,41 @@ mod tests {
             "coffee 4 usd and move the dentist to Friday",
             "Кофе 4 usd, перенеси зубного на пятницу",
             "Call Anna tomorrow, then move the dentist",
+            "Lunch with Marta was 24 usd",
+            "Call Anna and Marta tomorrow",
+            "don't save coffee 4 usd",
+            "don’t save coffee 4 usd",
+            "dont save coffee 4 usd",
+            "not coffee 4 usd",
+            "no coffee 4 usd",
+            "never call Anna tomorrow",
+            "не записывай кофе 4 usd",
+            "Не звонить Анне завтра",
+            "кофе не 4 usd",
+            "I owe Marta 20 usd",
+            "Marta owes me 20 usd",
+            "Marta gave me 20 usd",
+            "lent Marta 20 usd",
+            "Я должен Марте 20 usd",
+            "Одолжил Марте 20 usd",
+            "Марта вернула 20 usd",
+            "coffee 4 usd; taxi 5 usd",
+            "coffee 4 usd;taxi 5 usd",
+            "coffee 4 usd,taxi 5 usd",
+            "coffee 4 usd, taxi 5 usd",
+            "coffee 4 usd + tea 3 usd",
+            "coffee 4 usd+tea 3 usd",
+            "coffee 4 usd taxi 5 usd",
+            "coffee 4 usd - tea 3 usd",
+            "coffee 4 usd / tea 3 usd",
+            "coffee 4 usd. tea 3 usd",
+            "Call Anna tomorrow; Buy milk",
+            "Anna 20 usd #calls ~home tomorrow because of the cake",
+            "weight 82 or 83",
+            "weight 82 weight 83",
+            "weight 82 83",
+            "weight 82 usd 3",
+            "pressure 184/100",
             "book a table for Friday",
             "book the dentist",
             "Remind me to call Anna tomorrow",
@@ -209,7 +535,8 @@ mod tests {
             "Talk with @Anna tomorrow",
             "I am tired of it and would like to sleep more, so let us plan less tomorrow",
         ] {
-            assert_eq!(read(text), None, "{text}");
+            wrong.extend(read(text).map(|kind| (text, kind)));
         }
+        assert!(wrong.is_empty(), "{wrong:?}");
     }
 }
