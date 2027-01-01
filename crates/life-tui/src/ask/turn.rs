@@ -133,7 +133,10 @@ impl Turn {
 
     pub fn show_work(&self, palette: Palette, (spinner, does): (&str, &str), now: Instant) {
         let mut shown = self.step_shown.borrow_mut();
-        let wanted = self.steps.last().map_or_else(|| does.to_owned(), |step| format!("looked at {step}"));
+        let wanted = match self.steps.last().filter(|_| self.begins_a_paragraph) {
+            Some(step) => format!("looked at {step}"),
+            None => does.to_owned(),
+        };
         let may_change = shown.1.is_none_or(|since| now.duration_since(since) >= LEAST_BETWEEN_STEPS);
         if shown.0 != wanted && may_change {
             *shown = (wanted, Some(now));

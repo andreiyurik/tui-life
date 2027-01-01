@@ -263,7 +263,7 @@ fn a_page_opened_by_the_assistant_is_seen_whole_over_a_strip_at_the_bottom() {
     let page = || stage.ui.screen().with(|screen| screen.page);
     assert_eq!(page(), Page::Money);
     stage.must_show(&["→ opened Money", "The person sees money now.", "› type the next thing", "came in"]);
-    assert!(!stage.shows("Ctrl+L close"));
+    stage.must_show(&["Ctrl+L close"]);
     let lines: Vec<String> = stage.app.text().lines().map(str::to_owned).collect();
     let strip = lines.iter().position(|line| line.contains("→ opened Money")).unwrap();
     assert!(strip > 24, "{}", stage.app.text());
@@ -307,8 +307,10 @@ fn one_waiting_request_is_taken_out_by_key_or_by_click_and_the_others_go_on_wait
     for text in ["until apples", "until pears", "until plums", "until figs"] {
         stage.ask(text);
     }
-    stage.press(&["ctrl+x"]);
+    stage.press(&["ctrl+ч"]);
     assert_eq!(stage.ui.asked_text(), "until figs");
+    stage.click_on("until pears");
+    assert!(stage.ui.asked_text().contains("until pears"));
     stage.press(&["ctrl+c"]);
     assert!(stage.ui.is_assistant_busy());
 }
@@ -556,8 +558,47 @@ fn what_a_request_changed_is_lit_on_the_page_for_seconds_and_then_the_page_rests
     stage.wait_for_the_end();
     let is_lit = || stage.ui.screen().with(|screen| !screen.lit.is_empty());
     assert!(is_lit());
+    stage.ask("boots 20 usd #gear");
+    let lit = stage.ui.screen().with(|screen| screen.lit.clone());
+    assert!(lit.iter().any(|row| matches!(row, RowId::Budget(_))), "{lit:?}");
     stage.press(&["ctrl+z"]);
     assert!(is_lit());
     stage.app.idle(Duration::from_secs(10));
     assert!(!is_lit());
+}
+
+#[test]
+fn every_key_of_the_window_does_the_same_on_a_russian_layout() {
+    let without_refs = |shown: String| -> Vec<String> {
+        let lines = shown.lines().filter(|line| !line.contains("(ref ") && !line.contains("Undo: "));
+        lines.map(str::to_owned).collect()
+    };
+    let after = |before: &[&str], key: &str| {
+        let stage = Stage::new(150, 44, several);
+        stage.press(&["c"]);
+        if !before.is_empty() {
+            stage.ask("Own walk; Own talk");
+            stage.wait_for_the_end();
+            stage.press(before);
+        }
+        let untouched = without_refs(stage.app.text());
+        stage.press(&[key]);
+        (untouched, without_refs(stage.app.text()))
+    };
+    let cases: [(&[&str], &str, &str); 8] = [
+        (&[], "ctrl+l", "ctrl+д"),
+        (&[], "ctrl+k", "ctrl+л"),
+        (&[], "ctrl+n", "ctrl+т"),
+        (&["h"], "ctrl+p", "ctrl+з"),
+        (&["h"], "ctrl+c", "ctrl+с"),
+        (&["end"], "ctrl+z", "ctrl+я"),
+        (&["ctrl+z"], "ctrl+y", "ctrl+н"),
+        (&["/"], "escape", "escape"),
+    ];
+    for (before, english, russian) in cases {
+        let (untouched, expected) = after(before, english);
+        let (_, shown) = after(before, russian);
+        assert!(expected != untouched, "{english} does nothing\n{expected:#?}");
+        assert!(shown == expected, "{russian} is not {english}\n{shown:#?}\n{expected:#?}");
+    }
 }

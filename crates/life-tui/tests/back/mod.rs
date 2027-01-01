@@ -596,7 +596,9 @@ fn a_project_taken_off_the_kanban_leaves_its_page_open() {
 fn a_closed_program_is_let_go_of() {
     let stage = Stage::demo(Page::Tasks);
     let opened = stage.opened.clone();
-    stage.press(&["ctrl+l", "x", "down", "/"]);
+    stage.press(&["ctrl+l", "x", "down", "/", "ctrl+c"]);
+    stage.app.type_text("coffee 4.50 #food");
+    stage.press(&["enter", "ctrl+z", "@", "l"]);
     drop(stage);
     assert_eq!(std::rc::Rc::strong_count(&opened), 1);
 }
