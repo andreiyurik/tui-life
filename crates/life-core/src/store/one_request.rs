@@ -159,6 +159,10 @@ impl Touched {
 }
 
 impl Store {
+    pub fn has_saved_for(&self, said: &str) -> bool {
+        !self.steps_of(said, false).is_empty()
+    }
+
     pub fn undo_said(&mut self, said: &str) -> Result<TakenBack> {
         self.step_through(said, false)
     }

@@ -6,6 +6,7 @@ use jiff::Timestamp;
 use life_core::Result;
 use life_core::caller::Caller;
 use life_core::guide;
+use life_tools::before_and_after::BeforeAndAfter;
 use memory::{Exchange, Memory};
 use queue::{Queue, Request};
 use std::collections::BTreeSet;
@@ -70,6 +71,7 @@ impl Talk {
             answer: String::new(),
             saved: Vec::new(),
             is_finished: false,
+            at_work: None,
         });
         let parts = [before, Some(request.whereabouts), topic, Some(request.message)];
         let parts: Vec<String> = parts.into_iter().flatten().filter(|part| !part.is_empty()).collect();
@@ -98,6 +100,16 @@ impl Talk {
         }
     }
 
+    pub fn show_as_saved(&mut self, said: &str, shown: &[BeforeAndAfter]) {
+        if let Some(at_work) = self.memory.of(said).and_then(|exchange| exchange.at_work.as_mut()) {
+            at_work.shown.extend_from_slice(shown);
+        }
+    }
+
+    pub fn take_what_was_cut_off(&mut self) -> Result<Vec<Exchange>> {
+        self.memory.take_what_was_cut_off()
+    }
+
     pub fn keep_as_new(&self, said: &str) -> Result<()> {
         self.memory.write_first(said)
     }
@@ -122,8 +134,9 @@ impl Talk {
     pub fn finish(&mut self, is_answered: bool) -> Option<Request> {
         let was_sent = std::mem::take(&mut self.is_sent);
         let is_whole = was_sent && is_answered && self.queue.wanted().is_some();
-        if let Some(exchange) = self.exchange_at_work().filter(|_| is_whole) {
-            exchange.is_finished = true;
+        if let Some(exchange) = self.exchange_at_work() {
+            exchange.is_finished |= is_whole;
+            exchange.at_work = None;
         }
         self.queue.finish()
     }
@@ -132,6 +145,9 @@ impl Talk {
         let was_sent = std::mem::take(&mut self.is_sent);
         self.topics_told.clear();
         self.is_told_of_before = false;
+        if let Some(exchange) = self.exchange_at_work() {
+            exchange.at_work = None;
+        }
         let never_sent = self.queue.finish().filter(|_| !was_sent);
         never_sent.into_iter().chain(self.queue.take_waiting()).collect()
     }
