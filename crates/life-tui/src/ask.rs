@@ -12,6 +12,7 @@ use opentui::prelude::*;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
+pub use turn::NOT_SAVED;
 use turn::Turn;
 pub use turn::{Tone, Undone};
 

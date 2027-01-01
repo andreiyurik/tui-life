@@ -30,6 +30,8 @@ pub enum Undone {
     Wholly,
 }
 
+pub const NOT_SAVED: &str = "Not saved";
+
 pub(super) struct Turn {
     app: App,
     pub view: View,
@@ -154,8 +156,10 @@ impl Turn {
                 .map(|line| line.trim_matches(|letter| " #*->`_".contains(letter)).replace(['*', '`'], ""));
             words.into_iter().find(|line| !line.is_empty()).map(|line| shortened(&line, LETTERS_OF_A_SUMMARY))
         };
+        let is_refused = self.facts.iter().any(|(text, _)| text == NOT_SAVED);
         match (self.undone, self.saved.len()) {
             (Undone::Wholly, _) => "× taken back".to_owned(),
+            (_, 0) if is_refused => "× not saved".to_owned(),
             (_, 0) => first_line().unwrap_or_default(),
             (_, 1) => "✓ one change".to_owned(),
             (_, count) => format!("✓ {count} changes"),
