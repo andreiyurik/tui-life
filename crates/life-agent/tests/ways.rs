@@ -5,7 +5,7 @@ use life_core::location::Location;
 use life_core::waiting::{Answer as Decided, Answered, Question, Waiting};
 use life_core::{Author, Change, Store};
 use life_tools::before_and_after::BeforeAndAfter;
-use life_tools::person::{Answer, Person};
+use life_tools::person::{Answer, OpenCall, Person};
 use life_tools::tools::Tools;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -32,6 +32,10 @@ struct StubPerson {
 }
 
 impl Person for StubPerson {
+    fn call_begins(&self) -> Result<OpenCall, String> {
+        Ok(OpenCall { said: Some(REQUEST.to_owned()), until_it_ends: Box::new(()) })
+    }
+
     fn request_wanted(&self) -> Result<Option<String>, String> {
         Ok(Some(REQUEST.to_owned()))
     }

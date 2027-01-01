@@ -120,6 +120,30 @@ fn a_save_that_waited_for_the_log_while_its_request_was_stopped_is_dropped() {
 }
 
 #[test]
+fn the_next_request_begins_only_after_every_call_of_the_stopped_one_has_ended() {
+    let folder = TempDir::new().unwrap();
+    let (desk, _notes) = desk();
+    let first = tools(folder.path(), &desk);
+    desk.work_for(Some("one"));
+    first.call("add", &add("Call Anna")).unwrap();
+    let busy = locked(&folder.path().join("events/desktop/.lock")).unwrap();
+    let late = thread::spawn(move || first.call("add", &add("Buy milk")));
+    thread::sleep(Duration::from_millis(300));
+    desk.work_for(None);
+    assert!(!desk.begin_once_no_call_is_open("two"));
+    drop(busy);
+    assert!(late.join().unwrap().unwrap_err().contains("The person stopped this request"));
+    let begun = (0..200).any(|_| {
+        thread::sleep(Duration::from_millis(5));
+        desk.begin_once_no_call_is_open("two")
+    });
+    assert!(begun, "a call that ended still holds the next request");
+    tools(folder.path(), &desk).call("add", &add("Water the plants")).unwrap();
+    assert_eq!(open(folder.path()).undo_said("two").unwrap().changed.len(), 1);
+    assert_eq!(open(folder.path()).records("entry").count(), 1);
+}
+
+#[test]
 fn a_window_that_closed_saves_nothing_more() {
     let folder = TempDir::new().unwrap();
     let (desk, _notes) = desk();

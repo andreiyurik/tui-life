@@ -261,6 +261,13 @@ impl Tools {
 
     pub fn call_by(&self, client: Client<'_>, name: &str, given: &Value) -> Result<String, String> {
         let may_write = TOOLS.iter().any(|tool| tool.name == name && !tool.only_reads);
+        let open = self.person.as_ref().filter(|_| may_write).map(|person| person.call_begins());
+        let open = open.transpose().map_err(window_is_gone)?;
+        if open.as_ref().is_some_and(|open| open.said.is_none()) {
+            return Err(NOT_WANTED_ANY_MORE.to_owned());
+        }
+        let said = open.as_ref().and_then(|open| open.said.as_deref()).or(client.said);
+        let client = Client { said, ..client };
         let Some(call) = client.call.filter(|_| may_write) else {
             return self.call_once(client, name, given);
         };
@@ -407,18 +414,10 @@ impl Tools {
         }
     }
 
-    fn request_wanted(&self) -> Result<Option<String>, String> {
-        let Some(person) = &self.person else { return Ok(None) };
-        match person.request_wanted() {
-            Ok(Some(said)) => Ok(Some(said)),
-            Ok(None) => Err(NOT_WANTED_ANY_MORE.to_owned()),
-            Err(why) => Err(format!("{WINDOW_IS_GONE} ({why})")),
-        }
-    }
-
     fn must_be_wanted(&self, client: Client<'_>) -> life_core::Result<()> {
-        match self.request_wanted().map_err(Error::invalid)? {
-            said if said.as_deref() == client.said => Ok(()),
+        let Some(person) = &self.person else { return Ok(()) };
+        match person.request_wanted().map_err(window_is_gone).map_err(Error::invalid)? {
+            said if said.is_some() && said.as_deref() == client.said => Ok(()),
             _ => Err(Error::invalid(NOT_WANTED_ANY_MORE)),
         }
     }
@@ -483,17 +482,14 @@ impl Tools {
                 None => self.commit(store, client, one_star_a_day(store, changes, day)),
             };
         };
-        let said = self.request_wanted()?;
-        let client = Client { said: said.as_deref(), ..client };
+        self.must_be_wanted(client).map_err(|error| error.to_string())?;
         let changes = one_star_a_day(store, changes, day);
         if !(self.asks_always)() && !needs_consent(&changes, store) {
             return self.commit(store, client, changes);
         }
         let shown = before_and_after(&changes, store);
         let told: Vec<String> = shown.iter().map(BeforeAndAfter::for_an_assistant).collect();
-        let answer = person
-            .ask(said.as_deref().unwrap_or_default(), changes, shown)
-            .map_err(|why| format!("{WINDOW_IS_GONE} ({why})"))?;
+        let answer = person.ask(client.said.unwrap_or_default(), changes, shown).map_err(window_is_gone)?;
         match answer {
             Answer::Saved(references) => Ok(receipt("The person agreed. Saved", &told, &references)),
             Answer::Refused(said) if said.is_empty() => {
@@ -522,8 +518,6 @@ impl Tools {
     fn undo(&self, store: &mut Store, client: Client<'_>, given: &Value) -> Result<String, String> {
         let now = (self.clock)().timestamp();
         let word = text(given, "change");
-        let said = self.request_wanted()?;
-        let client = Client { said: said.as_deref(), ..client };
         let is_wanted = || self.must_be_wanted(client);
         let told = outside::undo_own(store, word, client, self.person.is_none(), now, is_wanted);
         let told = format!("Took back: {}", told.map_err(|error| error.to_string())?);
@@ -532,6 +526,10 @@ impl Tools {
         }
         Ok(told)
     }
+}
+
+fn window_is_gone(why: String) -> String {
+    format!("{WINDOW_IS_GONE} ({why})")
 }
 
 fn limit(given: &Value, usual: usize) -> usize {

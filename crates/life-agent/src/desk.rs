@@ -1,12 +1,12 @@
 use life_core::Change;
 use life_tools::before_and_after::BeforeAndAfter;
-use life_tools::person::{Answer, Person};
+use life_tools::person::{Answer, OpenCall, Person};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
-use std::io::{self, BufRead, BufReader, ErrorKind, Write};
+use std::io::{self, BufRead, BufReader, ErrorKind, Read, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use tempfile::TempDir;
 
@@ -22,6 +22,7 @@ pub enum Note {
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 enum Call {
+    Begins,
     Wanted,
     Tells(Note),
 }
@@ -37,6 +38,7 @@ impl Reply {
 #[derive(Default)]
 struct AtWork {
     request: Option<String>,
+    open_calls: usize,
     is_closed: bool,
 }
 
@@ -58,10 +60,21 @@ impl Desk {
                 }
                 let (on_note, known) = (on_note.clone(), known.clone());
                 thread::spawn(move || {
+                    let at_work = || known.lock().unwrap_or_else(PoisonError::into_inner);
                     let Ok(call) = read_line(&stream) else { return };
                     match call {
+                        Call::Begins => {
+                            let wanted = {
+                                let mut at_work = at_work();
+                                at_work.open_calls += 1;
+                                at_work.request.clone()
+                            };
+                            let _ = write_line(&mut &stream, &wanted);
+                            let _ = (&stream).read(&mut [0]);
+                            at_work().open_calls -= 1;
+                        }
                         Call::Wanted => {
-                            let wanted = known.lock().unwrap_or_else(PoisonError::into_inner).request.clone();
+                            let wanted = at_work().request.clone();
                             let _ = write_line(&mut &stream, &wanted);
                         }
                         Call::Tells(note) => on_note(note, Reply(stream)),
@@ -76,15 +89,31 @@ impl Desk {
         socket_in(self.folder.path())
     }
 
+    fn at_work(&self) -> MutexGuard<'_, AtWork> {
+        self.at_work.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     pub fn work_for(&self, request: Option<&str>) {
-        self.at_work.lock().unwrap_or_else(PoisonError::into_inner).request = request.map(str::to_owned);
+        self.at_work().request = request.map(str::to_owned);
+    }
+
+    pub fn begin_once_no_call_is_open(&self, request: &str) -> bool {
+        let mut at_work = self.at_work();
+        let is_quiet = at_work.open_calls == 0;
+        if is_quiet {
+            at_work.request = Some(request.to_owned());
+        }
+        is_quiet
     }
 }
 
 impl Drop for Desk {
     fn drop(&mut self) {
-        let closed = AtWork { request: None, is_closed: true };
-        *self.at_work.lock().unwrap_or_else(PoisonError::into_inner) = closed;
+        {
+            let mut at_work = self.at_work();
+            at_work.request = None;
+            at_work.is_closed = true;
+        }
         let _ = UnixStream::connect(self.socket());
     }
 }
@@ -111,6 +140,12 @@ pub(crate) struct PersonAtTheDesk {
 }
 
 impl Person for PersonAtTheDesk {
+    fn call_begins(&self) -> Result<OpenCall, String> {
+        let begun = tell(&self.socket, &Call::Begins).and_then(|stream| Ok((read_line(&stream)?, stream)));
+        let (said, stream) = begun.map_err(|error: io::Error| error.to_string())?;
+        Ok(OpenCall { said, until_it_ends: Box::new(stream) })
+    }
+
     fn request_wanted(&self) -> Result<Option<String>, String> {
         let wanted = tell(&self.socket, &Call::Wanted).and_then(|stream| read_line(&stream));
         wanted.map_err(|error: io::Error| error.to_string())

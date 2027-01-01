@@ -10,7 +10,13 @@ pub enum Answer {
     Failed(String),
 }
 
+pub struct OpenCall {
+    pub said: Option<String>,
+    pub until_it_ends: Box<dyn Send>,
+}
+
 pub trait Person: Send + Sync {
+    fn call_begins(&self) -> Result<OpenCall, String>;
     fn request_wanted(&self) -> Result<Option<String>, String>;
     fn looked(&self, what: &str);
     fn saved(&self, said: &str, shown: &[BeforeAndAfter]);
