@@ -71,8 +71,8 @@ fn ask(socket: &Path, changes: Vec<Change>, told: Vec<String>) -> io::Result<Ans
     serde_json::from_str(&line).map_err(io::Error::from)
 }
 
-pub struct PersonAtTheDesk {
-    pub socket: PathBuf,
+pub(crate) struct PersonAtTheDesk {
+    pub(crate) socket: PathBuf,
 }
 
 impl Person for PersonAtTheDesk {

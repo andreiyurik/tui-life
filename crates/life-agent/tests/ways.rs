@@ -2,7 +2,7 @@ use life_agent::desk::{Desk, Note};
 use life_agent::on_this_computer::OnThisComputer;
 use life_agent::server::serve;
 use life_core::location::Location;
-use life_core::waiting::Waiting;
+use life_core::waiting::{Answer as Decided, Answered, Question, Waiting};
 use life_core::{Author, Change, Store};
 use life_tools::person::{Answer, Person};
 use life_tools::tools::Tools;
@@ -11,14 +11,22 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use tempfile::TempDir;
 
+const WHY_NOT: &str = "Too much coffee";
 const SMALL: &str = "Call Anna";
 const BIG: [&str; 2] = ["coffee 4 usd", "Buy milk"];
+
+#[derive(Clone, Copy, PartialEq)]
+enum Says {
+    Yes,
+    No,
+}
 
 type Asked = Arc<Mutex<Vec<(Vec<Change>, Vec<String>)>>>;
 
 struct StubPerson {
     folder: PathBuf,
     asked: Asked,
+    says: Says,
 }
 
 impl Person for StubPerson {
@@ -27,7 +35,7 @@ impl Person for StubPerson {
     fn saved(&self, _: &[String]) {}
 
     fn ask(&self, changes: Vec<Change>, told: Vec<String>) -> Result<Answer, String> {
-        Ok(agree(&self.folder, &self.asked, changes, told))
+        Ok(answer(self.says, &self.folder, &self.asked, changes, told))
     }
 }
 
@@ -37,8 +45,11 @@ struct Outcome {
     asked: Vec<(Vec<Value>, Vec<String>)>,
 }
 
-fn agree(folder: &Path, asked: &Asked, changes: Vec<Change>, told: Vec<String>) -> Answer {
+fn answer(says: Says, folder: &Path, asked: &Asked, changes: Vec<Change>, told: Vec<String>) -> Answer {
     asked.lock().unwrap().push((changes.clone(), told));
+    if says == Says::No {
+        return Answer::Refused(WHY_NOT.to_owned());
+    }
     Answer::Saved(open(folder).commit(Author::Llm, changes).unwrap())
 }
 
@@ -79,30 +90,31 @@ fn told_to(asked: &[(Vec<Change>, Vec<String>)]) -> Vec<(Vec<Value>, Vec<String>
 }
 
 fn called_beside_a_person(folder: &TempDir, tools: &Tools, asked: &Asked) -> Outcome {
-    let replies = requests().map(|given| without_refs(&tools.call("add", &given).unwrap()));
+    let replies =
+        requests().map(|given| without_refs(&tools.call("add", &given).unwrap_or_else(|refused| refused)));
     let asked = told_to(&asked.lock().unwrap());
     Outcome { replies: replies.to_vec(), saved: saved(folder), asked }
 }
 
-fn through_a_stub() -> Outcome {
+fn through_a_stub(says: Says) -> Outcome {
     let (folder, asked) = (TempDir::new().unwrap(), Asked::default());
-    let person = StubPerson { folder: folder.path().to_owned(), asked: asked.clone() };
+    let person = StubPerson { folder: folder.path().to_owned(), asked: asked.clone(), says };
     called_beside_a_person(&folder, &tools(&folder).beside(person), &asked)
 }
 
-fn through_the_socket() -> Outcome {
+fn through_the_socket(says: Says) -> Outcome {
     let (folder, asked) = (TempDir::new().unwrap(), Asked::default());
     let (root, heard) = (folder.path().to_owned(), asked.clone());
     let desk = Desk::open(move |note, reply| {
         if let Note::Asks { changes, told } = note {
-            reply.send(&agree(&root, &heard, changes, told)).unwrap();
+            reply.send(&answer(says, &root, &heard, changes, told)).unwrap();
         }
     })
     .unwrap();
     called_beside_a_person(&folder, &tools(&folder).with_desk(desk.socket()), &asked)
 }
 
-fn through_mcp() -> Outcome {
+fn through_mcp(says: Says) -> Outcome {
     let folder = TempDir::new().unwrap();
     let call = |(id, given): (usize, Value)| {
         let call =
@@ -116,11 +128,20 @@ fn through_mcp() -> Outcome {
     let mut store = open(folder.path());
     let waiting = Waiting::beside(&store);
     let now = jiff::Timestamp::now();
-    let asked: Vec<_> =
-        waiting.open(now).into_iter().map(|question| (question.changes, question.told)).collect();
-    for (changes, _) in &asked {
-        store.commit(Author::Llm, changes.clone()).unwrap();
+    let open = waiting.open(now);
+    for question in &open {
+        let decide = |question: &Question| match says {
+            Says::Yes => Some(question.save(&mut store, now, |_, all| Ok(all))),
+            Says::No => Some(Decided::Refused { at: now, said: WHY_NOT.to_owned() }),
+        };
+        let answered = waiting.answer(question, now, decide).unwrap();
+        let is_as_said = match says {
+            Says::Yes => matches!(answered, Answered::Done(Decided::Saved { .. })),
+            Says::No => matches!(answered, Answered::Done(Decided::Refused { .. })),
+        };
+        assert!(is_as_said, "{answered:?}");
     }
+    let asked: Vec<_> = open.into_iter().map(|question| (question.changes, question.told)).collect();
     Outcome { replies, saved: saved(&folder), asked: told_to(&asked) }
 }
 
@@ -136,16 +157,29 @@ impl std::io::Write for Paper {
     }
 }
 
-#[test]
-fn one_list_of_changes_ends_the_same_through_the_socket_an_app_and_a_stub_person() {
-    let (stub, socket, app) = (through_a_stub(), through_the_socket(), through_mcp());
+fn ends_the_same_three_ways(says: Says) -> Outcome {
+    let (stub, socket, app) = (through_a_stub(says), through_the_socket(says), through_mcp(says));
     assert_eq!(stub.replies, socket.replies);
-    assert!(stub.replies[1].starts_with("The person agreed. Saved:\n- New expense: coffee, 4 USD"));
     assert_eq!(stub.replies[0], app.replies[0]);
     assert!(app.replies[1].starts_with("Waits for the person"), "{}", app.replies[1]);
-    assert_eq!((stub.asked.len(), stub.saved.len()), (1, 3));
+    assert_eq!(stub.asked.len(), 1);
     assert_eq!(stub.asked, socket.asked);
     assert_eq!(stub.asked, app.asked);
     assert_eq!(stub.saved, socket.saved);
     assert_eq!(stub.saved, app.saved);
+    stub
+}
+
+#[test]
+fn one_list_of_changes_ends_the_same_through_the_socket_an_app_and_a_stub_person() {
+    let agreed = ends_the_same_three_ways(Says::Yes);
+    assert!(agreed.replies[1].starts_with("The person agreed. Saved:\n- New expense: coffee, 4 USD"));
+    assert_eq!(agreed.saved.len(), 3);
+}
+
+#[test]
+fn a_refusal_saves_nothing_more_through_the_socket_an_app_and_a_stub_person() {
+    let refused = ends_the_same_three_ways(Says::No);
+    assert!(refused.replies[1].ends_with(&format!("They say: {WHY_NOT}")), "{}", refused.replies[1]);
+    assert_eq!(refused.saved.len(), 1);
 }
