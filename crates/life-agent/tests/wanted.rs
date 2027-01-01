@@ -1,0 +1,135 @@
+use life_agent::desk::{Desk, Note};
+use life_agent::on_this_computer::OnThisComputer;
+use life_core::location::{Location, locked};
+use life_core::{Author, Change, Store, fields};
+use life_tools::person::Answer;
+use life_tools::tools::Tools;
+use serde_json::{Value, json};
+use std::path::Path;
+use std::sync::Arc;
+use std::sync::mpsc::{Receiver, channel};
+use std::thread;
+use std::time::Duration;
+use tempfile::TempDir;
+
+fn tools(folder: &Path, desk: &Desk) -> Tools {
+    Tools::at(Location { root: folder.to_owned(), device: "desktop".to_owned() }).with_desk(desk.socket())
+}
+
+fn open(folder: &Path) -> Store {
+    Store::open(folder, "desktop").unwrap()
+}
+
+fn desk() -> (Desk, Receiver<Note>) {
+    let (notes, heard) = channel();
+    let desk = Desk::open(move |note, reply| {
+        if matches!(note, Note::Asks { .. }) {
+            reply.send(&Answer::Refused(String::new())).unwrap();
+        }
+        notes.send(note).unwrap();
+    });
+    (desk.unwrap(), heard)
+}
+
+fn add(line: &str) -> Value {
+    json!({ "lines": [line] })
+}
+
+#[test]
+fn every_save_of_one_request_is_marked_and_goes_back_together() {
+    let folder = TempDir::new().unwrap();
+    let (desk, notes) = desk();
+    let tools = tools(folder.path(), &desk);
+    desk.work_for(Some("one"));
+    tools.call("add", &add("Call Anna")).unwrap();
+    let told = tools.call("add", &add("Buy milk")).unwrap();
+    desk.work_for(Some("two"));
+    tools.call("add", &add("Water the plants")).unwrap();
+    tools.call("add", &add("coffee 4 usd")).unwrap_err();
+    let said: Vec<String> = (0..4)
+        .map(|_| match notes.recv().unwrap() {
+            Note::Saved { said, .. } | Note::Asks { said, .. } => said,
+            Note::Looked(what) => panic!("{what}"),
+        })
+        .collect();
+    assert_eq!(said, ["one", "one", "two", "two"]);
+    let mut store = open(folder.path());
+    assert_eq!(store.undo_said("one").unwrap().changed.len(), 2, "{told}");
+    let left: Vec<&Value> = store.records("entry").map(|record| &record.fields["text"]).collect();
+    assert_eq!(left, ["Water the plants"]);
+}
+
+#[test]
+fn an_undo_by_the_assistant_belongs_to_its_request_too() {
+    let folder = TempDir::new().unwrap();
+    let (desk, _notes) = desk();
+    let tools = tools(folder.path(), &desk);
+    desk.work_for(Some("one"));
+    tools.call("add", &add("Call Anna")).unwrap();
+    desk.work_for(Some("two"));
+    tools.call("undo", &json!({})).unwrap();
+    assert_eq!(open(folder.path()).records("entry").count(), 0);
+    open(folder.path()).undo_said("two").unwrap();
+    assert_eq!(open(folder.path()).records("entry").count(), 1);
+}
+
+#[test]
+fn a_stopped_request_saves_asks_and_undoes_nothing_more() {
+    let folder = TempDir::new().unwrap();
+    let (desk, notes) = desk();
+    let tools = tools(folder.path(), &desk);
+    desk.work_for(Some("one"));
+    tools.call("add", &add("Call Anna")).unwrap();
+    notes.recv().unwrap();
+    let count = open(folder.path()).event_count();
+    desk.work_for(None);
+    for (tool, given) in [("add", add("Buy milk")), ("add", add("coffee 4 usd")), ("undo", json!({}))] {
+        let problem = tools.call(tool, &given).unwrap_err();
+        assert!(problem.contains("The person stopped this request"), "{problem}");
+    }
+    assert_eq!(open(folder.path()).event_count(), count);
+    assert!(notes.try_recv().is_err(), "nobody is asked for a stopped request");
+    assert!(tools.call("find", &json!({ "words": "Anna" })).unwrap().contains("Call Anna"));
+}
+
+fn what_is_left_after(stop: fn(&Desk), tool: &'static str, given: Value) -> (Result<String, String>, usize) {
+    let folder = TempDir::new().unwrap();
+    let (desk, _notes) = desk();
+    let first = tools(folder.path(), &desk);
+    desk.work_for(Some("one"));
+    first.call("add", &add("Call Anna")).unwrap();
+    let busy = locked(&folder.path().join("events/desktop/.lock")).unwrap();
+    let late = thread::spawn(move || first.call(tool, &given));
+    thread::sleep(Duration::from_millis(300));
+    assert!(!late.is_finished());
+    stop(&desk);
+    drop(busy);
+    (late.join().unwrap(), open(folder.path()).records("entry").count())
+}
+
+#[test]
+fn a_save_that_waited_for_the_log_while_its_request_was_stopped_is_dropped() {
+    let stops: [fn(&Desk); 2] = [|desk| desk.work_for(None), |desk| desk.work_for(Some("two"))];
+    for stop in stops {
+        for (tool, given) in [("add", add("Buy milk")), ("undo", json!({}))] {
+            let (told, left) = what_is_left_after(stop, tool, given);
+            assert!(told.unwrap_err().contains("The person stopped this request"));
+            assert_eq!(left, 1, "{tool}");
+        }
+    }
+}
+
+#[test]
+fn a_window_that_closed_saves_nothing_more() {
+    let folder = TempDir::new().unwrap();
+    let (desk, _notes) = desk();
+    desk.work_for(Some("one"));
+    let tools = Arc::new(tools(folder.path(), &desk));
+    open(folder.path())
+        .commit(Author::Me, vec![Change::create("list", fields! { "title": "Home", "state": "active" })])
+        .unwrap();
+    drop(desk);
+    let problem = tools.call("add", &add("Buy milk")).unwrap_err();
+    assert!(problem.contains("is gone, and without it nothing is saved"), "{problem}");
+    assert_eq!(open(folder.path()).records("entry").count(), 0);
+}

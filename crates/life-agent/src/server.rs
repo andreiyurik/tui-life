@@ -178,7 +178,7 @@ impl<Output: Write> Desk<Output> {
         let name = given.get("name").and_then(Value::as_str).unwrap_or_default();
         let call = format!("{}/{id}", self.session);
         let name_of_client = own_name(client);
-        let client = Client { name: &name_of_client, call: Some(&call) };
+        let client = Client { name: &name_of_client, call: Some(&call), said: None };
         let result = self.tools.call_by(client, name, given.get("arguments").unwrap_or(&Value::Null));
         let is_error = result.is_err();
         let text = result.unwrap_or_else(|problem| problem);

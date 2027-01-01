@@ -406,6 +406,56 @@ fn a_running_answer_can_be_stopped() {
 }
 
 #[test]
+fn an_agent_that_goes_on_after_it_was_stopped_saves_nothing() {
+    let stage = Stage::new(150, 44, |_, voice| {
+        voice.add("Water the plants");
+        voice.wait_to_be_stopped();
+        voice.add("Buy milk");
+        voice.add("coffee 4 usd");
+    });
+    let before = (stage.count("entry"), stage.count("transaction"));
+    stage.press(&["c"]);
+    stage.ask("Three things");
+    stage.wait("the first save", || stage.app.text().contains("✓ New task: Water the plants"));
+    stage.press(&["ctrl+c"]);
+    stage.wait_for_the_end();
+    assert_eq!((stage.count("entry"), stage.count("transaction")), (before.0 + 1, before.1));
+    assert!(stage.ui.proposal().is_none());
+    stage.must_show(&["The person stopped this request"]);
+}
+
+fn requests_in_the_log(stage: &Stage) -> Vec<String> {
+    let folder = stage.folder.path().join("data/events/desktop");
+    let logs = std::fs::read_dir(folder).unwrap().map(|entry| entry.unwrap().path());
+    let logs = logs.filter(|path| path.extension().is_some_and(|extension| extension == "jsonl"));
+    let text: String = logs.map(|path| std::fs::read_to_string(path).unwrap()).collect();
+    let lines = text.lines().map(|line| serde_json::from_str::<Value>(line).unwrap());
+    lines.filter_map(|line| Some(line["origin"]["said"].as_str()?.to_owned())).collect()
+}
+
+#[test]
+fn what_was_saved_at_once_and_what_was_approved_go_back_as_one_request() {
+    let stage = Stage::new(150, 44, |_, voice| {
+        voice.add("Water the plants");
+        voice.add("coffee 4 usd");
+    });
+    let before = (stage.count("entry"), stage.count("transaction"));
+    stage.press(&["c"]);
+    for _ in 0..2 {
+        stage.ask("Plants and a coffee");
+        stage.wait_for_a_proposal();
+        stage.press(&["enter"]);
+        stage.wait_for_the_end();
+    }
+    let said = requests_in_the_log(&stage);
+    assert!(said.len() == 4 && said[0] == said[1] && said[2] == said[3] && said[1] != said[2], "{said:?}");
+    assert_eq!(stage.store().undo_said(&said[3]).unwrap().told(), "Taken back: all 2");
+    assert_eq!((stage.count("entry"), stage.count("transaction")), (before.0 + 1, before.1 + 1));
+    stage.store().undo_said(&said[0]).unwrap();
+    assert_eq!((stage.count("entry"), stage.count("transaction")), before);
+}
+
+#[test]
 fn a_message_written_during_an_answer_is_sent_after_it() {
     let stage = Stage::new(150, 44, |text, voice| {
         if text.contains("first") {

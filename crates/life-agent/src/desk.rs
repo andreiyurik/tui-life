@@ -1,9 +1,11 @@
 use life_core::Change;
 use life_tools::person::{Answer, Person};
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
-use std::io::{self, BufRead, BufReader, Write};
+use std::io::{self, BufRead, BufReader, ErrorKind, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use tempfile::TempDir;
 
@@ -11,8 +13,15 @@ use tempfile::TempDir;
 #[serde(rename_all = "lowercase")]
 pub enum Note {
     Looked(String),
-    Saved(Vec<String>),
-    Asks { changes: Vec<Change>, told: Vec<String> },
+    Saved { said: String, told: Vec<String> },
+    Asks { said: String, changes: Vec<Change>, told: Vec<String> },
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Call {
+    Wanted,
+    Tells(Note),
 }
 
 pub struct Reply(UnixStream);
@@ -23,31 +32,58 @@ impl Reply {
     }
 }
 
+#[derive(Default)]
+struct AtWork {
+    request: Option<String>,
+    is_closed: bool,
+}
+
 pub struct Desk {
     folder: TempDir,
+    at_work: Arc<Mutex<AtWork>>,
 }
 
 impl Desk {
     pub fn open(on_note: impl Fn(Note, Reply) + Send + Clone + 'static) -> io::Result<Self> {
         let folder = tempfile::Builder::new().prefix("life-").tempdir()?;
         let listener = UnixListener::bind(socket_in(folder.path()))?;
+        let at_work = Arc::new(Mutex::new(AtWork::default()));
+        let known = at_work.clone();
         thread::spawn(move || {
             for stream in listener.incoming().map_while(Result::ok) {
-                let on_note = on_note.clone();
+                if known.lock().unwrap_or_else(PoisonError::into_inner).is_closed {
+                    return;
+                }
+                let (on_note, known) = (on_note.clone(), known.clone());
                 thread::spawn(move || {
-                    let mut line = String::new();
-                    let read = BufReader::new(&stream).read_line(&mut line);
-                    if let (Ok(_), Ok(note)) = (read, serde_json::from_str(&line)) {
-                        on_note(note, Reply(stream));
+                    let Ok(call) = read_line(&stream) else { return };
+                    match call {
+                        Call::Wanted => {
+                            let wanted = known.lock().unwrap_or_else(PoisonError::into_inner).request.clone();
+                            let _ = write_line(&mut &stream, &wanted);
+                        }
+                        Call::Tells(note) => on_note(note, Reply(stream)),
                     }
                 });
             }
         });
-        Ok(Self { folder })
+        Ok(Self { folder, at_work })
     }
 
     pub fn socket(&self) -> PathBuf {
         socket_in(self.folder.path())
+    }
+
+    pub fn work_for(&self, request: Option<&str>) {
+        self.at_work.lock().unwrap_or_else(PoisonError::into_inner).request = request.map(str::to_owned);
+    }
+}
+
+impl Drop for Desk {
+    fn drop(&mut self) {
+        let closed = AtWork { request: None, is_closed: true };
+        *self.at_work.lock().unwrap_or_else(PoisonError::into_inner) = closed;
+        let _ = UnixStream::connect(self.socket());
     }
 }
 
@@ -55,20 +91,17 @@ fn socket_in(folder: &Path) -> PathBuf {
     folder.join("desk")
 }
 
-fn tell(socket: &Path, note: &Note) -> io::Result<UnixStream> {
+fn tell(socket: &Path, call: &Call) -> io::Result<UnixStream> {
     let mut stream = UnixStream::connect(socket)?;
-    write_line(&mut stream, note)?;
+    write_line(&mut stream, call)?;
     Ok(stream)
 }
 
-fn ask(socket: &Path, changes: Vec<Change>, told: Vec<String>) -> io::Result<Answer> {
-    let stream = tell(socket, &Note::Asks { changes, told })?;
-    let mut line = String::new();
-    BufReader::new(stream).read_line(&mut line)?;
-    if line.is_empty() {
-        return Ok(Answer::Refused(String::new()));
+fn ask(socket: &Path, note: Note) -> io::Result<Answer> {
+    match read_line(&tell(socket, &Call::Tells(note))?) {
+        Err(error) if error.kind() == ErrorKind::UnexpectedEof => Ok(Answer::Refused(String::new())),
+        answer => answer,
     }
-    serde_json::from_str(&line).map_err(io::Error::from)
 }
 
 pub(crate) struct PersonAtTheDesk {
@@ -76,20 +109,36 @@ pub(crate) struct PersonAtTheDesk {
 }
 
 impl Person for PersonAtTheDesk {
+    fn request_wanted(&self) -> Result<Option<String>, String> {
+        let wanted = tell(&self.socket, &Call::Wanted).and_then(|stream| read_line(&stream));
+        wanted.map_err(|error: io::Error| error.to_string())
+    }
+
     fn looked(&self, what: &str) {
-        let _ = tell(&self.socket, &Note::Looked(what.to_owned()));
+        let _ = tell(&self.socket, &Call::Tells(Note::Looked(what.to_owned())));
     }
 
-    fn saved(&self, told: &[String]) {
-        let _ = tell(&self.socket, &Note::Saved(told.to_vec()));
+    fn saved(&self, said: &str, told: &[String]) {
+        let note = Note::Saved { said: said.to_owned(), told: told.to_vec() };
+        let _ = tell(&self.socket, &Call::Tells(note));
     }
 
-    fn ask(&self, changes: Vec<Change>, told: Vec<String>) -> Result<Answer, String> {
-        ask(&self.socket, changes, told).map_err(|error| error.to_string())
+    fn ask(&self, said: &str, changes: Vec<Change>, told: Vec<String>) -> Result<Answer, String> {
+        let note = Note::Asks { said: said.to_owned(), changes, told };
+        ask(&self.socket, note).map_err(|error| error.to_string())
     }
 }
 
-fn write_line(stream: &mut UnixStream, value: &impl Serialize) -> io::Result<()> {
+fn read_line<T: DeserializeOwned>(stream: &UnixStream) -> io::Result<T> {
+    let mut line = String::new();
+    BufReader::new(stream).read_line(&mut line)?;
+    if line.is_empty() {
+        return Err(ErrorKind::UnexpectedEof.into());
+    }
+    serde_json::from_str(&line).map_err(io::Error::from)
+}
+
+fn write_line(stream: &mut impl Write, value: &impl Serialize) -> io::Result<()> {
     let mut line = serde_json::to_string(value)?;
     line.push('\n');
     stream.write_all(line.as_bytes())

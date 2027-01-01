@@ -12,6 +12,7 @@ use life_agent::keys::Keys;
 use life_agent::on_this_computer::{CAUTION_VARIABLE, DESK_VARIABLE};
 use life_agent::preferences::Preferences;
 use life_agent::session::{Ending, Link, Models, Report, Session, Trouble};
+use life_agent::talk::new_request;
 use life_core::caller::Caller;
 use life_core::filter::Filter;
 use life_core::guide;
@@ -52,7 +53,13 @@ enum Heard {
     Note(Note, Reply),
 }
 
+pub(super) struct Line {
+    session: Session,
+    desk: Desk,
+}
+
 struct Proposal {
+    said: String,
     changes: Vec<Change>,
     told: Vec<String>,
     reply: Reply,
@@ -74,8 +81,8 @@ pub(super) struct Chat {
     is_pulsing: Cell<bool>,
     conversation: Cell<u64>,
     shown_at: Cell<Option<std::time::Instant>>,
-    session: RefCell<Option<Session>>,
-    desk: RefCell<Option<Desk>>,
+    line: RefCell<Option<Line>>,
+    said: RefCell<Option<String>>,
     models: RefCell<Option<Models>>,
     queued: RefCell<VecDeque<String>>,
     topics_told: RefCell<BTreeSet<&'static str>>,
@@ -96,8 +103,8 @@ impl Chat {
             is_pulsing: Cell::new(false),
             conversation: Cell::new(0),
             shown_at: Cell::new(None),
-            session: RefCell::default(),
-            desk: RefCell::default(),
+            line: RefCell::default(),
+            said: RefCell::default(),
             models: RefCell::default(),
             queued: RefCell::default(),
             topics_told: RefCell::default(),
@@ -139,6 +146,13 @@ impl Chat {
 
     fn is_busy(&self) -> bool {
         self.phase.get() != Phase::Resting
+    }
+
+    fn work_for(&self, said: Option<String>) {
+        if let Some(line) = &*self.line.borrow() {
+            line.desk.work_for(said.as_deref());
+        }
+        self.said.replace(said);
     }
 }
 
@@ -278,7 +292,7 @@ impl Ui {
             Some(Order::Agent(None)) => self.write_in_chat("/agent "),
             Some(Order::Model(Some(model))) => self.choose_model(&model),
             Some(Order::Model(None)) => {
-                if self.0.chat.session.borrow().is_none() {
+                if self.0.chat.line.borrow().is_none() {
                     self.start_session();
                 }
                 self.write_in_chat("/model ");
@@ -316,8 +330,8 @@ impl Ui {
                 .add_fact(&format!("There is no model {wanted}. Type /model to choose one"), Tone::Problem);
             return;
         };
-        if let Some(session) = &*chat.session.borrow() {
-            session.choose_model(&setting, wanted);
+        if let Some(line) = &*chat.line.borrow() {
+            line.session.choose_model(&setting, wanted);
         }
         let agent = chat.agent();
         chat.preferences.borrow_mut().prefer_model(agent, wanted);
@@ -334,7 +348,8 @@ impl Ui {
     fn end_session(&self) {
         let chat = &self.0.chat;
         chat.conversation.set(chat.conversation.get() + 1);
-        chat.session.take();
+        chat.work_for(None);
+        chat.line.take();
         chat.topics_told.take();
         chat.queued.borrow_mut().clear();
         self.drop_proposals();
@@ -353,7 +368,7 @@ impl Ui {
         chat.panel.add_mine(shown);
         let about = self.guide_to_this_page();
         chat.queued.borrow_mut().push_back(format!("{}{about}\n\n{message}", self.whereabouts()));
-        if chat.session.borrow().is_none() {
+        if chat.line.borrow().is_none() {
             self.start_session();
         } else if !chat.is_busy() {
             self.send_queued();
@@ -374,11 +389,12 @@ impl Ui {
     fn send_queued(&self) {
         let chat = &self.0.chat;
         let texts: Vec<String> = chat.queued.borrow_mut().drain(..).collect();
+        chat.work_for((!texts.is_empty()).then(new_request));
         if texts.is_empty() {
             self.enter(Phase::Resting);
             return;
         }
-        let is_sent = chat.session.borrow().as_ref().is_some_and(|session| session.prompt(&texts));
+        let is_sent = chat.line.borrow().as_ref().is_some_and(|line| line.session.prompt(&texts));
         self.enter(if is_sent { Phase::Thinking } else { Phase::Resting });
     }
 
@@ -427,8 +443,8 @@ impl Ui {
         }
         self.enter(Phase::Starting);
         match self.connect() {
-            Ok(session) => {
-                chat.session.replace(Some(session));
+            Ok(line) => {
+                chat.line.replace(Some(line));
             }
             Err(problem) => {
                 self.end_session();
@@ -437,30 +453,32 @@ impl Ui {
         }
     }
 
-    fn connect(&self) -> Result<Session, String> {
+    fn connect(&self) -> Result<Line, String> {
         let chat = &self.0.chat;
         let conversation = chat.conversation.get();
-        let (proxy, tell) = (self.0.app.proxy(), chat.tell.clone());
-        self.open_session(chat.agent(), move |report| {
-            let _ = tell.send((conversation, Heard::Report(report)));
-            let _ = proxy.send(Wake);
-        })
+        let hear = || {
+            let (proxy, tell) = (self.0.app.proxy(), chat.tell.clone());
+            move |heard| {
+                let _ = tell.send((conversation, heard));
+                let _ = proxy.send(Wake);
+            }
+        };
+        let (report, note) = (hear(), hear());
+        self.open_line(
+            chat.agent(),
+            move |heard| report(Heard::Report(heard)),
+            move |heard, reply| note(Heard::Note(heard, reply)),
+        )
     }
 
-    pub(super) fn open_session(
+    pub(super) fn open_line(
         &self,
         agent: Agent,
         report: impl Fn(Report) + Send + 'static,
-    ) -> Result<Session, String> {
+        note: impl Fn(Note, Reply) + Send + Clone + 'static,
+    ) -> Result<Line, String> {
         let chat = &self.0.chat;
-        if chat.desk.borrow().is_none() {
-            let (proxy, tell) = (self.0.app.proxy(), chat.tell.clone());
-            let desk = Desk::open(move |note, reply| {
-                let _ = tell.send((0, Heard::Note(note, reply)));
-                let _ = proxy.send(Wake);
-            });
-            chat.desk.replace(Some(desk.map_err(|error| format!("Life could not open its desk: {error}"))?));
-        }
+        let desk = Desk::open(note).map_err(|error| format!("Life could not open its desk: {error}"))?;
         let mut environment = {
             let store = self.0.store.borrow();
             let root = std::path::absolute(store.root()).map_err(|error| error.to_string())?;
@@ -469,9 +487,7 @@ impl Ui {
                 ("LIFE_DEVICE".to_owned(), store.device().to_owned()),
             ]
         };
-        if let Some(desk) = &*chat.desk.borrow() {
-            environment.push((DESK_VARIABLE.to_owned(), desk.socket().display().to_string()));
-        }
+        environment.push((DESK_VARIABLE.to_owned(), desk.socket().display().to_string()));
         if chat.preferences.borrow().asks_always {
             environment.push((CAUTION_VARIABLE.to_owned(), "1".to_owned()));
         }
@@ -481,16 +497,16 @@ impl Ui {
             environment,
         };
         let (link, opening) = (self.0.options.assistant.connect)(agent, &tools)?;
-        Ok(Session::open(link, opening, report))
+        Ok(Line { session: Session::open(link, opening, report), desk })
     }
 
     fn hear(&self) {
         while let Ok((conversation, heard)) = self.0.chat.heard.try_recv() {
+            if conversation != self.0.chat.conversation.get() {
+                continue;
+            }
             match heard {
-                Heard::Report(report) if conversation == self.0.chat.conversation.get() => {
-                    self.hear_report(report);
-                }
-                Heard::Report(_) => {}
+                Heard::Report(report) => self.hear_report(report),
                 Heard::Note(note, reply) => self.hear_note(note, reply),
             }
         }
@@ -544,10 +560,10 @@ impl Ui {
 
     fn prefer(&self, model: &str) {
         let chat = &self.0.chat;
-        if let (Some(models), Some(session)) = (&*chat.models.borrow(), &*chat.session.borrow())
+        if let (Some(models), Some(line)) = (&*chat.models.borrow(), &*chat.line.borrow())
             && models.choices.iter().any(|known| known.id == model)
         {
-            session.choose_model(&models.setting, model);
+            line.session.choose_model(&models.setting, model);
         }
     }
 
@@ -569,6 +585,7 @@ impl Ui {
         if is_over {
             self.end_session();
         } else {
+            chat.work_for(None);
             self.drop_proposals();
             self.enter(Phase::Resting);
         }
@@ -581,16 +598,16 @@ impl Ui {
         let chat = &self.0.chat;
         match note {
             Note::Looked(what) => chat.panel.add_looked(&what),
-            Note::Saved(told) => {
+            Note::Saved { told, .. } => {
                 chat.panel.add_fact(&checked(&told), Tone::Good);
                 self.refresh();
             }
-            Note::Asks { .. } if !chat.is_busy() => {
+            Note::Asks { said, .. } if chat.said.borrow().as_ref() != Some(&said) => {
                 let _ = reply.send(&Answer::Refused(String::new()));
             }
-            Note::Asks { changes, told } => {
+            Note::Asks { said, changes, told } => {
                 chat.panel.end_theirs();
-                chat.proposals.borrow_mut().push_back(Proposal { changes, told, reply });
+                chat.proposals.borrow_mut().push_back(Proposal { said, changes, told, reply });
                 if chat.proposals.borrow().len() == 1 {
                     self.show_proposal();
                 }
@@ -620,7 +637,7 @@ impl Ui {
         let Some(proposal) = chat.proposals.borrow_mut().pop_front() else { return };
         let saved = self.0.store.borrow_mut().commit_from(
             Author::Llm,
-            Some(Origin::of(IN_THE_CHAT).approved()),
+            Some(Origin::of(IN_THE_CHAT).approved().said_in(Some(&proposal.said))),
             |_| Ok(proposal.changes),
         );
         let answer = match saved {
@@ -655,8 +672,9 @@ impl Ui {
             chat.panel.add_fact("Stopped", Tone::Quiet);
             return;
         }
-        if let Some(session) = &*chat.session.borrow() {
-            session.stop();
+        chat.work_for(None);
+        if let Some(line) = &*chat.line.borrow() {
+            line.session.stop();
         }
         self.drop_proposals();
     }

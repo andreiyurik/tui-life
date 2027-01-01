@@ -369,7 +369,8 @@ fn run(command: Command, author: Author, wants_json: bool) -> Result<ExitCode, B
         Command::Redo if author == Author::Llm => return Err("Only the person can redo.".into()),
         Command::Undo(word) if author == Author::Llm => {
             let client = Client::named(ON_THE_COMMAND_LINE);
-            let told = outside::undo_own(&mut store, word.as_deref(), client, true, Timestamp::now())?;
+            let told =
+                outside::undo_own(&mut store, word.as_deref(), client, true, Timestamp::now(), || Ok(()))?;
             say(format!("undo: {told}"));
         }
         Command::Undo(Some(_)) => {
