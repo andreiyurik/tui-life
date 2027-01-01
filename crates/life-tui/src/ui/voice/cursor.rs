@@ -1,13 +1,17 @@
 use super::super::Ui;
+use opentui::input::KeyEventKind;
 use opentui::prelude::*;
 use std::time::{Duration, Instant};
 
-const FROM_THE_KEY_TO_THE_SIGNAL: Duration = Duration::from_millis(500);
+const FROM_THE_KEY_TO_THE_SIGNAL: Duration = Duration::from_millis(150);
+const BETWEEN_REPEATS_OF_A_HELD_KEY: Duration = Duration::from_millis(50);
+const LONGEST_HOLD_TO_UNDO: Duration = Duration::from_millis(500);
 
 #[derive(Clone, Copy)]
 pub(super) struct LastMove {
     key: KeyCode,
     at: Instant,
+    began: Instant,
     from: u32,
 }
 
@@ -69,9 +73,12 @@ impl Ui {
             &inner.finder.input,
             &inner.chooser.input,
             &inner.overlay.input,
+            &inner.overlay.secret,
         ];
         let texts = [&inner.chat.panel.input, &inner.writer.text, &inner.answerer.text];
-        let lines = lines.into_iter().map(|line| Field::Line(line.clone()));
+        let form = inner.form.borrow();
+        let of_the_form = form.iter().flat_map(|form| form.inputs());
+        let lines = lines.into_iter().chain(of_the_form).map(|line| Field::Line(line.clone()));
         lines.chain(texts.into_iter().map(|text| Field::Text(text.clone()))).find(Field::has_focus)
     }
 
@@ -81,10 +88,12 @@ impl Ui {
         if !moves_the_cursor(key) || self.0.voice.voxtype.is_none() {
             return;
         }
-        let is_held = |before: &LastMove| before.key == key.code && before.is_recent(now);
-        let from = before.filter(is_held).map(|before| before.from);
+        let held = before.filter(|before| before.goes_on_with(key, now));
+        let began = held.map_or(now, |before| before.began);
+        let from =
+            held.filter(|_| now.duration_since(began) < LONGEST_HOLD_TO_UNDO).map(|before| before.from);
         let from = from.or_else(|| self.field_in_use().map(|field| field.cursor()));
-        last.set(from.map(|from| LastMove { key: key.code, at: now, from }));
+        last.set(from.map(|from| LastMove { key: key.code, at: now, began, from }));
     }
 
     pub(super) fn put_the_cursor_back(&self) {
@@ -96,6 +105,11 @@ impl Ui {
 }
 
 impl LastMove {
+    fn goes_on_with(&self, key: &KeyEvent, now: Instant) -> bool {
+        let is_repeated = now.duration_since(self.at) < BETWEEN_REPEATS_OF_A_HELD_KEY;
+        self.key == key.code && (is_repeated || key.kind == KeyEventKind::Repeat)
+    }
+
     fn is_recent(&self, now: Instant) -> bool {
         now.duration_since(self.at) < FROM_THE_KEY_TO_THE_SIGNAL
     }
