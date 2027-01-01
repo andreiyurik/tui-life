@@ -409,7 +409,7 @@ impl Ui {
             _ => words,
         };
         self.0.capture.input.placeholder(placeholder);
-        let speak = self.what_space_does(text);
+        let speak = self.what_space_does();
         self.0.capture.window.update(|window| {
             window.speak = speak;
             window.reading = Reading { understood, words };

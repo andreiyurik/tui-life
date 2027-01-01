@@ -518,5 +518,5 @@ fn a_spoken_y_never_answers_a_question_about_money() {
     assert!(stage.is_asking());
     stage.typed_by_voxtype(&daemon, "y yes\nn");
     assert!(stage.became(&question).is_none() && stage.coffees() == 0);
-    assert_eq!(stage.ui.capture_text(), "y yes n");
+    assert_eq!(stage.ui.asked_text(), "y yes n");
 }

@@ -75,13 +75,28 @@ impl Ui {
         let ui = self.clone();
         window.input.on_key(move |cx, key| {
             let leaves_the_line = key.matches("shift+tab");
-            if leaves_the_line || key_of_the_window(key).is_some_and(|asked| ui.steer_the_window(asked)) {
+            if leaves_the_line
+                || ui.speaks_with(key)
+                || key_of_the_window(key).is_some_and(|asked| ui.steer_the_window(asked))
+            {
                 cx.stop_propagation();
                 cx.prevent_default();
             }
         });
         let ui = self.clone();
-        window.input.on_change(move |_, _| ui.hear_the_line());
+        window.input.on_change(move |_, _| {
+            if !ui.is_voice_arriving() {
+                ui.forget_what_the_voice_told();
+                ui.hear_the_line();
+            }
+        });
+        let ui = self.clone();
+        window.input.on_paste(move |cx, text| {
+            if ui.is_refused_as_pasted(text) {
+                cx.stop_propagation();
+                cx.prevent_default();
+            }
+        });
         let ui = self.clone();
         window.panel.on_mouse(move |_, event| {
             if event.kind == MouseEventKind::Down(MouseButton::Left) && ui.0.talk.is_open.get() {
@@ -133,6 +148,10 @@ impl Ui {
             Press::Commands => self.write_in_the_line("/"),
             Press::Mention => self.write_in_the_line("@"),
             Press::Take => self.take_the_other_way(window.input.text().trim()),
+            Press::Speak => self.speak_or_stop(),
+            Press::ThrowAway => {
+                self.leave_the_dictation(false);
+            }
             Press::ChooseWho(index) => {
                 window.who.update(|who| who.point_at(index));
                 self.choose_who_answers();
@@ -175,6 +194,8 @@ impl Ui {
     }
 
     pub(super) fn close_the_window(&self) {
+        self.close_the_ear();
+        self.forget_what_the_voice_told();
         let talk = &self.0.talk;
         talk.is_open.set(false);
         self.keep_the_line();
@@ -258,7 +279,9 @@ impl Ui {
         let is_empty = text.trim().is_empty();
         let is_choosing = self.is_choosing_who_answers() && !has_choice;
         let has_tips = is_empty && !window.has_turns() && !talk.is_asking() && !is_choosing;
+        let waits_for_the_voice = !matches!(asked, Asking::Leave | Asking::Stop);
         match asked {
+            _ if waits_for_the_voice && self.is_voice_arriving() => {}
             Asking::Send if is_choosing => self.choose_who_answers(),
             Asking::Down if is_choosing => self.step_who_answers(1),
             Asking::Up if is_choosing => self.step_who_answers(-1),
@@ -304,6 +327,9 @@ impl Ui {
     }
 
     fn take_the_other_way(&self, text: &str) {
+        if self.is_voice_arriving() {
+            return;
+        }
         if self.understood(text).is_some() {
             self.ask_the_assistant(text);
         } else if self.0.talk.offers_a_task.get() && !text.is_empty() && !self.is_partly_saved() {
@@ -320,6 +346,9 @@ impl Ui {
     }
 
     fn submit_in_the_window(&self) {
+        if self.is_voice_arriving() {
+            return;
+        }
         let talk = &self.0.talk;
         let text = talk.window.input.text();
         let text = text.trim();
@@ -396,8 +425,11 @@ impl Ui {
         let talk = &self.0.talk;
         let text = talk.window.input.text();
         let is_asking = talk.is_asking();
+        self.show_the_sign_of_the_voice();
+        let of_the_voice = self.hints_of_the_voice();
         let who = self.show_who_could_answer();
-        let is_understood = self.show_what_is_understood(&text);
+        let what_to_read = if of_the_voice.is_some() { "" } else { text.as_str() };
+        let is_understood = self.show_what_is_understood(what_to_read);
         self.show_that_the_note_goes_along(is_understood);
         let placeholder = match () {
             () if is_asking => "or type what is wrong",
@@ -406,9 +438,15 @@ impl Ui {
             () => "ask, or say what to change",
         };
         let mut pieces = Vec::new();
-        if let Some(who) = who {
+        if let Some(of_the_voice) = of_the_voice {
+            pieces = of_the_voice;
+        } else if let Some(who) = who {
             pieces = who;
         } else if text.trim().is_empty() {
+            if let Some(does) = self.what_space_does() {
+                pieces.extend(key("Space", does, Press::Speak));
+                pieces.extend((!is_asking).then(|| told(BETWEEN, How::Quiet)));
+            }
             if !is_asking {
                 pieces.extend(key("/", "commands", Press::Commands));
                 pieces.push(told(BETWEEN, How::Quiet));

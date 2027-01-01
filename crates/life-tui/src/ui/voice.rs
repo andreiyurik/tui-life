@@ -1,8 +1,12 @@
 mod cursor;
+mod line;
+mod sign;
+mod space;
 
-use super::{Typing, Ui};
+use super::Ui;
 use crate::voxtype::{Orders, Phase, Voxtype, Watch, take_words};
 use cursor::{LastMove, moves_the_cursor};
+use line::SpokenLine;
 use opentui::input::KeyEventKind;
 use opentui::prelude::*;
 use std::cell::{Cell, OnceCell, RefCell};
@@ -17,16 +21,13 @@ const LONGEST_START: Duration = Duration::from_secs(5);
 const LONGEST_FAREWELL: Duration = Duration::from_secs(2);
 const LONGEST_LISTENING: Duration = Duration::from_secs(600);
 const LONGEST_WRITING: Duration = Duration::from_secs(120);
-const LISTENING: &str = "● Listening. End it with your dictation key, or Esc throws it away";
-const LISTENING_AFTER_SPACE: &str =
-    "● Listening. Space ends it and the words come here, Esc throws them away";
-const WRITING: &str = "Writing it down";
 const NOTHING_CAME: &str = "Nothing was heard. Say it once more or type it";
 const VOXTYPE_IS_GONE: &str = "voxtype has stopped, so nothing was written. Type it here";
 const NOT_STARTED: &str = "voxtype did not start to listen. Type it here";
+const TOO_SHORT: &str = "Nothing was heard. Hold the key as long as you speak, or type it";
 const THROWN_AWAY: &str = "Thrown away. Keys act again when voxtype has ended, after 2 seconds at most";
 const NO_ANSWER: &str = "voxtype does not answer, so the keys act again";
-const KEPT: &str = "What you said is kept. Close any open window. Press a, then Up";
+const KEPT: &str = "What you said is kept. Press Ctrl+L to look";
 
 struct Wake;
 
@@ -50,6 +51,14 @@ pub(super) struct Voice {
     held: Cell<Option<KeyEvent>>,
     is_let_through: Cell<bool>,
     has_a_space_before: Cell<bool>,
+    key_down: Cell<Option<(KeyCode, Instant)>>,
+    reports_release: Cell<bool>,
+    is_let_go: Cell<bool>,
+    was_too_short: Cell<bool>,
+    end_asked: Cell<u64>,
+    began: Cell<Option<Instant>>,
+    opened_the_window: Cell<bool>,
+    needs_a_gap: Cell<bool>,
     unwanted: RefCell<Option<(Instant, PathBuf)>>,
     without_a_place: RefCell<String>,
     file: RefCell<Option<PathBuf>>,
@@ -75,6 +84,14 @@ impl Voice {
             held: Cell::new(None),
             is_let_through: Cell::new(false),
             has_a_space_before: Cell::new(false),
+            key_down: Cell::new(None),
+            reports_release: Cell::new(false),
+            is_let_go: Cell::new(false),
+            was_too_short: Cell::new(false),
+            end_asked: Cell::new(0),
+            began: Cell::new(None),
+            opened_the_window: Cell::new(false),
+            needs_a_gap: Cell::new(false),
             unwanted: RefCell::default(),
             without_a_place: RefCell::default(),
             file: RefCell::default(),
@@ -132,6 +149,9 @@ impl Ui {
         let is_there = phase != Phase::Absent;
         if is_there != self.0.screen.with(|screen| screen.hears_voxtype) {
             self.0.screen.update(|screen| screen.hears_voxtype = is_there);
+            if self.0.talk.is_open.get() {
+                self.show_hints();
+            }
         }
         if phase.is_busy() || before.is_busy() {
             voice.turn.set(voice.turn.get() + 1);
@@ -150,11 +170,19 @@ impl Ui {
             }
             self.make_room_for_the_voice();
             self.show_the_voice();
+            if phase == Phase::Listening {
+                self.count_the_seconds();
+                self.end_what_was_let_go_already();
+            }
         } else if before.is_busy() {
             voice.is_given_up.set(false);
             voice.last_sign.set(Some(self.0.app.now()));
             self.write_from_the_file();
-            self.end_the_voice(if phase == Phase::Absent { VOXTYPE_IS_GONE } else { NOTHING_CAME });
+            self.end_the_voice(match phase {
+                Phase::Absent => VOXTYPE_IS_GONE,
+                _ if voice.was_too_short.get() => TOO_SHORT,
+                _ => NOTHING_CAME,
+            });
         }
     }
 
@@ -162,6 +190,10 @@ impl Ui {
         let voice = &self.0.voice;
         voice.thrown_away.set(None);
         voice.is_given_up.set(false);
+        voice.outcome.set(None);
+        voice.began.set(Some(self.0.app.now()));
+        voice.opened_the_window.set(false);
+        voice.needs_a_gap.set(true);
         self.put_the_cursor_back();
         let unwanted = voice.unwanted.take().filter(|(until, _)| self.0.app.now() < *until);
         if let Some((_, file)) = unwanted {
@@ -215,7 +247,8 @@ impl Ui {
         if is_ours && !self.is_typing() {
             self.end_the_walk();
             self.end_victory();
-            self.open_capture(Typing::New, "");
+            voice.opened_the_window.set(true);
+            self.open_the_window();
         }
     }
 
@@ -223,9 +256,7 @@ impl Ui {
         if key.kind == KeyEventKind::Release || self.0.voice.is_let_through.take() {
             return false;
         }
-        if self.0.voice.has_a_space_before.take() {
-            self.0.capture.input.insert(" ");
-        }
+        self.type_the_space_before();
         self.look_before_a_key_acts();
         let is_in_a_burst = self.feel_the_burst();
         if self.0.voice.phase.get().is_busy() && self.0.voice.is_given_up.get() {
@@ -240,20 +271,36 @@ impl Ui {
         }
         let quits = key.matches("ctrl+c");
         if quits || key.matches("escape") {
-            return self.throw_the_voice_away() && !quits;
+            return self.leave_the_dictation(quits);
         }
         let Some(typed) = letter_of(key) else {
             return self.0.app.focused().is_none() || moves_the_cursor(key);
         };
-        if self.0.app.focused().is_none() {
+        if self.0.app.focused().is_none() || self.0.voice.thrown_away.get().is_some() {
             self.keep_without_a_place(typed);
             return true;
         }
         let is_plain = key.code == KeyCode::Char(typed) && !key.modifiers.contains(Modifiers::ALT);
-        if !is_plain {
+        if is_plain {
+            self.part_from_the_word_before(typed);
+        } else if self.0.voice.file.borrow().is_none() {
             self.type_soon(typed);
         }
         !is_plain
+    }
+
+    pub(super) fn leave_the_dictation(&self, quits: bool) -> bool {
+        let voice = &self.0.voice;
+        let was_coming = voice.phase.get().is_busy() || voice.file.borrow().is_some();
+        let is_new = voice.thrown_away.get().is_none();
+        let has_no_place = self.throw_the_voice_away();
+        if !is_new || !self.0.talk.is_open.get() {
+            return has_no_place && !quits;
+        }
+        if was_coming && voice.opened_the_window.get() {
+            self.close_the_window();
+        }
+        was_coming || self.0.talk.is_asking()
     }
 
     pub(super) fn is_kept_for_later(&self, pasted: &str) -> bool {
@@ -335,6 +382,7 @@ impl Ui {
         if voice.phase.get().is_busy() {
             self.refuse_the_voice();
             self.say(THROWN_AWAY);
+            self.show_the_voice();
         } else if let Some(file) = voice.file.take() {
             voice.unwanted.replace(Some((self.0.app.now() + LONGEST_START, file)));
         } else {
@@ -365,9 +413,16 @@ impl Ui {
         }
         voice.thrown_away.set(None);
         voice.outcome.set(Some(reason));
+        self.0.talk.window.card.begin_to_read_again();
         self.show_the_voice();
-        voice.outcome.set(None);
+        if self.line_for_words() != Some(SpokenLine::Window) {
+            voice.outcome.set(None);
+        }
         self.place_the_kept_words();
+    }
+
+    pub(super) fn forget_what_the_voice_told(&self) {
+        self.0.voice.outcome.set(None);
     }
 
     fn place_the_kept_words(&self) {
@@ -375,54 +430,14 @@ impl Ui {
         if words.trim().is_empty() {
             return;
         }
-        if self.is_typing() {
-            self.keep_beside_the_left_one(&words);
+        let is_typing = self.is_typing();
+        self.0.talk.window.input.perform(EditorAction::BufferEnd);
+        self.add_spoken(SpokenLine::Window, &words);
+        self.hear_the_line();
+        if !is_typing {
+            self.open_the_window();
+        } else if !self.0.talk.is_open.get() {
             self.say(KEPT);
-        } else {
-            self.open_capture(Typing::New, &words);
-            self.0.typed_for_you.take();
-        }
-    }
-
-    fn show_the_voice(&self) {
-        if self.0.typing.borrow().is_a_line() {
-            let text = self.capture_text();
-            self.show_preview(&text);
-            self.suggest(&text);
-        }
-    }
-
-    pub(super) fn told_by_the_voice(&self, text: &str) -> Option<&'static str> {
-        let voice = &self.0.voice;
-        match voice.phase.get() {
-            phase if phase.is_busy() && voice.is_given_up.get() => None,
-            Phase::Listening if voice.file.borrow().is_some() => Some(LISTENING_AFTER_SPACE),
-            Phase::Listening => Some(LISTENING),
-            Phase::Writing => Some(WRITING),
-            _ if text.trim().is_empty() => voice.outcome.get(),
-            _ => None,
-        }
-    }
-
-    pub(super) fn what_space_does(&self, text: &str) -> Option<&'static str> {
-        let voice = &self.0.voice;
-        let is_new = *self.0.typing.borrow() == Typing::New;
-        match voice.phase.get() {
-            _ if !is_new || voice.is_given_up.get() => None,
-            Phase::Listening if voice.file.borrow().is_some() => Some("stop"),
-            Phase::Silent if text.is_empty() && !self.is_voice_arriving() => Some("speak"),
-            _ => None,
-        }
-    }
-
-    pub(super) fn speak_or_stop(&self) {
-        let voice = &self.0.voice;
-        self.look_before_a_key_acts();
-        match (voice.phase.get(), &voice.orders) {
-            _ if voice.is_given_up.get() => {}
-            (Phase::Listening, Some(orders)) => orders.stop(),
-            (Phase::Silent, _) => self.start_to_speak(),
-            _ => {}
         }
     }
 
@@ -433,54 +448,6 @@ impl Ui {
         }
     }
 
-    pub(super) fn speaks_with(&self, key: &KeyEvent) -> bool {
-        let voice = &self.0.voice;
-        let is_new = *self.0.typing.borrow() == Typing::New;
-        let Some(orders) = voice.orders.as_ref().filter(|_| is_new && key.matches("space")) else {
-            return false;
-        };
-        if voice.is_given_up.get() {
-            return false;
-        }
-        let is_ours = voice.file.borrow().is_some();
-        match voice.phase.get() {
-            Phase::Listening if is_ours => orders.stop(),
-            Phase::Silent if !self.is_voice_arriving() && self.capture_text().is_empty() => {
-                voice.has_a_space_before.set(true);
-                let ui = self.clone();
-                self.0.app.set_timeout(FASTER_THAN_A_HAND, move |_| {
-                    if ui.0.voice.has_a_space_before.take() {
-                        ui.start_to_speak();
-                    }
-                });
-            }
-            _ => return is_ours,
-        }
-        true
-    }
-
-    fn start_to_speak(&self) {
-        let voice = &self.0.voice;
-        let (Some(voxtype), Some(orders)) = (&voice.voxtype, &voice.orders) else { return };
-        if self.is_voice_arriving() {
-            return;
-        }
-        let file = voxtype.file_for_words();
-        let _ = take_words(&file);
-        let (proxy, tell) = (self.0.app.proxy(), voice.tell.clone());
-        orders.start_into(&file, move || {
-            let _ = tell.send(News::NotStarted);
-            let _ = proxy.send(Wake);
-        });
-        voice.file.replace(Some(file));
-        let (ui, turn) = (self.clone(), voice.turn.get());
-        self.0.app.set_timeout(LONGEST_START, move |_| {
-            if ui.0.voice.turn.get() == turn && ui.0.voice.file.take().is_some() {
-                ui.end_the_voice(NOT_STARTED);
-            }
-        });
-    }
-
     fn write_from_the_file(&self) {
         let voice = &self.0.voice;
         let Some(file) = voice.file.take() else { return };
@@ -488,10 +455,9 @@ impl Ui {
         if words.is_empty() || voice.thrown_away.get().is_some() {
             return;
         }
-        if self.0.typing.borrow().is_a_line() {
-            self.0.capture.input.insert(words);
-        } else {
-            voice.without_a_place.borrow_mut().push_str(&words);
+        match self.line_for_words() {
+            Some(line) => self.add_spoken(line, &words),
+            None => voice.without_a_place.borrow_mut().push_str(&words),
         }
     }
 }

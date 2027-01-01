@@ -21,6 +21,7 @@ const REVEALED: f32 = 1.0;
 const LONGEST_GAP_AT_THE_END: i32 = 12;
 const ROWS_AROUND_A_PREVIEW: i32 = 5;
 const ROWS_OF_HINTS: i32 = 2;
+const ROWS_OF_THE_VOICE: i32 = 2;
 const ROWS_AROUND_A_CHOICE: i32 = 4;
 const WIDEST: i32 = 100;
 const BESIDE: i32 = 2;
@@ -46,6 +47,8 @@ pub enum Press {
     Commands,
     Mention,
     Take,
+    Speak,
+    ThrowAway,
     ChooseWho(usize),
     AboutYou,
 }
@@ -150,6 +153,7 @@ pub struct AskWindow {
     line: View,
     prompt: Text,
     pub input: Textarea,
+    voice: Custom<KeyRow<Press>>,
     pub list: Custom<SuggestionList>,
     pub who: Custom<WhoAnswers>,
     gap_below: Text,
@@ -206,6 +210,7 @@ impl AskWindow {
             line: View::new(app).row().shrink(0.0),
             prompt: Text::new(app, "› ").bold().shrink(0.0),
             input: Textarea::new(app).grow(1.0).basis(0).max_height(MOST_INPUT_ROWS).scroll_margin(0.0),
+            voice: Custom::new(app, KeyRow::new(palette)).height(1).shrink(0.0).visible(false),
             list: Custom::new(app, SuggestionList::new(palette)).shrink(0.0).visible(false),
             who: Custom::new(app, WhoAnswers::new(palette)).shrink(0.0).visible(false),
             gap_below: gap(),
@@ -225,6 +230,7 @@ impl AskWindow {
             .child(&window.waiting)
             .child(&window.gap)
             .child(&window.line)
+            .child(&window.voice)
             .child(&window.list)
             .child(&window.who)
             .child(&window.gap_below)
@@ -238,6 +244,7 @@ impl AskWindow {
             talk.height(stack.height.ceil().max(0.0) as u32);
         });
         pressing(&window.hints, &window.on_press);
+        pressing(&window.voice, &window.on_press);
         pressing(&window.goes_along, &window.on_press);
         let on_press = window.on_press.clone();
         window.who.with(|who| who.presses.listen(&window.who, move |press| on_press.press(press)));
@@ -297,7 +304,9 @@ impl AskWindow {
         self.talk.visible(!self.turns.borrow().is_empty());
         let form = self.frame.with(|frame| frame.form);
         let has_hints = self.hints.with(|row| !row.pieces.is_empty());
-        self.hints.visible(has_hints && form != Form::Strip);
+        let has_voice = self.voice.is_visible();
+        self.voice.margin_edge(Edge::Top, u32::from(form == Form::Framed));
+        self.hints.visible(has_hints && (form != Form::Strip || has_voice));
         let is_framed = u32::from(form == Form::Framed);
         let is_choosing = self.who.is_visible();
         let rows_of_a_choice = self.who.with(WhoAnswers::rows) + ROWS_AROUND_A_CHOICE;
@@ -311,7 +320,7 @@ impl AskWindow {
         self.card.view().margin_edge(Edge::Top, u32::from(is_apart));
         let is_untouched = !has_talk && self.input.text().is_empty();
         let has_room = form == Form::Framed && self.list.with(SuggestionList::is_empty);
-        self.tips.visible(is_untouched && has_room && !is_choosing);
+        self.tips.visible(is_untouched && has_room && !is_choosing && !has_voice);
     }
 
     fn settle_scrollbar(&self) {
@@ -334,6 +343,16 @@ impl AskWindow {
         self.input.placeholder(placeholder);
         self.show_gaps();
         self.share_the_rows();
+    }
+
+    pub fn show_voice(&self, pieces: Vec<Piece<Press>>) {
+        let is_shown = !pieces.is_empty();
+        self.voice.update(|row| row.pieces = pieces);
+        if self.voice.is_visible() != is_shown {
+            self.voice.visible(is_shown);
+            self.show_gaps();
+            self.share_the_rows();
+        }
     }
 
     pub fn show_who_could_answer(&self, is_choosing: bool) {
@@ -409,6 +428,7 @@ impl AskWindow {
     fn share_the_rows(&self) {
         let has_hints = self.hints.with(|row| !row.pieces.is_empty());
         let rows_of_hints = if has_hints { ROWS_OF_HINTS } else { 0 };
+        let rows_of_hints = rows_of_hints + if self.voice.is_visible() { ROWS_OF_THE_VOICE } else { 0 };
         let room = self.rows_inside.get() - self.rows_of_the_line() - ROWS_AROUND_A_PREVIEW - rows_of_hints;
         let waiting = self.waits.borrow().len() as i32;
         let is_folded = waiting > 1 && waiting + 1 > room / 2;
@@ -619,6 +639,7 @@ impl AskWindow {
         let palette = self.palette.get();
         self.frame.update(|frame| frame.palette = palette);
         self.hints.update(|row| row.palette = palette);
+        self.voice.update(|row| row.palette = palette);
         self.goes_along.update(|row| row.palette = palette);
         self.who.update(|who| who.palette = palette);
         self.preview.apply_palette(palette);

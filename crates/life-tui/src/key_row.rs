@@ -16,6 +16,8 @@ pub enum How {
     Quiet,
     Good,
     Warn,
+    Alarm,
+    Dimmed,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -115,6 +117,8 @@ impl<P: Clone + 'static> Component for KeyRow<P> {
                 How::Quiet => (palette.raised, Ink::new(palette.muted)),
                 How::Good => (palette.raised, Ink::new(palette.good).bold()),
                 How::Warn => (palette.raised, Ink::new(palette.warn).bold()),
+                How::Alarm => (palette.raised, Ink::new(palette.alarm).bold()),
+                How::Dimmed => (palette.faint.mix(palette.raised, 0.5), Ink::new(palette.muted)),
             };
             canvas.fill(area, paper);
             canvas.legible_on(Some(paper));
