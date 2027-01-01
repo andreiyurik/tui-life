@@ -21,6 +21,7 @@ const REVEALED: f32 = 1.0;
 const LONGEST_GAP_AT_THE_END: i32 = 12;
 const ROWS_AROUND_A_PREVIEW: i32 = 5;
 const ROWS_OF_HINTS: i32 = 2;
+const ROWS_AROUND_A_CHOICE: i32 = 4;
 const WIDEST: i32 = 100;
 const BESIDE: i32 = 2;
 const LEAST_FRAMED: (i32, i32) = (60, 17);
@@ -299,7 +300,9 @@ impl AskWindow {
         self.hints.visible(has_hints && form != Form::Strip);
         let is_framed = u32::from(form == Form::Framed);
         let is_choosing = self.who.is_visible();
-        self.gap_below.visible(has_hints && form == Form::Framed && !is_choosing);
+        let rows_of_a_choice = self.who.with(WhoAnswers::rows) + ROWS_AROUND_A_CHOICE;
+        let has_room_below = !is_choosing || rows_of_a_choice <= self.rows_inside.get();
+        self.gap_below.visible(has_hints && form == Form::Framed && has_room_below);
         self.who.margin_edge(Edge::Top, is_framed);
         self.goes_along.margin_edge(Edge::Top, is_framed);
         self.gap.visible(has_talk && form == Form::Framed);

@@ -31,7 +31,7 @@ pub fn told_when_cut(note: &str) -> Option<String> {
     if going.len() < lines.len() {
         let left_out = counted((lines.len() - going.len()) as i64, "line");
         return Some(format!(
-            "The note is long: only its first {LETTERS_THAT_GO_ALONG} letters go along, {left_out} at the end stay here"
+            "The note is long: only its first {LETTERS_THAT_GO_ALONG} letters go along, without {left_out} at the end"
         ));
     }
     (going != lines)
@@ -72,7 +72,7 @@ mod tests {
         let told = told_to_the_assistant(&note).unwrap();
         assert_eq!(told.matches("- a").count(), 20);
         assert!(told.contains("the note is longer"), "{told}");
-        assert!(told_when_cut(&note).unwrap().contains("3 lines at the end stay here"));
+        assert!(told_when_cut(&note).unwrap().contains("without 3 lines at the end"));
         let one = "b".repeat(5000);
         assert!(told_to_the_assistant(&one).unwrap().chars().count() < LETTERS_THAT_GO_ALONG + 400);
         assert!(told_when_cut(&one).is_some());

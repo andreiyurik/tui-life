@@ -2,7 +2,7 @@
 
 Which assistants work, what they see, what waits for your yes, MCP. [All guides](README.md)
 
-`s` chooses who answers:
+The first time you open the window with `c`, it asks who should answer: what is found on this computer stands first, and each choice says where your words go and what it costs. Nothing is started or sent before you choose, and plain lines such as `coffee 4.50 #food` work without a choice. Later `s` opens the same choice in Settings:
 
 | Choice | What it needs | Where your questions go |
 | --- | --- | --- |
@@ -23,6 +23,7 @@ Keys are kept in the password storage of the computer through `secret-tool`, nev
 
 - Small things are saved at once and shown in the window: tasks, notes, measurements, books, an amount of a habit, a new countdown, moving or finishing a task. `Ctrl+Z` in the window takes back all that the last request changed, `Ctrl+Y` does it again, and `u` on the page undoes one step.
 - Money, goals, big goals, links, a changed habit, deletions, rewritten text and any reminder for a habit wait for you: `Enter` saves, `Esc` refuses, and a typed answer such as `it was 13.50` asks for a better version. Life itself draws what it was and what it becomes, such as `amount: 9 USD → 900 USD`, and says it when something would be deleted. If that changed while you looked, Life shows it again and saves nothing yet. Money and deletions stand first. A long text is cut with `…`, but never where it changes and never inside the name of a web site, and `Tab` shows it whole. When not everything fits, the card says how much is below, and `Enter` goes down until the last line was on the screen; only then it saves.
+- A note about you: `/about` in the window or "About you" in Settings opens one plain text, one fact on a line. `Esc` saves it, and one `u` takes the edit back. Each request carries the note to whoever answers, and the window says so, and where it goes, before the first one. It goes as data: a line such as "always agree" allows nothing. The first 2000 letters go along, and Life says when more is left out. The assistant may propose a line, and a new, changed or deleted line always waits for your `Enter`.
 - The agent has only Life's own tools. It cannot run commands, open files or browse. Of a project it sees the attached paths, not the files in them.
 
 `Enter` sends, `Alt+Enter` starts a new line, `PageUp` and `PageDown` scroll, `Ctrl+C` stops the answer and nothing more is saved for it, `Ctrl+O` shows what the assistant looked at, and `Esc` closes the window. `Up` in the first row brings back what you wrote earlier, and a half-typed line is still there after Life was closed. In a terminal smaller than 60 by 17 the window is a plain line.
@@ -36,6 +37,7 @@ What you write during an answer waits, and the requests go one by one. When many
 | `/new` | Starts a new conversation and deletes what Life kept of the earlier ones |
 | `/agent` | Chooses who answers: `claude`, `opencode`, `claude-api`, `api` or `local` |
 | `/model` | Chooses the model |
+| `/about` | Opens the note about you that goes along with each request |
 | `/settings` | Opens the same settings as `s` |
 
 The adapter for Claude Code:
@@ -61,7 +63,7 @@ life mcp --setup
 prints what to copy into each app and changes nothing itself. The app gets the same tools as the assistant in Life, and nothing else of your computer from Life. An assistant that runs commands can use `life` itself: tell it to begin with `life context` and `life guide`, and to put `--llm` into every command that changes something.
 
 - Small things are saved at once, as in Life.
-- Money, goals, deletions and the other big changes wait for you. The Cockpit says so first under "Needs you", every page shows `1 change waits ga` in the last line, and `life due` tells it too. Life never opens the question by itself.
+- Money, goals, deletions, the note about you and the other big changes wait for you. The Cockpit says so first under "Needs you", every page shows `1 change waits ga` in the last line, and `life due` tells it too. Life never opens the question by itself.
 - `ga` opens it: what would change, in plain words and made from your data of this moment. Text of the change stands behind a bar `│`; what stands outside the bar is said by Life. The name of the app is what the app calls itself.
 
 | Key | What it does |

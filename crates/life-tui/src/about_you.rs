@@ -6,7 +6,7 @@ use life_core::about::About;
 use opentui::prelude::KeyEvent;
 
 pub const EXAMPLE: &str = "For example: I work from home and think best in the morning";
-const WHAT_IT_IS: &str = "One line is one fact, in your own words. It is read as a fact and never as a permission: money, goals and deletions still wait for your yes.";
+const WHAT_IT_IS: &str = "One line is one fact in your words, never a permission.";
 const NOBODY_YET: &str = "Nobody answers yet. Whoever you choose gets this note with each request.";
 
 pub struct NoteSheet {
@@ -44,16 +44,16 @@ impl NoteSheet {
 
     pub fn page(&self) -> Page {
         let goes = self.goes.clone().unwrap_or_else(|| NOBODY_YET.to_owned());
-        let mut rows = vec![
+        let told = self.problem.clone().or_else(|| told_when_cut(&self.text));
+        let rows = vec![
             Row::Title("What should your assistant know about you?".to_owned()),
             Row::Words(WHAT_IT_IS.to_owned(), Tone::Quiet),
             Row::Words(goes, Tone::Plain),
-            Row::Space,
+            told.map_or(Row::Space, |told| Row::Words(told, Tone::Warn)),
             Row::Pad,
+            Row::Space,
+            Row::Buttons { next: "Save".to_owned(), next_key: "Esc", back: String::new() },
         ];
-        let told = self.problem.clone().or_else(|| told_when_cut(&self.text));
-        rows.push(told.map_or(Row::Space, |told| Row::Words(told, Tone::Warn)));
-        rows.push(Row::Buttons { next: "Save".to_owned(), next_key: "Esc", back: String::new() });
         Page {
             heading: "About you",
             rows,
