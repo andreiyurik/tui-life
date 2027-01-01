@@ -195,9 +195,13 @@ fn countdown_width(canvas: &Canvas<'_, '_>, countdown: &Countdown) -> i32 {
     canvas.width_of(&countdown.label()) + canvas.width_of(&countdown.when()) + 3
 }
 
+fn rows_of_a_heading(area: Area) -> i32 {
+    if area.height >= HEIGHT_FOR_AIR { 2 } else { 1 }
+}
+
 fn section(canvas: &mut Canvas<'_, '_>, area: Area, title: &str, aside: &str, is_active: bool) -> Area {
     let palette = canvas.palette;
-    let rows = if area.height >= HEIGHT_FOR_AIR { 2 } else { 1 };
+    let rows = rows_of_a_heading(area);
     if area.height > rows {
         let color = if is_active { palette.accent } else { palette.bright };
         let end = canvas.text(area.x, area.y, &canvas.fit(title, area.width), Ink::new(color).bold());
@@ -406,7 +410,7 @@ fn starts(screen: &Screen) -> Vec<(String, OnCockpit)> {
 }
 
 fn paint_first_steps(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
-    let steps = starts(screen);
+    let mut steps = starts(screen);
     if steps.is_empty() {
         let inner = section(canvas, area, "Needs you", "", false);
         let texts = ["Nothing. Everything is under control.", "Nothing. All is well.", "Nothing."];
@@ -414,10 +418,15 @@ fn paint_first_steps(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
         canvas.text(inner.x, inner.y, text, Ink::new(canvas.palette.good));
         return;
     }
-    let inner = section(canvas, area, "Start here", "press a and type", false);
-    let (most, count) = (inner.height.max(0) as usize, steps.len());
-    let steps = steps.into_iter().enumerate().filter(|(at, _)| at + 1 < most || at + 1 == count);
-    for ((_, (example, does)), y) in steps.zip(inner.y..inner.bottom()) {
+    let has_room = area.height - rows_of_a_heading(area) >= steps.len() as i32;
+    let asks = OnCockpit::Ask(FIRST_QUESTION);
+    let how = if has_room { "press a and type" } else { "press a and type, or c and ask" };
+    let inner = section(canvas, area, "Start here", how, false);
+    if !has_room {
+        steps.retain(|(_, does)| *does != asks);
+        screen.mark(Area::new(area.x, area.y, area.width, 1), Hit::OnCockpit(asks));
+    }
+    for ((example, does), y) in steps.into_iter().zip(inner.y..inner.bottom()) {
         canvas.text(inner.x, y, "›", Ink::new(canvas.palette.accent));
         canvas.text(inner.x + 3, y, &canvas.fit(&example, inner.width - 3), Ink::new(canvas.palette.text));
         screen.mark(Area::new(inner.x, y, inner.width, 1), Hit::OnCockpit(does));

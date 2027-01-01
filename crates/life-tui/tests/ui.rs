@@ -362,7 +362,11 @@ fn typing_every_first_step_sets_up_the_control_panel() {
 fn start_here_has_a_first_question_for_the_assistant_and_a_click_writes_it() {
     for size in [(80, 24), (130, 40), (130, 44)] {
         let stage = Stage::new(size.0, size.1, Page::Cockpit, false);
-        assert!(stage.shows("or press c and ask: What first today?"), "{size:?}\n{}", stage.app.text());
+        assert!(
+            stage.shows("or press c and ask: What first today?") || stage.shows("or c and ask"),
+            "{size:?}\n{}",
+            stage.app.text()
+        );
         stage.click(&Hit::OnCockpit(OnCockpit::Ask("What first today?")));
         assert!(stage.ui.is_window_open());
         assert_eq!(stage.ui.asked_text(), "What first today?");
