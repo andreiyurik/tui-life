@@ -6,6 +6,7 @@ pub mod body;
 pub mod bookcase;
 pub mod calendar;
 pub mod canvas;
+mod card;
 pub mod chart;
 pub mod chat;
 pub mod chips;

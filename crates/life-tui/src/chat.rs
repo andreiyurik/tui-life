@@ -1,7 +1,8 @@
+use crate::card::ChangeCard;
 use crate::suggestions::SuggestionList;
 use crate::theme::Palette;
 use life_core::complete::Completion;
-use life_tools::before_and_after::{BeforeAndAfter, Does, answers_to, question_about};
+use life_tools::before_and_after::BeforeAndAfter;
 use opentui::prelude::*;
 use opentui::widget::MarkdownColors;
 use std::cell::{Cell, RefCell};
@@ -32,17 +33,6 @@ enum Piece {
     Fact { shown: Text, tone: Tone },
 }
 
-struct CardLine {
-    text: Text,
-    deletes: bool,
-}
-
-impl CardLine {
-    fn color(&self, palette: Palette) {
-        self.text.fg(if self.deletes { palette.warn } else { palette.bright }.color());
-    }
-}
-
 pub struct ChatPanel {
     app: App,
     palette: Cell<Palette>,
@@ -52,12 +42,7 @@ pub struct ChatPanel {
     status: Text,
     talk: ScrollBox,
     intro: Text,
-    card: View,
-    card_title: Text,
-    card_changes: ScrollBox,
-    card_stack: View,
-    card_lines: RefCell<Vec<CardLine>>,
-    card_keys: Text,
+    pub card: ChangeCard,
     pub list: Custom<SuggestionList>,
     prompt: Text,
     pub input: Textarea,
@@ -91,12 +76,7 @@ impl ChatPanel {
                 .content_gap(1)
                 .focusable(false),
             intro: Text::new(app, INTRO),
-            card: View::new(app).column().shrink(0.0).padding_x(2).padding_y(1).visible(false),
-            card_title: Text::new(app, "").bold(),
-            card_changes: ScrollBox::new(app).focusable(false).height(1),
-            card_stack: View::new(app).column().shrink(0.0),
-            card_lines: RefCell::default(),
-            card_keys: Text::new(app, "").margin_edge(Edge::Top, 1),
+            card: ChangeCard::new(app, palette),
             list: Custom::new(app, SuggestionList::new(palette)).shrink(0.0).visible(false),
             prompt: Text::new(app, "› ").bold(),
             input: Textarea::new(app).grow(1.0).basis(0).max_height(MOST_INPUT_ROWS).scroll_margin(0.0),
@@ -105,12 +85,6 @@ impl ChatPanel {
         };
         let header = View::new(app).row().height(1).shrink(0.0).gap(1);
         header.child(&chat.name).child(&chat.model).child(&chat.status);
-        let changes = chat.card_changes.clone();
-        chat.card_stack.on_resize(move |_, stack| {
-            changes.height(stack.height.max(1.0) as u32);
-        });
-        chat.card_changes.add(&chat.card_stack);
-        chat.card.child(&chat.card_title).child(&chat.card_changes).child(&chat.card_keys);
         let line = View::new(app).row().shrink(0.0).child(&chat.prompt).child(&chat.input);
         let gap = || Text::new(app, " ").shrink(0.0);
         chat.talk.add(&chat.intro);
@@ -118,7 +92,7 @@ impl ChatPanel {
             .child(&header)
             .child(&gap())
             .child(&chat.talk)
-            .child(&chat.card)
+            .child(chat.card.view())
             .child(&gap())
             .child(&chat.list)
             .child(&line)
@@ -135,7 +109,7 @@ impl ChatPanel {
             .height(down.max(1) as u32)
             .position(Edge::Left, (across - width).max(0) as u32)
             .position(Edge::Top, 0);
-        self.card_changes.max_height((down / 3).max(2) as u32);
+        self.card.place(down);
         let rows = self.list.with(|list| list.height_within(down - 8 - LEAST_TALK_ROWS));
         if self.list.is_visible() != (rows > 0) {
             self.settle_scrollbar();
@@ -168,25 +142,8 @@ impl ChatPanel {
     }
 
     pub fn show_card(&self, changes: Option<&[BeforeAndAfter]>) {
-        let mut lines = self.card_lines.borrow_mut();
-        for line in lines.drain(..) {
-            line.text.detach();
-        }
-        self.card.visible(changes.is_some());
+        self.card.show(changes);
         self.settle_scrollbar();
-        let Some(changes) = changes else { return };
-        self.card_title.set_text(question_about(changes));
-        self.card_keys.set_text(answers_to(changes));
-        for change in changes {
-            for text in change.in_lines() {
-                let line =
-                    CardLine { text: Text::new(&self.app, text), deletes: change.does == Does::Deletes };
-                line.color(self.palette.get());
-                self.card_stack.add(&line.text);
-                lines.push(line);
-            }
-        }
-        self.card_changes.scroll_to(0.0, 0.0);
     }
 
     fn settle_scrollbar(&self) {
@@ -197,8 +154,11 @@ impl ChatPanel {
     }
 
     pub fn scroll(&self, action: ScrollAction) {
-        let target = if self.card.is_visible() { &self.card_changes } else { &self.talk };
-        target.perform(action);
+        if self.card.is_shown() {
+            self.card.scroll(action);
+        } else {
+            self.talk.perform(action);
+        }
     }
 
     pub fn clear(&self) {
@@ -287,9 +247,7 @@ impl ChatPanel {
         self.model.fg(palette.muted.color());
         self.status.fg(palette.muted.color());
         self.intro.fg(palette.muted.color());
-        self.card.bg(palette.selection.color());
-        self.card_title.fg(palette.accent.color());
-        self.card_keys.fg(palette.text.color());
+        self.card.apply_palette(palette);
         self.hint.fg(palette.muted.color());
         self.prompt.fg(palette.accent.color());
         self.input
@@ -298,10 +256,6 @@ impl ChatPanel {
             .cursor_color(palette.accent.color());
         self.list.update(|list| list.palette = palette);
         self.talk.scrollbar_colors(palette.faint.color(), raised);
-        self.card_changes.scrollbar_colors(palette.muted.color(), palette.selection.color());
-        for line in self.card_lines.borrow().iter() {
-            line.color(palette);
-        }
         for piece in self.pieces.borrow().iter() {
             color(piece, palette);
         }
