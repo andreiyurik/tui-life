@@ -4,7 +4,9 @@ use crate::ui::Ui;
 use crate::ui::whereabouts::topic_of;
 use life_agent::session::Trouble;
 use life_agent::talk::new_request;
+use life_agent::talk::note::told_to_the_assistant;
 use life_agent::talk::queue::{Mentioned, Request};
+use life_core::about::About;
 
 const CUT_OFF: &str = "The last request was cut off";
 const SOME_OF_IT_WAS_SAVED: &str = "Something of it was saved. Ctrl+Z takes it back";
@@ -117,7 +119,9 @@ impl Ui {
         talk.last_heard.set(Some(now));
         talk.tell_the_desk_what_is_wanted();
         let with = talk.agent().hears_as(talk.models.borrow().as_ref());
-        let prompt = talk.talk.borrow_mut().prompt(with.as_deref(), self.now().timestamp());
+        let note = told_to_the_assistant(&About::of(&self.0.store.borrow()).text());
+        talk.is_the_note_sent.set(true);
+        let prompt = talk.talk.borrow_mut().prompt(with.as_deref(), note, self.now().timestamp());
         let Some(prompt) = prompt else { return };
         let kept = talk.talk.borrow().keep_as_new(&said);
         self.complain_if_not_kept(kept);

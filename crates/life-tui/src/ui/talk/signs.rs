@@ -6,6 +6,7 @@ use crate::ui::Ui;
 use std::time::{Duration, Instant};
 
 const BETWEEN_PROVIDER_AND_MODEL: &str = " / ";
+const NOBODY_YET: &str = "nobody answers yet";
 const PULSE: Duration = Duration::from_millis(120);
 const LONGEST_WAIT_FOR_A_STOP: Duration = Duration::from_secs(5);
 const LONG_SILENCE: Duration = Duration::from_secs(60);
@@ -97,17 +98,27 @@ impl Ui {
         }
     }
 
+    pub(in crate::ui) fn where_words_go(&self) -> String {
+        let talk = &self.0.talk;
+        let (agent, preferences) = (talk.agent(), talk.preferences.borrow());
+        agent.where_words_go(talk.models.borrow().as_ref(), preferences.address(agent))
+    }
+
     pub(in crate::ui) fn show_who_answers(&self) {
         let talk = &self.0.talk;
         let (agent, models) = (talk.agent(), talk.models.borrow());
         let preferences = talk.preferences.borrow();
+        if !preferences.is_chosen() {
+            talk.window.show_who_answers(NOBODY_YET.to_owned());
+            return;
+        }
         let chosen = preferences.model(agent).map(|chosen| {
             let known = models.as_ref().map(|models| models.current_name().to_owned());
             let name = known.unwrap_or_else(|| chosen.to_owned());
             let short = name.rsplit(BETWEEN_PROVIDER_AND_MODEL).next().unwrap_or(&name);
             format!(", {short}")
         });
-        let goes = agent.where_words_go(models.as_ref(), preferences.address(agent));
+        let goes = self.where_words_go();
         talk.window.show_who_answers(format!("{}{}, {goes}", agent.name(), chosen.unwrap_or_default()));
     }
 

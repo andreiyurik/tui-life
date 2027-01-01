@@ -1,4 +1,5 @@
 pub mod memory;
+pub mod note;
 pub mod queue;
 pub mod repeat;
 pub mod typed;
@@ -59,7 +60,7 @@ impl Talk {
         self.is_sent
     }
 
-    pub fn prompt(&mut self, with: Option<&str>, at: Timestamp) -> Option<String> {
+    pub fn prompt(&mut self, with: Option<&str>, note: Option<String>, at: Timestamp) -> Option<String> {
         let request = self.queue.at_work().filter(|_| !self.is_sent)?.clone();
         self.is_sent = true;
         let is_first = !std::mem::replace(&mut self.is_told_of_before, true);
@@ -76,7 +77,7 @@ impl Talk {
             at_work: Some(AtWork::on(request.mentioned, request.earlier)),
             is_forgotten: false,
         });
-        let parts = [before, Some(request.whereabouts), topic, Some(request.message)];
+        let parts = [before, note, Some(request.whereabouts), topic, Some(request.message)];
         let parts: Vec<String> = parts.into_iter().flatten().filter(|part| !part.is_empty()).collect();
         Some(parts.join("\n\n"))
     }
@@ -183,7 +184,7 @@ mod tests {
     fn prompt(talk: &mut Talk, said: &str) -> String {
         talk.ask(request(said, Some("money")));
         assert_eq!(talk.start_next().unwrap().said, said);
-        let text = talk.prompt(Some("claude"), Timestamp::UNIX_EPOCH).unwrap();
+        let text = talk.prompt(Some("claude"), None, Timestamp::UNIX_EPOCH).unwrap();
         talk.keep_as_new(said).unwrap();
         text
     }
@@ -233,7 +234,7 @@ mod tests {
         talk.ask(request("one", None));
         talk.ask(request("two", Some("money")));
         talk.start_next();
-        assert!(!talk.prompt(Some("claude"), Timestamp::UNIX_EPOCH).unwrap().contains(EXPLAINED));
+        assert!(!talk.prompt(Some("claude"), None, Timestamp::UNIX_EPOCH).unwrap().contains(EXPLAINED));
         talk.stop();
         talk.finish(true);
         assert!(prompt(&mut talk, "three").contains(EXPLAINED));
@@ -252,7 +253,7 @@ mod tests {
         talk.ask(request("two", None));
         assert_eq!(shown(talk.leave_the_session()), ["one", "two"]);
         prompt(&mut talk, "three");
-        assert!(talk.prompt(Some("claude"), Timestamp::UNIX_EPOCH).is_none(), "sent twice");
+        assert!(talk.prompt(Some("claude"), None, Timestamp::UNIX_EPOCH).is_none(), "sent twice");
         talk.ask(request("four", None));
         assert_eq!(shown(talk.leave_the_session()), ["four"]);
         let cut = talk.memory().exchanges().last().unwrap();
@@ -284,7 +285,7 @@ mod tests {
         for _ in 0..2 {
             talk.ask(request("one", None));
             talk.start_next();
-            let text = talk.prompt(None, Timestamp::UNIX_EPOCH).unwrap();
+            let text = talk.prompt(None, None, Timestamp::UNIX_EPOCH).unwrap();
             assert!(!text.contains("What was said before"), "{text}");
             talk.leave_the_session();
         }

@@ -32,6 +32,7 @@ pub enum Move {
     Finish,
     Assistant(Wish),
     Key(KeyStep),
+    KeepTheNote,
 }
 
 fn question(at: usize) -> Option<&'static Question> {

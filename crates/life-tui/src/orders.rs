@@ -21,6 +21,7 @@ pub enum Order {
     Agent(Option<Agent>),
     Model(Option<String>),
     Settings,
+    AboutYou,
 }
 
 const ORDERS: &[(&str, &str)] = &[
@@ -29,6 +30,7 @@ const ORDERS: &[(&str, &str)] = &[
     ("new", "start a new conversation"),
     ("agent", "choose who answers"),
     ("model", "choose the model"),
+    ("about", "the note about you that it gets"),
     ("settings", "keys, services and local models"),
 ];
 
@@ -81,6 +83,7 @@ pub fn read(text: &str) -> Option<Order> {
         "new" => Order::StartAgain,
         "agent" => Order::Agent(choice.and_then(Agent::named)),
         "settings" => Order::Settings,
+        "about" => Order::AboutYou,
         _ => Order::Model(choice.map(str::to_owned)),
     })
 }
@@ -128,6 +131,9 @@ mod tests {
             Some(Order::Model(Some("opencode-go/GLM-5".to_owned())))
         );
         assert_eq!(read("/model"), Some(Order::Model(None)));
+        assert_eq!(read("/a"), Some(Order::Agent(None)));
+        assert_eq!(read("/about"), Some(Order::AboutYou));
+        assert_eq!(read(".фищге"), Some(Order::AboutYou));
         assert_eq!(read(".ыуе"), Some(Order::Settings));
     }
 

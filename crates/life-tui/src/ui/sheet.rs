@@ -1,5 +1,6 @@
 use super::Ui;
 use super::talk::Line;
+use crate::about_you::{EXAMPLE, NoteSheet};
 use crate::connections::{Connections, Editing, Wish};
 use crate::keys::on_us_layout;
 use crate::page::Page;
@@ -34,17 +35,20 @@ enum News {
     Report(u64, Report),
 }
 
-enum Content {
+pub(super) enum Content {
     Setup(Box<Setup>),
     Settings(Box<Connections>),
     Key(Box<KeyWindow>),
+    AboutYou(Box<NoteSheet>),
 }
 
 pub(super) struct Overlay {
     sheet: Custom<Sheet>,
     pub(super) input: Input,
     pub(super) secret: Input,
-    content: RefCell<Option<Content>>,
+    pub(super) pad: Textarea,
+    pub(super) content: RefCell<Option<Content>>,
+    pub(super) is_from_the_window: Cell<bool>,
     editing: RefCell<Option<(usize, usize)>>,
     trial: RefCell<Option<Line>>,
     trial_number: Cell<u64>,
@@ -60,12 +64,15 @@ impl Overlay {
         let field = || Input::new(app).absolute().height(1).scroll_margin(0.0).visible(false);
         let (input, secret) = (field(), field());
         let sheet = Custom::new(app, Sheet::new(palette)).absolute().size(full, full).visible(false);
-        app.root().add(&secret).add(&sheet).add(&input);
+        let pad = Textarea::new(app).wrap(WrapMode::Word).absolute().placeholder(EXAMPLE).visible(false);
+        app.root().add(&secret).add(&sheet).add(&input).add(&pad);
         Self {
             sheet,
             input,
             secret,
+            pad,
             content: RefCell::default(),
+            is_from_the_window: Cell::new(false),
             editing: RefCell::default(),
             trial: RefCell::default(),
             trial_number: Cell::new(0),
@@ -87,6 +94,11 @@ impl Overlay {
                 .focused_colors(palette.bright.color(), Color::TRANSPARENT)
                 .cursor_color(palette.accent.color());
         }
+        self.pad
+            .colors(palette.bright.color(), Color::TRANSPARENT)
+            .focused_colors(palette.bright.color(), Color::TRANSPARENT)
+            .placeholder_color(palette.muted.color())
+            .cursor_color(palette.accent.color());
     }
 }
 
@@ -95,7 +107,7 @@ impl Content {
         match self {
             Self::Setup(setup) => Some(&mut setup.connections),
             Self::Settings(connections) => Some(connections),
-            Self::Key(_) => None,
+            Self::Key(_) | Self::AboutYou(_) => None,
         }
     }
 
@@ -109,6 +121,7 @@ impl Content {
                 ..SheetPage::default()
             },
             Self::Key(window) => window.page(),
+            Self::AboutYou(note) => note.page(),
         }
     }
 
@@ -117,6 +130,7 @@ impl Content {
             Self::Setup(setup) => setup.editing(),
             Self::Settings(connections) => connections.editing(),
             Self::Key(window) => window.editing(),
+            Self::AboutYou(_) => None,
         }
     }
 
@@ -125,6 +139,7 @@ impl Content {
             Self::Setup(setup) => setup.keeps_what_is_typed(),
             Self::Settings(connections) => connections.keeps_what_is_typed(),
             Self::Key(window) => window.keeps_what_is_typed(),
+            Self::AboutYou(_) => false,
         }
     }
 
@@ -133,6 +148,7 @@ impl Content {
             Self::Setup(setup) => setup.typed(text),
             Self::Settings(connections) => connections.typed(text),
             Self::Key(window) => window.typed(text),
+            Self::AboutYou(note) => note.typed(text),
         }
     }
 
@@ -141,6 +157,7 @@ impl Content {
             Self::Setup(setup) => setup.steer(key),
             Self::Settings(connections) => heeded(connections.steer(key)),
             Self::Key(window) => Move::Key(window.steer(key)),
+            Self::AboutYou(_) => NoteSheet::steer(key),
         }
     }
 
@@ -149,6 +166,7 @@ impl Content {
             Self::Setup(setup) => setup.click(spot),
             Self::Settings(connections) => heeded(connections.click(spot)),
             Self::Key(window) => Move::Key(window.click(spot)),
+            Self::AboutYou(_) => NoteSheet::click(spot),
         }
     }
 }
@@ -182,6 +200,13 @@ impl Ui {
                 ui.show_sheet();
             });
         }
+        let ui = self.clone();
+        overlay.pad.on_change(move |_, _| {
+            if let Some(Content::AboutYou(note)) = &mut *ui.0.overlay.content.borrow_mut() {
+                note.typed(&ui.0.overlay.pad.text());
+            }
+            ui.show_sheet();
+        });
         let ui = self.clone();
         overlay.sheet.on_mouse(move |_, event| {
             if event.kind == MouseEventKind::Down(MouseButton::Left) {
@@ -223,6 +248,13 @@ impl Ui {
         self.open_sheet(Content::Settings(Box::new(Connections::new(self.preferences(), false))));
     }
 
+    pub(super) fn open_settings_of(&self, agent: Agent) {
+        let mut connections = Connections::new(self.preferences(), false);
+        let wish = connections.open_agent(agent);
+        self.open_sheet(Content::Settings(Box::new(connections)));
+        self.follow(heeded(wish));
+    }
+
     pub(super) fn open_the_key_window(&self) {
         self.open_sheet(Content::Key(Box::default()));
     }
@@ -245,15 +277,25 @@ impl Ui {
         is_open
     }
 
-    fn open_sheet(&self, content: Content) {
+    pub(super) fn open_sheet(&self, content: Content) {
         self.forget_half_a_command();
+        if !self.save_the_note() {
+            self.show_sheet();
+            return;
+        }
         let overlay = &self.0.overlay;
+        overlay.is_from_the_window.set(false);
+        overlay.pad.visible(false);
         overlay.content.replace(Some(content));
         overlay.editing.take();
         overlay.sheet.visible(true);
         self.0.app.blur();
         self.show_sheet();
         self.reveal_sheet();
+        self.find_out_who_is_here();
+    }
+
+    pub(super) fn find_out_who_is_here(&self) {
         for agent in Agent::ALL {
             let standing = self.0.options.assistant.standing.clone();
             self.find_out(move || News::Standing(agent, standing(agent)));
@@ -270,12 +312,13 @@ impl Ui {
         is_kept
     }
 
-    fn close_sheet(&self) {
+    pub(super) fn close_sheet(&self) {
         self.end_trial();
         let overlay = &self.0.overlay;
         overlay.content.take();
         overlay.editing.take();
         overlay.sheet.visible(false);
+        overlay.pad.visible(false);
         for input in [&overlay.input, &overlay.secret] {
             input.visible(false);
             input.set_value("");
@@ -317,7 +360,7 @@ impl Ui {
         match next {
             Move::Leave => {
                 let was_setup = matches!(&*self.0.overlay.content.borrow(), Some(Content::Setup(_)));
-                self.close_sheet();
+                self.close_sheet_and_go_back();
                 if was_setup {
                     self.say("You can set everything up later: press s");
                 }
@@ -328,6 +371,7 @@ impl Ui {
             Move::Key(KeyStep::Connect(key, days)) => self.check_the_key(key, days),
             Move::Finish => return self.finish_setup(),
             Move::Assistant(wish) => self.grant(wish),
+            Move::KeepTheNote => return self.save_the_note_and_close(),
             Move::Stay | Move::PassOn | Move::Key(KeyStep::Stay | KeyStep::PassOn) => {}
         }
         self.show_sheet();
@@ -368,6 +412,7 @@ impl Ui {
         let keys = self.0.options.assistant.keys.clone();
         match wish {
             Wish::SetupAgain => self.open_setup(),
+            Wish::AboutYou => self.open_the_note(),
             Wish::FocusTimer => {
                 self.close_sheet();
                 self.choose_rhythm(None);
@@ -387,6 +432,9 @@ impl Ui {
             Wish::RestartTheAssistant => {
                 self.end_trial();
                 self.start_again();
+                if self.0.overlay.is_from_the_window.get() && self.preferences().is_chosen() {
+                    self.close_sheet_and_go_back();
+                }
             }
             Wish::LookForKey(place) => self.find_out(move || {
                 let hint = keys.find(&place).as_ref().map(Secret::hint);
@@ -447,6 +495,8 @@ impl Ui {
             let now = self.0.overlay.trial_number.get();
             match news {
                 News::Standing(agent, standing) => {
+                    self.0.talk.window.who.update(|who| who.hear(agent, standing.clone()));
+                    self.show_hints();
                     self.tell_connections(|connections| connections.hear_standing(agent, standing));
                 }
                 News::SavedKey(place, hint) => {
@@ -502,7 +552,7 @@ impl Ui {
         self.0.app.set_timeout(PULSE, move |_| ui.pulse_sheet());
     }
 
-    fn show_sheet(&self) {
+    pub(super) fn show_sheet(&self) {
         let overlay = &self.0.overlay;
         let (page, editing) = match &*overlay.content.borrow() {
             Some(content) => (content.page(), content.editing()),
@@ -530,6 +580,10 @@ impl Ui {
         let overlay = &self.0.overlay;
         if !overlay.is_open() {
             return;
+        }
+        if let Some(area) = overlay.sheet.with(|sheet| sheet.place_of_the_pad(self.0.app.size())) {
+            let pad = overlay.pad.width(area.width as u32).height(area.height as u32);
+            pad.position(Edge::Left, area.x as u32).position(Edge::Top, area.y as u32);
         }
         let place = overlay.sheet.with(|sheet| sheet.place_of_input(self.0.app.size()));
         if let Some(area) = place {

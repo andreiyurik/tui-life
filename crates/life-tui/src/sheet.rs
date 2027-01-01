@@ -14,6 +14,7 @@ const NARROW: i32 = 46;
 const FRAME: i32 = 3;
 const TOP: i32 = 4;
 const BOTTOM: i32 = 2;
+const LEAST_ROWS_OF_A_PAD: i32 = 3;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Spot {
@@ -48,6 +49,7 @@ pub enum Row {
     Item(Item),
     Buttons { next: String, next_key: &'static str, back: String },
     Fact(String, String),
+    Pad,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -124,6 +126,7 @@ impl Row {
             Self::Big(text) => bigtext::render(text).map_or(1, |rows| rows.len() as i32),
             Self::Words(text, _) => wrapped(text, width).len() as i32,
             Self::Fact(_, text) => (wrapped(text, room_beside_label(width)).len() as i32).max(1),
+            Self::Pad => 0,
             _ => 1,
         }
     }
@@ -173,11 +176,13 @@ fn room_beside_label(body_width: i32) -> i32 {
 }
 
 fn placed(rows: &[Row], body: Area) -> Vec<Placed<'_>> {
+    let taken: i32 = rows.iter().map(|row| row.height(body.width)).sum();
+    let rows_of_a_pad = (body.height - taken).max(LEAST_ROWS_OF_A_PAD);
     let mut y = body.y;
     let mut placed: Vec<Placed<'_>> = rows
         .iter()
         .map(|row| {
-            let height = row.height(body.width);
+            let height = if *row == Row::Pad { rows_of_a_pad } else { row.height(body.width) };
             y += height;
             Placed { row, y: y - height, height }
         })
@@ -219,6 +224,12 @@ impl Sheet {
         (area.width > 0 && area.y >= body.y && area.y < body.bottom()).then_some(area)
     }
 
+    pub fn place_of_the_pad(&self, (width, height): (u16, u16)) -> Option<Area> {
+        let body = frame(i32::from(width), i32::from(height), !self.page.steps.is_empty()).body;
+        let pad = placed(&self.page.rows, body).into_iter().find(|one| *one.row == Row::Pad)?;
+        Some(Area::new(body.x + 1, pad.y, (body.width - 2).max(1), pad.height))
+    }
+
     fn mark(&self, area: Area, spot: Spot) {
         self.hits.borrow_mut().push((area, spot));
     }
@@ -252,6 +263,7 @@ impl Sheet {
         let line = Area::new(body.x, y, body.width, 1);
         match placed.row {
             Row::Space => {}
+            Row::Pad => canvas.fill(Area { height: placed.height, ..line }, palette.raised),
             Row::Big(text) => {
                 for (index, part) in bigtext::render(text).into_iter().flatten().enumerate() {
                     canvas.gradient(body.x, y + index as i32, &part, palette.accent, palette.cool);

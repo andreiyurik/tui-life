@@ -1,0 +1,162 @@
+use super::*;
+
+const FOUND: [Agent; 2] = [Agent::OpenCode, Agent::Local];
+
+fn nobody_chosen(width: u16, height: u16, found: &'static [Agent]) -> Stage {
+    let folder = filled_folder();
+    std::fs::write(folder.path().join(NOBODY_CHOSEN), "").unwrap();
+    let stage = Stage::with_standing(width, height, echo, folder, move |agent| {
+        if found.contains(&agent) {
+            Standing::Ready("installed".to_owned())
+        } else {
+            Standing::Missing("not set up".to_owned())
+        }
+    });
+    stage.press(&["c"]);
+    stage.wait("the list", || stage.shows("goes to Anthropic, your plan pays"));
+    stage
+}
+
+fn chosen(stage: &Stage) -> Option<Agent> {
+    let preferences = Preferences::load(&stage.folder.path().join("state"));
+    preferences.is_chosen().then(|| preferences.agent())
+}
+
+fn row_of(stage: &Stage, text: &str) -> usize {
+    stage.app.text().lines().position(|line| line.contains(text)).unwrap()
+}
+
+#[test]
+fn the_first_opening_asks_who_should_answer_with_the_found_ones_first() {
+    for (width, height) in [(150, 44), (80, 24), (60, 17)] {
+        let stage = nobody_chosen(width, height, &FOUND);
+        stage.must_show(&[
+            "Who should answer?",
+            "hange it later in Settings",
+            "✓ OpenCode     goes to its service, free or paid",
+            "✓ Local model  stays on this computer, free",
+            "  Claude Code  goes to Anthropic, your plan pays",
+            "  Claude API   goes to Anthropic, you pay by use",
+            "  Other API    goes to its service, you pay it",
+            "nobody answers yet",
+            "Enter  choose OpenCode",
+        ]);
+        assert!(row_of(&stage, "✓ Local model") < row_of(&stage, "Claude Code  goes"));
+        assert!(!stage.shows("Try"));
+        assert!(stage.started.borrow().is_empty() && chosen(&stage).is_none());
+    }
+}
+
+#[test]
+fn a_chosen_program_is_remembered_and_starts_only_with_the_first_request() {
+    let stage = nobody_chosen(150, 44, &[Agent::Claude, Agent::OpenCode]);
+    stage.press(&["down", "up", "down", "enter"]);
+    assert_eq!(chosen(&stage), Some(Agent::OpenCode));
+    assert!(!stage.shows("Who should answer?"));
+    stage.must_show(&["OpenCode, goes to the service chosen in it", "Try"]);
+    assert!(stage.started.borrow().is_empty());
+    stage.ask("Hi there");
+    stage.wait_for_the_end();
+    assert_eq!(*stage.started.borrow(), [Agent::OpenCode]);
+    stage.must_show(&["Hello from the agent"]);
+}
+
+#[test]
+fn a_click_chooses_who_answers() {
+    let stage = nobody_chosen(80, 24, &[Agent::Claude, Agent::OpenCode]);
+    stage.click_on("OpenCode     goes");
+    assert_eq!(chosen(&stage), Some(Agent::OpenCode));
+}
+
+#[test]
+fn a_plain_line_is_saved_before_anybody_is_chosen() {
+    let stage = nobody_chosen(150, 44, &[]);
+    let before = stage.count("transaction");
+    stage.app.type_text("coffee 4.50 #food");
+    stage.settle();
+    stage.must_show(&["Life understood"]);
+    assert!(!stage.shows("Who should answer?"));
+    stage.press(&["enter"]);
+    assert_eq!(stage.count("transaction"), before + 1);
+    assert!(stage.started.borrow().is_empty() && chosen(&stage).is_none());
+    stage.press(&["ctrl+z"]);
+    assert_eq!(stage.count("transaction"), before);
+}
+
+#[test]
+fn a_request_before_the_choice_stays_in_the_line_and_nothing_is_sent() {
+    for request in ["What is next?", "Что дальше?", "/morning", "/model"] {
+        let stage = nobody_chosen(150, 44, &[Agent::Claude]);
+        stage.ask(request);
+        assert_eq!(stage.ui.asked_text(), request);
+        stage.must_show(&["Who should answer?", "Enter  choose Claude Code"]);
+        assert!(stage.started.borrow().is_empty() && stage.heard.lock().unwrap().is_empty());
+        stage.press(&["enter"]);
+        assert_eq!(chosen(&stage), Some(Agent::Claude));
+        assert_eq!(stage.ui.asked_text(), request, "the person sends it");
+        assert!(stage.started.borrow().is_empty());
+    }
+}
+
+#[test]
+fn the_other_way_of_an_understood_line_asks_who_should_answer_too() {
+    let stage = nobody_chosen(150, 44, &[Agent::Claude]);
+    stage.app.type_text("coffee 4.50 #food");
+    stage.press(&["tab"]);
+    stage.must_show(&["Who should answer?"]);
+    assert!(stage.started.borrow().is_empty());
+}
+
+#[test]
+fn with_nothing_found_it_says_so_and_a_choice_shows_what_is_needed_and_leads_back() {
+    for (width, height) in [(150, 44), (60, 17)] {
+        let stage = nobody_chosen(width, height, &[]);
+        stage.must_show(&["one to see what it needs", "Enter  choose Claude Code", "coffee 4.50 #food"]);
+        stage.press(&["down", "down", "enter"]);
+        assert!(!stage.ui.is_window_open());
+        stage.must_show(&["Settings", "Claude API", "paste your key"]);
+        assert!(chosen(&stage).is_none() && stage.started.borrow().is_empty());
+        stage.press(&["escape", "escape"]);
+        assert!(stage.ui.is_window_open());
+        stage.must_show(&["Who should answer?"]);
+    }
+}
+
+#[test]
+fn a_service_connected_on_the_way_leads_back_to_the_window() {
+    let stage = nobody_chosen(150, 44, &FOUND);
+    stage.app.type_text("What is next?");
+    stage.press(&["enter", "down", "enter"]);
+    stage.must_show(&["Address"]);
+    stage.press(&["enter"]);
+    stage.wait("the models", || stage.shows("Which model should answer?"));
+    stage.press(&["enter"]);
+    assert_eq!(chosen(&stage), Some(Agent::Local));
+    assert!(stage.ui.is_window_open() && stage.ui.sheet().is_none());
+    assert_eq!(stage.ui.asked_text(), "What is next?");
+}
+
+#[test]
+fn a_look_that_takes_long_does_not_hold_the_choice_up_and_moves_nothing_later() {
+    let folder = filled_folder();
+    std::fs::write(folder.path().join(NOBODY_CHOSEN), "").unwrap();
+    let (let_go, held) = std::sync::mpsc::channel::<()>();
+    let held = Mutex::new(held);
+    let stage = Stage::with_standing(150, 44, echo, folder, move |agent| {
+        if agent == Agent::Local {
+            let _ = held.lock().unwrap().recv();
+        }
+        Standing::Ready("installed".to_owned())
+    });
+    stage.app.press("c");
+    stage.app.idle(Duration::from_millis(300));
+    stage.must_show(&["Looking at what is on this computer"]);
+    stage.app.press("enter");
+    assert!(chosen(&stage).is_none());
+    stage.app.idle(Duration::from_secs(2));
+    stage.must_show(&["✓ Claude Code", "  Local model"]);
+    let before = row_of(&stage, "Local model");
+    let_go.send(()).unwrap();
+    stage.wait("the late answer", || stage.shows("✓ Local model"));
+    assert_eq!(row_of(&stage, "Local model"), before);
+}

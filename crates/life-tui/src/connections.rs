@@ -11,7 +11,8 @@ const MODELS_SHOWN: usize = 10;
 const SERVICES: &[(&str, &str)] =
     &[("OpenAI", USUAL_API), ("OpenRouter", "https://openrouter.ai/api/v1"), ("Another", "")];
 const CAUTION: usize = Agent::ALL.len();
-const FOCUS_TIMER: usize = CAUTION + 1;
+const ABOUT_YOU: usize = CAUTION + 1;
+const FOCUS_TIMER: usize = ABOUT_YOU + 1;
 const FILE_MANAGER: usize = FOCUS_TIMER + 1;
 const DAYS: usize = FILE_MANAGER + 1;
 const PLACE: usize = DAYS + 1;
@@ -25,6 +26,7 @@ pub enum Wish {
     Leave,
     GoOn,
     SetupAgain,
+    AboutYou,
     FocusTimer,
     FileManager,
     Days,
@@ -98,13 +100,13 @@ pub struct Connections {
     before_trying: Option<Preferences>,
 }
 
-fn note(agent: Agent) -> &'static str {
+pub fn where_and_for_what(agent: Agent) -> &'static str {
     match agent {
-        Agent::Claude => "your Claude plan",
-        Agent::OpenCode => "the services you connected in OpenCode",
-        Agent::ClaudeApi => "pay for what you use",
-        Agent::Api => "OpenAI, OpenRouter or another service",
-        Agent::Local => "free and private, on this computer",
+        Agent::Claude => "goes to Anthropic, your plan pays",
+        Agent::OpenCode => "goes to its service, free or paid",
+        Agent::ClaudeApi => "goes to Anthropic, you pay by use",
+        Agent::Api => "goes to its service, you pay it",
+        Agent::Local => "stays on this computer, free",
     }
 }
 
@@ -504,6 +506,10 @@ impl Connections {
         self.use_from_now(agent, Some(chosen))
     }
 
+    pub fn open_agent(&mut self, agent: Agent) -> Wish {
+        self.open(self.index_of(agent))
+    }
+
     fn open(&mut self, index: usize) -> Wish {
         self.at = index;
         self.news.clear();
@@ -513,6 +519,7 @@ impl Connections {
                     self.preferences.asks_always = !self.preferences.asks_always;
                     Wish::RestartTheAssistant
                 }
+                ABOUT_YOU => Wish::AboutYou,
                 FOCUS_TIMER => Wish::FocusTimer,
                 FILE_MANAGER => Wish::FileManager,
                 DAYS => Wish::Days,
@@ -535,7 +542,8 @@ impl Connections {
 
     fn step(&mut self, by: usize) {
         self.at = (self.at + by) % (LAST + 1);
-        while self.is_part_of_setup && [FOCUS_TIMER, FILE_MANAGER, DAYS, PLACE].contains(&self.at) {
+        while self.is_part_of_setup && [ABOUT_YOU, FOCUS_TIMER, FILE_MANAGER, DAYS, PLACE].contains(&self.at)
+        {
             self.at = (self.at + by) % (LAST + 1);
         }
     }
@@ -730,7 +738,7 @@ impl Connections {
                 index,
                 mark: Some(agent == chosen && self.preferences.is_chosen()),
                 name: agent.name().to_owned(),
-                note: note(agent).to_owned(),
+                note: where_and_for_what(agent).to_owned(),
                 aside,
                 tone,
                 is_active: index == self.at,
@@ -749,6 +757,13 @@ impl Connections {
             mark: None,
         }));
         if !self.is_part_of_setup {
+            rows.push(Row::Item(Item {
+                index: ABOUT_YOU,
+                name: "About you".to_owned(),
+                note: "a note that goes along with each request, also /about".to_owned(),
+                is_active: self.at == ABOUT_YOU,
+                ..Item::default()
+            }));
             rows.push(Row::Item(Item {
                 index: FOCUS_TIMER,
                 name: "Focus timer".to_owned(),
