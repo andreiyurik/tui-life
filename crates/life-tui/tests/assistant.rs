@@ -4,7 +4,7 @@ use life_agent::agent::{Agent, Standing, ToolServer};
 use life_agent::keys::Keys;
 use life_agent::on_this_computer::{DESK_VARIABLE, OnThisComputer};
 use life_agent::session::Link;
-use life_core::location::Location;
+use life_core::location::{Location, locked};
 use life_core::remind::Told;
 use life_core::timer::Keeper;
 use life_core::views::Views;
@@ -571,6 +571,84 @@ fn a_list_that_does_not_fit_is_saved_only_after_its_last_line_was_on_the_screen(
         stage.wait_for_the_end();
         assert_eq!(stage.count("transaction"), before + 1);
     }
+}
+
+fn end_before_the_own_call_has_ended(text: &str, voice: &mut Voice) {
+    if text.ends_with("first") {
+        let nowhere = Location { root: PathBuf::from("/nowhere"), device: "desktop".to_owned() };
+        let tools = std::mem::replace(&mut voice.tools, Tools::at(nowhere));
+        thread::spawn(move || tools.call("add", &json!({ "lines": ["Buy milk"] })));
+        voice.say("calling");
+        voice.wait_to_be_stopped();
+    } else {
+        voice.add("Water the plants");
+    }
+}
+
+#[test]
+fn a_late_call_of_a_stopped_request_never_saves_under_the_next_one() {
+    let stage = Stage::new(150, 44, end_before_the_own_call_has_ended);
+    let before = stage.count("entry");
+    let busy = locked(&stage.folder.path().join("data/events/desktop/.lock")).unwrap();
+    stage.press(&["c"]);
+    stage.ask("first");
+    stage.wait("the first words", || stage.app.text().contains("calling"));
+    stage.press(&["ctrl+c"]);
+    stage.wait("the end of the first", || stage.app.text().contains("Stopped"));
+    stage.ask("second");
+    assert_eq!(stage.sent("session/prompt").len(), 1, "the next one began beside an open call");
+    drop(busy);
+    stage.wait("the second save", || stage.app.text().contains("Water the plants"));
+    stage.wait_for_the_end();
+    assert_eq!(stage.count("entry"), before + 1);
+}
+
+#[test]
+fn stopping_gives_back_every_message_that_waited() {
+    let stage = Stage::new(150, 44, never_end);
+    stage.press(&["c"]);
+    for text in ["slow first", "second precious words", "third precious words"] {
+        stage.ask(text);
+    }
+    stage.app.type_text("fou");
+    stage.press(&["ctrl+c"]);
+    stage.wait_for_the_end();
+    assert_eq!(stage.ui.chat_text(), "second precious words\nthird precious words\nfou");
+    stage.must_show(&["What was not sent is in the line again", "Stopped"]);
+    assert_eq!(stage.sent("session/prompt").len(), 1);
+}
+
+#[test]
+fn a_new_talk_and_another_agent_give_back_every_message_that_waited() {
+    for order in ["/new", "/agent opencode"] {
+        let stage = Stage::new(150, 44, never_end);
+        stage.press(&["c"]);
+        for text in ["slow first", "second precious words", "third precious words", order] {
+            stage.ask(text);
+        }
+        assert_eq!(stage.ui.chat_text(), "second precious words\nthird precious words", "{order}");
+        stage.must_show(&["What was not sent is in the line again"]);
+    }
+}
+
+#[test]
+fn what_a_local_model_heard_is_not_told_to_another_model_of_the_same_program() {
+    let folder = filled_folder();
+    let stage = Stage::of_the_person(echo, folder);
+    stage.press(&["c"]);
+    for (order, text) in [("/agent opencode", "my secret"), ("/model deep", "Hi")] {
+        stage.ask(order);
+        stage.ask(text);
+        stage.wait_for_the_end();
+    }
+    let Stage { folder, ui, app, .. } = stage;
+    drop((ui, app));
+    let tomorrow = Stage::of_the_person(echo, folder);
+    tomorrow.press(&["c"]);
+    tomorrow.ask("And now?");
+    tomorrow.wait_for_the_end();
+    let prompt = tomorrow.last_prompt();
+    assert!(prompt.contains("They said: Hi") && !prompt.contains("my secret"), "{prompt}");
 }
 
 #[test]

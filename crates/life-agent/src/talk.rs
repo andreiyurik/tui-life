@@ -51,16 +51,20 @@ impl Talk {
         started
     }
 
-    pub fn prompt(&mut self, with: &str, at: Timestamp) -> Option<String> {
+    pub fn is_sent(&self) -> bool {
+        self.is_sent
+    }
+
+    pub fn prompt(&mut self, with: Option<&str>, at: Timestamp) -> Option<String> {
         let request = self.queue.at_work().filter(|_| !self.is_sent)?.clone();
         self.is_sent = true;
         let is_first = !std::mem::replace(&mut self.is_told_of_before, true);
-        let before = is_first.then(|| self.memory.told_before(&request.said, with)).flatten();
+        let before = with.filter(|_| is_first).and_then(|with| self.memory.told_before(&request.said, with));
         let topic = request.topic.filter(|topic| self.topics_told.insert(topic)).and_then(explained);
         self.memory.add(Exchange {
             said: request.said,
             at,
-            with: with.to_owned(),
+            with: with.unwrap_or_default().to_owned(),
             you: request.shown,
             answer: String::new(),
             saved: Vec::new(),
@@ -93,18 +97,23 @@ impl Talk {
         }
     }
 
+    pub fn keep_as_new(&self, said: &str) -> Result<()> {
+        self.memory.write_first(said)
+    }
+
     pub fn keep(&self, said: &str) -> Result<()> {
-        self.memory.write(said)
+        self.memory.write_again(said)
     }
 
-    pub fn stop(&mut self) {
+    pub fn stop(&mut self) -> Vec<Request> {
         self.queue.stop();
-        self.queue.take_waiting();
+        self.queue.take_waiting()
     }
 
-    pub fn finish(&mut self) -> Option<Request> {
+    pub fn finish(&mut self, is_answered: bool) -> Option<Request> {
         let was_sent = std::mem::take(&mut self.is_sent);
-        if let Some(exchange) = self.exchange_at_work().filter(|_| was_sent) {
+        let is_whole = was_sent && is_answered && self.queue.wanted().is_some();
+        if let Some(exchange) = self.exchange_at_work().filter(|_| is_whole) {
             exchange.is_finished = true;
         }
         self.queue.finish()
@@ -141,13 +150,13 @@ mod tests {
     fn prompt(talk: &mut Talk, said: &str) -> String {
         talk.ask(request(said, Some("money")));
         assert_eq!(talk.start_next().unwrap().said, said);
-        let text = talk.prompt("claude", Timestamp::UNIX_EPOCH).unwrap();
-        talk.keep(said).unwrap();
+        let text = talk.prompt(Some("claude"), Timestamp::UNIX_EPOCH).unwrap();
+        talk.keep_as_new(said).unwrap();
         text
     }
 
     fn finish(talk: &mut Talk) {
-        let said = talk.finish().unwrap().said;
+        let said = talk.finish(true).unwrap().said;
         talk.keep(&said).unwrap();
     }
 
@@ -191,11 +200,11 @@ mod tests {
         talk.ask(request("one", None));
         talk.ask(request("two", Some("money")));
         talk.start_next();
-        assert!(!talk.prompt("claude", Timestamp::UNIX_EPOCH).unwrap().contains(EXPLAINED));
+        assert!(!talk.prompt(Some("claude"), Timestamp::UNIX_EPOCH).unwrap().contains(EXPLAINED));
         talk.stop();
-        talk.finish();
+        talk.finish(true);
         assert!(prompt(&mut talk, "three").contains(EXPLAINED));
-        talk.finish();
+        talk.finish(true);
         assert!(!prompt(&mut talk, "four").contains(EXPLAINED));
         talk.leave_the_session();
         assert!(prompt(&mut talk, "five").contains(EXPLAINED));
@@ -210,12 +219,56 @@ mod tests {
         talk.ask(request("two", None));
         assert_eq!(shown(talk.leave_the_session()), ["one", "two"]);
         prompt(&mut talk, "three");
-        assert!(talk.prompt("claude", Timestamp::UNIX_EPOCH).is_none(), "sent twice");
+        assert!(talk.prompt(Some("claude"), Timestamp::UNIX_EPOCH).is_none(), "sent twice");
         talk.ask(request("four", None));
         assert_eq!(shown(talk.leave_the_session()), ["four"]);
         let cut = talk.memory().exchanges().last().unwrap();
         assert_eq!((cut.said.as_str(), cut.is_finished), ("three", false));
         assert!(talk.queue().at_work().is_none());
+    }
+
+    #[test]
+    fn what_one_window_forgot_no_other_window_tells() {
+        let folder = TempDir::new().unwrap();
+        let mut left = Talk::with(Memory::in_folder(folder.path()));
+        prompt(&mut left, "one");
+        finish(&mut left);
+        let mut right = Talk::with(Memory::in_folder(folder.path()));
+        prompt(&mut right, "two");
+        right.leave_the_session();
+        left.forget().unwrap();
+        right.keep("two").unwrap();
+        assert!(Memory::in_folder(folder.path()).exchanges().is_empty(), "the erased talk was written again");
+        let first = prompt(&mut right, "three");
+        assert!(!first.contains("ask one") && !first.contains("ask two"), "{first}");
+        right.leave_the_session();
+        assert!(prompt(&mut right, "four").contains("ask three"));
+    }
+
+    #[test]
+    fn nothing_is_told_while_it_is_unknown_who_hears_it() {
+        let mut talk = Talk::default();
+        for _ in 0..2 {
+            talk.ask(request("one", None));
+            talk.start_next();
+            let text = talk.prompt(None, Timestamp::UNIX_EPOCH).unwrap();
+            assert!(!text.contains("What was said before"), "{text}");
+            talk.leave_the_session();
+        }
+    }
+
+    #[test]
+    fn a_stopped_or_failed_answer_is_kept_as_cut_off() {
+        for (is_stopped, is_answered) in [(true, true), (false, false), (false, true)] {
+            let mut talk = Talk::default();
+            prompt(&mut talk, "one");
+            talk.ask(request("two", None));
+            if is_stopped {
+                assert_eq!(talk.stop().into_iter().map(|request| request.said).collect::<Vec<_>>(), ["two"]);
+            }
+            talk.finish(is_answered);
+            assert_eq!(talk.memory().exchanges()[0].is_finished, !is_stopped && is_answered);
+        }
     }
 
     #[test]

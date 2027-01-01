@@ -1,7 +1,7 @@
 use crate::keys::Keys;
 use crate::preferences::Preferences;
 use crate::provider::{self, Access};
-use crate::session::{Link, Process};
+use crate::session::{Link, Models, Process};
 use life_core::guide;
 use life_core::location::own_folder;
 use serde_json::{Value, json};
@@ -100,6 +100,17 @@ impl Agent {
 
     pub fn named(name: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|agent| agent.id() == name.trim().to_lowercase())
+    }
+
+    pub fn hears_as(self, models: Option<&Models>) -> Option<String> {
+        let model = || models.map(|models| models.current.as_str()).filter(|model| !model.is_empty());
+        match self {
+            Self::Claude | Self::ClaudeApi => Some(self.id().to_owned()),
+            Self::OpenCode => Some(format!("{} {}", self.id(), model()?)),
+            Self::Api | Self::Local => {
+                Some(format!("{} {} {}", self.id(), models?.place.as_ref()?, model()?))
+            }
+        }
     }
 
     pub fn is_own_program(self) -> bool {
@@ -218,4 +229,28 @@ fn program(name: &str) -> Option<PathBuf> {
         fs::metadata(path).is_ok_and(|file| file.is_file() && file.permissions().mode() & 0o111 != 0)
     };
     env::split_paths(&env::var_os("PATH")?).map(|folder| folder.join(name)).find(can_run)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_talk_is_marked_with_where_its_words_really_go() {
+        let models = |current: &str, place: Option<&str>| Models {
+            current: current.to_owned(),
+            place: place.map(str::to_owned),
+            ..Models::default()
+        };
+        let near = models("llama", Some("localhost:11434"));
+        let far = models("gpt", Some("api.openai.com"));
+        for agent in [Agent::OpenCode, Agent::Api, Agent::Local] {
+            assert!(agent.hears_as(Some(&near)).is_some());
+            assert_ne!(agent.hears_as(Some(&near)), agent.hears_as(Some(&far)));
+            assert_eq!(agent.hears_as(Some(&models("", Some("localhost")))), None);
+            assert_eq!(agent.hears_as(None), None);
+        }
+        assert_eq!(Agent::Local.hears_as(Some(&models("llama", None))), None);
+        assert_ne!(Agent::Claude.hears_as(None), Agent::ClaudeApi.hears_as(None));
+    }
 }

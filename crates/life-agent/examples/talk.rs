@@ -92,7 +92,9 @@ fn main() -> Result<(), Box<dyn Error>> {
                 println!("\n[{ending:?} {:.1?}]", started.elapsed());
                 break;
             }
-            Report::Models(models) => println!("[model] {}", models.current),
+            Report::Models(models) | Report::ModelChosen(Some(models)) => {
+                println!("[model] {}", models.current)
+            }
             other => println!("\n[{other:?}]"),
         }
     }

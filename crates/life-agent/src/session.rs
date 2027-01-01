@@ -12,6 +12,7 @@ const METHOD_NOT_FOUND: i64 = -32601;
 const LOGIN_NEEDED: i64 = -32000;
 const COMPLAINTS_KEPT: usize = 6;
 const TIME_TO_LEAVE: Duration = Duration::from_secs(3);
+pub(crate) const PLACE_OF_THE_WORDS: &str = "_place";
 const OWN_TOOLS: &[&str] = &["mcp__life__", "life_"];
 
 pub struct Link {
@@ -64,6 +65,7 @@ pub struct Models {
     pub setting: String,
     pub current: String,
     pub choices: Vec<Model>,
+    pub place: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -102,6 +104,7 @@ pub enum Report {
     Said(String),
     Barred(String),
     Models(Models),
+    ModelChosen(Option<Models>),
     ModelRefused(String),
     Finished(Ending),
     Failed(Trouble),
@@ -264,11 +267,7 @@ impl<R: Fn(Report)> Listener<R> {
                     _ => Ending::Done,
                 }));
             }
-            Purpose::Choice => {
-                if let Some(models) = models_in(result) {
-                    (self.report)(Report::Models(models));
-                }
-            }
+            Purpose::Choice => (self.report)(Report::ModelChosen(models_in(result))),
         }
     }
 
@@ -347,5 +346,6 @@ fn models_in(result: &Value) -> Option<Models> {
         setting: option["id"].as_str()?.to_owned(),
         current: option["currentValue"].as_str().unwrap_or_default().to_owned(),
         choices,
+        place: option[PLACE_OF_THE_WORDS].as_str().map(str::to_owned),
     })
 }

@@ -186,7 +186,7 @@ fn an_api_with_a_key_lists_its_models_and_uses_the_tools() {
     let names: Vec<&str> = models.choices.iter().map(|model| model.name.as_str()).collect();
     assert_eq!((names, models.current.as_str()), (vec!["fast", "smart"], "fast"));
     stage.session.choose_model(&models.setting, "smart");
-    assert!(matches!(stage.next(), Report::Models(models) if models.current == "smart"));
+    assert!(matches!(stage.next(), Report::ModelChosen(Some(models)) if models.current == "smart"));
     let answer = stage.ask("Remind me to call Anna");
     assert_eq!(answer, ("Added it.".to_owned(), Report::Finished(Ending::Done)));
     assert_eq!(stage.saved_entries(), 1);
@@ -313,7 +313,7 @@ fn lm_studio_loads_the_model_once_with_enough_context() {
     let loaded = server.asked("/api/v1/models/load");
     assert_eq!(loaded, [json!({ "model": "helper", "context_length": 8_000 })]);
     stage.session.choose_model(&models.setting, "plain");
-    assert!(matches!(stage.next(), Report::Models(_)));
+    assert!(matches!(stage.next(), Report::ModelChosen(Some(_))));
     match stage.ask("Hi").1 {
         Report::Failed(Trouble::Problem(problem)) => assert!(problem.contains("only 4096 tokens")),
         other => panic!("{other:?}"),

@@ -43,6 +43,10 @@ impl Chat {
         &self.model.id
     }
 
+    pub fn place(&self) -> String {
+        self.server.address.place()
+    }
+
     pub fn choose(&mut self, model: &str) {
         if let Some(offer) = self.server.offers.iter().find(|offer| offer.id == model) {
             self.is_loaded &= offer.id == self.model.id;
