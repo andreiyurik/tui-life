@@ -458,3 +458,58 @@ fn a_typed_answer_goes_with_its_card_and_other_words_stay() {
         }
     }
 }
+
+fn claims_two_chairs(text: &str, voice: &mut Voice) {
+    if text.ends_with("chairs") {
+        thread::scope(|both| {
+            let (tools, line) = (&voice.tools, "table 300 usd");
+            both.spawn(move || tools.call("add", &json!({ "lines": [line] })));
+            let _ = tools.call("add", &json!({ "lines": ["chair 900 usd"] }));
+        });
+    }
+    voice.say("Both are saved");
+}
+
+#[test]
+fn a_typed_answer_goes_with_its_card_also_when_another_card_waits() {
+    for how in ["escape", "click"] {
+        let stage = Stage::new(130, 40, claims_two_chairs);
+        let before = stage.count("transaction");
+        asks(&stage, "Buy the chairs");
+        stage.app.wait_until(Duration::from_millis(200), || false);
+        by_hand(&stage, "yes");
+        if how == "click" {
+            stage.click_on("Enter  save")
+        } else {
+            stage.press(&["escape"])
+        }
+        stage.wait("the second card", || stage.ui.proposal().is_some());
+        stage.app.idle(Duration::from_secs(1));
+        assert_eq!(stage.ui.asked_text(), "", "{how}");
+        assert_eq!(stage.count("transaction"), before + usize::from(how == "click"));
+        by_hand(&stage, "yes");
+        stage.press(&["enter"]);
+        stage.wait_for_the_end();
+        assert_eq!(stage.count("transaction"), before + 1 + usize::from(how == "click"));
+    }
+}
+
+#[test]
+fn a_yes_written_before_the_card_came_does_not_answer_it() {
+    let stage = Stage::new(130, 40, claims_it_is_done);
+    let before = stage.count("transaction");
+    stage.press(&["c"]);
+    stage.app.type_text("Buy the chair");
+    stage.app.press("enter");
+    stage.app.type_text("yes");
+    stage.wait_for_a_proposal();
+    stage.app.idle(Duration::from_secs(1));
+    assert_eq!(stage.ui.asked_text(), "yes");
+    stage.press(&["enter"]);
+    assert!(stage.ui.proposal().is_some() && stage.count("transaction") == before);
+    stage.must_show(&["Written before this was asked"]);
+    by_hand(&stage, "yes");
+    stage.press(&["enter"]);
+    stage.wait_for_the_end();
+    assert_eq!(stage.count("transaction"), before + 1);
+}
