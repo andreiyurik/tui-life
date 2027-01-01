@@ -86,11 +86,12 @@ const fn of_watch(
     Vital { name, title, unit, least, most, words: &[], words_of_the_unit: &[], source: Source::Watch }
 }
 
+const KILOGRAMS: &[&str] = &["kilogram", "kilograms", "килограмм", "килограмма", "килограммов"];
 const A_DAY: (f64, f64) = (0.0, 1440.0);
 const AROUND_MIDNIGHT: (f64, f64) = (-1440.0, 1440.0);
 
 pub const VITALS: &[Vital] = &[
-    vital(WEIGHT, "Weight", "kg", (20.0, 400.0), &["weight", "вес"]),
+    counted_in(vital(WEIGHT, "Weight", "kg", (20.0, 400.0), &["weight", "вес"]), KILOGRAMS),
     vital(WAIST, "Waist", "cm", (40.0, 250.0), &["waist", "талия"]),
     vital("neck", "Neck", "cm", (20.0, 80.0), &["neck", "шея"]),
     vital("hips", "Hips", "cm", (50.0, 250.0), &["hips", "бедра", "бёдра"]),
