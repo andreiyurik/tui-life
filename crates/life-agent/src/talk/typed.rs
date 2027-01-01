@@ -17,12 +17,18 @@ pub struct Draft {
     pub returned: Option<Returned>,
 }
 
+impl From<String> for Draft {
+    fn from(text: String) -> Self {
+        Self { text, returned: None }
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct Typed {
     folder: Option<PathBuf>,
     lines: Vec<String>,
     at: Option<usize>,
-    before: String,
+    before: Draft,
     draft_of_this_window: Draft,
 }
 
@@ -44,19 +50,19 @@ impl Typed {
         replace_private_file(folder, LINES, &text)
     }
 
-    pub fn earlier(&mut self, now: &str) -> Option<String> {
+    pub fn earlier(&mut self, now: Draft) -> Option<Draft> {
         let at = self.at.unwrap_or(self.lines.len()).checked_sub(1)?;
         if self.at.replace(at).is_none() {
-            now.clone_into(&mut self.before);
+            self.before = now;
         }
-        self.lines.get(at).cloned()
+        self.lines.get(at).cloned().map(Draft::from)
     }
 
-    pub fn later(&mut self) -> Option<String> {
+    pub fn later(&mut self) -> Option<Draft> {
         let at = self.at? + 1;
         if let Some(line) = self.lines.get(at) {
             self.at = Some(at);
-            return Some(line.clone());
+            return Some(Draft::from(line.clone()));
         }
         self.at = None;
         Some(std::mem::take(&mut self.before))
@@ -70,7 +76,7 @@ impl Typed {
 
     pub fn leave(&mut self) {
         self.at = None;
-        self.before.clear();
+        self.before = Draft::default();
     }
 
     fn draft_on_the_disk(&self) -> String {
@@ -139,14 +145,16 @@ mod tests {
     use tempfile::TempDir;
 
     fn plain(text: &str) -> Draft {
-        Draft { text: text.to_owned(), returned: None }
+        Draft::from(text.to_owned())
     }
 
     #[test]
     fn what_was_returned_lives_only_with_its_own_draft() {
         let folder = TempDir::new().unwrap();
-        let back =
-            |text: &str| Draft { returned: Some(Returned::new(text, vec!["one".to_owned()])), ..plain(text) };
+        let back = |text: &str| Draft {
+            returned: Some(Returned::new(vec![text.to_owned()], vec!["one".to_owned()])),
+            ..plain(text)
+        };
         let again = || Typed::in_folder(folder.path()).take_up_the_draft();
         let mut typed = Typed::in_folder(folder.path());
         typed.keep_draft(back("Pack")).unwrap();
@@ -175,8 +183,8 @@ mod tests {
         assert_eq!(left.lines.len(), 150);
         let mut next = Typed::in_folder(&place);
         assert_eq!(next.lines.len(), MOST_LINES);
-        assert_eq!(next.earlier("").as_deref(), Some("right 149"));
-        assert_eq!(next.earlier("").as_deref(), Some("left 149\nsecond"));
+        assert_eq!(next.earlier(plain("")), Some(plain("right 149")));
+        assert_eq!(next.earlier(plain("")), Some(plain("left 149\nsecond")));
         next.keep_draft(plain("half a thought")).unwrap();
         for file in [LINES, DRAFT] {
             assert_eq!(fs::metadata(place.join(file)).unwrap().permissions().mode() & 0o777, 0o600);
@@ -202,15 +210,16 @@ mod tests {
     #[test]
     fn walking_through_earlier_lines_ends_at_what_was_being_typed() {
         let mut typed = Typed::default();
-        assert!(typed.earlier("now").is_none() && typed.later().is_none());
+        let now = Draft {
+            returned: Some(Returned::new(vec!["now".to_owned()], vec!["one".to_owned()])),
+            ..plain("now")
+        };
+        assert!(typed.earlier(now.clone()).is_none() && typed.later().is_none());
         for line in ["one", "two"] {
             typed.add(line).unwrap();
         }
-        let back: Vec<_> = (0..3).map(|_| typed.earlier("now")).collect();
-        assert_eq!(back, [Some("two".to_owned()), Some("one".to_owned()), None]);
-        assert_eq!(
-            [typed.later(), typed.later(), typed.later()],
-            [Some("two".to_owned()), Some("now".to_owned()), None]
-        );
+        let back: Vec<_> = (0..3).map(|_| typed.earlier(now.clone())).collect();
+        assert_eq!(back, [Some(plain("two")), Some(plain("one")), None]);
+        assert_eq!([typed.later(), typed.later(), typed.later()], [Some(plain("two")), Some(now), None]);
     }
 }

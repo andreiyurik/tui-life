@@ -1,6 +1,6 @@
 use super::Ui;
 use life_agent::talk::queue::Request;
-use life_agent::talk::repeat::{Returned, with_what_is_saved};
+use life_agent::talk::repeat::Edited;
 use life_core::Change;
 use life_core::event::Action;
 use life_tools::describe::before_and_after;
@@ -17,8 +17,9 @@ impl Ui {
         self.0.talk.returned.borrow().is_some()
     }
 
-    fn is_rewritten(&self) -> bool {
-        self.0.talk.returned.borrow().as_ref().is_some_and(|back| back.is_rewritten_as(&self.line_now()))
+    fn edited(&self) -> Edited {
+        let returned = self.0.talk.returned.borrow();
+        returned.as_ref().map_or(Edited::Nowhere, |back| back.edited_as(&self.line_now()))
     }
 
     fn earlier(&self) -> Vec<String> {
@@ -34,8 +35,12 @@ impl Ui {
         self.is_anything_saved_for(&self.earlier())
     }
 
-    pub(in crate::ui) fn is_only_the_rest_left(&self) -> bool {
-        self.is_partly_saved() && !self.is_rewritten()
+    pub(in crate::ui) fn what_is_left_to_ask(&self) -> &'static str {
+        match self.edited() {
+            Edited::Nowhere => "ask for the rest",
+            Edited::AddedTo => "ask for the rest and the new words",
+            Edited::Rewritten => "ask",
+        }
     }
 
     pub(in crate::ui) fn let_the_returned_line_go(&self) {
@@ -53,10 +58,13 @@ impl Ui {
 
     pub(in crate::ui) fn send_with_what_is_saved(&self, text: &str, message: &str) {
         let earlier = self.earlier();
-        let message = {
-            let store = self.0.store.borrow();
-            let saved: Vec<_> = earlier.iter().flat_map(|said| store.still_saved_for(said)).collect();
-            with_what_is_saved(&saved, self.is_rewritten(), message)
+        let message = match &*self.0.talk.returned.borrow() {
+            Some(returned) => {
+                let store = self.0.store.borrow();
+                let saved: Vec<_> = earlier.iter().flat_map(|said| store.still_saved_for(said)).collect();
+                returned.with_what_is_saved(&saved, text, message)
+            }
+            None => message.to_owned(),
         };
         let mentioned = self.0.talk.mentions.borrow().in_text(text);
         self.write_in_the_line("");
@@ -69,15 +77,15 @@ impl Ui {
         self.give_back_words(requests.into_iter().map(|request| request.shown).collect(), saids)
     }
 
-    pub(in crate::ui) fn give_back_words(&self, mut words: Vec<String>, saids: Vec<String>) -> bool {
+    pub(in crate::ui) fn give_back_words(&self, words: Vec<String>, saids: Vec<String>) -> bool {
         if words.is_empty() {
             return false;
         }
         let typed = self.line_now();
-        words.extend((!typed.is_empty()).then(|| typed.clone()));
-        let whole = words.join("\n");
-        let before = self.0.talk.returned.take().unwrap_or_else(|| Returned::new("", Vec::new()));
-        self.0.talk.returned.replace(Some(before.with(&typed, saids, &whole)));
+        let typed_too = (!typed.is_empty()).then_some(&typed);
+        let whole = words.iter().chain(typed_too).cloned().collect::<Vec<_>>().join("\n");
+        let before = self.0.talk.returned.take().unwrap_or_default();
+        self.0.talk.returned.replace(Some(before.with(&typed, words, saids)));
         self.write_in_the_line(&whole);
         true
     }
@@ -120,13 +128,17 @@ impl Ui {
             (true, true) => format!("{IS_IN_THE_LINE_AGAIN}. Nothing of it is saved"),
             (true, false) => "Nothing of it is saved".to_owned(),
             (false, false) => format!("Saved already: {saved}{more}"),
-            (false, true) if self.is_rewritten() => {
-                format!("Saved already: {saved}{more}. Enter asks for what the line says now")
-            }
             (false, true) => {
-                format!(
-                    "Saved already: {saved}{more}. {IS_IN_THE_LINE_AGAIN}, and Enter asks only for the rest"
-                )
+                let asks = match self.edited() {
+                    Edited::Nowhere => {
+                        format!("{IS_IN_THE_LINE_AGAIN}, and Enter asks only for the rest")
+                    }
+                    Edited::AddedTo => {
+                        format!("{IS_IN_THE_LINE_AGAIN}. Enter asks for the rest and the new words")
+                    }
+                    Edited::Rewritten => "Enter asks for what the line says now".to_owned(),
+                };
+                format!("Saved already: {saved}{more}. {asks}")
             }
         }
     }

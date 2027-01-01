@@ -34,13 +34,15 @@ impl Ui {
         });
     }
 
+    fn line_as_a_draft(&self) -> Draft {
+        let talk = &self.0.talk;
+        Draft { text: talk.window.input.text(), returned: talk.returned.borrow().clone() }
+    }
+
     pub(in crate::ui) fn keep_the_line(&self) {
         let talk = &self.0.talk;
         talk.turn_of_the_draft.update(|turn| turn + 1);
-        let kept = talk
-            .typed
-            .borrow_mut()
-            .keep_draft(Draft { text: talk.window.input.text(), returned: talk.returned.borrow().clone() });
+        let kept = talk.typed.borrow_mut().keep_draft(self.line_as_a_draft());
         if let Err(error) = kept {
             talk.window.tell(&format!("Could not keep what you typed: {error}"), Tone::Problem);
         }
@@ -67,14 +69,16 @@ impl Ui {
         if !is_at_the_edge {
             return false;
         }
+        let now = self.line_as_a_draft();
         let line = {
             let mut typed = talk.typed.borrow_mut();
-            if by < 0 { typed.earlier(&text) } else { typed.later() }
+            if by < 0 { typed.earlier(now) } else { typed.later() }
         };
         let is_there = line.is_some();
-        if let Some(line) = line {
+        if let Some(Draft { text, returned }) = line {
             self.let_the_returned_line_go();
-            self.write_in_the_line(&line);
+            talk.returned.replace(returned);
+            self.write_in_the_line(&text);
         }
         is_there || by < 0
     }

@@ -394,7 +394,7 @@ fn a_request_cut_off_by_a_crash_is_told_at_the_next_start_and_can_be_taken_back(
 fn a_request_cut_off_before_it_saved_anything_gives_its_words_back() {
     let stage = cut_off_while_asking("Just think");
     stage.press(&["ctrl+l"]);
-    stage.must_show(&["The last request was cut off", "Nothing of it was saved"]);
+    stage.must_show(&["The last request was cut off", "in the line again. Nothing of it is saved"]);
     assert_eq!(stage.ui.asked_text(), "Just think");
 }
 
