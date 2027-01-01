@@ -45,11 +45,13 @@ pub struct AtWork {
     pub shown: Vec<BeforeAndAfter>,
     #[serde(default)]
     pub mentioned: Vec<Mentioned>,
+    #[serde(default)]
+    pub earlier: Vec<String>,
 }
 
 impl AtWork {
-    pub(super) fn on(mentioned: Vec<Mentioned>) -> Self {
-        Self { window: String::new(), shown: Vec::new(), mentioned }
+    pub(super) fn on(mentioned: Vec<Mentioned>, earlier: Vec<String>) -> Self {
+        Self { window: String::new(), shown: Vec::new(), mentioned, earlier }
     }
 }
 
@@ -281,7 +283,7 @@ mod tests {
             answer: answer.to_owned(),
             saved: Vec::new(),
             is_finished: true,
-            at_work: Some(AtWork::on(Vec::new())),
+            at_work: Some(AtWork::on(Vec::new(), Vec::new())),
             is_forgotten: false,
         }
     }

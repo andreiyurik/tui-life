@@ -78,22 +78,19 @@ pub fn rows_of(
         Some(names) => line.add(&name.width(names - 1).margin_edge(Edge::Right, 1).shrink(0.0)),
         None => line.add(&name.grow(1.0).basis(0)),
     };
-    let mut is_taken = names.is_none();
     let room = width - SIGN as i32 - names.unwrap_or_default() as i32 - BORDER_AND_SCROLLBAR;
+    let details = View::new(app).column().grow(1.0).basis(0);
     let rows = told.rows.into_iter().flat_map(|row| between_its_parts(row, room));
     for row in rows.filter(|row| !row.quiet.is_empty() || !row.told.is_empty()) {
-        if is_taken {
-            all.add(&line);
-            line = View::new(app).row().shrink(0.0).child(&sign_of(""));
-            if let Some(names) = names {
-                line.add(&Text::new(app, "").width(names).shrink(0.0));
-            }
-        }
         let spans: Vec<Span<'_>> =
             vec![row.quiet.as_str().fg(palette.muted.color()), row.told.as_str().fg(told_ink.color())];
-        line.add(&Text::new(app, spans).grow(1.0).basis(0));
-        is_taken = true;
+        details.add(&Text::new(app, spans).shrink(0.0));
     }
+    if names.is_none() {
+        all.add(&line);
+        line = View::new(app).row().shrink(0.0).child(&sign_of(""));
+    }
+    line.add(&details);
     all.add(&line);
     all
 }

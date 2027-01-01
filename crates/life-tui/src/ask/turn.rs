@@ -41,6 +41,8 @@ pub(super) struct Turn {
     pub steps: Vec<String>,
     pub saved: Vec<BeforeAndAfter>,
     pub facts: Vec<(String, Tone)>,
+    pub came_back_with: Vec<String>,
+    pub what_is_saved: String,
     pub undone: Undone,
     pub undo_told: Option<String>,
     pub is_unfolded: bool,
@@ -68,6 +70,8 @@ impl Turn {
             steps: Vec::new(),
             saved: Vec::new(),
             facts: Vec::new(),
+            came_back_with: Vec::new(),
+            what_is_saved: String::new(),
             undone: Undone::No,
             undo_told: None,
             is_unfolded: false,
@@ -238,6 +242,9 @@ impl Turn {
             };
             let gap = u32::from(index == 0 && !look.is_strip && !self.you.is_empty());
             show(&|| self.line(("  ", ink), (text, ink)).margin_edge(Edge::Top, gap));
+        }
+        if !self.what_is_saved.is_empty() {
+            show(&|| self.line(("  ", palette.warn), (&self.what_is_saved, palette.warn)));
         }
         if let Some(told) = &self.undo_told {
             show(&|| self.line(("  ", palette.muted), (told, palette.text)).margin_edge(Edge::Top, 1));

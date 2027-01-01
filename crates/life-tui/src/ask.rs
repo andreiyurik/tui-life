@@ -19,6 +19,7 @@ pub use turn::{Tone, Undone};
 const REVEALED: f32 = 1.0;
 const LONGEST_GAP_AT_THE_END: i32 = 12;
 const ROWS_AROUND_A_PREVIEW: i32 = 5;
+const ROWS_OF_HINTS: i32 = 2;
 const WIDEST: i32 = 100;
 const BESIDE: i32 = 2;
 const LEAST_FRAMED: (i32, i32) = (60, 17);
@@ -138,6 +139,9 @@ pub struct AskWindow {
     stack: View,
     pub card: ChangeCard,
     waiting: View,
+    waits: RefCell<Vec<(String, String)>>,
+    is_waiting_folded: Cell<bool>,
+    rows_inside: Cell<i32>,
     gap: Text,
     line: View,
     prompt: Text,
@@ -189,6 +193,9 @@ impl AskWindow {
             stack: View::new(app).column().shrink(0.0).gap(1),
             card: ChangeCard::new(app, palette, Purpose::ToAgree),
             waiting: View::new(app).column().shrink(0.0).margin_edge(Edge::Top, 1).visible(false),
+            waits: RefCell::default(),
+            is_waiting_folded: Cell::new(false),
+            rows_inside: Cell::new(0),
             gap: gap().visible(false),
             line: View::new(app).row().shrink(0.0),
             prompt: Text::new(app, "› ").bold().shrink(0.0),
@@ -255,9 +262,8 @@ impl AskWindow {
         let look = Look { width: wide - 2 * sides, is_strip: form == Form::Strip, ..before };
         self.look.set(look);
         self.card.place(look.width, if is_framed { tall } else { down });
-        let letters = self.input.text().chars().count() as i32;
-        let rows_of_the_line = letters / (look.width - LONGEST_GAP_AT_THE_END).max(1) + 1;
-        self.preview.fit(look.width, tall - 2 * above - rows_of_the_line - ROWS_AROUND_A_PREVIEW);
+        self.rows_inside.set(tall - 2 * above);
+        self.share_the_rows();
         let most = (tall - 2 * above - 4).min(MOST_SUGGESTIONS);
         let rows = self.list.with(|list| list.height_within(most));
         let changed = self.list.is_visible() != (rows > 0);
@@ -307,6 +313,7 @@ impl AskWindow {
         self.hints.update(|row| row.pieces = pieces);
         self.input.placeholder(placeholder);
         self.show_gaps();
+        self.share_the_rows();
     }
 
     pub fn show_preview(&self, shown: Option<&[BeforeAndAfter]>) {
@@ -314,10 +321,24 @@ impl AskWindow {
         self.show_gaps();
     }
 
-    pub fn names_saved_for(&self, saids: &[String]) -> Vec<String> {
-        let turns = self.turns.borrow();
-        let own = turns.iter().filter(|turn| saids.contains(&turn.said));
-        own.flat_map(|turn| turn.saved.iter().map(|change| change.in_two_columns(false).name)).collect()
+    pub fn came_back(&self, said: &str, saids: Vec<String>) {
+        self.change(said, |turn| {
+            turn.came_back_with = saids;
+            false
+        });
+    }
+
+    pub fn tell_of_returned_requests(&self, told_of: impl Fn(&[String]) -> String) {
+        let mut turns = self.turns.borrow_mut();
+        let last = turns.len().saturating_sub(1);
+        for (index, turn) in turns.iter_mut().enumerate().filter(|(_, turn)| !turn.came_back_with.is_empty())
+        {
+            let told = told_of(&turn.came_back_with);
+            if turn.what_is_saved != told {
+                turn.what_is_saved = told;
+                turn.draw(self.look.get(), index, index == last, &self.on_press);
+            }
+        }
     }
 
     pub fn color_of_a_mention(&self) -> Color {
@@ -344,10 +365,46 @@ impl AskWindow {
     }
 
     pub fn show_waiting(&self, waiting: &[(String, String)]) {
+        *self.waits.borrow_mut() = waiting.to_vec();
+        self.draw_waiting();
+        self.share_the_rows();
+    }
+
+    fn rows_of_the_line(&self) -> i32 {
+        let wide = (self.look.get().width - LONGEST_GAP_AT_THE_END).max(1);
+        let rows: i32 =
+            self.input.text().split('\n').map(|line| line.chars().count() as i32 / wide + 1).sum();
+        rows.min(MOST_INPUT_ROWS as i32)
+    }
+
+    fn share_the_rows(&self) {
+        let has_hints = self.hints.with(|row| !row.pieces.is_empty());
+        let rows_of_hints = if has_hints { ROWS_OF_HINTS } else { 0 };
+        let room = self.rows_inside.get() - self.rows_of_the_line() - ROWS_AROUND_A_PREVIEW - rows_of_hints;
+        let waiting = self.waits.borrow().len() as i32;
+        let is_folded = waiting > 1 && waiting + 1 > room / 2;
+        if self.is_waiting_folded.replace(is_folded) != is_folded {
+            self.draw_waiting();
+        }
+        let rows_of_waiting = match waiting {
+            0 => 0,
+            _ if is_folded => 2,
+            waiting => waiting + 1,
+        };
+        self.preview.fit(self.look.get().width, room - rows_of_waiting);
+    }
+
+    fn draw_waiting(&self) {
         let palette = self.palette.get();
+        let waiting = self.waits.borrow();
         self.waiting.clear();
         self.waiting.visible(!waiting.is_empty());
-        for (said, words) in waiting {
+        if self.is_waiting_folded.get() {
+            let told = Text::new(&self.app, format!("{} wait", waiting.len())).height(1).shrink(0.0);
+            self.waiting.add(&told.fg(palette.muted.color()));
+            return;
+        }
+        for (said, words) in &*waiting {
             let row = View::new(&self.app).row().height(1).shrink(0.0);
             let words = Text::new(&self.app, format!("› {words}")).truncate(true).wrap(WrapMode::None);
             let after = Text::new(&self.app, "  waits  ×").fg(palette.accent.color()).shrink(0.0);

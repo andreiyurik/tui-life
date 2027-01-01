@@ -108,8 +108,10 @@ impl Ui {
         });
         self.listen_to_the_assistant();
         let draft = self.0.talk.typed.borrow_mut().take_up_the_draft();
-        if !draft.is_empty() {
-            self.write_in_the_line(&draft);
+        if !draft.text.is_empty() {
+            self.0.talk.returned.replace(draft.returned);
+            self.write_in_the_line(&draft.text);
+            self.show_what_came_back_with_the_draft();
         }
         self.tell_what_was_cut_off();
         self.show_hints();
@@ -293,14 +295,14 @@ impl Ui {
     fn take_the_other_way(&self, text: &str) {
         if self.understood(text).is_some() {
             self.ask_the_assistant(text);
-        } else if self.0.talk.offers_a_task.get() && !text.is_empty() && !self.is_partly_saved(text) {
+        } else if self.0.talk.offers_a_task.get() && !text.is_empty() && !self.is_partly_saved() {
             self.save_as_a_task(text);
         }
     }
 
     fn ask_the_assistant(&self, text: &str) {
         self.keep_as_said(text);
-        self.send_the_rest(text, &self.with_refs(text));
+        self.send_with_what_is_saved(text, &self.with_refs(text));
     }
 
     fn submit_in_the_window(&self) {
@@ -323,7 +325,7 @@ impl Ui {
             return;
         }
         if let Some(Order::Ask(message)) = order {
-            self.send_the_rest(text, message);
+            self.send_with_what_is_saved(text, message);
             return;
         }
         self.write_in_the_line("");
@@ -337,6 +339,7 @@ impl Ui {
             Some(Order::Ask(_)) => {}
             Some(Order::StartAgain) => {
                 self.start_again();
+                self.forget_what_was_saved_before();
                 let forgotten = talk.talk.borrow_mut().forget();
                 if let Err(error) = forgotten {
                     talk.window.tell(&format!("Could not delete the earlier talk: {error}"), Tone::Problem);
@@ -385,7 +388,8 @@ impl Ui {
             let (does, other) = match orders::read(&text) {
                 Some(_) => ("do it", None),
                 None if is_asking => ("correct it", None),
-                None if self.is_partly_saved(&text) => ("ask for the rest", None),
+                None if self.is_only_the_rest_left() => ("ask for the rest", None),
+                None if self.is_partly_saved() => ("ask", None),
                 None if talk.offers_a_task.get() => ("try again", Some("save it as a task")),
                 None => ("ask", None),
             };

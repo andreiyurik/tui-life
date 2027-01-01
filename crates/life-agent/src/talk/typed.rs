@@ -1,12 +1,21 @@
+use super::repeat::Returned;
 use life_core::Result;
 use life_core::location::{locked, private_folder, replace_private_file};
+use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
 
 const LINES: &str = "said.jsonl";
 const DRAFT: &str = "draft.txt";
+const RETURNED: &str = "returned.json";
 const LOCK: &str = "said.lock";
 pub const MOST_LINES: usize = 200;
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Draft {
+    pub text: String,
+    pub returned: Option<Returned>,
+}
 
 #[derive(Debug, Default)]
 pub struct Typed {
@@ -14,7 +23,7 @@ pub struct Typed {
     lines: Vec<String>,
     at: Option<usize>,
     before: String,
-    draft_of_this_window: String,
+    draft_of_this_window: Draft,
 }
 
 impl Typed {
@@ -59,10 +68,6 @@ impl Typed {
         }
     }
 
-    pub fn is_walking(&self) -> bool {
-        self.at.is_some()
-    }
-
     pub fn leave(&mut self) {
         self.at = None;
         self.before.clear();
@@ -73,25 +78,43 @@ impl Typed {
         path.and_then(|path| fs::read_to_string(path).ok()).unwrap_or_default()
     }
 
-    pub fn take_up_the_draft(&mut self) -> String {
-        self.draft_of_this_window = self.draft_on_the_disk();
+    fn returned_on_the_disk(&self, text: &str) -> Option<Returned> {
+        let bytes = fs::read(self.folder.as_ref()?.join(RETURNED)).ok()?;
+        let draft: Draft = serde_json::from_slice(&bytes).ok()?;
+        draft.returned.filter(|_| draft.text == text)
+    }
+
+    pub fn take_up_the_draft(&mut self) -> Draft {
+        let text = self.draft_on_the_disk();
+        let returned = self.returned_on_the_disk(&text);
+        self.draft_of_this_window = Draft { text, returned };
         self.draft_of_this_window.clone()
     }
 
-    pub fn keep_draft(&mut self, text: &str) -> Result<()> {
+    pub fn keep_draft(&mut self, draft: Draft) -> Result<()> {
         let Some(folder) = &self.folder else { return Ok(()) };
-        if text == self.draft_of_this_window {
+        if draft == self.draft_of_this_window {
             return Ok(());
         }
         let on_the_disk = self.draft_on_the_disk();
-        let is_anothers = on_the_disk != self.draft_of_this_window;
-        if text != on_the_disk && !(text.is_empty() && is_anothers) {
+        let is_anothers = on_the_disk != self.draft_of_this_window.text;
+        if !(draft.text.is_empty() && is_anothers) {
             private_folder(folder)?;
-            replace_private_file(folder, DRAFT, text)?;
+            keep_what_was_returned(folder, &draft)?;
+            if draft.text != on_the_disk {
+                replace_private_file(folder, DRAFT, &draft.text)?;
+            }
         }
-        text.clone_into(&mut self.draft_of_this_window);
+        self.draft_of_this_window = draft;
         Ok(())
     }
+}
+
+fn keep_what_was_returned(folder: &Path, draft: &Draft) -> Result<()> {
+    if draft.returned.is_none() && !folder.join(RETURNED).exists() {
+        return Ok(());
+    }
+    replace_private_file(folder, RETURNED, &serde_json::json!(draft).to_string())
 }
 
 fn push(lines: &mut Vec<String>, line: &str) {
@@ -115,6 +138,30 @@ mod tests {
     use std::os::unix::fs::PermissionsExt;
     use tempfile::TempDir;
 
+    fn plain(text: &str) -> Draft {
+        Draft { text: text.to_owned(), returned: None }
+    }
+
+    #[test]
+    fn what_was_returned_lives_only_with_its_own_draft() {
+        let folder = TempDir::new().unwrap();
+        let back =
+            |text: &str| Draft { returned: Some(Returned::new(text, vec!["one".to_owned()])), ..plain(text) };
+        let again = || Typed::in_folder(folder.path()).take_up_the_draft();
+        let mut typed = Typed::in_folder(folder.path());
+        typed.keep_draft(back("Pack")).unwrap();
+        assert_eq!(again(), back("Pack"));
+        typed.keep_draft(plain("Pack")).unwrap();
+        assert_eq!(again(), plain("Pack"), "the same words without what was returned");
+        typed.keep_draft(back("Pack")).unwrap();
+        typed.keep_draft(plain("")).unwrap();
+        typed.keep_draft(plain("Pack")).unwrap();
+        assert_eq!(again(), plain("Pack"));
+        typed.keep_draft(back("Pack")).unwrap();
+        fs::write(folder.path().join(DRAFT), "Another window").unwrap();
+        assert_eq!(again(), plain("Another window"));
+    }
+
     #[test]
     fn the_last_two_hundred_lines_of_two_windows_are_there_again_and_only_for_the_person() {
         let folder = TempDir::new().unwrap();
@@ -130,25 +177,25 @@ mod tests {
         assert_eq!(next.lines.len(), MOST_LINES);
         assert_eq!(next.earlier("").as_deref(), Some("right 149"));
         assert_eq!(next.earlier("").as_deref(), Some("left 149\nsecond"));
-        next.keep_draft("half a thought").unwrap();
+        next.keep_draft(plain("half a thought")).unwrap();
         for file in [LINES, DRAFT] {
             assert_eq!(fs::metadata(place.join(file)).unwrap().permissions().mode() & 0o777, 0o600);
         }
-        assert_eq!(Typed::in_folder(&place).take_up_the_draft(), "half a thought");
+        assert_eq!(Typed::in_folder(&place).take_up_the_draft(), plain("half a thought"));
     }
 
     #[test]
     fn a_window_that_changed_nothing_leaves_the_newer_draft_of_another() {
         let folder = TempDir::new().unwrap();
-        Typed::in_folder(folder.path()).keep_draft("old").unwrap();
+        Typed::in_folder(folder.path()).keep_draft(plain("old")).unwrap();
         let (mut left, mut right) = (Typed::in_folder(folder.path()), Typed::in_folder(folder.path()));
-        assert_eq!([left.take_up_the_draft(), right.take_up_the_draft()], ["old", "old"]);
-        left.keep_draft("a long thought").unwrap();
-        right.keep_draft("old").unwrap();
+        assert_eq!([left.take_up_the_draft(), right.take_up_the_draft()], [plain("old"), plain("old")]);
+        left.keep_draft(plain("a long thought")).unwrap();
+        right.keep_draft(plain("old")).unwrap();
         assert_eq!(right.draft_on_the_disk(), "a long thought");
-        right.keep_draft("").unwrap();
+        right.keep_draft(plain("")).unwrap();
         assert_eq!(right.draft_on_the_disk(), "a long thought", "what another wrote is not emptied");
-        right.keep_draft("typed later").unwrap();
+        right.keep_draft(plain("typed later")).unwrap();
         assert_eq!(left.draft_on_the_disk(), "typed later");
     }
 

@@ -16,6 +16,13 @@ pub struct Request {
     pub whereabouts: String,
     pub topic: Option<&'static str>,
     pub mentioned: Vec<Mentioned>,
+    pub earlier: Vec<String>,
+}
+
+impl Request {
+    pub fn all_saids(&self) -> Vec<String> {
+        self.earlier.iter().chain([&self.said]).cloned().collect()
+    }
 }
 
 #[derive(Debug, Default)]
