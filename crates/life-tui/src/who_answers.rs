@@ -1,6 +1,5 @@
 use crate::ask::Press;
 use crate::canvas::{Area, Canvas, Ink};
-use crate::connections::where_and_for_what;
 use crate::key_row::Presses;
 use crate::theme::Palette;
 use life_agent::agent::{Agent, Standing};
@@ -18,6 +17,7 @@ const LOOKING: &str = "Looking at what is on this computer…";
 pub struct WhoAnswers {
     pub palette: Palette,
     pub presses: Presses<Press>,
+    goes: BTreeMap<Agent, (String, &'static str)>,
     standing: BTreeMap<Agent, Standing>,
     offered: Vec<Agent>,
     at: usize,
@@ -25,10 +25,18 @@ pub struct WhoAnswers {
 
 impl WhoAnswers {
     pub fn new(palette: Palette) -> Self {
-        Self { palette, presses: Presses::new(), standing: BTreeMap::new(), offered: Vec::new(), at: 0 }
+        Self {
+            palette,
+            presses: Presses::new(),
+            goes: BTreeMap::new(),
+            standing: BTreeMap::new(),
+            offered: Vec::new(),
+            at: 0,
+        }
     }
 
-    pub fn look(&mut self) {
+    pub fn look(&mut self, goes: BTreeMap<Agent, (String, &'static str)>) {
+        self.goes = goes;
         self.standing.clear();
         self.offered.clear();
         self.at = 0;
@@ -123,8 +131,13 @@ impl Component for WhoAnswers {
                 let ink = Ink::new(if self.is_found(agent) { palette.good } else { palette.muted });
                 end = canvas.right(width - 1, y, told, ink) - 2;
             }
-            let told = canvas.fit(where_and_for_what(agent), end - WHERE);
-            canvas.text(WHERE, y, &told, Ink::new(palette.text));
+            if let Some((goes, price)) = self.goes.get(&agent) {
+                let room = end - WHERE;
+                let in_full = [goes, *price].concat();
+                let fits = in_full.chars().count() as i32 <= room;
+                let told = canvas.fit(if fits { &in_full } else { goes }, room);
+                canvas.text(WHERE, y, &told, Ink::new(palette.text));
+            }
             presses.push((line, Press::ChooseWho(index)));
             y += 1;
         }

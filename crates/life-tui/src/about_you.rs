@@ -1,5 +1,6 @@
 use crate::setup::Move;
 use crate::sheet::{Page, Row, Spot, Tone};
+use life_agent::destination::Destination;
 use life_agent::talk::note::told_when_cut;
 use life_core::Change;
 use life_core::about::About;
@@ -16,7 +17,7 @@ pub struct NoteSheet {
     problem: Option<String>,
 }
 
-pub fn told_where_it_goes(name: &str, goes: &str) -> String {
+pub fn told_where_it_goes(name: &str, goes: &Destination) -> String {
     format!("Each request to {name} has this note and {goes}.")
 }
 

@@ -1,7 +1,6 @@
 use crate::keys::Keys;
 use crate::preferences::Preferences;
-use crate::provider::address::Address;
-use crate::provider::{self, Access, place_of};
+use crate::provider::{self, Access};
 use crate::session::{Link, Models, Process};
 use life_core::guide;
 use life_core::location::own_folder;
@@ -15,7 +14,6 @@ use std::sync::Arc;
 
 const CLAUDE_ADAPTER: &str = "claude-agent-acp";
 const CLAUDE_PACKAGE: &str = "@agentclientprotocol/claude-agent-acp";
-const STAYS_HERE: &str = "stays on this computer";
 const VARIABLES_OF_AN_OUTER_AGENT: &[&str] = &["CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT"];
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
@@ -112,26 +110,6 @@ impl Agent {
             Self::Api | Self::Local => {
                 Some(format!("{} {} {}", self.id(), models?.place.as_ref()?, model()?))
             }
-        }
-    }
-
-    pub fn where_words_go(self, models: Option<&Models>, address: Option<&str>) -> String {
-        let at_an_address = || {
-            let place = models.and_then(|models| models.place.clone()).or_else(|| place_of(self, address))?;
-            let is_here = Address::read(&place).is_some_and(|address| address.is_on_this_computer());
-            Some(if is_here { STAYS_HERE.to_owned() } else { format!("goes to {place}") })
-        };
-        match self {
-            Self::Claude | Self::ClaudeApi => "goes to Anthropic".to_owned(),
-            Self::OpenCode => {
-                let provider = models.and_then(|models| models.current.split_once('/'));
-                provider.map_or_else(
-                    || "goes to the service chosen in it".to_owned(),
-                    |(name, _)| format!("goes to {name}"),
-                )
-            }
-            Self::Api => at_an_address().unwrap_or_else(|| "goes to its service".to_owned()),
-            Self::Local => at_an_address().unwrap_or_else(|| STAYS_HERE.to_owned()),
         }
     }
 

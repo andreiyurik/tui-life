@@ -2,15 +2,15 @@
 
 Which assistants work, what they see, what waits for your yes, MCP. [All guides](README.md)
 
-The first time you open the window with `c`, it asks who should answer: what is found on this computer stands first, and each choice says where your words go and what it costs. Nothing is started or sent before you choose, and plain lines such as `coffee 4.50 #food` work without a choice. Later `s` opens the same choice in Settings:
+The first time you open the window with `c`, it asks who should answer: what is found on this computer stands first, and each choice says where your words go and whether it can cost money. "Stays on this computer" stands there only when Life knows it: the server is here and its model is not a cloud one. Until then it says "stays here, unless a cloud model". Nothing is started or sent before you choose, and plain lines such as `coffee 4.50 #food` work without a choice. Later `s` opens the same choice in Settings:
 
 | Choice | What it needs | Where your questions go |
 | --- | --- | --- |
-| Claude Code | The Claude Code app, signed in, and the adapter below | Anthropic, on your Claude plan |
+| Claude Code | The Claude Code app, signed in, and the adapter below | Anthropic, on your Claude plan or key |
 | OpenCode | The OpenCode app | The service you connected in OpenCode |
 | Claude API | A key from the Claude Console | Anthropic, paid by use |
 | Other API | OpenAI, OpenRouter or another service with the OpenAI protocol, and its key | That service |
-| Local model | Ollama, LM Studio or llama.cpp running, with a model that can use tools | Nowhere, unless the model you choose runs in the cloud |
+| Local model | Ollama, LM Studio or llama.cpp running, with a model that can use tools | Nowhere, unless the server is on another computer or the model is one that Ollama runs in its cloud |
 
 Keys are kept in the password storage of the computer through `secret-tool`, never in `~/life`. `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` and `OPENROUTER_API_KEY` work too. A key is sent only over https or to a server on your own network. "Ask before every change" makes small additions wait for your `Enter` as well.
 

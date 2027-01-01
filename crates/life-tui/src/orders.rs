@@ -94,8 +94,12 @@ mod tests {
     use life_agent::session::Model;
 
     fn models() -> Models {
-        let model =
-            |id: &str, name: &str| Model { id: id.to_owned(), name: name.to_owned(), note: String::new() };
+        let model = |id: &str, name: &str| Model {
+            id: id.to_owned(),
+            name: name.to_owned(),
+            note: String::new(),
+            is_in_the_cloud: None,
+        };
         Models {
             setting: "model".to_owned(),
             current: "default".to_owned(),

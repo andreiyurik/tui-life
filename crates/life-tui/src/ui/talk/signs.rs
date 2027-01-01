@@ -3,6 +3,7 @@ use crate::ask::Tone;
 use crate::key_row::How;
 use crate::screen::Sign;
 use crate::ui::Ui;
+use life_agent::destination::Destination;
 use std::time::{Duration, Instant};
 
 const BETWEEN_PROVIDER_AND_MODEL: &str = " / ";
@@ -98,10 +99,9 @@ impl Ui {
         }
     }
 
-    pub(in crate::ui) fn where_words_go(&self) -> String {
+    pub(in crate::ui) fn where_words_go(&self) -> Destination {
         let talk = &self.0.talk;
-        let (agent, preferences) = (talk.agent(), talk.preferences.borrow());
-        agent.where_words_go(talk.models.borrow().as_ref(), preferences.address(agent))
+        Destination::of(talk.agent(), talk.models.borrow().as_ref(), &talk.preferences.borrow())
     }
 
     pub(in crate::ui) fn show_who_answers(&self) {

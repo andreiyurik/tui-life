@@ -1,3 +1,4 @@
+use crate::destination::is_named_as_cloud;
 use crate::keys::Secret;
 use crate::provider::address::Address;
 use reqwest::{Client, Response, StatusCode};
@@ -7,6 +8,8 @@ use std::time::Duration;
 const TIME_TO_CONNECT: Duration = Duration::from_secs(5);
 const TIME_TO_ANSWER: Duration = Duration::from_secs(20);
 const TIME_NEARBY: Duration = Duration::from_secs(2);
+const REMOTE_MARKS: &[&str] = &["remote_host", "remote_model"];
+const LLAMA_CPP: &str = "llamacpp";
 const OPENROUTER: &str = "openrouter.ai";
 const NOT_FOR_CHAT: &[&str] = &[
     "embed",
@@ -73,6 +76,7 @@ pub struct Offer {
     pub note: String,
     pub context: Option<u64>,
     pub loaded_context: Option<u64>,
+    pub is_in_the_cloud: Option<bool>,
 }
 
 #[derive(Clone, Debug)]
@@ -173,7 +177,9 @@ impl Looker {
             if !about["capabilities"].as_array().is_some_and(|able| able.iter().any(|one| one == "tools")) {
                 continue;
             }
-            let is_remote = model["remote_host"].as_str().is_some_and(|host| !host.is_empty());
+            let is_marked =
+                REMOTE_MARKS.iter().any(|mark| model[*mark].as_str().is_some_and(|told| !told.is_empty()));
+            let is_remote = is_marked || is_named_as_cloud(name);
             let size = model["size"].as_f64().map(|size| format!("{:.1} GB", size / 1e9));
             let context = about["model_info"].as_object().into_iter().flatten();
             offers.push(Offer {
@@ -184,9 +190,10 @@ impl Looker {
                     .filter(|(name, _)| name.ends_with(".context_length"))
                     .find_map(|(_, value)| value.as_u64()),
                 loaded_context: None,
+                is_in_the_cloud: Some(is_remote),
             });
         }
-        offers.sort_by_key(|offer| offer.note == "runs in the cloud");
+        offers.sort_by_key(|offer| offer.is_in_the_cloud);
         if offers.is_empty() {
             return Err(Obstacle::Problem(
                 "Ollama has no model that can use tools. Choose one at ollama.com/search?c=tools and get it with ollama pull."
@@ -279,6 +286,7 @@ fn offer(model: &Value) -> Option<Offer> {
         id: id.to_owned(),
         name: model["name"].as_str().unwrap_or(id).to_owned(),
         context: model["context_length"].as_u64(),
+        is_in_the_cloud: (model["owned_by"] == LLAMA_CPP).then_some(false),
         ..Offer::default()
     })
 }
@@ -302,6 +310,7 @@ fn lm_studio(address: Address, key: Option<Secret>, answer: &Value) -> Result<Fo
                     note,
                     context: model["max_context_length"].as_u64(),
                     loaded_context: instance["config"]["context_length"].as_u64(),
+                    is_in_the_cloud: Some(false),
                 },
             ))
         })

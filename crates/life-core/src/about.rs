@@ -54,7 +54,12 @@ impl About {
     }
 
     pub fn changes_to(&self, text: &str) -> Vec<Change> {
-        let wanted: Vec<String> = text.lines().map(one_line).filter(|line| !line.is_empty()).collect();
+        if text == self.text() {
+            return Vec::new();
+        }
+        let as_it_is = |line: &str| self.lines.iter().any(|one| one.text == line);
+        let written = |line: &str| if as_it_is(line) { line.to_owned() } else { one_line(line) };
+        let wanted: Vec<String> = text.lines().map(written).filter(|line| !line.is_empty()).collect();
         let comes = self.where_from(&wanted);
         let stays = |at: usize| {
             comes.iter().any(|one| {
@@ -229,6 +234,20 @@ mod tests {
         home.write("Two");
         home.store.commit(Author::Me, opened.changes_to("One, rewritten\nTwo")).unwrap();
         assert_eq!(home.text(), "One, rewritten\nTwo");
+    }
+
+    #[test]
+    fn a_line_with_odd_spaces_changes_only_when_it_is_edited() {
+        let mut home = Home::new();
+        let odd = ["Two  spaces  kept", "   padded   "];
+        let create = |text| Change::create(ABOUT, fields! { "text": text, "order": "a" });
+        home.store.commit(Author::Me, odd.map(create).to_vec()).unwrap();
+        let text = home.text();
+        assert_eq!(home.write(&text), 0);
+        home.store.undo(Author::Me).unwrap();
+        home.store.commit(Author::Me, vec![create(odd[0])]).unwrap();
+        assert_eq!(home.write(&format!("{}\nNew", odd[0])), 1);
+        assert_eq!(home.text(), format!("{}\nNew", odd[0]));
     }
 
     #[test]

@@ -13,6 +13,7 @@ const LOGIN_NEEDED: i64 = -32000;
 const COMPLAINTS_KEPT: usize = 6;
 const TIME_TO_LEAVE: Duration = Duration::from_secs(3);
 pub(crate) const PLACE_OF_THE_WORDS: &str = "_place";
+pub(crate) const IN_THE_CLOUD: &str = "_cloud";
 const OWN_TOOLS: &[&str] = &["mcp__life__", "life_"];
 
 pub struct Link {
@@ -73,6 +74,7 @@ pub struct Model {
     pub id: String,
     pub name: String,
     pub note: String,
+    pub is_in_the_cloud: Option<bool>,
 }
 
 impl Models {
@@ -338,7 +340,12 @@ fn models_in(result: &Value) -> Option<Models> {
         for choice in grouped.unwrap_or(std::slice::from_ref(entry)) {
             if let (Some(id), Some(name)) = (choice["value"].as_str(), choice["name"].as_str()) {
                 let note = choice["description"].as_str().unwrap_or_default();
-                choices.push(Model { id: id.to_owned(), name: name.to_owned(), note: note.to_owned() });
+                choices.push(Model {
+                    id: id.to_owned(),
+                    name: name.to_owned(),
+                    note: note.to_owned(),
+                    is_in_the_cloud: choice[IN_THE_CLOUD].as_bool(),
+                });
             }
         }
     }

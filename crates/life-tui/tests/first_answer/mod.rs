@@ -13,7 +13,7 @@ fn nobody_chosen(width: u16, height: u16, found: &'static [Agent]) -> Stage {
         }
     });
     stage.press(&["c"]);
-    stage.wait("the list", || stage.shows("goes to Anthropic, your plan pays"));
+    stage.wait("the list", || stage.shows("goes to Anthropic, by plan or key"));
     stage
 }
 
@@ -33,11 +33,11 @@ fn the_first_opening_asks_who_should_answer_with_the_found_ones_first() {
         stage.must_show(&[
             "Who should answer?",
             "hange it later in Settings",
-            "✓ OpenCode     goes to its service, free or paid",
-            "✓ Local model  stays on this computer, free",
-            "  Claude Code  goes to Anthropic, your plan pays",
+            "✓ OpenCode     goes to the service chosen in it",
+            "✓ Local model  stays here, unless a cloud model",
+            "  Claude Code  goes to Anthropic, by plan or key",
             "  Claude API   goes to Anthropic, you pay by use",
-            "  Other API    goes to its service, you pay it",
+            "  Other API    goes to its service, free or paid",
             "nobody answers yet",
             "Enter  choose OpenCode",
         ]);
@@ -59,6 +59,24 @@ fn a_chosen_program_is_remembered_and_starts_only_with_the_first_request() {
     stage.wait_for_the_end();
     assert_eq!(*stage.started.borrow(), [Agent::OpenCode]);
     stage.must_show(&["Hello from the agent"]);
+}
+
+#[test]
+fn the_choice_names_the_address_and_the_cloud_model_that_were_set_before() {
+    for (address, model, wanted) in [
+        ("192.168.1.5:11434", "llama:8b", "goes to 192.168.1.5:11434"),
+        ("localhost:11434", "big:cloud", "goes to Ollama's cloud"),
+    ] {
+        let folder = filled_folder();
+        std::fs::write(folder.path().join(NOBODY_CHOSEN), "").unwrap();
+        let mut preferences = Preferences::default();
+        preferences.prefer_address(Agent::Local, address);
+        preferences.prefer_model(Agent::Local, model);
+        preferences.save(&folder.path().join("state")).unwrap();
+        let stage = Stage::open(60, 17, echo, folder, true);
+        stage.press(&["c"]);
+        stage.wait("the list", || stage.shows(&format!("Local model  {wanted}")));
+    }
 }
 
 #[test]

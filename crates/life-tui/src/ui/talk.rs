@@ -202,6 +202,7 @@ impl Ui {
                 let preferred = talk.preferences.borrow().model(talk.agent()).map(str::to_owned);
                 let current = models.as_ref().map(|models| models.current.clone());
                 talk.models.replace(models);
+                self.show_hints();
                 let preferred = preferred.filter(|preferred| Some(preferred) != current.as_ref());
                 let is_choosing = preferred.is_some_and(|preferred| self.prefer(&preferred));
                 self.suggest_in_the_window();

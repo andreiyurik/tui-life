@@ -6,7 +6,7 @@ mod look;
 use crate::agent::{Agent, Standing, ToolServer};
 use crate::keys::Keys;
 use crate::on_this_computer::OnThisComputer;
-use crate::session::{Link, PLACE_OF_THE_WORDS};
+use crate::session::{IN_THE_CLOUD, Link, PLACE_OF_THE_WORDS};
 use address::Address;
 use chat::Chat;
 use claude::Claude;
@@ -187,7 +187,12 @@ impl Brain {
         let choices: Vec<Value> = self
             .offers()
             .iter()
-            .map(|offer| json!({ "value": offer.id, "name": offer.name, "description": offer.note }))
+            .map(|offer| {
+                json!({
+                    "value": offer.id, "name": offer.name, "description": offer.note,
+                    IN_THE_CLOUD: offer.is_in_the_cloud,
+                })
+            })
             .collect();
         json!([{
             "id": "model", "name": "Model", "category": "model", "type": "select",
