@@ -1,4 +1,5 @@
 use super::Ui;
+use crate::card::Pressed;
 use crate::chat::{ChatPanel, Tone, width_in};
 use crate::keys::on_us_layout;
 use crate::orders::{self, Order};
@@ -38,7 +39,6 @@ const CHANGED_MEANWHILE: &str =
     "It changed while you looked, so nothing was saved yet. This is how it is now";
 const TOOLS_ARGUMENT: &str = "tools";
 const PULSE: Duration = Duration::from_millis(120);
-pub(super) const TIME_TO_READ: Duration = Duration::from_millis(600);
 const FRAMES: &[&str] = &["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 
 pub type Connect = Box<dyn Fn(Agent, &ToolServer) -> Result<(Link, Value), String>>;
@@ -86,7 +86,6 @@ pub(super) struct Chat {
     frame: Cell<usize>,
     is_pulsing: Cell<bool>,
     conversation: Cell<u64>,
-    shown_at: Cell<Option<std::time::Instant>>,
     line: RefCell<Option<Line>>,
     is_ready: Cell<bool>,
     models: RefCell<Option<Models>>,
@@ -108,7 +107,6 @@ impl Chat {
             frame: Cell::new(0),
             is_pulsing: Cell::new(false),
             conversation: Cell::new(0),
-            shown_at: Cell::new(None),
             line: RefCell::default(),
             is_ready: Cell::new(false),
             models: RefCell::default(),
@@ -186,14 +184,18 @@ impl Ui {
             }
         });
         let ui = self.clone();
+        chat.panel.card.on_press(move |pressed| match pressed {
+            Pressed::Save => ui.agree(),
+            Pressed::Refuse => ui.refuse(""),
+        });
+        let ui = self.clone();
         self.0.app.on_message(move |_, _: &Wake| ui.hear());
         self.show_chat_state();
     }
 
     pub(super) fn open_chat(&self) {
-        let was_open = self.0.chat.is_open.replace(true);
-        if !was_open && self.0.chat.shown_at.get().is_some() {
-            self.0.chat.shown_at.set(Some(self.0.app.now()));
+        if !self.0.chat.is_open.replace(true) {
+            self.0.chat.panel.card.begin_to_read_again();
         }
         self.0.chat.panel.panel.visible(true);
         self.place_windows();
@@ -238,6 +240,8 @@ impl Ui {
             () if key.matches("tab") => {
                 if has_choice {
                     self.accept_order();
+                } else if is_asking {
+                    chat.panel.card.show_whole_or_short();
                 }
             }
             () if has_choice && (key.matches("down") || key.matches("ctrl+n")) => {
@@ -683,16 +687,13 @@ impl Ui {
         let chat = &self.0.chat;
         let proposals = chat.proposals.borrow();
         chat.panel.show_card(proposals.front().map(|proposal| proposal.shown.as_slice()));
-        chat.shown_at.set(proposals.front().map(|_| self.0.app.now()));
         drop(proposals);
         self.show_chat_state();
     }
 
     fn agree(&self) {
         let chat = &self.0.chat;
-        let is_readable =
-            chat.shown_at.get().is_some_and(|shown| self.0.app.now().duration_since(shown) >= TIME_TO_READ);
-        if !is_readable {
+        if !chat.panel.card.may_be_saved() {
             return;
         }
         let Some(proposal) = chat.proposals.borrow_mut().pop_front() else { return };

@@ -1,6 +1,6 @@
 use super::pointer::Press;
-use super::talk::TIME_TO_READ;
 use super::{Typing, Ui};
+use crate::card::TIME_TO_READ;
 use crate::consent::{Asking, Consent, Waits};
 use crate::history::Turn;
 use crate::keys::on_us_layout;

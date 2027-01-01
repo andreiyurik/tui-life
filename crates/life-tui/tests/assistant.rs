@@ -478,6 +478,101 @@ fn a_deletion_is_called_a_deletion_on_the_card() {
     assert!(stage.store().record("transaction", &coffee).is_none());
 }
 
+fn a_long_note_and_an_expense(_: &str, voice: &mut Voice) {
+    let changes = json!({ "changes": [
+        { "do": "set", "kind": "entry", "fields": {
+            "type": "note", "text": "Plan", "day": "2026-12-27",
+            "details": format!("{}zenith", "harmless words ".repeat(150)),
+        } },
+        { "do": "set", "kind": "transaction", "fields": {
+            "type": "expense", "text": "Chair", "amount": "900", "currency": "USD",
+            "day": "2026-12-27", "category": "home",
+        } },
+    ] });
+    let told = voice.tools.call("change", &changes);
+    voice.say(&told.unwrap_or_else(|problem| problem));
+}
+
+fn many_notes_and_an_expense(_: &str, voice: &mut Voice) {
+    let mut lines: Vec<String> = (1..=14).map(|number| format!("Task number {number}")).collect();
+    lines.push("chair 900 usd".to_owned());
+    let told = voice.tools.call("add", &json!({ "lines": lines }));
+    voice.say(&told.unwrap_or_else(|problem| problem));
+}
+
+impl Stage {
+    fn click_on(&self, text: &str) {
+        let frame = self.app.text();
+        let (row, line) = frame.lines().enumerate().find(|(_, line)| line.contains(text)).unwrap();
+        let column = line[..line.find(text).unwrap()].chars().count();
+        self.app.click(column as u16 + 1, row as u16);
+        self.settle();
+    }
+
+    fn save_by(&self, is_by_mouse: bool, label: &str) {
+        if is_by_mouse { self.click_on(label) } else { self.press(&["enter"]) }
+    }
+}
+
+#[test]
+fn an_expense_beside_a_very_long_note_is_seen_before_it_can_be_saved() {
+    for is_by_mouse in [false, true] {
+        let stage = Stage::new(80, 24, a_long_note_and_an_expense);
+        let before = stage.count("transaction");
+        stage.press(&["c"]);
+        stage.ask("Two things");
+        stage.wait_for_a_proposal();
+        stage.must_show(&["Save these 2 changes?", "New expense: Chair, 900 USD", "New note: Plan", "…"]);
+        stage.must_show(&["Tab whole text", "Enter save"]);
+        assert!(!stage.shows("zenith") && !stage.shows("more below"));
+        if is_by_mouse {
+            stage.click_on("Tab whole");
+        } else {
+            stage.press(&["tab"]);
+        }
+        stage.must_show(&["more below", "Enter down", "900 USD"]);
+        let mut steps = 0;
+        while !stage.shows("zenith") {
+            stage.save_by(is_by_mouse, "Enter down");
+            assert_eq!(stage.count("transaction"), before, "saved before the end was seen");
+            steps += 1;
+            assert!(steps < 60, "{}", stage.app.text());
+        }
+        assert!(steps > 1 && !stage.shows("more below"));
+        stage.save_by(is_by_mouse, "Enter save");
+        stage.wait_for_the_end();
+        assert_eq!(stage.count("transaction"), before + 1);
+    }
+}
+
+#[test]
+fn a_list_that_does_not_fit_is_saved_only_after_its_last_line_was_on_the_screen() {
+    for is_by_mouse in [false, true] {
+        let stage = Stage::new(80, 24, many_notes_and_an_expense);
+        let before = stage.count("transaction");
+        stage.press(&["c"]);
+        stage.ask("Many things");
+        stage.wait_for_a_proposal();
+        stage.must_show(&["chair, 900 USD", "more below", "Enter down"]);
+        assert!(!stage.shows("Task number 14"));
+        for _ in 0..2 {
+            stage.app.press("enter");
+            stage.app.press("enter");
+            stage.app.idle(Duration::from_millis(60));
+        }
+        assert_eq!(stage.count("transaction"), before);
+        stage.settle();
+        while !stage.shows("Task number 14") {
+            stage.save_by(is_by_mouse, "Enter down");
+            assert_eq!(stage.count("transaction"), before);
+        }
+        stage.must_show(&["Enter save"]);
+        stage.save_by(is_by_mouse, "Enter save");
+        stage.wait_for_the_end();
+        assert_eq!(stage.count("transaction"), before + 1);
+    }
+}
+
 #[test]
 fn a_running_answer_can_be_stopped() {
     let stage = Stage::new(150, 44, never_end);

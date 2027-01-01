@@ -1,7 +1,7 @@
 use life_core::link;
 use life_core::money::capitalized;
 use life_core::need::counted;
-use life_core::text::one_line;
+use life_core::text::{one_line, shortened};
 use serde::{Deserialize, Serialize};
 
 const LETTERS_BEFORE_AN_AMOUNT: usize = 60;
@@ -19,6 +19,8 @@ pub struct Part {
     pub about: String,
     pub was: String,
     pub becomes: String,
+    #[serde(default)]
+    pub is_money: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -49,7 +51,12 @@ impl Part {
     }
 
     fn clean(self) -> Self {
-        Self { about: one_line(&self.about), was: one_line(&self.was), becomes: one_line(&self.becomes) }
+        Self {
+            about: one_line(&self.about),
+            was: one_line(&self.was),
+            becomes: one_line(&self.becomes),
+            ..self
+        }
     }
 
     fn values(&self) -> String {
@@ -67,6 +74,7 @@ impl Part {
     fn in_a_line_of_its_own(&self) -> String {
         match self.about.as_str() {
             "" => format!("  {}", self.values()),
+            about if self.was.is_empty() => format!("  {about}: nothing → {}", self.becomes),
             about => format!("  {about}: {}", self.values()),
         }
     }
@@ -79,7 +87,7 @@ impl BeforeAndAfter {
             Does::Deletes => parts.map(Part::gone).collect(),
             Does::Adds | Does::Changes => parts.collect(),
         };
-        self.parts.sort_by_key(|part| is_long(&part.told()));
+        self.parts.sort_by_key(|part| (!part.is_money, is_long(&part.told())));
         Self {
             noun: one_line(&self.noun),
             name: one_line(&self.name),
@@ -89,9 +97,35 @@ impl BeforeAndAfter {
         }
     }
 
+    fn on(&self) -> String {
+        if self.on.is_empty() { String::new() } else { format!(" on {}", self.on) }
+    }
+
     fn headline(&self) -> String {
-        let on = if self.on.is_empty() { String::new() } else { format!(" on {}", self.on) };
-        format!("{} {}{on}", capitalized(&self.noun), self.name).trim_end().to_owned()
+        format!("{} {}{}", capitalized(&self.noun), self.name, self.on()).trim_end().to_owned()
+    }
+
+    fn shortened(&self) -> Self {
+        let short = |text: &String| shortened(text, LETTERS_BEFORE_AN_AMOUNT);
+        let parts = self.parts.iter().map(|part| Part {
+            was: short(&part.was),
+            becomes: short(&part.becomes),
+            about: short(&part.about),
+            ..*part
+        });
+        Self { name: short(&self.name), parts: parts.collect(), ..self.clone() }
+    }
+
+    pub fn is_shortened(&self) -> bool {
+        self.shortened() != *self
+    }
+
+    pub fn in_short_lines(&self) -> Vec<String> {
+        self.shortened().in_lines()
+    }
+
+    fn matters_most(&self) -> bool {
+        self.does == Does::Deletes || self.parts.iter().any(|part| part.is_money)
     }
 
     pub fn in_one_line(&self) -> String {
@@ -101,8 +135,7 @@ impl BeforeAndAfter {
             Does::Deletes => "Delete",
             Does::Changes if parts.is_empty() => return format!("{}: stays as it is", self.headline()),
             Does::Changes if is_long(&self.name) => {
-                let on = if self.on.is_empty() { String::new() } else { format!(" on {}", self.on) };
-                return format!("{}{on}: {parts}, in {}", capitalized(&self.noun), self.name);
+                return format!("{}{}: {parts}, in {}", capitalized(&self.noun), self.on(), self.name);
             }
             Does::Changes => return format!("{}: {parts}", self.headline()),
         };
@@ -126,6 +159,12 @@ impl BeforeAndAfter {
     }
 }
 
+pub fn most_important_first(changes: &[BeforeAndAfter]) -> Vec<BeforeAndAfter> {
+    let mut changes = changes.to_vec();
+    changes.sort_by_key(|change| !change.matters_most());
+    changes
+}
+
 pub fn question_about(changes: &[BeforeAndAfter]) -> String {
     let deletions = changes.iter().filter(|change| change.does == Does::Deletes).count();
     match (changes.len(), deletions) {
@@ -139,10 +178,10 @@ pub fn question_about(changes: &[BeforeAndAfter]) -> String {
     }
 }
 
-pub fn answers_to(changes: &[BeforeAndAfter]) -> &'static str {
+pub fn answers_to(changes: &[BeforeAndAfter]) -> (&'static str, &'static str) {
     match !changes.is_empty() && changes.iter().all(|change| change.does == Does::Deletes) {
-        true => "Enter delete   Esc keep   or reply",
-        false => "Enter save   Esc refuse   or reply",
+        true => ("Enter delete", "Esc keep"),
+        false => ("Enter save", "Esc refuse"),
     }
 }
 
@@ -169,8 +208,30 @@ mod tests {
         ] {
             let changes: Vec<BeforeAndAfter> = changes.into_iter().cloned().collect();
             assert_eq!(question_about(&changes), question);
-            assert!(answers_to(&changes).starts_with(answers), "{question}");
+            assert!(answers_to(&changes).0 == answers, "{question}");
         }
+    }
+
+    #[test]
+    fn money_and_deletions_come_first_and_a_long_text_is_cut_only_where_it_says_so() {
+        let long = change(Does::Adds, "Note", vec![Part::about("details", "word ".repeat(150))]);
+        let plain = change(Does::Adds, "Call", vec![Part::is("Sun 27 Dec 2026")]);
+        let money = Part { is_money: true, ..Part::is("900 USD") };
+        let spent = change(Does::Adds, &"Flat ".repeat(40), vec![Part::is("food"), money]);
+        let gone = change(Does::Deletes, "Tea", Vec::new());
+        let all = [long.clone(), plain.clone(), spent.clone(), gone.clone()];
+        assert_eq!(most_important_first(&all), [spent.clone(), gone, long.clone(), plain.clone()]);
+        assert!(long.is_shortened() && spent.is_shortened() && !plain.is_shortened());
+        assert_eq!(plain.in_short_lines(), plain.in_lines());
+        let [long, spent] = [long, spent].map(|change| change.in_short_lines().concat());
+        assert!(long.chars().count() < 100 && long.ends_with('…'), "{long}");
+        assert!(spent.contains("…, 900 USD, food"), "{spent}");
+    }
+
+    #[test]
+    fn a_first_value_is_told_apart_from_one_that_does_not_change() {
+        let edit = change(Does::Changes, "Call", vec![Part::about("priority", "high")]);
+        assert_eq!(edit.in_lines(), ["Task Call", "  priority: nothing → high"]);
     }
 
     #[test]

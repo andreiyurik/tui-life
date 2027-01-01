@@ -187,6 +187,11 @@ fn measured_in(kind: &str, name: &str, fields: &Fields, store: &Store) -> Option
     }
 }
 
+fn is_money(kind: &str, name: &str, fields: &Fields, store: &Store) -> bool {
+    measured_in(kind, name, fields, store)
+        .is_some_and(|unit| schema::accepts(FieldType::Currency, &Value::from(unit.as_str())))
+}
+
 fn with_its_unit(kind: &str, name: &str, fields: &Fields, store: &Store) -> Option<String> {
     let text = shown(field(kind, name), fields.get(name)?, store);
     let unit = measured_in(kind, name, fields, store).filter(|_| !text.is_empty());
@@ -228,7 +233,11 @@ fn edits(kind: &str, known: &Fields, wanted: &Fields, store: &Store) -> Vec<Part
             value => value,
         };
         let becomes = value_in(&all).unwrap_or_else(|| "nothing".to_owned());
-        Part { was: value_in(known).unwrap_or_default(), ..Part::about(name_of_a_field(name), becomes) }
+        Part {
+            was: value_in(known).unwrap_or_default(),
+            is_money: is_money(kind, name, &all, store),
+            ..Part::about(name_of_a_field(name), becomes)
+        }
     };
     names.into_iter().map(edit).collect()
 }
@@ -295,7 +304,7 @@ fn details(kind: &str, fields: &Fields, store: &Store, is_new: bool) -> Vec<Part
             continue;
         }
         let text = with_its_unit(kind, field.name, fields, store).unwrap_or(text);
-        details.push(match field.name {
+        let part = match field.name {
             "amount" if kind == "portion" => Part::is(amount_of_a_habit(fields, &text, store)),
             "of" if kind == "portion" => continue,
             "amount" if kind == "habit" => {
@@ -310,7 +319,8 @@ fn details(kind: &str, fields: &Fields, store: &Store, is_new: bool) -> Vec<Part
             "amount" => Part::is(text),
             name if SPEAK_FOR_THEMSELVES.contains(&name) => Part::is(text),
             name => Part::about(name_of_a_field(name), text),
-        });
+        };
+        details.push(Part { is_money: is_money(kind, field.name, fields, store), ..part });
     }
     details
 }
