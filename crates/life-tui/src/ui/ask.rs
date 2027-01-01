@@ -388,8 +388,7 @@ impl Ui {
             let (does, other) = match orders::read(&text) {
                 Some(_) => ("do it", None),
                 None if is_asking => ("correct it", None),
-                None if self.is_only_the_rest_left() => ("ask for the rest", None),
-                None if self.is_partly_saved() => ("ask", None),
+                None if self.is_partly_saved() => (self.what_is_left_to_ask(), None),
                 None if talk.offers_a_task.get() => ("try again", Some("save it as a task")),
                 None => ("ask", None),
             };

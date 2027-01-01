@@ -7,7 +7,6 @@ use life_agent::talk::new_request;
 use life_agent::talk::queue::{Mentioned, Request};
 
 const CUT_OFF: &str = "The last request was cut off";
-const NOTHING_OF_IT_WAS_SAVED: &str = "Nothing of it was saved, and your words are in the line again";
 const SOME_OF_IT_WAS_SAVED: &str = "Something of it was saved. Ctrl+Z takes it back";
 
 impl Ui {
@@ -28,9 +27,11 @@ impl Ui {
             talk.window.begin(said, &exchange.you);
             talk.ended.set(Some(Ended::Failed));
             if !self.0.store.borrow().has_saved_for(said) {
-                talk.window.tell(&format!("{CUT_OFF}\n{NOTHING_OF_IT_WAS_SAVED}"), Tone::Problem);
-                let saids = earlier.into_iter().chain([said.clone()]).collect();
+                talk.window.tell(CUT_OFF, Tone::Problem);
+                let saids: Vec<String> = earlier.into_iter().chain([said.clone()]).collect();
+                talk.window.came_back(said, saids.clone());
                 self.give_back_words(vec![exchange.you], saids);
+                self.tell_what_is_saved_now();
                 continue;
             }
             talk.undoing.borrow_mut().saved(said);

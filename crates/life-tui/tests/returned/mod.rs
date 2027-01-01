@@ -24,10 +24,14 @@ fn came_back_half_saved(words: &str) -> Stage {
 }
 
 fn started_again(stage: Stage) -> Stage {
+    started_with(breaks_off_once, stage)
+}
+
+fn started_with(script: fn(&str, &mut Voice), stage: Stage) -> Stage {
     let Stage { folder, app, ui, .. } = stage;
     ui.keep_what_is_typed();
     drop((app, ui));
-    let stage = Stage::of_the_person(breaks_off_once, folder);
+    let stage = Stage::of_the_person(script, folder);
     stage.press(&["c"]);
     stage
 }
@@ -188,4 +192,77 @@ fn nothing_saved_leaves_a_plain_try_again() {
     stage.ask("Do nothing");
     stage.wait_for_the_end();
     stage.must_show(&["Nothing of it is saved", "Enter  try again", "Tab  save it as a task"]);
+}
+
+#[test]
+fn a_returned_line_left_with_up_and_reached_again_with_down_still_asks_only_for_the_rest() {
+    let stage = came_back_half_saved("Do both");
+    stage.press(&["up"]);
+    assert!(!stage.shows("ask for the rest"));
+    stage.press(&["down"]);
+    assert_eq!(stage.ui.asked_text(), "Do both");
+    stage.must_show(&["Saved already: Own half", "Enter  ask for the rest"]);
+    stage.press(&["enter"]);
+    stage.wait_for_the_end();
+    assert!(stage.last_prompt().contains(ONLY_THE_REST), "{}", stage.last_prompt());
+    assert_eq!(open_halves(&stage), 1);
+}
+
+#[test]
+fn an_earlier_line_edited_back_to_the_same_words_is_a_new_request() {
+    let stage = came_back_half_saved("Do both");
+    stage.press(&["up"]);
+    stage.app.type_text("x");
+    stage.press(&["backspace", "down"]);
+    must_be_a_new_request(&stage, "Do both");
+}
+
+#[test]
+fn words_typed_while_the_request_ran_are_an_addition_and_the_returned_ones_are_not_repeated() {
+    fn half_then_breaks_when_told(text: &str, voice: &mut Voice) {
+        if text.contains(ONLY_THE_REST) {
+            return voice.say("The rest is done");
+        }
+        voice.add("Own half");
+        voice.say("Going on");
+        voice.wait_to_be_stopped();
+        voice.problem = Some("the service is busy");
+    }
+    let stage = Stage::new(150, 44, half_then_breaks_when_told);
+    stage.press(&["c"]);
+    stage.ask("Do both");
+    stage.wait("the answer begins", || stage.app.text().contains("Going on"));
+    stage.app.type_text("Write to Ben");
+    stage.press(&["ctrl+c"]);
+    stage.wait("the words come back", || stage.ui.asked_text() == "Do both\nWrite to Ben");
+    stage.must_show(&["Saved already: Own half", "Enter  ask for the rest and the new words"]);
+    stage.press(&["enter"]);
+    stage.wait_for_the_end();
+    let prompt = stage.last_prompt();
+    assert!(prompt.contains(ONLY_THE_REST) && prompt.contains("(\"Do both\")"), "{prompt}");
+    assert!(
+        prompt.contains("The other words are new") && prompt.ends_with("Do both\nWrite to Ben"),
+        "{prompt}"
+    );
+}
+
+#[test]
+fn a_retry_cut_off_with_nothing_new_saved_still_tells_what_the_first_try_saved() {
+    fn half_then_endless(text: &str, voice: &mut Voice) {
+        if text.contains(ONLY_THE_REST) {
+            voice.say("Going on");
+            voice.wait_to_be_stopped();
+        } else {
+            breaks_off_once(text, voice);
+        }
+    }
+    let stage = started_with(half_then_endless, came_back_half_saved("Do both"));
+    stage.press(&["enter"]);
+    stage.wait("the answer begins", || stage.app.text().contains("Going on"));
+    let Stage { folder, app, ui, .. } = stage;
+    drop((app, ui));
+    let stage = Stage::of_the_person(breaks_off_once, folder);
+    stage.press(&["ctrl+l"]);
+    stage.must_show(&["The last request was cut off", "Saved already: Own half", "Enter  ask for the rest"]);
+    assert!(!stage.shows("Nothing of it"), "{}", stage.app.text());
 }
