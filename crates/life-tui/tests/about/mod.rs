@@ -25,7 +25,7 @@ fn the_note_is_written_as_one_text_and_taken_back_by_one_key() {
         "About you",
         "For example: I work from home",
         "Each request to Claude Code has this note and goes to Anthropic",
-        "read as a fact and never",
+        "never a permission",
     ]);
     stage.app.type_text("I work from home");
     stage.press(&["enter"]);
@@ -94,10 +94,12 @@ fn a_note_left_open_is_saved_when_life_closes_or_another_sheet_opens() {
 #[test]
 fn a_long_note_says_what_stays_here() {
     let note = vec!["a long line about nothing at all"; 80].join("\n");
-    let stage = with_a_note(80, 24, echo, &note);
-    stage.press(&["c"]);
-    stage.ask("/about");
-    stage.must_show(&["only its first 2000 letters go along", "Save"]);
+    for (width, height) in [(80, 24), (60, 17)] {
+        let stage = with_a_note(width, height, echo, &note);
+        stage.press(&["c"]);
+        stage.ask("/about");
+        stage.must_show(&["only its first 2000 letters", "Each request to Claude Code", "Save"]);
+    }
 }
 
 #[test]

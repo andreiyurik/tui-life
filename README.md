@@ -109,7 +109,7 @@ Say what happened. The assistant finds the right records and changes them with L
 
 **Already have an assistant?** `life mcp --setup` prints what to copy into Claude Desktop, Claude Code or another MCP app. It gets the same tools and the same rules, and its big changes wait for you inside Life.
 
-- **It sees** your day, tasks, goals, habits, projects and books. The overview it starts with leaves money and health out until you ask about them.
+- **It sees** your day, tasks, goals, habits, projects and books, and a note about you if you write one. The overview it starts with leaves money and health out until you ask about them.
 - **Life never gives it** your keys, the contents of your files, the full address of a link, or the place you set for sunset times.
 - **It cannot** say yes to its own question, or undo a change of yours.
 
