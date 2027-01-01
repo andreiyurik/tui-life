@@ -1,6 +1,8 @@
 mod going_back;
+mod one_request;
 
 pub use going_back::Differences;
+pub use one_request::{Staying, TakenBack, WhyItStays};
 
 use crate::big_goal::{BIG_GOAL, unclear_accounts, unclear_size};
 use crate::clock::{Stamp, is_device_name};
@@ -509,7 +511,16 @@ impl Store {
         author: Author,
         may: impl FnOnce(&Self) -> Result<()>,
     ) -> Result<Option<Reverted>> {
-        self.revert(author, |store| {
+        self.undo_from(author, None, may)
+    }
+
+    pub fn undo_from(
+        &mut self,
+        author: Author,
+        origin: Option<Origin>,
+        may: impl FnOnce(&Self) -> Result<()>,
+    ) -> Result<Option<Reverted>> {
+        self.revert(author, origin, |store| {
             may(store)?;
             Ok(store.last_change().map(|event| (event.undo_key().clone(), event.undo_key().clone())))
         })
@@ -535,11 +546,14 @@ impl Store {
     }
 
     fn first_changed_by<'a>(&'a self, event: &'a Event) -> &'a Stamp {
-        let Action::Undo { target } = &event.action else { return event.undo_key() };
-        match self.events.get(target).map(|event| &event.action) {
-            Some(Action::Undo { target }) => target,
-            _ => target,
+        let mut event = event;
+        while let Action::Undo { target } = &event.action {
+            match self.events.get(target).filter(|earlier| earlier.id < event.id) {
+                Some(earlier) => event = earlier,
+                None => return target,
+            }
         }
+        event.undo_key()
     }
 
     pub fn undo_word(&self) -> Option<String> {
@@ -555,7 +569,7 @@ impl Store {
         author: Author,
         may: impl FnOnce(&Self) -> Result<()>,
     ) -> Result<Option<Reverted>> {
-        self.revert(author, |store| {
+        self.revert(author, None, |store| {
             may(store)?;
             Ok(store.last_undo())
         })
@@ -586,6 +600,7 @@ impl Store {
     fn revert(
         &mut self,
         author: Author,
+        origin: Option<Origin>,
         choose: impl FnOnce(&Self) -> Result<Option<(Stamp, Stamp)>>,
     ) -> Result<Option<Reverted>> {
         let _lock = self.lock()?;
@@ -596,7 +611,7 @@ impl Store {
         let reverted = self.describe(&subject);
         let latest = self.events.keys().next_back();
         let id = Stamp::next((self.clock)().as_millisecond(), latest, &self.device);
-        self.append(&[Event { id, by: author, batch: None, origin: None, action: Action::Undo { target } }])?;
+        self.append(&[Event { id, by: author, batch: None, origin, action: Action::Undo { target } }])?;
         self.refresh()?;
         Ok(Some(reverted))
     }
@@ -827,8 +842,8 @@ impl Store {
                 self.events.insert(event.id.clone(), event.clone());
             }
         }
-        self.undone = undone_targets(&self.events);
-        self.records = fold(&self.events, &self.undone);
+        self.undone = undone_targets(self.events.values().rev());
+        self.records = fold(self.events.values().filter(|event| !self.undone.contains(event.undo_key())));
         self.records_of_a_newer_life = 0;
         for (kind, records) in &mut self.records {
             records.retain(|reference, record| {
@@ -1138,9 +1153,9 @@ fn merge(fields: &mut Fields, changes: &Fields) {
     }
 }
 
-fn undone_targets(events: &BTreeMap<Stamp, Event>) -> BTreeSet<Stamp> {
+fn undone_targets<'a>(newest_first: impl Iterator<Item = &'a Event>) -> BTreeSet<Stamp> {
     let mut undone = BTreeSet::new();
-    for event in events.values().rev() {
+    for event in newest_first {
         if let Action::Undo { target } = &event.action
             && *target < event.id
             && !undone.contains(&event.id)
@@ -1151,9 +1166,9 @@ fn undone_targets(events: &BTreeMap<Stamp, Event>) -> BTreeSet<Stamp> {
     undone
 }
 
-fn fold(events: &BTreeMap<Stamp, Event>, undone: &BTreeSet<Stamp>) -> Records {
+fn fold<'a>(events: impl Iterator<Item = &'a Event>) -> Records {
     let mut records = Records::new();
-    for event in events.values().filter(|event| !undone.contains(event.undo_key())) {
+    for event in events {
         match &event.action {
             Action::Set { kind, reference, fields } => {
                 let record =
