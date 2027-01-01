@@ -290,3 +290,30 @@ fn a_changed_and_a_deleted_line_wait_for_a_yes_too() {
         assert_eq!(note_of(&stage), "I work from home");
     }
 }
+
+#[test]
+fn a_changed_note_can_be_closed_without_saving_by_a_key_on_both_layouts_or_a_click() {
+    for how in ["ctrl+r", "ctrl+к", "click"] {
+        for (width, height) in [(80, 24), (130, 40)] {
+            let stage = with_a_note(width, height, echo, "Old line");
+            let before = stage.store().event_count();
+            stage.press(&["c"]);
+            stage.ask("/about");
+            stage.must_show(&["Save  Esc"]);
+            assert!(!stage.shows("Discard") && !stage.shows("Ctrl+R"));
+            stage.press(&["ctrl+r"]);
+            stage.must_show(&["What should your assistant know about you?"]);
+            stage.app.type_text(" edited");
+            stage.settle();
+            stage.must_show(&["Save  Esc", "Discard changes  Ctrl+R"]);
+            match how {
+                "click" => stage.click_on("Discard changes"),
+                key => stage.press(&[key]),
+            }
+            assert!(stage.ui.is_window_open() && !stage.shows("About you"));
+            assert_eq!((note_of(&stage).as_str(), stage.store().event_count()), ("Old line", before));
+            stage.ask("/about");
+            assert!(stage.shows("Old line") && !stage.shows("edited"));
+        }
+    }
+}

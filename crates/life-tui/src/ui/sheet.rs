@@ -157,7 +157,7 @@ impl Content {
             Self::Setup(setup) => setup.steer(key),
             Self::Settings(connections) => heeded(connections.steer(key)),
             Self::Key(window) => Move::Key(window.steer(key)),
-            Self::AboutYou(_) => NoteSheet::steer(key),
+            Self::AboutYou(note) => note.steer(key),
         }
     }
 
@@ -166,7 +166,7 @@ impl Content {
             Self::Setup(setup) => setup.click(spot),
             Self::Settings(connections) => heeded(connections.click(spot)),
             Self::Key(window) => Move::Key(window.click(spot)),
-            Self::AboutYou(_) => NoteSheet::click(spot),
+            Self::AboutYou(note) => note.click(spot),
         }
     }
 }
@@ -378,6 +378,7 @@ impl Ui {
             Move::Finish => return self.finish_setup(),
             Move::Assistant(wish) => self.grant(wish),
             Move::KeepTheNote => return self.save_the_note_and_close(),
+            Move::DiscardTheNote => return self.discard_what_changed_in_the_note(),
             Move::Stay | Move::PassOn | Move::Key(KeyStep::Stay | KeyStep::PassOn) => {}
         }
         self.show_sheet();
