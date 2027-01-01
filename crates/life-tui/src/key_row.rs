@@ -96,11 +96,16 @@ impl<P: Clone + 'static> Component for KeyRow<P> {
         let end = canvas.area().width;
         let mut presses = Vec::new();
         let mut x = 0;
-        for piece in &self.pieces {
-            let width = canvas.width_of(&piece.text);
-            if x + width > end {
+        for (at, piece) in self.pieces.iter().enumerate() {
+            let fitted = canvas.fit(&piece.text, (end - x).max(0));
+            let what_it_does =
+                self.pieces.get(at + 1).filter(|_| matches!(piece.how, How::Button | How::Key));
+            let needed =
+                canvas.width_of(&piece.text) + what_it_does.map_or(0, |does| canvas.width_of(&does.text));
+            if x >= end || (piece.press.is_some() && x + needed > end) {
                 break;
             }
+            let width = canvas.width_of(&fitted);
             let area = Area::new(x, 0, width, 1);
             let (paper, ink) = match piece.how {
                 How::Button => (palette.accent, Ink::new(palette.on(palette.accent)).bold()),
@@ -113,7 +118,7 @@ impl<P: Clone + 'static> Component for KeyRow<P> {
             };
             canvas.fill(area, paper);
             canvas.legible_on(Some(paper));
-            x = canvas.text(x, 0, &piece.text, ink);
+            x = canvas.text(x, 0, &fitted, ink);
             presses.extend(piece.press.clone().map(|press| (area, press)));
         }
         self.presses.replace(presses);

@@ -90,7 +90,7 @@ impl Component for Frame {
         let mut canvas = Canvas::new(painter, palette, REVEALED);
         let area = canvas.area();
         canvas.fill(area, palette.raised);
-        if self.form != Form::Framed {
+        if self.form == Form::Plain {
             self.presses.replace(Vec::new());
             return;
         }
@@ -234,7 +234,7 @@ impl AskWindow {
         let (wide, tall, sides, above) = match form {
             Form::Framed if down >= ROOMY_FROM => (WIDEST.min(across - 2 * BESIDE), down * 3 / 5, 4, 2),
             Form::Framed => (WIDEST.min(across - 2 * BESIDE), down - 3, 4, 2),
-            Form::Strip => (across, down * 2 / 5, 3, 1),
+            Form::Strip => (WIDEST.min(across - 2 * BESIDE), down * 2 / 5, 4, 1),
             Form::Plain => (across, down, i32::from(across > 30), 0),
         };
         let panel = &self.panel;

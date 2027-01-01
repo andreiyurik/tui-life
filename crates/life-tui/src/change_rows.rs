@@ -27,7 +27,7 @@ fn width_of_names(width: i32) -> Option<u32> {
     match width {
         ..LEAST_FOR_TWO_COLUMNS => None,
         LEAST_FOR_TWO_COLUMNS..ROOMY_FROM => Some(24),
-        _ => Some(28),
+        _ => Some(26),
     }
 }
 
