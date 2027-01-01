@@ -8,7 +8,11 @@ use opentui::input::{Event, KeyCode, KeyEvent, KeyEventKind, Modifiers};
 const UNTIL_THE_LINE_IS_FREE: Duration = Duration::from_millis(900);
 const SIZES: [(u16, u16); 4] = [(130, 40), (80, 24), (60, 17), (50, 16)];
 
-fn beside(daemon: &Daemon, (width, height): (u16, u16), script: Script) -> Stage {
+pub(crate) fn wait_out_the_voice(stage: &Stage) {
+    stage.app.idle(UNTIL_THE_LINE_IS_FREE);
+}
+
+pub(crate) fn beside(daemon: &Daemon, (width, height): (u16, u16), script: Script) -> Stage {
     VOXTYPE.replace(Some(daemon.voxtype()));
     let stage = Stage::new(width, height, script);
     VOXTYPE.replace(None);
@@ -33,7 +37,7 @@ impl Stage {
         self.app.idle(UNTIL_THE_LINE_IS_FREE);
     }
 
-    fn is_told(&self, daemon: &Daemon, words: &str) {
+    pub(crate) fn is_told(&self, daemon: &Daemon, words: &str) {
         self.hears(daemon, "recording");
         self.hears(daemon, "transcribing");
         self.app.type_text(words);
@@ -44,7 +48,7 @@ impl Stage {
         self.app.event(space(kind));
     }
 
-    fn becomes_the_line(&self, words: &str) {
+    pub(crate) fn becomes_the_line(&self, words: &str) {
         let is_there = self.app.wait_until(PATIENCE, || self.ui.asked_text() == words);
         assert!(is_there, "{:?}\n{}", self.ui.asked_text(), self.app.text());
         self.app.idle(UNTIL_THE_LINE_IS_FREE);

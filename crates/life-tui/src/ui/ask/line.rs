@@ -18,6 +18,9 @@ impl Ui {
         talk.tip.set(None);
         talk.wants_an_answer.set(false);
         talk.typed.borrow_mut().follow(&text);
+        if text.is_empty() {
+            talk.is_typed_by_hand.set(true);
+        }
         if text.trim().is_empty() {
             self.let_the_returned_line_go();
         }
@@ -58,6 +61,7 @@ impl Ui {
     }
 
     pub(in crate::ui) fn write_in_the_line(&self, text: &str) {
+        self.is_not_typed_by_hand();
         self.0.talk.window.input.set_text(text).perform(EditorAction::BufferEnd);
         self.hear_the_line();
     }
@@ -146,6 +150,7 @@ impl Ui {
         }
         let cursor = self.cursor_in_bytes();
         let Some((start, _)) = typed_after_the_mark(&text, cursor) else { return };
+        self.is_not_typed_by_hand();
         let Some(chosen) = talk.mentions.borrow_mut().choose(window.list.with(|list| list.at())) else {
             return;
         };

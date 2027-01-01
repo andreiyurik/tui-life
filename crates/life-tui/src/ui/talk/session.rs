@@ -195,6 +195,7 @@ impl Ui {
             Some(_) => return,
             None => {}
         }
+        let at_work = self.request_at_work();
         let waiting = talk.talk.borrow_mut().stop();
         self.show_the_queue();
         let is_back = self.give_back(waiting);
@@ -203,14 +204,14 @@ impl Ui {
         }
         if talk.phase.get() == Phase::Starting {
             self.end_session();
-            talk.window.tell("Stopped", Tone::Quiet);
+            talk.window.tell_it_stopped(at_work.as_deref());
             return;
         }
         talk.tell_the_desk_what_is_wanted();
         if !talk.talk.borrow().is_sent() {
             self.finish_the_request(false);
             self.enter(Phase::Resting);
-            talk.window.tell("Stopped", Tone::Quiet);
+            talk.window.tell_it_stopped(at_work.as_deref());
             return;
         }
         if let Some(line) = &*talk.line.borrow() {

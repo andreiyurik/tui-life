@@ -14,7 +14,6 @@ use opentui::prelude::*;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
-pub use turn::NOT_SAVED;
 use turn::Turn;
 pub use turn::{Tone, Undone};
 
@@ -579,6 +578,23 @@ impl AskWindow {
             String::new()
         });
         self.tell_of(&said, text, tone);
+    }
+
+    pub fn decline(&self, said: &str, told: &str, tone: Tone) {
+        self.change(said, |turn| {
+            turn.decline(told, tone);
+            true
+        });
+    }
+
+    pub fn tell_it_stopped(&self, said: Option<&str>) {
+        let last = self.turns.borrow().last().map(|turn| turn.said.clone());
+        if let Some(said) = said.map(str::to_owned).or(last) {
+            self.change(&said, |turn| {
+                turn.stop();
+                true
+            });
+        }
     }
 
     pub fn tell_of(&self, said: &str, text: &str, tone: Tone) {

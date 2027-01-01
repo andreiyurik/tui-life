@@ -1,12 +1,12 @@
 use super::{CHANGED_MEANWHILE, Proposal};
-use crate::ask::{NOT_SAVED, Tone, Undone};
+use crate::ask::{Tone, Undone};
 use crate::screen::{LEAST_FOR_A_SIGN, RowId};
 use crate::ui::{Ui, row_for};
 use life_agent::desk::{Note, Reply};
 use life_core::need::NeedType;
 use life_core::store::TakenBack;
 use life_core::{Author, Change, Error, Origin};
-use life_tools::before_and_after::BeforeAndAfter;
+use life_tools::before_and_after::{BeforeAndAfter, told_as_declined};
 use life_tools::describe::before_and_after;
 use life_tools::outside::IN_THE_CHAT;
 use life_tools::person::Answer;
@@ -19,9 +19,14 @@ const LIT_SOFTLY_FOR: Duration = Duration::from_secs(2);
 impl Ui {
     pub(super) fn drop_proposals(&self) {
         for proposal in self.0.talk.proposals.take() {
+            self.tell_what_is_declined(&proposal);
             let _ = proposal.reply.send(&Answer::Refused(String::new()));
         }
         self.show_proposal();
+    }
+
+    fn tell_what_is_declined(&self, proposal: &Proposal) {
+        self.0.talk.window.decline(&proposal.said, &told_as_declined(&proposal.shown), Tone::Quiet);
     }
 
     pub(super) fn hear_note(&self, note: Note, reply: Reply) {
@@ -101,7 +106,7 @@ impl Ui {
                 Answer::Saved(references)
             }
             Err(error) => {
-                talk.window.tell(&format!("Not saved: {error}"), Tone::Problem);
+                talk.window.decline(&proposal.said, &format!("Not saved: {error}"), Tone::Problem);
                 Answer::Failed(error.to_string())
             }
         };
@@ -149,9 +154,7 @@ impl Ui {
 
     pub(in crate::ui) fn refuse(&self, said: &str) {
         let Some(proposal) = self.0.talk.proposals.borrow_mut().pop_front() else { return };
-        if said.is_empty() {
-            self.0.talk.window.tell(NOT_SAVED, Tone::Quiet);
-        }
+        self.tell_what_is_declined(&proposal);
         let _ = proposal.reply.send(&Answer::Refused(said.to_owned()));
         self.show_proposal();
     }
