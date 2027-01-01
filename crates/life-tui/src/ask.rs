@@ -52,7 +52,7 @@ pub enum Press {
     Take,
     Speak,
     ThrowAway,
-    KeepAsHeard,
+    OtherName,
     ChooseWho(usize),
     AboutYou,
 }

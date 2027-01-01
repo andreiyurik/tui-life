@@ -168,7 +168,7 @@ impl Ui {
             Press::ThrowAway => {
                 self.leave_the_dictation(false);
             }
-            Press::KeepAsHeard => self.bring_back_what_was_heard(),
+            Press::OtherName => self.take_the_other_name(),
             Press::ChooseWho(index) => {
                 window.who.update(|who| who.point_at(index));
                 self.choose_who_answers();
@@ -326,7 +326,7 @@ impl Ui {
                 None => self.submit_in_the_window(),
             },
             Asking::Take if has_choice => self.accept_in_the_window(),
-            Asking::Take if self.is_tab_for_a_name() => self.bring_back_what_was_heard(),
+            Asking::Take if self.is_tab_for_a_name() => self.take_the_other_name(),
             Asking::Take if talk.is_asking() => window.card.show_whole_or_short(),
             Asking::Take => self.take_the_other_way(text.trim()),
             Asking::Down if has_choice => self.step_through_the_list(1),
