@@ -30,6 +30,7 @@ pub enum Undone {
     Wholly,
 }
 
+const MORE: &str = "  ▸ more";
 const STOPPED: &str = "Stopped";
 
 pub(super) struct Turn {
@@ -47,7 +48,8 @@ pub(super) struct Turn {
     pub what_is_saved: String,
     pub undone: Undone,
     pub undo_told: Option<String>,
-    pub is_unfolded: bool,
+    is_unfolded: bool,
+    pub is_open_to_read: bool,
     pub shows_steps: bool,
     began: Option<Instant>,
     took: Option<Duration>,
@@ -79,6 +81,7 @@ impl Turn {
             undone: Undone::No,
             undo_told: None,
             is_unfolded: false,
+            is_open_to_read: false,
             shows_steps: false,
             began: None,
             took: None,
@@ -170,8 +173,7 @@ impl Turn {
     fn summary(&self) -> String {
         let first_line = || {
             let words = self.heard.lines().chain(self.facts.iter().flat_map(|(text, _)| text.lines()));
-            let words = words
-                .map(|line| line.trim_matches(|letter| " #*->`_".contains(letter)).replace(['*', '`'], ""));
+            let words = words.map(without_marks);
             words.into_iter().find(|line| !line.is_empty()).map(|line| shortened(&line, LETTERS_OF_A_SUMMARY))
         };
         let saved = match (self.undone, self.saved.len()) {
@@ -185,10 +187,36 @@ impl Turn {
         if of_life.is_empty() { first_line().unwrap_or_default() } else { of_life.join("   ") }
     }
 
+    pub fn turn_over(&mut self) {
+        let is_open = self.is_unfolded || self.is_open_to_read;
+        (self.is_unfolded, self.is_open_to_read) = (!is_open, false);
+    }
+
+    fn is_short(&self, is_strip: bool) -> bool {
+        let is_open = self.is_unfolded || (self.is_open_to_read && !is_strip);
+        !is_open && !self.is_at_work()
+    }
+
+    pub fn is_cut_within(&self, width: i32) -> bool {
+        self.is_short(false) && self.tells_more_than(&self.summary(), width)
+    }
+
+    fn tells_more_than(&self, summary: &str, width: i32) -> bool {
+        let heard = without_marks(&self.heard);
+        let is_heard_in_full = heard.is_empty() || heard == summary;
+        let is_told_in_full = self.saved.is_empty()
+            && self.corrections.is_empty()
+            && self.what_is_saved.is_empty()
+            && self.undo_told.is_none()
+            && self.facts.iter().all(|(text, _)| summary.contains(text.as_str()));
+        let room = usize::try_from(width - INDENT as i32).unwrap_or_default();
+        !is_heard_in_full || !is_told_in_full || summary.chars().count() > room
+    }
+
     pub fn draw(&self, look: Look, index: usize, is_last: bool, on_press: &OnPress) {
         self.view.clear();
         let palette = look.palette;
-        let is_short = !is_last && !self.is_unfolded && !self.is_at_work();
+        let is_short = !is_last && self.is_short(look.is_strip);
         let show = |piece: &dyn Fn() -> View| self.view.add(&piece());
         let row_of_keys = |pieces: Vec<Piece<Press>>| {
             let row = Custom::new(&self.app, KeyRow::new(palette)).height(1).shrink(0.0);
@@ -206,7 +234,11 @@ impl Turn {
             self.view.add(&line);
         }
         if is_short {
-            let line = self.line(("  ", palette.muted), (&self.summary(), palette.muted));
+            let summary = self.summary();
+            let line = self.line(("  ", palette.muted), (&summary, palette.muted));
+            if self.tells_more_than(&summary, look.width) {
+                line.add(&Text::new(&self.app, MORE).fg(palette.accent.color()).shrink(0.0));
+            }
             press_on(&line, on_press, Press::Unfold(index));
             self.view.visible(!look.is_strip).add(&line.height(1));
             return;
@@ -296,6 +328,11 @@ impl Turn {
         let text = Text::new(&self.app, text).fg(ink.color()).grow(1.0).basis(0);
         View::new(&self.app).row().shrink(0.0).child(&mark).child(&text)
     }
+}
+
+fn without_marks(text: &str) -> String {
+    text.trim_matches(|letter: char| letter.is_whitespace() || "#*->`_".contains(letter))
+        .replace(['*', '`'], "")
 }
 
 fn press_on(view: &View, on_press: &OnPress, press: Press) {

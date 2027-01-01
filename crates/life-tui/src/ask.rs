@@ -1,5 +1,6 @@
 pub mod mention;
 pub mod names;
+mod sight;
 mod turn;
 
 use crate::canvas::{Area, Canvas, Ink};
@@ -11,6 +12,7 @@ use crate::who_answers::WhoAnswers;
 use life_core::complete::Completion;
 use life_tools::before_and_after::BeforeAndAfter;
 use opentui::prelude::*;
+use sight::Sight;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
@@ -38,6 +40,7 @@ pub enum Press {
     Stop,
     Close,
     Earlier,
+    Later,
     Undo,
     Redo,
     Unfold(usize),
@@ -93,6 +96,7 @@ struct Frame {
     form: Form,
     answers: String,
     has_earlier: bool,
+    has_newer: bool,
     presses: Presses<Press>,
 }
 
@@ -128,9 +132,17 @@ impl Component for Frame {
         let (close, does) = (" Ctrl+L ", "close ");
         let close = label(right - 1 - (close.len() + does.len()) as i32, bottom, close, does);
         let mut presses = vec![(close, Press::Close)];
-        if self.has_earlier {
-            let earlier = label(3, bottom, " PageUp ", "earlier ");
-            presses.push((earlier, Press::Earlier));
+        let mut next = 3;
+        for (_, key, does, press) in [
+            (self.has_earlier, " PageUp ", "earlier ", Press::Earlier),
+            (self.has_newer, " PageDown ", "newer ", Press::Later),
+        ]
+        .into_iter()
+        .filter(|(is_there, ..)| *is_there)
+        {
+            let place = label(next, bottom, key, does);
+            next = place.right() + 1;
+            presses.push((place, press));
         }
         self.presses.replace(presses);
     }
@@ -164,6 +176,7 @@ pub struct AskWindow {
     goes_along: Custom<KeyRow<Press>>,
     turns: RefCell<Vec<Turn>>,
     look: Cell<Look>,
+    sight: Sight,
 }
 
 pub fn form_in(window: (i32, i32), is_strip: bool) -> Form {
@@ -187,21 +200,26 @@ impl AskWindow {
             form: Form::Framed,
             answers: String::new(),
             has_earlier: false,
+            has_newer: false,
             presses: Presses::new(),
         };
+        let frame = Custom::new(app, frame)
+            .absolute()
+            .position(Edge::Left, 0)
+            .position(Edge::Top, 0)
+            .size(Length::percent(100.0), Length::percent(100.0));
+        let talk = ScrollBox::new(app).shrink(1.0).min_height(0).height(0).sticky(true).focusable(false);
+        let stack = View::new(app).column().shrink(0.0).gap(1);
+        let sight = Sight::new(&frame, &talk, &stack);
         let window = Self {
             app: app.clone(),
             palette: Cell::new(palette),
             on_press: OnPress::default(),
             panel: View::new(app).absolute().column().z_index(1).visible(false),
-            frame: Custom::new(app, frame)
-                .absolute()
-                .position(Edge::Left, 0)
-                .position(Edge::Top, 0)
-                .size(Length::percent(100.0), Length::percent(100.0)),
+            frame,
             body: View::new(app).column().min_height(0).shrink(1.0),
-            talk: ScrollBox::new(app).shrink(1.0).min_height(0).height(0).sticky(true).focusable(false),
-            stack: View::new(app).column().shrink(0.0).gap(1),
+            talk,
+            stack,
             card: ChangeCard::new(app, palette, Purpose::ToAgree),
             waiting: View::new(app).column().shrink(0.0).margin_edge(Edge::Top, 1).visible(false),
             waits: RefCell::default(),
@@ -221,6 +239,7 @@ impl AskWindow {
             goes_along: Custom::new(app, KeyRow::new(palette)).height(1).shrink(0.0).visible(false),
             turns: RefCell::default(),
             look: Cell::new(Look { palette, width: 1, is_strip: false, is_asking: false }),
+            sight,
         };
         window.talk.add(&window.stack);
         window.line.child(&window.prompt).child(&window.input);
@@ -241,8 +260,10 @@ impl AskWindow {
             .child(&window.goes_along);
         window.panel.child(&window.frame).child(&window.body);
         let talk = window.talk.clone();
+        let sight = window.sight.clone();
         window.stack.on_resize(move |_, stack| {
             talk.height(stack.height.ceil().max(0.0) as u32);
+            sight.tell();
         });
         pressing(&window.hints, &window.on_press);
         pressing(&window.voice, &window.on_press);
@@ -484,9 +505,39 @@ impl AskWindow {
     pub fn scroll(&self, action: ScrollAction) {
         if self.card.is_shown() {
             self.card.scroll(action);
-        } else {
+        } else if action != ScrollAction::PageUp || !self.open_what_is_folded(None) {
             self.talk.perform(action);
         }
+    }
+
+    pub fn open_by_a_wheel(&self) -> bool {
+        self.open_what_is_folded(Some(sight::ROWS_OF_ONE_STEP))
+    }
+
+    pub fn listen_to_the_wheel(&self, turned_up: impl Fn() -> bool + 'static) {
+        self.talk.on_mouse(move |cx, event| {
+            if event.kind == MouseEventKind::ScrollUp && turned_up() {
+                cx.stop_propagation();
+                cx.prevent_default();
+            }
+        });
+    }
+
+    fn open_what_is_folded(&self, rows: Option<f64>) -> bool {
+        if !self.sight.has_folded() || self.look.get().is_strip {
+            return false;
+        }
+        let step_up = self.sight.step_above_what_opens(&self.app, rows);
+        self.turns.borrow_mut().iter_mut().for_each(|turn| turn.is_open_to_read = true);
+        self.draw_all();
+        step_up();
+        true
+    }
+
+    pub fn show_the_newest(&self) {
+        self.turns.borrow_mut().iter_mut().for_each(|turn| turn.is_open_to_read = false);
+        self.draw_all();
+        self.talk.scroll_to_bottom();
     }
 
     pub fn clear(&self) {
@@ -501,9 +552,8 @@ impl AskWindow {
         let turn = Turn::new(&self.app, self.palette.get(), &self.on_press, (said, you));
         self.stack.add(&turn.view);
         self.turns.borrow_mut().push(turn);
-        self.draw_all();
+        self.show_the_newest();
         self.show_gaps();
-        self.talk.scroll_to_bottom();
     }
 
     pub fn has_turns(&self) -> bool {
@@ -614,7 +664,7 @@ impl AskWindow {
     }
 
     pub fn unfold(&self, index: usize) {
-        self.change_at(index, |turn| turn.is_unfolded = !turn.is_unfolded);
+        self.change_at(index, |turn| turn.turn_over());
     }
 
     pub fn show_steps(&self, index: usize) {
@@ -633,11 +683,16 @@ impl AskWindow {
             change(turn);
             turn.draw(self.look.get(), index, index == last, &self.on_press);
         }
+        drop(turns);
+        self.show_earlier();
     }
 
     fn show_earlier(&self) {
-        let has_earlier = self.turns.borrow().len() > 1;
-        self.frame.update(|frame| frame.has_earlier = has_earlier);
+        let Look { width, is_strip, is_asking, .. } = self.look.get();
+        let turns = self.turns.borrow();
+        let before_the_last = &turns[..turns.len().saturating_sub(1)];
+        let has_folded = !is_strip && before_the_last.iter().any(|turn| turn.is_cut_within(width));
+        self.sight.is_now(has_folded, is_asking);
     }
 
     fn draw_all(&self) {

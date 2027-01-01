@@ -128,6 +128,10 @@ impl Ui {
             Pressed::Refuse | Pressed::ShowWhole => {}
         });
         let inner = Rc::downgrade(&self.0);
+        window.listen_to_the_wheel(move || {
+            inner.upgrade().is_some_and(|inner| Ui(inner).0.talk.window.open_by_a_wheel())
+        });
+        let inner = Rc::downgrade(&self.0);
         window.on_press(move |pressed| {
             if let Some(inner) = inner.upgrade() {
                 Ui(inner).press_in_the_window(pressed);
@@ -151,6 +155,7 @@ impl Ui {
             Press::Stop => self.stop_the_assistant(),
             Press::Close => self.close_the_window(),
             Press::Earlier => window.scroll(ScrollAction::PageUp),
+            Press::Later => window.scroll(ScrollAction::PageDown),
             Press::Undo => self.step_through_requests(false),
             Press::Redo => self.step_through_requests(true),
             Press::Unfold(turn) => window.unfold(turn),
@@ -191,6 +196,7 @@ impl Ui {
         talk.window.card.begin_to_read_again();
         talk.window.panel.visible(true);
         self.place_the_window();
+        talk.window.show_the_newest();
         talk.window.input.focus();
         self.look_who_could_answer();
         self.show_hints();
