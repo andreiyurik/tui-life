@@ -178,3 +178,30 @@ fn a_look_that_takes_long_does_not_hold_the_choice_up_and_moves_nothing_later() 
     stage.wait("the late answer", || stage.shows("✓ Local model"));
     assert_eq!(row_of(&stage, "Local model"), before);
 }
+
+#[test]
+fn the_choice_says_that_what_is_typed_and_read_goes_there_and_why_one_has_a_check() {
+    for (width, height) in [(150, 44), (80, 24), (60, 17)] {
+        let stage = nobody_chosen(width, height, &FOUND);
+        stage.must_show(&[
+            "What you type, and what it reads to answer:",
+            "› coffee 4.50 #food saves without an assistant",
+            "Enter  choose OpenCode",
+        ]);
+        if width >= 80 {
+            for (agent, standing) in [
+                ("OpenCode", "installed"),
+                ("Local model", "installed"),
+                ("Claude Code", "not set up"),
+                ("Claude API", "not set up"),
+            ] {
+                let shown = stage.app.text();
+                let row = shown.lines().find(|line| {
+                    line.contains(agent) && line.contains("goes to ")
+                        || line.contains("✓ Local") && agent == "Local model"
+                });
+                assert!(row.unwrap().contains(standing), "{agent} {width}\n{shown}");
+            }
+        }
+    }
+}

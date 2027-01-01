@@ -476,7 +476,7 @@ impl Ui {
         self.show_that_the_note_goes_along(is_understood);
         let placeholder = match () {
             () if is_asking => "or type what is wrong",
-            () if !talk.preferences.borrow().is_chosen() => "or a plain line: coffee 4.50 #food",
+            () if !talk.preferences.borrow().is_chosen() => "coffee 4.50 #food saves without an assistant",
             () if talk.window.has_turns() => "type the next thing",
             () => "ask, or say what to change",
         };
