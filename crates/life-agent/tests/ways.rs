@@ -5,7 +5,7 @@ use life_core::location::Location;
 use life_core::waiting::{Answer as Decided, Answered, Question, Waiting};
 use life_core::{Author, Change, Store};
 use life_tools::before_and_after::BeforeAndAfter;
-use life_tools::person::{Answer, OpenCall, Person};
+use life_tools::person::{Answer, OpenCall, Person, View};
 use life_tools::tools::Tools;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -45,6 +45,10 @@ impl Person for StubPerson {
     fn saved(&self, _: &str, _: &[BeforeAndAfter]) {}
 
     fn took_back(&self, _: &str, _: &str) {}
+
+    fn opens(&self, _: &str, _: View) -> Result<Answer, String> {
+        Ok(Answer::Saved(Vec::new()))
+    }
 
     fn ask(&self, _: &str, changes: Vec<Change>, shown: Vec<BeforeAndAfter>) -> Result<Answer, String> {
         Ok(answer(self.says, &self.folder, &self.asked, changes, &shown))

@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 const LETTERS_BEFORE_AN_AMOUNT: usize = 60;
 const WORDS_AROUND_A_DIFFERENCE: usize = 2;
-const APART: &str = "   ";
+pub const APART: &str = "   ";
 const LOOKS_THE_SAME: &str = "looks the same, but something in it changes";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

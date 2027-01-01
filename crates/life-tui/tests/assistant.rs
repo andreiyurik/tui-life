@@ -1,3 +1,5 @@
+mod asking;
+
 use jiff::civil::{Date, date};
 use jiff::tz::TimeZone;
 use life_agent::agent::{Agent, Standing, ToolServer};
@@ -52,6 +54,11 @@ impl Voice {
         let update =
             json!({ "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": text } });
         self.write(&json!({ "jsonrpc": "2.0", "method": "session/update", "params": { "update": update } }));
+    }
+
+    fn open(&mut self, given: &Value) {
+        let told = self.tools.call("open_page", given);
+        self.say(&told.unwrap_or_else(|problem| problem));
     }
 
     fn add(&mut self, line: &str) {
@@ -427,7 +434,7 @@ fn a_proposal_that_arrives_while_the_person_is_on_the_page_calls_them_back() {
     stage.app.press("escape");
     assert!(stage.app.wait_until(PATIENCE, || stage.ui.proposal().is_some()));
     stage.app.idle(Duration::from_millis(100));
-    stage.must_show(&["Claude Code wants to save something"]);
+    stage.must_show(&["● waits for your yes   Ctrl+L"]);
     let before = stage.count("transaction");
     stage.press(&["c"]);
     stage.press(&["enter"]);
@@ -1059,129 +1066,6 @@ fn a_ready_made_helper_shows_its_name_and_sends_the_full_request() {
     stage.ask("/dance");
     stage.must_show(&["No such command"]);
     assert_eq!(stage.sent("session/prompt").len(), 1);
-}
-
-#[test]
-fn the_same_key_or_escape_closes_the_window_and_it_comes_back_as_it_was() {
-    let stage = Stage::new(150, 44, echo);
-    let alone = stage.app.text();
-    for (open, close) in [
-        ("c", "escape"),
-        ("с", "escape"),
-        ("ctrl+l", "ctrl+l"),
-        ("ctrl+д", "ctrl+д"),
-        ("f7", "f7"),
-        ("f7", "ctrl+c"),
-    ] {
-        stage.press(&[open]);
-        stage.must_show(&["Ask", "ask, or say what to change"]);
-        stage.press(&[close]);
-        assert_eq!(stage.app.text(), alone, "{open} {close}");
-    }
-    stage.press(&["ctrl+l"]);
-    stage.ask("Hi there");
-    stage.wait_for_the_end();
-    stage.app.type_text("and then");
-    stage.press(&["ctrl+l", "4"]);
-    assert_eq!(stage.ui.screen().with(|screen| screen.page), Page::Journal);
-    assert!(!stage.shows("Hi there"));
-    stage.press(&["f7"]);
-    stage.must_show(&["› Hi there", "Hello from the agent", "› and then"]);
-    assert_eq!(stage.ui.asked_text(), "and then");
-}
-
-#[test]
-fn the_window_opens_over_a_line_that_is_being_written_and_gives_it_back() {
-    let stage = Stage::new(150, 44, echo);
-    stage.press(&["a"]);
-    stage.app.type_text("Call An");
-    for key in ["ctrl+l", "f7"] {
-        stage.press(&[key]);
-        stage.must_show(&["ask, or say what to change"]);
-        stage.app.type_text("x");
-        stage.press(&["backspace", key]);
-    }
-    stage.app.type_text("na");
-    stage.settle();
-    assert_eq!(stage.ui.capture_text(), "Call Anna");
-    assert_eq!(stage.ui.asked_text(), "");
-}
-
-#[test]
-fn a_click_outside_the_window_closes_it_and_does_nothing_else() {
-    let stage = Stage::new(150, 44, echo);
-    stage.press(&["c"]);
-    stage.app.type_text("half a tho");
-    stage.app.click(25, 1);
-    stage.settle();
-    assert!(!stage.ui.is_window_open());
-    assert_eq!(stage.ui.screen().with(|screen| screen.page), Page::Cockpit);
-    stage.press(&["c"]);
-    assert_eq!(stage.ui.asked_text(), "half a tho");
-    stage.click_on("Ctrl+L");
-    assert!(!stage.ui.is_window_open());
-}
-
-#[test]
-fn a_tip_is_taken_by_key_and_by_click_and_goes_only_after_enter() {
-    let stage = Stage::new(150, 44, echo);
-    stage.ui.perform(Act::Go(Page::Money));
-    stage.press(&["c", "down", "down", "up", "down", "enter"]);
-    assert_eq!(stage.ui.asked_text(), "What did I spend most on?");
-    stage.press(&["ctrl+c"]);
-    stage.click_on("Which budgets are over?");
-    assert_eq!(stage.ui.asked_text(), "Which budgets are over?");
-    assert!(stage.sent("session/prompt").is_empty());
-    stage.press(&["enter"]);
-    stage.wait_for_the_end();
-    assert!(stage.last_prompt().ends_with("Which budgets are over?"));
-}
-
-const SIZES: [(u16, u16); 11] = [
-    (200, 60),
-    (120, 40),
-    (100, 30),
-    (99, 30),
-    (80, 24),
-    (60, 17),
-    (60, 16),
-    (40, 12),
-    (30, 10),
-    (12, 5),
-    (1, 1),
-];
-
-#[test]
-fn the_window_fits_every_size_with_and_without_a_proposal() {
-    let stage = Stage::new(200, 60, spend);
-    stage.press(&["c"]);
-    for has_proposal in [false, true] {
-        if has_proposal {
-            stage.ask("Coffee");
-            stage.wait_for_a_proposal();
-        }
-        for (width, height) in SIZES {
-            stage.app.resize(width, height);
-            stage.settle();
-            for act in [Act::NextPane, Act::Help, Act::Close, Act::Ask, Act::Ask] {
-                stage.ui.perform(act);
-                stage.app.render();
-            }
-            stage.settle();
-            let is_framed = width >= 60 && height >= 17;
-            if width >= 30 && height >= 10 {
-                stage.must_show(&["›"]);
-                assert_eq!(stage.shows("Ctrl+L close"), is_framed, "{width}x{height}\n{}", stage.app.text());
-            }
-            if is_framed {
-                stage.must_show(&["Claude Code, goes to Anthropic"]);
-            }
-            if has_proposal && height >= 10 && width >= 30 {
-                stage.must_show(&["? coffee", "4 USD"]);
-                assert!(stage.shows("Enter  save") || stage.shows("more below"), "{}", stage.app.text());
-            }
-        }
-    }
 }
 
 #[test]

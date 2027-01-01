@@ -419,7 +419,8 @@ fn the_list_of_tools_is_short_and_says_what_each_may_do() {
     assert!(size < 7_000, "{size}");
     assert!(TOOLS.iter().all(|tool| tool.about.chars().count() < 1_000));
     let in_life = tools(folder.path()).with_desk("/nowhere".into());
-    assert!(in_life.offered().all(|tool| tool.name != "waiting"));
+    let in_life: Vec<&str> = in_life.offered().map(|tool| tool.name).collect();
+    assert!(!in_life.contains(&"waiting") && in_life.contains(&"open_page"));
 }
 
 #[test]

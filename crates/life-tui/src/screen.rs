@@ -12,6 +12,7 @@ use crate::details::{self, Detail, Room};
 use crate::focus::{FocusPage, Stage};
 use crate::goals::{GoalsPage, OnGoal};
 use crate::habits::{HabitsPart, OnHabit, Shelf};
+use crate::key_row::How;
 use crate::keys::{Act, HelpLine, WIDTH_OF_HELP, WIDTH_OF_KEYS, Where, act_of_words, help_lines, keys_shown};
 use crate::list::{ListPlace, Scrolled, nested};
 use crate::mountains::{MountainsPage, OnBigGoal};
@@ -128,6 +129,15 @@ pub enum Cover {
     Nothing,
     Line,
     Window,
+}
+
+pub const LEAST_FOR_A_SIGN: i32 = 60;
+const KEY_OF_THE_WINDOW: &str = " Ctrl+L ";
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Sign {
+    pub text: String,
+    pub how: How,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -252,6 +262,7 @@ pub struct Screen {
     pub reminding: Option<Reminding>,
     pub waits: Option<Waits>,
     pub asking: Option<Asking>,
+    pub sign: Option<Sign>,
     pub tasks: TasksPage,
     pub calendar: CalendarPage,
     pub draft: Option<Draft>,
@@ -328,6 +339,7 @@ impl Screen {
             reminding: None,
             waits: None,
             asking: None,
+            sign: None,
             tasks: TasksPage::new(views, data_day),
             writing: None,
             writing_hint: None,
@@ -1667,6 +1679,21 @@ impl Screen {
         let mut end = area.right();
         if self.is_demo {
             end = canvas.right(end, area.y, "demo data", Ink::new(palette.warn)) - 2;
+        }
+        if let Some(sign) = self.sign.as_ref().filter(|_| canvas.area().width >= LEAST_FOR_A_SIGN) {
+            let (right, paper) = (end, palette.accent);
+            let key =
+                Area::new(end - KEY_OF_THE_WINDOW.len() as i32, area.y, KEY_OF_THE_WINDOW.len() as i32, 1);
+            canvas.fill(key, paper);
+            canvas.text(key.x, area.y, KEY_OF_THE_WINDOW, Ink::new(palette.on(paper)).bold());
+            let ink = match sign.how {
+                How::Warn => Ink::new(palette.warn).bold(),
+                How::Good => Ink::new(palette.good),
+                _ => Ink::new(palette.text),
+            };
+            end = canvas.right(key.x - 2, area.y, &sign.text, ink);
+            self.mark(Area::new(end, area.y, right - end, 1), Hit::Key(Act::Ask));
+            end -= 2;
         }
         if !self.pending_keys.is_empty() {
             end = canvas.right(end, area.y, &self.pending_keys, Ink::new(palette.accent).bold()) - 2;

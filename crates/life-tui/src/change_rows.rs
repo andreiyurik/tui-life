@@ -1,5 +1,5 @@
 use crate::theme::{Palette, Rgb};
-use life_tools::before_and_after::{BeforeAndAfter, Does};
+use life_tools::before_and_after::{APART, BeforeAndAfter, Does, Row};
 use opentui::prelude::*;
 
 const SIGN: u32 = 3;
@@ -31,6 +31,24 @@ fn width_of_names(width: i32) -> Option<u32> {
     }
 }
 
+fn between_its_parts(row: Row, room: i32) -> Vec<Row> {
+    let width = |text: &str| text.chars().count() as i32;
+    let mut rows = vec![Row { quiet: row.quiet, told: String::new() }];
+    for part in row.told.split(APART) {
+        let last = rows.len() - 1;
+        let Row { quiet, told } = &mut rows[last];
+        let gap = if told.is_empty() { "" } else { APART };
+        let is_first = told.is_empty() && quiet.is_empty();
+        if is_first || width(quiet) + width(told) + width(gap) + width(part) <= room {
+            told.push_str(gap);
+            told.push_str(part);
+        } else {
+            rows.push(Row { quiet: String::new(), told: part.to_owned() });
+        }
+    }
+    rows
+}
+
 pub fn rows_of(
     app: &App,
     palette: Palette,
@@ -59,7 +77,9 @@ pub fn rows_of(
         None => line.add(&name.grow(1.0).basis(0)),
     };
     let mut is_taken = names.is_none();
-    for row in told.rows.iter().filter(|row| !row.quiet.is_empty() || !row.told.is_empty()) {
+    let room = width - SIGN as i32 - names.unwrap_or_default() as i32 - 1;
+    let rows = told.rows.into_iter().flat_map(|row| between_its_parts(row, room));
+    for row in rows.filter(|row| !row.quiet.is_empty() || !row.told.is_empty()) {
         if is_taken {
             all.add(&line);
             line = View::new(app).row().shrink(0.0).child(&sign_of(""));
@@ -74,4 +94,20 @@ pub fn rows_of(
     }
     all.add(&line);
     all
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_line_of_a_change_breaks_between_its_parts() {
+        let row = |quiet: &str, told: &str| Row { quiet: quiet.to_owned(), told: told.to_owned() };
+        let all = row("new expense   ", "4 USD   food   account Cash");
+        let broken = [row("new expense   ", "4 USD   food"), row("", "account Cash")];
+        assert_eq!(between_its_parts(all.clone(), 30), broken);
+        assert_eq!(between_its_parts(all.clone(), 60), [all]);
+        let long = row("", "one very long part of a change   next");
+        assert_eq!(between_its_parts(long, 10), [row("", "one very long part of a change"), row("", "next")]);
+    }
 }

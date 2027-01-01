@@ -2,7 +2,7 @@ use crate::before_and_after::BeforeAndAfter;
 use crate::consent::{needs_consent, never_from_an_assistant};
 use crate::describe::before_and_after;
 use crate::outside::{self, Client, IN_THE_CHAT};
-use crate::person::{Answer, Person};
+use crate::person::{Answer, Person, View};
 use jiff::Zoned;
 use jiff::civil::Date;
 use life_core::action::{as_meant_or_told, one_star_a_day};
@@ -21,6 +21,9 @@ use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, PoisonError};
 
 pub const ONLY_OUTSIDE: &str = "waiting";
+const ONLY_IN_LIFE: &str = "open_page";
+pub const PAGES: &[&str] =
+    &["cockpit", "tasks", "calendar", "journal", "goals", "health", "money", "library", "review", "projects"];
 const MOST_LISTED: usize = 30;
 const MOST_FOUND: usize = 20;
 const WINDOW_IS_GONE: &str =
@@ -179,6 +182,20 @@ pub const TOOLS: &[Tool] = &[
         "What became of a change that waits for the person: saved, refused with their words, or still waiting. Without ref, all that wait.",
         || object(json!({ "ref": { "type": "string" } }), &[]),
     ),
+    reading(
+        ONLY_IN_LIFE,
+        "Open a page of Life on the person's screen, when they ask to see something. They see it at once, so tell only what matters on it.",
+        || {
+            object(
+                json!({
+                    "page": { "type": "string", "enum": PAGES },
+                    "day": { "type": "string", "description": "The day to show, like 2026-12-27: its month on money, its week on review" },
+                    "ref": { "type": "string", "description": "A record to choose on the page" },
+                }),
+                &["page"],
+            )
+        },
+    ),
 ];
 
 pub fn in_life() -> impl Iterator<Item = &'static Tool> {
@@ -239,7 +256,8 @@ impl Tools {
     }
 
     pub fn offered(&self) -> impl Iterator<Item = &'static Tool> {
-        TOOLS.iter().filter(|tool| self.person.is_none() || tool.name != ONLY_OUTSIDE)
+        let hidden = if self.person.is_some() { ONLY_OUTSIDE } else { ONLY_IN_LIFE };
+        TOOLS.iter().filter(move |tool| tool.name != hidden)
     }
 
     pub fn call(&self, name: &str, given: &Value) -> Result<String, String> {
@@ -406,11 +424,32 @@ impl Tools {
                 self.save(store, client, changes, day)
             }
             "undo" => self.undo(store, client, given),
+            ONLY_IN_LIFE => self.open_page(store, given),
             ONLY_OUTSIDE => {
                 let told = outside::told_of_waiting(store, text(given, "ref"), now.timestamp())?;
                 Ok(told.unwrap_or_else(|| "Nothing waits for the person.".to_owned()))
             }
             _ => Err(format!("there is no tool \"{name}\"")),
+        }
+    }
+
+    fn open_page(&self, store: &Store, given: &Value) -> Result<String, String> {
+        let person = self.person.as_ref().ok_or("only the assistant inside Life opens its pages")?;
+        let page = text(given, "page").unwrap_or_default().trim().to_lowercase();
+        if !PAGES.contains(&page.as_str()) {
+            return Err(format!("there is no page \"{page}\": use one of {}", PAGES.join(", ")));
+        }
+        let record = text(given, "ref").map(|reference| {
+            let kinds = schema::KINDS.iter().map(|kind| kind.name);
+            let kind = kinds.into_iter().find(|kind| store.record(kind, reference.trim()).is_some());
+            kind.map(|kind| (kind.to_owned(), reference.trim().to_owned()))
+                .ok_or_else(|| format!("there is no record with the ref \"{reference}\""))
+        });
+        let view = View { page: page.clone(), day: date(given, "day")?, record: record.transpose()? };
+        let said = person.request_wanted().map_err(window_is_gone)?.ok_or(NOT_WANTED_ANY_MORE)?;
+        match person.opens(&said, view).map_err(window_is_gone)? {
+            Answer::Saved(_) => Ok(format!("The person sees {page} now.")),
+            Answer::Refused(why) | Answer::Failed(why) => Err(format!("Not opened. {why}")),
         }
     }
 

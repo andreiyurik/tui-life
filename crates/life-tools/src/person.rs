@@ -1,4 +1,5 @@
 use crate::before_and_after::BeforeAndAfter;
+use jiff::civil::Date;
 use life_core::Change;
 use serde::{Deserialize, Serialize};
 
@@ -8,6 +9,13 @@ pub enum Answer {
     Saved(Vec<String>),
     Refused(String),
     Failed(String),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct View {
+    pub page: String,
+    pub day: Option<Date>,
+    pub record: Option<(String, String)>,
 }
 
 pub struct OpenCall {
@@ -21,5 +29,6 @@ pub trait Person: Send + Sync {
     fn looked(&self, what: &str);
     fn saved(&self, said: &str, shown: &[BeforeAndAfter]);
     fn took_back(&self, said: &str, told: &str);
+    fn opens(&self, said: &str, view: View) -> Result<Answer, String>;
     fn ask(&self, said: &str, changes: Vec<Change>, shown: Vec<BeforeAndAfter>) -> Result<Answer, String>;
 }
