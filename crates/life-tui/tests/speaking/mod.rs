@@ -371,3 +371,33 @@ fn a_voxtype_that_hangs_gives_the_line_back_after_two_seconds_and_the_draft_is_w
     stage.wait_for_the_end();
     assert_eq!(stage.sent("session/prompt").len(), 1);
 }
+
+#[test]
+fn the_final_dot_of_a_dictated_line_does_not_keep_life_from_understanding_it() {
+    for (said, is_understood) in [
+        ("Coffee 4.50.", true),
+        ("Call Anna tomorrow at 10:00.", true),
+        ("Coffee 4.50..", false),
+        ("Coffee. 4.50.", false),
+    ] {
+        let daemon = Daemon::ready();
+        let stage = beside(&daemon, (130, 40), echo);
+        let before = stage.count("transaction") + stage.count("entry");
+        stage.is_told(&daemon, said);
+        assert_eq!(stage.ui.asked_text(), said);
+        assert_eq!(stage.shows("Life understood"), is_understood, "{said}");
+        if is_understood {
+            stage.press(&["enter"]);
+            assert_eq!(stage.count("transaction") + stage.count("entry"), before + 1, "{said}");
+            assert!(stage.sent("session/prompt").is_empty());
+        }
+    }
+    let daemon = Daemon::ready();
+    let stage = beside(&daemon, (130, 40), echo);
+    stage.press(&["c"]);
+    for letter in "Coffee 4.50.".chars() {
+        stage.app.type_text(&letter.to_string());
+        stage.app.idle(Duration::from_millis(90));
+    }
+    assert!(!stage.shows("Life understood"), "a typed dot stays");
+}
