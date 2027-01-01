@@ -729,6 +729,10 @@ pub fn capitalized(text: &str) -> String {
 
 pub fn parse_amount(text: &str) -> Option<Decimal> {
     let text = text.replace([' ', '\u{a0}'], "");
+    let is_dot_before_comma = text.find('.').zip(text.rfind(',')).is_some_and(|(dot, comma)| dot < comma);
+    if is_dot_before_comma {
+        return text.replace('.', "").replace(',', ".").parse().ok();
+    }
     let groups_thousands =
         text.contains(',') && (text.contains('.') || text.split(',').skip(1).all(|group| group.len() == 3));
     let digits = if groups_thousands { text.replace(',', "") } else { text.replace(',', ".") };
