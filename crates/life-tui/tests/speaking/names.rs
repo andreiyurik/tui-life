@@ -53,9 +53,12 @@ fn another_name_stays_as_heard_and_tab_or_a_click_takes_the_one_from_life() {
                 stage.press(&["tab"]);
             }
             assert_eq!(stage.ui.asked_text(), "Call Marta tomorrow 10:00 with Marta");
+            stage.must_show(&["Tab  keep \"Marfa\", as heard"]);
+            stage.press(&["tab"]);
+            assert_eq!(stage.ui.asked_text(), "Call Marfa tomorrow 10:00 with Marta");
             stage.must_show(&["Tab  keep \"Martha\", as heard"]);
             stage.press(&["tab"]);
-            assert_eq!(stage.ui.asked_text(), "Call Marta tomorrow 10:00 with Martha");
+            assert_eq!(stage.ui.asked_text(), "Call Marfa tomorrow 10:00 with Martha");
             assert!(!stage.shows("as heard") && !stage.shows("from your Life"));
         }
     }
@@ -92,9 +95,8 @@ fn what_was_typed_by_hand_is_never_corrected_and_an_edited_name_is_no_longer_off
 fn tab_keeps_its_other_meanings_beside_a_corrected_name() {
     let (_daemon, stage) = after("Call Martha tomorrow 10:00", (130, 40), echo);
     assert_eq!(stage.ui.asked_text(), "Call Marta tomorrow 10:00");
-    stage.must_show(&["Life understood", "ask the assistant", "keep \"Martha\""]);
-    assert!(!stage.shows("Tab  ask the assistant"));
-    stage.press(&["tab"]);
+    stage.must_show(&["Life understood", "Tab  ask the assistant", "Ctrl+T  keep \"Martha\""]);
+    stage.press(&["ctrl+t"]);
     assert_eq!(stage.ui.asked_text(), "Call Martha tomorrow 10:00");
     stage.must_show(&["Tab  ask the assistant"]);
     stage.press(&["tab"]);
@@ -195,4 +197,51 @@ fn names_of_two_dictations_in_a_row_are_both_corrected() {
     assert_eq!(stage.ui.asked_text(), "Call Marta and Marta");
     stage.press(&["tab", "tab"]);
     assert_eq!(stage.ui.asked_text(), "Call Martha and Martha");
+}
+
+fn underlined_in(stage: &Stage) -> String {
+    let (drawn, (width, height)) = (stage.app.render(), stage.app.size());
+    let places =
+        (0..u32::from(height)).flat_map(|row| (0..u32::from(width)).map(move |column| (column, row)));
+    let cells = places.filter_map(|(column, row)| drawn.cell(column, row));
+    cells
+        .filter(|cell| cell.attributes.contains(opentui::prelude::Attributes::UNDERLINE))
+        .map(|cell| cell.symbol.as_str())
+        .collect()
+}
+
+#[test]
+fn the_word_that_the_sign_is_about_is_the_only_one_underlined() {
+    let (_daemon, stage) = after("Call Marfa for Martha", (130, 40), echo);
+    stage.must_show(&["Marta, from your Life"]);
+    assert_eq!(underlined_in(&stage), "Marfa");
+    stage.press(&["tab"]);
+    assert_eq!(underlined_in(&stage), "Marta");
+    stage.press(&["tab"]);
+    stage.must_show(&["keep \"Martha\""]);
+    assert_eq!(
+        (stage.ui.asked_text().as_str(), underlined_in(&stage).as_str()),
+        ("Call Marfa for Marta", "Marta")
+    );
+}
+
+#[test]
+fn a_name_never_takes_the_way_of_saving_a_returned_line_as_a_task() {
+    for key in ["ctrl+t", "ctrl+е"] {
+        let daemon = Daemon::ready();
+        let stage = beside(&daemon, (130, 40), echo);
+        std::fs::write(stage.folder.path().join(NOT_INSTALLED), "").unwrap();
+        stage.press(&["c"]);
+        stage.ask("Do nothing");
+        stage.must_show(&["Tab  save it as a task"]);
+        stage.is_told(&daemon, " with Marfa");
+        stage.must_show(&["Tab  save it as a task", "Ctrl+T  Marta, from your Life"]);
+        stage.press(&[key]);
+        assert_eq!(stage.ui.asked_text(), "Do nothing with Marta");
+        stage.press(&[key]);
+        assert_eq!(stage.ui.asked_text(), "Do nothing with Marfa");
+        let before = stage.count("entry");
+        stage.press(&["tab"]);
+        assert_eq!(stage.count("entry"), before + 1);
+    }
 }

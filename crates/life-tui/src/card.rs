@@ -48,7 +48,6 @@ struct Inner {
     rows_seen: Cell<i64>,
     reading_since: Cell<Option<Instant>>,
     drawn_at: Cell<Option<Instant>>,
-    is_tab_lent: Cell<bool>,
     is_enter_lent: Cell<bool>,
     is_escape_lent: Cell<bool>,
     enter_does: Cell<&'static str>,
@@ -77,7 +76,6 @@ impl ChangeCard {
             rows_seen: Cell::new(0),
             reading_since: Cell::new(None),
             drawn_at: Cell::new(None),
-            is_tab_lent: Cell::new(false),
             is_enter_lent: Cell::new(false),
             is_escape_lent: Cell::new(false),
             enter_does: Cell::new(""),
@@ -169,12 +167,6 @@ impl ChangeCard {
     pub fn offers_the_whole_text(&self) -> bool {
         self.0.purpose == Purpose::ToAgree
             && (self.0.is_whole.get() || self.0.shown.borrow().iter().any(BeforeAndAfter::is_shortened))
-    }
-
-    pub fn lend_tab(&self, is_lent: bool) {
-        if self.0.is_tab_lent.replace(is_lent) != is_lent && self.is_shown() {
-            self.tell_how_far();
-        }
     }
 
     pub fn lend_enter(&self, is_lent: bool) {
@@ -312,11 +304,6 @@ impl ChangeCard {
                 answers.extend([Piece { how, ..escape }, does]);
                 answers.extend([told(BETWEEN, How::Quiet), told(OR_SAY_WHY, How::Quiet)]);
             }
-            Purpose::Understood if self.0.is_tab_lent.get() => answers.push(Piece {
-                text: ASK_INSTEAD.to_owned(),
-                how: How::Quiet,
-                press: Some(Pressed::AskInstead),
-            }),
             Purpose::Understood => answers.extend(key("Tab", ASK_INSTEAD, Pressed::AskInstead)),
         }
         self.0.answers.update(|row| row.pieces = answers);
