@@ -12,10 +12,10 @@ use life_agent::keys::Keys;
 use life_agent::on_this_computer::{CAUTION_VARIABLE, DESK_VARIABLE};
 use life_agent::preferences::Preferences;
 use life_agent::session::{Ending, Link, Models, Report, Session, Trouble};
-use life_agent::talk::new_request;
-use life_core::caller::Caller;
+use life_agent::talk::memory::Memory;
+use life_agent::talk::queue::Request;
+use life_agent::talk::{Talk, new_request};
 use life_core::filter::Filter;
-use life_core::guide;
 use life_core::views::TasksView;
 use life_core::{Author, Change, Origin};
 use life_tools::outside::IN_THE_CHAT;
@@ -23,13 +23,15 @@ use life_tools::person::Answer;
 use opentui::prelude::*;
 use serde_json::Value;
 use std::cell::{Cell, RefCell};
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::Duration;
 
 const BETWEEN_PROVIDER_AND_MODEL: &str = " / ";
+const TALK_FOLDER: &str = "assistant";
+const BACK_IN_THE_LINE: &str = "What was not sent is in the line again";
 const TOOLS_ARGUMENT: &str = "tools";
 const PULSE: Duration = Duration::from_millis(120);
 pub(super) const TIME_TO_READ: Duration = Duration::from_millis(600);
@@ -82,10 +84,9 @@ pub(super) struct Chat {
     conversation: Cell<u64>,
     shown_at: Cell<Option<std::time::Instant>>,
     line: RefCell<Option<Line>>,
-    said: RefCell<Option<String>>,
+    is_ready: Cell<bool>,
     models: RefCell<Option<Models>>,
-    queued: RefCell<VecDeque<String>>,
-    topics_told: RefCell<BTreeSet<&'static str>>,
+    talk: RefCell<Talk>,
     proposals: RefCell<VecDeque<Proposal>>,
     preferences: RefCell<Preferences>,
     heard: Receiver<(u64, Heard)>,
@@ -93,8 +94,9 @@ pub(super) struct Chat {
 }
 
 impl Chat {
-    pub(super) fn new(app: &App, palette: Palette, folder: &Path) -> Self {
+    pub(super) fn new(app: &App, palette: Palette, folder: &Path, is_demo: bool) -> Self {
         let (tell, heard) = channel();
+        let memory = if is_demo { Memory::default() } else { Memory::in_folder(folder.join(TALK_FOLDER)) };
         Self {
             panel: ChatPanel::new(app, palette),
             is_open: Cell::new(false),
@@ -104,10 +106,9 @@ impl Chat {
             conversation: Cell::new(0),
             shown_at: Cell::new(None),
             line: RefCell::default(),
-            said: RefCell::default(),
+            is_ready: Cell::new(false),
             models: RefCell::default(),
-            queued: RefCell::default(),
-            topics_told: RefCell::default(),
+            talk: RefCell::new(Talk::with(memory)),
             proposals: RefCell::default(),
             preferences: RefCell::new(Preferences::load(folder)),
             heard,
@@ -148,11 +149,16 @@ impl Chat {
         self.phase.get() != Phase::Resting
     }
 
-    fn work_for(&self, said: Option<String>) {
+    fn answers_with(&self) -> String {
+        let preferences = self.preferences.borrow();
+        let agent = preferences.agent();
+        format!("{} {}", agent.id(), preferences.address(agent).unwrap_or_default()).trim_end().to_owned()
+    }
+
+    fn tell_the_desk_what_is_wanted(&self) {
         if let Some(line) = &*self.line.borrow() {
-            line.desk.work_for(said.as_deref());
+            line.desk.work_for(self.talk.borrow().queue().wanted());
         }
-        self.said.replace(said);
     }
 }
 
@@ -276,11 +282,18 @@ impl Ui {
         match order {
             None if !self.0.chat.proposals.borrow().is_empty() => {
                 self.0.chat.panel.add_mine(text);
+                self.0.chat.talk.borrow_mut().correct(text);
                 self.refuse(text);
             }
             None => self.send(text, text),
             Some(Order::Ask(message)) => self.send(text, message),
-            Some(Order::StartAgain) => self.start_again(),
+            Some(Order::StartAgain) => {
+                self.start_again();
+                let forgotten = self.0.chat.talk.borrow_mut().forget();
+                if let Err(error) = forgotten {
+                    self.complain(&format!("Could not delete the earlier talk: {error}"));
+                }
+            }
             Some(Order::Settings) => self.open_settings(),
             Some(Order::Agent(Some(agent))) => {
                 let mut preferences = self.0.chat.preferences.borrow_mut();
@@ -345,15 +358,28 @@ impl Ui {
         self.show_chat_state();
     }
 
-    fn end_session(&self) {
+    fn end_session(&self) -> Vec<Request> {
         let chat = &self.0.chat;
         chat.conversation.set(chat.conversation.get() + 1);
-        chat.work_for(None);
         chat.line.take();
-        chat.topics_told.take();
-        chat.queued.borrow_mut().clear();
+        chat.is_ready.set(false);
+        let never_sent = chat.talk.borrow_mut().leave_the_session();
         self.drop_proposals();
         self.enter(Phase::Resting);
+        never_sent
+    }
+
+    fn end_session_after(&self, problem: &str) {
+        let never_sent = self.end_session();
+        if never_sent.is_empty() {
+            self.0.chat.panel.add_fact(problem, Tone::Problem);
+            return;
+        }
+        self.0.chat.panel.add_fact(&format!("{problem}\n{BACK_IN_THE_LINE}"), Tone::Problem);
+        let typed = self.0.chat.panel.input.text();
+        let words = never_sent.into_iter().map(|request| request.shown);
+        let words: Vec<String> = words.chain((!typed.is_empty()).then_some(typed)).collect();
+        self.write_in_chat(&words.join("\n"));
     }
 
     fn drop_proposals(&self) {
@@ -364,38 +390,61 @@ impl Ui {
     }
 
     fn send(&self, shown: &str, message: &str) {
+        self.0.chat.talk.borrow_mut().ask(Request {
+            said: new_request(),
+            shown: shown.to_owned(),
+            message: message.to_owned(),
+            whereabouts: self.whereabouts(),
+            topic: self.0.screen.with(topic_of),
+        });
+        self.take_the_next_request();
+    }
+
+    fn take_the_next_request(&self) {
         let chat = &self.0.chat;
-        chat.panel.add_mine(shown);
-        let about = self.guide_to_this_page();
-        chat.queued.borrow_mut().push_back(format!("{}{about}\n\n{message}", self.whereabouts()));
-        if chat.line.borrow().is_none() {
-            self.start_session();
-        } else if !chat.is_busy() {
-            self.send_queued();
+        let started = chat.talk.borrow_mut().start_next().map(|request| request.shown.clone());
+        if let Some(shown) = started {
+            chat.panel.add_mine(&shown);
         }
-    }
-
-    fn guide_to_this_page(&self) -> String {
-        let topic = self.0.screen.with(topic_of);
-        let Some(topic) = topic.filter(|topic| self.0.chat.topics_told.borrow_mut().insert(topic)) else {
-            return String::new();
-        };
-        guide::topic(Caller::Tool, topic).map_or_else(
-            |_| String::new(),
-            |text| format!("\n\n[Life explains this page]\n{}\n[End of the explanation]", text.trim()),
-        )
-    }
-
-    fn send_queued(&self) {
-        let chat = &self.0.chat;
-        let texts: Vec<String> = chat.queued.borrow_mut().drain(..).collect();
-        chat.work_for((!texts.is_empty()).then(new_request));
-        if texts.is_empty() {
+        if chat.talk.borrow().queue().at_work().is_none() {
+            chat.tell_the_desk_what_is_wanted();
             self.enter(Phase::Resting);
-            return;
+        } else if chat.line.borrow().is_none() {
+            self.start_session();
+        } else if chat.is_ready.get() {
+            self.send_what_is_at_work();
         }
-        let is_sent = chat.line.borrow().as_ref().is_some_and(|line| line.session.prompt(&texts));
-        self.enter(if is_sent { Phase::Thinking } else { Phase::Resting });
+        self.show_status();
+    }
+
+    fn send_what_is_at_work(&self) {
+        let chat = &self.0.chat;
+        let prompt = chat.talk.borrow_mut().prompt(&chat.answers_with(), self.now().timestamp());
+        let said = chat.talk.borrow().queue().at_work().map(|request| request.said.clone());
+        let (Some(prompt), Some(said)) = (prompt, said) else { return };
+        self.keep_the_talk(&said);
+        chat.tell_the_desk_what_is_wanted();
+        self.enter(Phase::Thinking);
+        let is_sent = chat.line.borrow().as_ref().is_some_and(|line| line.session.prompt(&[prompt]));
+        if !is_sent {
+            self.hear_trouble(Trouble::Left(String::new()));
+        }
+    }
+
+    fn keep_the_talk(&self, said: &str) {
+        let kept = self.0.chat.talk.borrow().keep(said);
+        if let Err(error) = kept {
+            self.complain(&format!("Could not keep this talk for later: {error}"));
+        }
+    }
+
+    fn finish_the_request(&self) {
+        let chat = &self.0.chat;
+        let finished = chat.talk.borrow_mut().finish();
+        chat.tell_the_desk_what_is_wanted();
+        if let Some(finished) = finished {
+            self.keep_the_talk(&finished.said);
+        }
     }
 
     pub fn whereabouts(&self) -> String {
@@ -446,10 +495,7 @@ impl Ui {
             Ok(line) => {
                 chat.line.replace(Some(line));
             }
-            Err(problem) => {
-                self.end_session();
-                chat.panel.add_fact(&problem, Tone::Problem);
-            }
+            Err(problem) => self.end_session_after(&problem),
         }
     }
 
@@ -523,10 +569,12 @@ impl Ui {
                     self.prefer(&preferred);
                 }
                 self.suggest_orders(&chat.panel.input.text());
-                self.send_queued();
+                chat.is_ready.set(true);
+                self.take_the_next_request();
             }
             Report::Thinking => self.enter_if_busy(Phase::Thinking),
             Report::Said(text) => {
+                chat.talk.borrow_mut().hear(&text);
                 chat.panel.append_theirs(&text);
                 self.enter_if_busy(Phase::Writing);
             }
@@ -538,8 +586,12 @@ impl Ui {
                 chat.models.replace(Some(models));
                 self.show_chat_state();
             }
+            Report::ModelRefused(problem) => {
+                chat.panel.add_fact(&format!("The model stays as it was: {problem}"), Tone::Problem);
+            }
             Report::Finished(ending) => {
                 chat.panel.end_theirs();
+                self.finish_the_request();
                 self.drop_proposals();
                 let name = chat.agent().name();
                 match ending {
@@ -552,7 +604,7 @@ impl Ui {
                         chat.panel.add_fact(&format!("{name} declined to answer this"), Tone::Problem);
                     }
                 }
-                self.send_queued();
+                self.take_the_next_request();
             }
             Report::Failed(trouble) => self.hear_trouble(trouble),
         }
@@ -582,15 +634,15 @@ impl Ui {
             }
             Trouble::Left(last) => (format!("{} stopped: {last}", agent.name()), true),
         };
-        if is_over {
+        if is_over && was_busy {
+            self.end_session_after(&text);
+        } else if is_over {
             self.end_session();
-        } else {
-            chat.work_for(None);
+        } else if was_busy {
+            self.finish_the_request();
             self.drop_proposals();
-            self.enter(Phase::Resting);
-        }
-        if was_busy {
             chat.panel.add_fact(&text, Tone::Problem);
+            self.take_the_next_request();
         }
     }
 
@@ -598,11 +650,12 @@ impl Ui {
         let chat = &self.0.chat;
         match note {
             Note::Looked(what) => chat.panel.add_looked(&what),
-            Note::Saved { told, .. } => {
+            Note::Saved { said, told } => {
+                self.remember_what_was_saved(&said, &told);
                 chat.panel.add_fact(&checked(&told), Tone::Good);
                 self.refresh();
             }
-            Note::Asks { said, .. } if chat.said.borrow().as_ref() != Some(&said) => {
+            Note::Asks { said, .. } if chat.talk.borrow().queue().wanted() != Some(said.as_str()) => {
                 let _ = reply.send(&Answer::Refused(String::new()));
             }
             Note::Asks { said, changes, told } => {
@@ -642,6 +695,7 @@ impl Ui {
         );
         let answer = match saved {
             Ok(references) => {
+                self.remember_what_was_saved(&proposal.said, &proposal.told);
                 chat.panel.add_fact(&checked(&proposal.told), Tone::Good);
                 Answer::Saved(references)
             }
@@ -655,6 +709,11 @@ impl Ui {
         self.show_proposal();
     }
 
+    fn remember_what_was_saved(&self, said: &str, told: &[String]) {
+        self.0.chat.talk.borrow_mut().saved(said, told);
+        self.keep_the_talk(said);
+    }
+
     fn refuse(&self, said: &str) {
         let Some(proposal) = self.0.chat.proposals.borrow_mut().pop_front() else { return };
         if said.is_empty() {
@@ -666,13 +725,13 @@ impl Ui {
 
     fn stop_chat(&self) {
         let chat = &self.0.chat;
-        chat.queued.borrow_mut().clear();
+        chat.talk.borrow_mut().stop();
         if chat.phase.get() == Phase::Starting {
             self.end_session();
             chat.panel.add_fact("Stopped", Tone::Quiet);
             return;
         }
-        chat.work_for(None);
+        chat.tell_the_desk_what_is_wanted();
         if let Some(line) = &*chat.line.borrow() {
             line.session.stop();
         }
@@ -722,7 +781,12 @@ impl Ui {
             Phase::Thinking => "thinking",
             Phase::Writing => "writing",
         };
-        chat.panel.show_status(&format!("{} {does}", FRAMES[chat.frame.get()]), false);
+        let waiting = match chat.talk.borrow().queue().waiting().len() {
+            0 => String::new(),
+            1 => ", 1 waits".to_owned(),
+            count => format!(", {count} wait"),
+        };
+        chat.panel.show_status(&format!("{} {does}{waiting}", FRAMES[chat.frame.get()]), false);
     }
 
     fn show_chat_state(&self) {

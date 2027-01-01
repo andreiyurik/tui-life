@@ -102,6 +102,7 @@ pub enum Report {
     Said(String),
     Barred(String),
     Models(Models),
+    ModelRefused(String),
     Finished(Ending),
     Failed(Trouble),
 }
@@ -281,7 +282,10 @@ impl<R: Fn(Report)> Listener<R> {
             let details = error["data"]["details"].as_str().or(error["message"].as_str());
             Trouble::Problem(details.unwrap_or("unknown problem").to_owned())
         };
-        (self.report)(Report::Failed(trouble));
+        (self.report)(match (purpose, trouble) {
+            (Purpose::Choice, Trouble::Problem(problem)) => Report::ModelRefused(problem),
+            (_, trouble) => Report::Failed(trouble),
+        });
     }
 
     fn update(&mut self, update: &Value) {

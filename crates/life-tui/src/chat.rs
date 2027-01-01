@@ -15,7 +15,7 @@ const AFTER_LAYOUT: Duration = Duration::from_millis(40);
 const GAP_BEFORE_SCROLLBAR: u32 = 1;
 const MOST_INPUT_ROWS: u32 = 6;
 const LEAST_TALK_ROWS: i32 = 3;
-const INTRO: &str = "Ask about your data, or say what to change:\n\n  What should I focus on today?\n  How much did I spend on food?\n  Move this to Friday\n\nIt sees the line you have selected.";
+const INTRO: &str = "Ask about your data, or say what to change:\n\n  What should I focus on today?\n  How much did I spend on food?\n  Move this to Friday\n\nIt sees the line you have selected and remembers the last things you said here. /new forgets them.";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tone {
