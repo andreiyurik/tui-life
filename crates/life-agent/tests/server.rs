@@ -464,3 +464,15 @@ fn no_app_takes_the_name_of_the_assistant_in_life() {
     let origin = store.next_undo_origin().unwrap();
     assert_eq!(origin.from, "an app that calls itself The assistant in Life");
 }
+
+#[test]
+fn a_later_condition_for_asking_never_takes_an_earlier_one_away() {
+    let asks = |tools: Tools| {
+        tools.call("add", &json!({ "lines": ["Call Anna"] })).unwrap().starts_with("Waits for the person")
+    };
+    let folder = home();
+    let small = || tools(folder.path());
+    assert!(!asks(small().asking_always_when(|| false)));
+    assert!(asks(small().asking_always().asking_always_when(|| false)));
+    assert!(asks(small().asking_always_when(|| false).asking_always()));
+}

@@ -229,7 +229,8 @@ impl Tools {
     }
 
     pub fn asking_always_when(self, wanted: impl Fn() -> bool + Send + Sync + 'static) -> Self {
-        Self { asks_always: Box::new(wanted), ..self }
+        let before = self.asks_always;
+        Self { asks_always: Box::new(move || before() || wanted()), ..self }
     }
 
     pub fn offered(&self) -> impl Iterator<Item = &'static Tool> {
