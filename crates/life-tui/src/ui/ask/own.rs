@@ -1,6 +1,6 @@
 use super::Ui;
 use crate::ask::Tone;
-use crate::ui::talk::CHANGED_MEANWHILE;
+use crate::ui::talk::{CHANGED_MEANWHILE, Written};
 use life_agent::talk::new_request;
 use life_core::action::one_star_a_day;
 use life_core::capture::understood_alone;
@@ -17,6 +17,11 @@ pub(in crate::ui) struct Understood {
     shown: Vec<BeforeAndAfter>,
 }
 
+fn without_the_last_dot(text: &str) -> &str {
+    let text = text.trim_end();
+    text.strip_suffix('.').filter(|rest| !rest.ends_with('.')).unwrap_or(text)
+}
+
 impl Ui {
     pub(in crate::ui) fn understood(&self, text: &str) -> Option<Understood> {
         let talk = &self.0.talk;
@@ -25,6 +30,8 @@ impl Ui {
         if is_settled || has_mentions || self.is_a_returned_line() {
             return None;
         }
+        let is_spoken = talk.written.get() == Written::BySpeech;
+        let text = if is_spoken { without_the_last_dot(text) } else { text };
         let capture =
             self.0.screen.with(|screen| understood_alone(text, screen.data.today.day, &screen.data.known))?;
         let changes = one_star_a_day(&self.0.store.borrow(), capture.changes, self.today());

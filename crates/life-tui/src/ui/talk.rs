@@ -63,6 +63,7 @@ pub(super) enum Written {
     ByHand,
     TooFastForAHand,
     BySomethingElse,
+    BySpeech,
 }
 
 struct Proposal {
