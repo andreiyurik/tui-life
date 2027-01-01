@@ -443,7 +443,7 @@ impl Ui {
         if voice.thrown_away.take().is_some() {
             voice.line_before.take();
         }
-        voice.outcome.set(Some(reason));
+        voice.outcome.set(self.asked_text().trim().is_empty().then_some(reason));
         self.correct_what_was_said();
         self.0.talk.window.card.begin_to_read_again();
         self.show_the_voice();
@@ -456,6 +456,10 @@ impl Ui {
     pub(super) fn tell_beside_the_line(&self, told: &'static str) {
         self.0.voice.outcome.set(Some(told));
         self.show_hints();
+    }
+
+    pub(super) fn is_told_beside_the_line(&self, told: &str) -> bool {
+        self.0.voice.outcome.get() == Some(told)
     }
 
     pub(super) fn forget_what_the_voice_told(&self) {

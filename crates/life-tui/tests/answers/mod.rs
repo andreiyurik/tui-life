@@ -208,3 +208,21 @@ fn a_stopped_request_says_stopped_for_good() {
     let row = shown.lines().skip_while(|line| !line.contains("› think")).nth(1).unwrap();
     assert!(row.contains("Stopped") && !row.contains("in the line"), "{shown}");
 }
+
+#[test]
+fn a_heard_line_that_is_emptied_is_not_called_unheard() {
+    let daemon = Daemon::ready();
+    daemon.will_hear("What first today");
+    let stage = beside(&daemon, (130, 40), echo);
+    stage.press(&["c"]);
+    stage.app.press("space");
+    stage.app.idle(Duration::from_millis(60));
+    assert!(stage.app.wait_until(PATIENCE, || stage.shows("● Listening")));
+    stage.app.press("space");
+    stage.app.idle(Duration::from_millis(150));
+    stage.becomes_the_line("What first today");
+    wait_out_the_voice(&stage);
+    stage.press(&["ctrl+c"]);
+    assert!(stage.ui.asked_text().is_empty());
+    assert!(!stage.shows("Nothing was heard"), "{}", stage.app.text());
+}

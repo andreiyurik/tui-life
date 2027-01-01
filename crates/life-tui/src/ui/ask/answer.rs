@@ -2,7 +2,7 @@ use super::Ui;
 
 const YES: [&str; 6] = ["yes", "y", "ok", "okay", "да", "ок"];
 const NO: [&str; 2] = ["no", "нет"];
-pub(super) const ONLY_TYPED: &str = "Spoken or pasted words do not answer. Enter on the empty line does";
+const ONLY_TYPED: &str = "Spoken or pasted words do not answer. Enter on the empty line does";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Answered {
@@ -30,6 +30,13 @@ impl Ui {
 
     pub(in crate::ui) fn is_not_typed_by_hand(&self) {
         self.0.talk.is_typed_by_hand.set(false);
+    }
+
+    pub(super) fn forget_what_was_told_of_an_older_line(&self) {
+        let is_just_emptied = self.asked_text().is_empty() && self.is_told_beside_the_line(ONLY_TYPED);
+        if !is_just_emptied {
+            self.forget_what_the_voice_told();
+        }
     }
 
     pub(super) fn answer_with_the_line(&self, answer: Answered) {
