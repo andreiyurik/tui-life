@@ -822,3 +822,21 @@ fn the_review_names_a_still_goal_once_and_in_full() {
     assert_eq!(pane.matches("Ride across all Japan").count(), 1, "{pane}");
     assert!(stage.shows("still since 22 Nov"), "{pane}");
 }
+
+#[test]
+fn no_key_of_the_window_of_the_assistant_ends_the_victory_under_it() {
+    let stage = Stage::mountains((130, 40));
+    stage.press(&["ctrl+l"]);
+    stage.ui.perform(Act::Finish);
+    let was_celebrating = stage.is_celebrating();
+    for letter in (' '..='~').chain(['я']) {
+        stage.app.type_text(&letter.to_string());
+        assert_eq!(stage.ui.asked_text(), letter.to_string());
+        stage.app.press("backspace");
+    }
+    for key in ["enter", "left", "right", "shift+tab"] {
+        stage.app.press(key);
+    }
+    assert_eq!(stage.ui.asked_text(), "");
+    assert!(was_celebrating && stage.is_celebrating());
+}

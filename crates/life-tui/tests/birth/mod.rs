@@ -672,3 +672,24 @@ fn req_sign_014_a_small_window_tells_how_many_signs_are_hidden() {
     stage.click(&Hit::OnBigGoal(OnBigGoal::OnSign, "sail".to_owned()));
     assert!(!stage.shows(" more"), "{}", stage.app.text());
 }
+
+#[test]
+fn no_key_of_the_window_of_the_assistant_reaches_the_signs_under_it() {
+    let stage = sail((130, 40));
+    stage.click(&Hit::OnBigGoal(OnBigGoal::OnSign, "sail".to_owned()));
+    let before = stage.sign_tried();
+    assert!(before.is_some());
+    stage.press(&["ctrl+l"]);
+    for letter in (' '..='~').chain(['я']) {
+        stage.app.type_text(&letter.to_string());
+        assert_eq!(stage.ui.asked_text(), letter.to_string());
+        stage.app.press("backspace");
+    }
+    for key in ["enter", "left", "right", "shift+tab"] {
+        stage.app.press(key);
+    }
+    assert_eq!(stage.ui.asked_text(), "");
+    assert_eq!(stage.sign_tried(), before);
+    stage.press(&["ctrl+l", "right"]);
+    assert_ne!(stage.sign_tried(), before);
+}
