@@ -143,6 +143,20 @@ fn the_next_request_begins_only_after_every_call_of_the_stopped_one_has_ended() 
 }
 
 #[test]
+fn a_save_is_answered_only_after_the_window_has_heard_of_it() {
+    let folder = TempDir::new().unwrap();
+    let (notes, heard) = channel();
+    let desk = Desk::open(move |note, _| {
+        thread::sleep(Duration::from_millis(100));
+        notes.send(note).unwrap();
+    })
+    .unwrap();
+    desk.work_for(Some("one"));
+    tools(folder.path(), &desk).call("add", &add("Call Anna")).unwrap();
+    assert!(matches!(heard.try_recv(), Ok(Note::Saved { .. })), "the end of a turn could overtake the save");
+}
+
+#[test]
 fn a_window_that_closed_saves_nothing_more() {
     let folder = TempDir::new().unwrap();
     let (desk, _notes) = desk();
