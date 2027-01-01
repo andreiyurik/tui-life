@@ -30,7 +30,7 @@ pub enum Undone {
     Wholly,
 }
 
-const MORE: &str = "  ▸ more";
+const MORE: &str = "  ▸ more ";
 const STOPPED: &str = "Stopped";
 
 pub(super) struct Turn {
