@@ -229,6 +229,9 @@ impl Ui {
         self.look_before_a_key_acts();
         let is_in_a_burst = self.feel_the_burst();
         if self.0.voice.phase.get().is_busy() && self.0.voice.is_given_up.get() {
+            if key.kind == KeyEventKind::Repeat {
+                return false;
+            }
             return self.is_a_stray(key, is_in_a_burst);
         }
         if !self.is_voice_arriving() {
@@ -377,6 +380,7 @@ impl Ui {
             self.say(KEPT);
         } else {
             self.open_capture(Typing::New, &words);
+            self.0.typed_for_you.take();
         }
     }
 
@@ -415,6 +419,7 @@ impl Ui {
         let voice = &self.0.voice;
         self.look_before_a_key_acts();
         match (voice.phase.get(), &voice.orders) {
+            _ if voice.is_given_up.get() => {}
             (Phase::Listening, Some(orders)) => orders.stop(),
             (Phase::Silent, _) => self.start_to_speak(),
             _ => {}
@@ -434,6 +439,9 @@ impl Ui {
         let Some(orders) = voice.orders.as_ref().filter(|_| is_new && key.matches("space")) else {
             return false;
         };
+        if voice.is_given_up.get() {
+            return false;
+        }
         let is_ours = voice.file.borrow().is_some();
         match voice.phase.get() {
             Phase::Listening if is_ours => orders.stop(),

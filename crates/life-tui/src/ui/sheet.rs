@@ -42,7 +42,7 @@ enum Content {
 pub(super) struct Overlay {
     sheet: Custom<Sheet>,
     pub(super) input: Input,
-    secret: Input,
+    pub(super) secret: Input,
     content: RefCell<Option<Content>>,
     editing: RefCell<Option<(usize, usize)>>,
     trial: RefCell<Option<Session>>,

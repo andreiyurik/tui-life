@@ -53,6 +53,10 @@ impl Daemon {
         let named_so = self.folder().join("voxtype-daemon");
         symlink("/bin/sh", &named_so).unwrap();
         let process = Command::new(named_so).args(["-c", "read end"]).stdin(Stdio::piped()).spawn().unwrap();
+        let name = format!("/proc/{}/comm", process.id());
+        while fs::read_to_string(&name).unwrap().trim() != "voxtype-daemon" {
+            thread::sleep(Duration::from_millis(1));
+        }
         self.runs_as(process.id());
         self.process = Some(process);
         self.becomes("idle");
@@ -131,6 +135,12 @@ impl Stage {
         let found = frame.lines().zip(0..).find_map(|(row, y)| Some((row.split_once(words)?.0, y)));
         let (before, y) = found.unwrap_or_else(|| panic!("no {words:?} in\n{frame}"));
         (before.chars().count() as u16 + 1, y)
+    }
+
+    fn presses_without_a_pause(&self, keys: &[&str]) {
+        for key in keys {
+            self.app.press(key);
+        }
     }
 
     fn looks_away(&self, is_away: bool) {
@@ -572,7 +582,7 @@ fn words_land_where_the_cursor_stood_whatever_key_dictation_has() {
             stage.press(&["left"; 9]);
             stage.app.idle(Duration::from_secs(1));
             if is_before_the_signal {
-                stage.press(&[key, key]);
+                stage.presses_without_a_pause(&[key, key]);
             }
             stage.hears(&daemon);
             stage.press(&[key, key]);
@@ -605,10 +615,10 @@ fn words_for_an_answer_of_the_review_land_where_the_cursor_stood_too() {
     assert!(stage.ui.is_typing());
     stage.app.type_text("Buy ");
     stage.app.idle(Duration::from_secs(1));
-    stage.press(&["home"]);
+    stage.presses_without_a_pause(&["home"]);
     daemon.becomes("recording");
     thread::sleep(Duration::from_millis(60));
-    stage.press(&["home"]);
+    stage.presses_without_a_pause(&["home"]);
     stage.app.type_text("bread");
     stage.is_told_that_it_ended(&daemon);
     assert!(stage.shows("Buy bread"), "{}", stage.app.text());
@@ -745,4 +755,141 @@ fn a_silent_voxtype_wakes_the_interface_no_more_than_none() {
     let minute = Duration::from_secs(60);
     let (with, without) = (with.app.idle(minute), without.app.idle(minute));
     assert_eq!((with.frames, with.wakeups), (without.frames, without.wakeups));
+}
+
+#[test]
+fn a_recording_begun_with_space_that_never_ends_leaves_the_space_key_to_the_line() {
+    for (state, silence, asked) in
+        [("transcribing", 121, vec!["record start", "record stop"]), ("recording", 601, vec!["record start"])]
+    {
+        let daemon = Daemon::ready();
+        let stage = daemon.stage(Page::Tasks);
+        stage.app.wait_until(Duration::from_millis(60), || false);
+        stage.press(&["a", "space"]);
+        stage.waits_for("● Listening");
+        if state == "transcribing" {
+            fs::write(daemon.folder().join("refuses"), "").unwrap();
+            stage.press(&["space"]);
+            assert!(stage.app.wait_until(PATIENCE, || daemon.asked().len() == 2));
+            stage.writes(&daemon);
+        }
+        stage.app.idle(Duration::from_secs(silence));
+        assert!(stage.shows("voxtype does not answer"), "{}", stage.app.text());
+        for letter in "Buy milk now".chars() {
+            stage.app.idle(Duration::from_millis(120));
+            stage.app.type_text(&letter.to_string());
+        }
+        thread::sleep(Duration::from_millis(100));
+        assert_eq!(stage.ui.capture_text(), "Buy milk now", "{state}");
+        assert_eq!(daemon.asked(), asked, "{state}");
+    }
+}
+
+#[test]
+fn a_dictation_undoes_only_the_last_press_just_before_it() {
+    let daemon = Daemon::ready();
+    let stage = daemon.stage(Page::Tasks);
+    stage.press(&["a"]);
+    stage.app.type_text("Buy for Anna");
+    for _ in 0..9 {
+        stage.app.idle(Duration::from_millis(60));
+        stage.presses_without_a_pause(&["left"]);
+    }
+    stage.app.idle(Duration::from_millis(200));
+    stage.typed_by_voxtype(&daemon, "-");
+    assert_eq!(stage.ui.capture_text(), "Buy- for Anna");
+    for _ in 0..3 {
+        stage.app.idle(Duration::from_millis(60));
+        stage.presses_without_a_pause(&["left"]);
+    }
+    stage.typed_by_voxtype(&daemon, "+");
+    assert_eq!(stage.ui.capture_text(), "Bu+y- for Anna");
+}
+
+#[test]
+fn words_land_where_the_cursor_stood_in_a_field_of_a_form_too() {
+    let daemon = Daemon::ready();
+    let stage = daemon.stage(Page::Tasks);
+    stage.press(&["e", "tab", "end"]);
+    stage.app.idle(Duration::from_secs(1));
+    stage.presses_without_a_pause(&["home"]);
+    daemon.becomes("recording");
+    thread::sleep(Duration::from_millis(60));
+    stage.app.type_text(" today");
+    stage.is_told_that_it_ended(&daemon);
+    assert!(stage.shows("Back up the photos today"), "{}", stage.app.text());
+}
+
+#[test]
+fn every_field_for_typing_is_known_to_the_dictation() {
+    const KNOWN: [&str; 13] = [
+        "chat.rs input: Textarea",
+        "form.rs input: Input",
+        "ui.rs input: Input",
+        "ui/answers.rs text: Textarea",
+        "ui/birth.rs line: Input",
+        "ui/choose.rs input: Input",
+        "ui/find.rs input: Input",
+        "ui/health.rs line: Input",
+        "ui/sheet.rs input: Input",
+        "ui/sheet.rs secret: Input",
+        "ui/voice/cursor.rs Line(Input)",
+        "ui/writing.rs line: Input",
+        "ui/writing.rs text: Textarea",
+    ];
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let (mut folders, mut found) = (vec![root.clone()], Vec::new());
+    while let Some(folder) = folders.pop() {
+        for path in folder.read_dir().unwrap().map(|entry| entry.unwrap().path()) {
+            if path.is_dir() {
+                folders.push(path);
+                continue;
+            }
+            let name = path.strip_prefix(&root).unwrap().display().to_string();
+            for line in fs::read_to_string(&path).unwrap_or_default().lines() {
+                let field = line.trim().trim_start_matches("pub(super) ").trim_start_matches("pub ");
+                let field = field.trim_end_matches(',');
+                let is_field = [": Input", ": Textarea", "(Input)"].iter().any(|kind| field.ends_with(kind));
+                if is_field {
+                    found.push(format!("{name} {field}"));
+                }
+            }
+        }
+    }
+    found.sort();
+    assert_eq!(found, KNOWN, "give a new field to field_in_use in ui/voice/cursor.rs, then name it here");
+}
+
+#[test]
+fn kept_words_that_opened_a_line_come_back_after_escape() {
+    let daemon = Daemon::ready();
+    let stage = daemon.stage(Page::Tasks);
+    stage.looks_away(true);
+    daemon.becomes("recording");
+    thread::sleep(Duration::from_millis(60));
+    stage.app.type_text("Buy milk");
+    stage.is_told_that_it_ended(&daemon);
+    assert_eq!(stage.ui.capture_text(), "Buy milk");
+    stage.press(&["escape"]);
+    assert!(!stage.ui.is_typing());
+    stage.press(&["a", "up"]);
+    assert_eq!(stage.ui.capture_text(), "Buy milk");
+}
+
+#[test]
+fn a_held_key_acts_on_the_page_while_voxtype_hangs() {
+    let daemon = Daemon::ready();
+    let stage = daemon.stage(Page::Tasks);
+    stage.hears(&daemon);
+    stage.writes(&daemon);
+    stage.app.idle(Duration::from_secs(121));
+    stage.press(&["escape"]);
+    assert!(!stage.ui.is_typing());
+    let mut held = KeyEvent::from(KeyCode::Char('j'));
+    held.kind = opentui::input::KeyEventKind::Repeat;
+    for _ in 0..5 {
+        stage.app.event(Event::Key(held));
+    }
+    stage.is_told_that_it_ended(&daemon);
+    assert!(!stage.ui.is_typing(), "{}", stage.app.text());
 }
