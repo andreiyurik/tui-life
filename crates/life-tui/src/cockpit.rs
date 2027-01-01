@@ -21,6 +21,7 @@ pub enum OnCockpit {
     Another,
     Try(&'static str),
     StepTo(String),
+    Ask(&'static str),
 }
 
 #[derive(Default)]

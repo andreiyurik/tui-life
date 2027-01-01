@@ -108,6 +108,12 @@ impl Ui {
             (OnCockpit::Choose(task), _) => self.choose_the_one(&task),
             (OnCockpit::Try(example), _) => self.open_capture(Typing::New, example),
             (OnCockpit::StepTo(goal), _) => self.open_capture(Typing::Step(goal), ""),
+            (OnCockpit::Ask(question), _) => {
+                self.open_the_window();
+                if self.asked_text().is_empty() {
+                    self.write_in_the_line(question);
+                }
+            }
             (_, None) => {}
             (OnCockpit::Done, Some(main)) => self.finish_in_its_list(&main),
             (OnCockpit::Focus, Some(main)) => {
