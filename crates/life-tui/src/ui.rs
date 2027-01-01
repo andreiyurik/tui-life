@@ -91,6 +91,7 @@ use life_core::views::Views;
 use life_core::{Author, Change, Fields, Snapshot, Store, fields};
 use lists::Naming;
 use mountains::{LinkFor, told_link};
+use opentui::input::KeyEventKind;
 use opentui::keymap::{Binding, Disposer, Keymap, Layer, addons};
 use opentui::prelude::*;
 use projects::Files;
@@ -231,7 +232,6 @@ struct Inner {
     typed_for_you: RefCell<String>,
     left_line: RefCell<String>,
     is_left_line_told: Cell<bool>,
-    is_left_line_spoken: Cell<bool>,
     is_telling_left_line: Cell<bool>,
     across: Cell<i32>,
     anchor: Cell<Option<Anchor>>,
@@ -338,7 +338,6 @@ impl Ui {
             typed_for_you: RefCell::default(),
             left_line: RefCell::default(),
             is_left_line_told: Cell::new(false),
-            is_left_line_spoken: Cell::new(false),
             is_telling_left_line: Cell::new(false),
             across: Cell::new(1),
             anchor: Cell::new(None),
@@ -429,6 +428,12 @@ impl Ui {
 
         let ui = self.clone();
         app.on_key_capture(move |cx, key| {
+            if key.kind == KeyEventKind::Release {
+                ui.hear_a_key_let_go(key);
+                cx.stop_propagation();
+                cx.prevent_default();
+                return;
+            }
             if ui.is_taken_by_the_voice(key) {
                 cx.stop_propagation();
                 cx.prevent_default();
@@ -591,7 +596,9 @@ impl Ui {
         let ui = self.clone();
         app.on_terminal_focus(move |_, is_here| {
             ui.0.is_away.set(!is_here);
-            if is_here {
+            if !is_here {
+                ui.stop_when_the_key_is_out_of_sight();
+            } else {
                 ui.make_room_for_the_voice();
                 ui.look_again();
             }
@@ -930,7 +937,7 @@ impl Ui {
             Typing::Link(_) => told_link(text),
             _ => self.preview_of(text),
         };
-        let preview = self.told_by_the_voice(text).map_or(preview, str::to_owned);
+        let preview = self.told_by_the_voice(text).unwrap_or(preview);
         self.read_line(text, &preview);
         *self.0.preview.borrow_mut() = preview;
     }

@@ -97,7 +97,7 @@ impl Ui {
         }
     }
 
-    fn cursor_in_bytes(&self) -> usize {
+    pub(in crate::ui) fn cursor_in_bytes(&self) -> usize {
         let input = &self.0.talk.window.input;
         let at = input.buffer().cell_offset_to_byte_index(input.cursor_offset());
         at.unwrap_or_else(|_| input.text().len())

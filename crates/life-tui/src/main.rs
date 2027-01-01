@@ -15,6 +15,7 @@ use life_tui::pixels::Squares;
 use life_tui::theme::Palette;
 use life_tui::ui::{Assistant, Options, Ui};
 use life_tui::voxtype::Voxtype;
+use opentui::native::KittyKeyboard;
 use opentui::prelude::{App, AppOptions};
 use std::env;
 use std::error::Error;
@@ -97,7 +98,9 @@ fn run(arguments: &Arguments) -> Result<(), Box<dyn Error>> {
             Store::open(location.root, &location.device)?
         }
     };
-    let app = App::new(AppOptions::default().with_title("Life"))?;
+    let mut look = AppOptions::default().with_title("Life");
+    look.host.terminal.kitty_keyboard = look.host.terminal.kitty_keyboard | KittyKeyboard::EVENT_TYPES;
+    let app = App::new(look)?;
     let state = demo_folder.as_ref().map_or_else(state_folder, |folder| folder.path().into());
     let options = Options {
         clock: Box::new(Zoned::now),

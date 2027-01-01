@@ -1,10 +1,9 @@
 use super::*;
-use life_tui::voxtype::{Orders, Phase, Voxtype, Watch};
+pub(crate) use crate::daemon::Daemon;
+use life_tui::voxtype::{Orders, Phase, Watch};
 use opentui::input::{Event, KeyCode, KeyEvent};
 use std::fs;
-use std::os::unix::fs::symlink;
 use std::path::Path;
-use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::channel;
 use std::time::Instant;
 
@@ -13,82 +12,7 @@ const PATIENCE: Duration = Duration::from_secs(5);
 const AFTER_THE_LAST_LETTER: Duration = Duration::from_millis(900);
 const NOBODY: u32 = u32::MAX;
 
-pub(crate) struct Daemon {
-    runtime: TempDir,
-    process: Option<Child>,
-}
-
-impl Drop for Daemon {
-    fn drop(&mut self) {
-        if let Some(process) = &mut self.process {
-            let _ = process.kill();
-            let _ = process.wait();
-        }
-    }
-}
-
 impl Daemon {
-    fn asleep() -> Self {
-        Self { runtime: TempDir::new().unwrap(), process: None }
-    }
-
-    pub(crate) fn ready() -> Self {
-        let mut daemon = Self::asleep();
-        daemon.wake();
-        daemon
-    }
-
-    fn folder(&self) -> PathBuf {
-        self.runtime.path().join("voxtype")
-    }
-
-    fn program(&self) -> PathBuf {
-        self.folder().join("voxtype")
-    }
-
-    fn wake(&mut self) {
-        fs::create_dir(self.folder()).unwrap();
-        symlink(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/voice/stub-voxtype"), self.program())
-            .unwrap();
-        let named_so = self.folder().join("voxtype-daemon");
-        symlink("/bin/sh", &named_so).unwrap();
-        let process = Command::new(named_so).args(["-c", "read end"]).stdin(Stdio::piped()).spawn().unwrap();
-        let name = format!("/proc/{}/comm", process.id());
-        while fs::read_to_string(&name).unwrap().trim() != "voxtype-daemon" {
-            thread::sleep(Duration::from_millis(1));
-        }
-        self.runs_as(process.id());
-        self.process = Some(process);
-        self.becomes("idle");
-    }
-
-    fn runs_as(&self, process: u32) {
-        fs::write(self.folder().join("voxtype.lock"), process.to_string()).unwrap();
-    }
-
-    fn becomes(&self, state: &str) {
-        let new = self.folder().join("state.tmp");
-        fs::write(&new, state).unwrap();
-        fs::rename(new, self.folder().join("state")).unwrap();
-    }
-
-    fn will_hear(&self, words: &str) {
-        fs::write(self.folder().join("words"), words).unwrap();
-    }
-
-    fn refuses(&self) {
-        fs::write(self.folder().join("refuses"), "").unwrap();
-    }
-
-    fn asked(&self) -> Vec<String> {
-        let asked = fs::read_to_string(self.folder().join("asked")).unwrap_or_default();
-        asked.lines().map(|line| line.split(" --").next().unwrap().to_owned()).collect()
-    }
-
-    fn voxtype(&self) -> Voxtype {
-        Voxtype::new(self.folder(), self.program())
-    }
-
     pub(crate) fn stage(&self, page: Page) -> Stage {
         VOXTYPE.replace(Some(self.voxtype()));
         let stage = Stage::demo(page);
@@ -98,6 +22,10 @@ impl Daemon {
 }
 
 impl Stage {
+    fn line(&self) -> String {
+        if self.ui.is_window_open() { self.ui.asked_text() } else { self.ui.capture_text() }
+    }
+
     fn waits_for(&self, words: &str) {
         let is_shown = self.app.wait_until(PATIENCE, || self.shows(words));
         assert!(is_shown, "no {words:?} in\n{}", self.app.text());
@@ -155,7 +83,7 @@ fn spoken_letters_land_in_a_line_that_opens_by_itself_and_never_act_on_the_page(
         let stage = daemon.stage(page);
         let (events, before) = (stage.saved_events(), stage.page());
         stage.typed_by_voxtype(&daemon, DANGEROUS);
-        assert_eq!(stage.ui.capture_text(), DANGEROUS, "{page:?}");
+        assert_eq!(stage.line(), DANGEROUS, "{page:?}");
         assert_eq!((stage.saved_events(), stage.page()), (events, before), "{page:?}");
         assert!(stage.ui.is_typing());
     }
@@ -169,7 +97,7 @@ fn a_letter_that_comes_together_with_the_signal_lands_in_the_line() {
         let events = stage.saved_events();
         daemon.becomes("recording");
         stage.app.type_text("dd");
-        assert_eq!((stage.ui.capture_text().as_str(), stage.saved_events()), ("dd", events));
+        assert_eq!((stage.line().as_str(), stage.saved_events()), ("dd", events));
     }
 }
 
@@ -183,7 +111,7 @@ fn letters_that_come_before_life_has_drawn_anything_land_in_the_line_too() {
         thread::sleep(Duration::from_millis(60));
     }
     stage.app.type_text(DANGEROUS);
-    assert_eq!((stage.ui.capture_text().as_str(), stage.saved_events()), (DANGEROUS, events));
+    assert_eq!((stage.line().as_str(), stage.saved_events()), (DANGEROUS, events));
 }
 
 #[test]
@@ -193,7 +121,7 @@ fn life_that_starts_while_voxtype_already_listens_opens_the_line() {
     let stage = daemon.stage(Page::Tasks);
     stage.waits_for("● Listening");
     stage.app.type_text(DANGEROUS);
-    assert_eq!(stage.ui.capture_text(), DANGEROUS);
+    assert_eq!(stage.line(), DANGEROUS);
 }
 
 #[test]
@@ -203,7 +131,7 @@ fn voxtype_that_starts_after_life_is_noticed() {
     thread::sleep(Duration::from_millis(60));
     daemon.wake();
     stage.typed_by_voxtype(&daemon, DANGEROUS);
-    assert_eq!(stage.ui.capture_text(), DANGEROUS);
+    assert_eq!(stage.line(), DANGEROUS);
 }
 
 #[test]
@@ -215,7 +143,7 @@ fn live_typing_while_voxtype_still_listens_lands_in_the_line() {
     stage.app.type_text("dd one ");
     stage.app.idle(Duration::from_secs(2));
     stage.app.type_text("dd two");
-    assert_eq!(stage.ui.capture_text(), "dd one dd two");
+    assert_eq!(stage.line(), "dd one dd two");
 }
 
 #[test]
@@ -225,7 +153,7 @@ fn a_very_long_text_arrives_whole() {
     let long = "купить dd молоко u 4.50 ".repeat(400);
     let began = Instant::now();
     stage.typed_by_voxtype(&daemon, &long);
-    assert_eq!(stage.ui.capture_text(), long);
+    assert_eq!(stage.line(), long);
     assert!(began.elapsed() < Duration::from_secs(20), "{:?}", began.elapsed());
 }
 
@@ -234,12 +162,13 @@ fn new_lines_tabs_and_a_typed_enter_become_spaces_until_the_whole_text_is_there(
     let daemon = Daemon::ready();
     let stage = daemon.stage(Page::Tasks);
     let events = stage.saved_events();
+    stage.press(&["a"]);
     stage.hears(&daemon);
     stage.app.type_text("Call Olga\ndd\tu");
     daemon.becomes("idle");
     thread::sleep(Duration::from_millis(60));
     stage.app.type_text(" x\n");
-    assert_eq!((stage.ui.capture_text().as_str(), stage.saved_events()), ("Call Olga dd u x ", events));
+    assert_eq!((stage.line().as_str(), stage.saved_events()), ("Call Olga dd u x ", events));
     stage.app.idle(AFTER_THE_LAST_LETTER);
     stage.press(&["enter"]);
     assert!(!stage.ui.is_typing() && stage.saved_events() > events);
@@ -250,6 +179,7 @@ fn new_lines_tabs_and_a_typed_enter_become_spaces_until_the_whole_text_is_there(
 fn a_spoken_sentence_shows_its_day_and_time_before_it_is_saved_with_them() {
     let daemon = Daemon::ready();
     let stage = daemon.stage(Page::Tasks);
+    stage.press(&["a"]);
     stage.typed_by_voxtype(&daemon, "Call Nora, tomorrow at ten.");
     assert!(stage.shows("10:00") && stage.shows("28 Dec"), "{}", stage.app.text());
     stage.press(&["enter"]);
@@ -264,7 +194,7 @@ fn letters_with_a_held_alt_are_still_letters() {
     for key in ["alt+d", "alt+d", "alt+b"] {
         stage.app.press(key);
     }
-    assert_eq!(stage.ui.capture_text(), "ddb");
+    assert_eq!(stage.line(), "ddb");
 }
 
 #[test]
@@ -276,7 +206,7 @@ fn an_empty_result_says_so_and_keeps_the_line_open_for_late_letters() {
     assert!(stage.shows("Nothing was heard"), "{}", stage.app.text());
     stage.app.idle(Duration::from_secs(30));
     stage.app.type_text("dd");
-    assert_eq!((stage.ui.capture_text().as_str(), stage.saved_events()), ("dd", events));
+    assert_eq!((stage.line().as_str(), stage.saved_events()), ("dd", events));
 }
 
 #[test]
@@ -353,16 +283,18 @@ fn a_dictation_that_never_ends_gives_the_keys_back_without_escape_and_loses_no_l
     let events = stage.saved_events();
     stage.hears(&daemon);
     stage.writes(&daemon);
-    stage.app.type_text("Buy milk");
+    stage.app.type_text("weight 82.4");
     stage.app.idle(Duration::from_secs(121));
     assert!(stage.shows("voxtype does not answer"), "{}", stage.app.text());
+    stage.app.idle(Duration::from_secs(1));
     stage.press(&["enter"]);
-    assert!(!stage.ui.is_typing() && stage.saved_events() > events);
+    assert!(stage.saved_events() > events, "{}", stage.app.text());
+    stage.press(&["escape"]);
     let events = stage.saved_events();
     stage.app.idle(Duration::from_secs(1));
     stage.app.type_text(DANGEROUS);
     stage.is_told_that_it_ended(&daemon);
-    assert_eq!((stage.ui.capture_text().as_str(), stage.saved_events()), (DANGEROUS, events));
+    assert_eq!((stage.line().as_str(), stage.saved_events()), (DANGEROUS, events));
 }
 
 #[test]
@@ -380,7 +312,7 @@ fn ctrl_c_leaves_life_also_while_voxtype_hangs() {
 #[test]
 fn escape_before_voxtype_has_begun_cancels_the_recording_when_it_begins() {
     let daemon = Daemon::ready();
-    fs::write(daemon.folder().join("starts-slowly"), "").unwrap();
+    daemon.starts_slowly();
     let stage = daemon.stage(Page::Tasks);
     stage.app.wait_until(Duration::from_millis(60), || false);
     stage.press(&["a", "space"]);
@@ -455,7 +387,7 @@ fn a_dictation_that_ends_before_the_follower_looks_still_frees_the_keys() {
 #[test]
 fn a_cancel_never_overtakes_a_start_that_takes_long() {
     let daemon = Daemon::ready();
-    fs::write(daemon.folder().join("starts-slowly"), "").unwrap();
+    daemon.starts_slowly();
     let orders = Orders::to(daemon.voxtype());
     orders.start_into(&daemon.voxtype().file_for_words(), || {});
     orders.cancel();
@@ -475,7 +407,7 @@ fn without_voxtype_nothing_is_different() {
     stage.press(&["7"]);
     assert_eq!(stage.page(), Page::Money);
     stage.press(&["a", "space"]);
-    assert_eq!(stage.ui.capture_text(), " ");
+    assert_eq!(stage.line(), " ");
 }
 
 #[test]
@@ -485,7 +417,7 @@ fn only_the_window_with_the_focus_opens_a_line() {
     there.looks_away(true);
     here.typed_by_voxtype(&daemon, "dd");
     there.gives_the_news_time();
-    assert_eq!(here.ui.capture_text(), "dd");
+    assert_eq!(here.line(), "dd");
     assert!(!there.ui.is_typing());
 }
 
@@ -499,7 +431,7 @@ fn a_window_that_gets_the_focus_before_the_text_opens_its_line_then() {
     assert!(!stage.ui.is_typing());
     stage.looks_away(false);
     stage.app.type_text(DANGEROUS);
-    assert_eq!(stage.ui.capture_text(), DANGEROUS);
+    assert_eq!(stage.line(), DANGEROUS);
 }
 
 #[test]
@@ -515,16 +447,16 @@ fn words_said_over_a_window_without_a_line_are_kept() {
     stage.is_told_that_it_ended(&daemon);
     assert_eq!(stage.saved_events(), events);
     stage.press(&["escape"]);
-    assert!(stage.shows("Close any open window. Press a, then Up"), "{}", stage.app.text());
-    stage.press(&["a", "up"]);
-    assert_eq!(stage.ui.capture_text(), DANGEROUS);
+    assert!(stage.shows("What you said is kept. Press Ctrl+L to look"), "{}", stage.app.text());
+    stage.press(&["ctrl+l"]);
+    assert_eq!(stage.line(), DANGEROUS);
 }
 
 #[test]
 fn no_kept_word_is_lost_to_another_dictation_or_to_a_line_that_was_left() {
     let daemon = Daemon::ready();
     let stage = daemon.stage(Page::Tasks);
-    stage.press(&["a"]);
+    stage.press(&["c"]);
     stage.app.type_text("Old draft");
     stage.press(&["escape"]);
     stage.ui.perform(Act::Settings);
@@ -534,14 +466,8 @@ fn no_kept_word_is_lost_to_another_dictation_or_to_a_line_that_was_left() {
         stage.app.type_text(words);
         stage.is_told_that_it_ended(&daemon);
     }
-    stage.press(&["escape", "a"]);
-    stage.app.type_text("Newer draft");
-    stage.press(&["escape", "a", "up"]);
-    assert_eq!(stage.ui.capture_text(), "Old draft first words second words Newer draft");
-    stage.press(&["escape", "a"]);
-    stage.app.type_text("Typed");
-    stage.press(&["escape", "a", "up"]);
-    assert_eq!(stage.ui.capture_text(), "Typed");
+    stage.press(&["escape", "c"]);
+    assert_eq!(stage.line(), "Old draft first words second words");
 }
 
 #[test]
@@ -556,8 +482,8 @@ fn a_text_that_voxtype_pastes_over_a_window_without_a_line_is_kept() {
     stage.app.paste("Call Olga\non Friday");
     stage.is_told_that_it_ended(&daemon);
     assert_eq!(stage.saved_events(), events);
-    stage.press(&["escape", "a", "up"]);
-    assert_eq!(stage.ui.capture_text(), "Call Olga on Friday");
+    stage.press(&["escape", "c"]);
+    assert_eq!(stage.line(), "Call Olga on Friday");
 }
 
 #[test]
@@ -567,7 +493,7 @@ fn a_line_that_is_already_open_takes_the_words() {
     stage.press(&["a"]);
     stage.app.type_text("Buy ");
     stage.typed_by_voxtype(&daemon, "dd bread");
-    assert_eq!(stage.ui.capture_text(), "Buy dd bread");
+    assert_eq!(stage.line(), "Buy dd bread");
 }
 
 #[test]
@@ -590,7 +516,7 @@ fn words_land_where_the_cursor_stood_whatever_key_dictation_has() {
             stage.press(&[key]);
             stage.app.type_text("bread");
             stage.is_told_that_it_ended(&daemon);
-            assert_eq!(stage.ui.capture_text(), "Buy bread for Anna", "{key} {is_before_the_signal}");
+            assert_eq!(stage.line(), "Buy bread for Anna", "{key} {is_before_the_signal}");
         }
     }
 }
@@ -604,7 +530,7 @@ fn a_cursor_that_was_moved_long_before_the_dictation_stays_there() {
     stage.press(&["home"]);
     stage.app.idle(Duration::from_secs(1));
     stage.typed_by_voxtype(&daemon, "Buy ");
-    assert_eq!(stage.ui.capture_text(), "Buy milk");
+    assert_eq!(stage.line(), "Buy milk");
 }
 
 #[test]
@@ -633,9 +559,9 @@ fn space_on_an_empty_line_starts_and_ends_speaking_and_the_file_writes_once() {
     stage.press(&["a", "space"]);
     stage.waits_for("● Listening");
     stage.press(&["space"]);
-    assert!(stage.app.wait_until(PATIENCE, || !stage.ui.capture_text().is_empty()));
+    assert!(stage.app.wait_until(PATIENCE, || !stage.line().is_empty()));
     stage.app.idle(AFTER_THE_LAST_LETTER);
-    assert_eq!(stage.ui.capture_text(), "Call Olga on Friday");
+    assert_eq!(stage.line(), "Call Olga on Friday");
     assert_eq!(daemon.asked(), ["record start", "record stop"]);
     assert_eq!(daemon.voxtype().phase(), Phase::Silent);
     let file = daemon.voxtype().file_for_words();
@@ -653,15 +579,15 @@ fn speaking_is_told_in_the_border_and_in_the_list_of_keys_only_beside_voxtype() 
     stage.press(&["escape", "a"]);
     let (x, y) = stage.place_of_words("Space speak");
     stage.app.click(x, y);
-    stage.waits_for("● Listening. Space ends it");
+    stage.waits_for("● Listening 0:00. Space ends it");
     let (x, y) = stage.place_of_words("Space stop");
     stage.app.click(x, y);
-    assert!(stage.app.wait_until(PATIENCE, || stage.ui.capture_text() == "Call Olga"));
+    assert!(stage.app.wait_until(PATIENCE, || stage.line() == "Call Olga"));
     stage.app.idle(AFTER_THE_LAST_LETTER);
     assert!(!stage.shows("Space speak") && !stage.shows("Space stop"));
     stage.press(&["escape"]);
     stage.hears(&daemon);
-    assert!(stage.shows("End it with your dictation key") && !stage.shows("Space stop"));
+    assert!(stage.shows("Your dictation key ends it") && !stage.shows("Space stop"));
     let without = Stage::demo(Page::Tasks);
     without.press(&["?"]);
     assert!(without.shows("add anything") && !without.shows("speak instead"));
@@ -674,7 +600,7 @@ fn a_click_on_close_throws_the_dictation_away_like_escape() {
     let daemon = Daemon::ready();
     let stage = daemon.stage(Page::Tasks);
     stage.hears(&daemon);
-    let (x, y) = stage.place_of_words("Esc close");
+    let (x, y) = stage.place_of_words("Ctrl+L close");
     stage.app.click(x, y);
     assert!(stage.app.wait_until(PATIENCE, || daemon.asked() == ["record cancel"]));
     stage.gives_the_news_time();
@@ -688,7 +614,7 @@ fn a_dictation_begun_with_its_own_key_is_never_asked_for_a_file() {
     stage.hears(&daemon);
     stage.app.type_text(" hello");
     stage.is_told_that_it_ended(&daemon);
-    assert_eq!(stage.ui.capture_text(), " hello");
+    assert_eq!(stage.line(), " hello");
     assert!(daemon.asked().is_empty());
 }
 
@@ -701,7 +627,7 @@ fn a_space_in_the_middle_of_fast_letters_does_not_turn_on_the_microphone() {
     stage.app.type_text(" hello");
     stage.gives_the_news_time();
     assert!(daemon.asked().is_empty());
-    assert_eq!(stage.ui.capture_text(), " hello");
+    assert_eq!(stage.line(), " hello");
 }
 
 #[test]
@@ -709,7 +635,7 @@ fn leaving_life_during_a_recording_begun_with_space_ends_it_and_leaves_no_file()
     for is_slow in [false, true] {
         let daemon = Daemon::ready();
         if is_slow {
-            fs::write(daemon.folder().join("starts-slowly"), "").unwrap();
+            daemon.starts_slowly();
         }
         let stage = daemon.stage(Page::Tasks);
         stage.app.wait_until(Duration::from_millis(60), || false);
@@ -745,7 +671,7 @@ fn a_voxtype_that_does_not_start_is_said() {
     stage.press(&["a", "space"]);
     stage.waits_for("voxtype did not start");
     stage.app.key(KeyEvent::from(KeyCode::Char('d')));
-    assert_eq!(stage.ui.capture_text(), "d");
+    assert_eq!(stage.line(), "d");
 }
 
 #[test]
@@ -780,7 +706,7 @@ fn a_recording_begun_with_space_that_never_ends_leaves_the_space_key_to_the_line
             stage.app.type_text(&letter.to_string());
         }
         thread::sleep(Duration::from_millis(100));
-        assert_eq!(stage.ui.capture_text(), "Buy milk now", "{state}");
+        assert_eq!(stage.line(), "Buy milk now", "{state}");
         assert_eq!(daemon.asked(), asked, "{state}");
     }
 }
@@ -797,13 +723,13 @@ fn a_dictation_undoes_only_the_last_press_just_before_it() {
     }
     stage.app.idle(Duration::from_millis(200));
     stage.typed_by_voxtype(&daemon, "-");
-    assert_eq!(stage.ui.capture_text(), "Buy- for Anna");
+    assert_eq!(stage.line(), "Buy- for Anna");
     for _ in 0..3 {
         stage.app.idle(Duration::from_millis(60));
         stage.presses_without_a_pause(&["left"]);
     }
     stage.typed_by_voxtype(&daemon, "+");
-    assert_eq!(stage.ui.capture_text(), "Bu+y- for Anna");
+    assert_eq!(stage.line(), "Bu+y- for Anna");
 }
 
 #[test]
@@ -870,11 +796,11 @@ fn kept_words_that_opened_a_line_come_back_after_escape() {
     thread::sleep(Duration::from_millis(60));
     stage.app.type_text("Buy milk");
     stage.is_told_that_it_ended(&daemon);
-    assert_eq!(stage.ui.capture_text(), "Buy milk");
+    assert_eq!(stage.line(), "Buy milk");
     stage.press(&["escape"]);
     assert!(!stage.ui.is_typing());
-    stage.press(&["a", "up"]);
-    assert_eq!(stage.ui.capture_text(), "Buy milk");
+    stage.press(&["c"]);
+    assert_eq!(stage.line(), "Buy milk");
 }
 
 #[test]

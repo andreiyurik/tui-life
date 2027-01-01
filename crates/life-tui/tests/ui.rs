@@ -36,6 +36,7 @@ mod back;
 mod birth;
 mod cockpit;
 mod countdowns;
+mod daemon;
 mod daylight;
 mod find;
 mod goals;

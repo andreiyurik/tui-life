@@ -1,9 +1,11 @@
 mod about;
 mod asking;
 mod covered;
+mod daemon;
 mod first_answer;
 mod preview;
 mod returned;
+mod speaking;
 
 use jiff::civil::{Date, date};
 use jiff::tz::TimeZone;
@@ -25,6 +27,7 @@ use life_tui::pixels::Squares;
 use life_tui::screen::RowId;
 use life_tui::theme::Palette;
 use life_tui::ui::{Assistant, Options, Ui};
+use life_tui::voxtype::Voxtype;
 use opentui::testing::TestApp;
 use serde_json::{Value, json};
 use std::cell::RefCell;
@@ -40,6 +43,10 @@ use tempfile::TempDir;
 
 const TODAY: Date = date(2026, 12, 27);
 const PATIENCE: Duration = Duration::from_secs(5);
+
+thread_local! {
+    static VOXTYPE: RefCell<Option<Voxtype>> = const { RefCell::new(None) };
+}
 
 type Script = fn(&str, &mut Voice);
 
@@ -231,7 +238,7 @@ impl Stage {
             page: Page::Cockpit,
             is_demo,
             watch: None,
-            voxtype: None,
+            voxtype: VOXTYPE.with_borrow(Clone::clone),
             assistant: Assistant {
                 connect: Box::new(move |agent, server| {
                     if broken.exists() {
