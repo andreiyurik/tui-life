@@ -14,8 +14,7 @@ use life_agent::preferences::Preferences;
 use life_agent::session::{Ending, Link, Models, Report, Session, Trouble};
 use life_agent::talk::Talk;
 use life_agent::talk::memory::Memory;
-use life_agent::talk::queue::Request;
-use life_agent::talk::repeat::Repeats;
+use life_agent::talk::repeat::Returned;
 use life_agent::talk::typed::Typed;
 use life_agent::talk::undoing::Undoing;
 use life_core::Change;
@@ -91,9 +90,7 @@ pub(super) struct Talking {
     turn_of_the_light: Cell<u64>,
     pub(super) mentions: RefCell<Mentions>,
     pub(super) offers_a_task: Cell<bool>,
-    pub(super) is_returned: Cell<bool>,
-    pub(super) returned: RefCell<Vec<String>>,
-    pub(super) repeats: RefCell<Repeats>,
+    pub(super) returned: RefCell<Option<Returned>>,
     phase: Cell<Phase>,
     frame: Cell<usize>,
     is_pulsing: Cell<bool>,
@@ -121,10 +118,6 @@ impl Talking {
             true => (Memory::default(), Typed::default()),
             false => (Memory::in_folder(&own), Typed::in_folder(&own)),
         };
-        let mut repeats = Repeats::default();
-        for exchange in memory.exchanges().iter().filter(|one| !one.is_finished && one.at_work.is_none()) {
-            repeats.break_off(&exchange.said, &exchange.you);
-        }
         Self {
             window: AskWindow::new(app, palette),
             is_open: Cell::new(false),
@@ -137,9 +130,7 @@ impl Talking {
             turn_of_the_light: Cell::new(0),
             mentions: RefCell::default(),
             offers_a_task: Cell::new(false),
-            is_returned: Cell::new(false),
             returned: RefCell::default(),
-            repeats: RefCell::new(repeats),
             phase: Cell::new(Phase::Resting),
             frame: Cell::new(0),
             is_pulsing: Cell::new(false),
@@ -297,11 +288,12 @@ impl Ui {
         } else if was_busy {
             let failed = self.finish_the_request(false);
             self.drop_proposals();
-            if let Some(Request { said, .. }) = &failed {
-                let told = self.told_of_the_line_again(said);
-                talk.window.tell_of(said, &format!("{text}\n{told}"), Tone::Problem);
+            if let Some(failed) = &failed {
+                talk.window.tell_of(&failed.said, &text, Tone::Problem);
+                talk.window.came_back(&failed.said, failed.all_saids());
             }
             let is_back = self.give_back(failed.into_iter().collect());
+            self.tell_what_is_saved_now();
             talk.offers_a_task.set(is_back);
             self.show_hints();
             self.take_the_next_request();

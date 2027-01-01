@@ -21,7 +21,7 @@ impl Ui {
     pub(in crate::ui) fn understood(&self, text: &str) -> Option<Understood> {
         let talk = &self.0.talk;
         let has_mentions = !talk.mentions.borrow().ranges(text).is_empty();
-        if talk.is_asking() || has_mentions || self.is_for_the_assistant_again(text) {
+        if talk.is_asking() || has_mentions || self.is_a_returned_line() {
             return None;
         }
         let capture =

@@ -73,7 +73,7 @@ impl Talk {
             answer: String::new(),
             saved: Vec::new(),
             is_finished: false,
-            at_work: Some(AtWork::on(request.mentioned)),
+            at_work: Some(AtWork::on(request.mentioned, request.earlier)),
             is_forgotten: false,
         });
         let parts = [before, Some(request.whereabouts), topic, Some(request.message)];
@@ -176,6 +176,7 @@ mod tests {
             whereabouts: "[It is Sunday]".to_owned(),
             topic,
             mentioned: Vec::new(),
+            earlier: Vec::new(),
         }
     }
 

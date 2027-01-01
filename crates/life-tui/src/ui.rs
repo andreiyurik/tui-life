@@ -729,6 +729,7 @@ impl Ui {
         self.renew_question();
         self.renew_finder();
         self.follow_files();
+        self.tell_what_is_saved_now();
         self.keep_the_keys_in_the_window();
     }
 

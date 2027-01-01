@@ -20,15 +20,17 @@ impl Ui {
         });
         for exchange in cut_off {
             let said = &exchange.said;
-            talk.repeats.borrow_mut().break_off(said, &exchange.you);
-            let (shown, mentioned) =
-                exchange.at_work.map(|at_work| (at_work.shown, at_work.mentioned)).unwrap_or_default();
+            let (shown, mentioned, earlier) = exchange
+                .at_work
+                .map(|at_work| (at_work.shown, at_work.mentioned, at_work.earlier))
+                .unwrap_or_default();
             talk.mentions.borrow_mut().remember(mentioned);
             talk.window.begin(said, &exchange.you);
             talk.ended.set(Some(Ended::Failed));
             if !self.0.store.borrow().has_saved_for(said) {
                 talk.window.tell(&format!("{CUT_OFF}\n{NOTHING_OF_IT_WAS_SAVED}"), Tone::Problem);
-                self.give_back_words(vec![exchange.you]);
+                let saids = earlier.into_iter().chain([said.clone()]).collect();
+                self.give_back_words(vec![exchange.you], saids);
                 continue;
             }
             talk.undoing.borrow_mut().saved(said);
@@ -56,17 +58,16 @@ impl Ui {
         shown: &str,
         message: &str,
         mentioned: Vec<Mentioned>,
-        again: Vec<String>,
+        earlier: Vec<String>,
     ) {
-        let said = new_request();
-        self.0.talk.repeats.borrow_mut().ask_again(&said, again);
         self.0.talk.talk.borrow_mut().ask(Request {
-            said,
+            said: new_request(),
             shown: shown.to_owned(),
             message: message.to_owned(),
             whereabouts: self.whereabouts(),
             topic: self.0.screen.with(topic_of),
             mentioned,
+            earlier,
         });
         self.take_the_next_request();
     }
@@ -143,10 +144,6 @@ impl Ui {
         talk.waits_for_a_call_since.set(None);
         talk.tell_the_desk_what_is_wanted();
         if let Some(finished) = &finished {
-            match is_answered {
-                true => talk.repeats.borrow_mut().answered(&finished.said),
-                false => talk.repeats.borrow_mut().break_off(&finished.said, &finished.shown),
-            }
             let ended = if is_answered { Ended::Answered } else { Ended::Failed };
             talk.ended.set((!talk.is_open.get()).then_some(ended));
             talk.window.finish(&finished.said);

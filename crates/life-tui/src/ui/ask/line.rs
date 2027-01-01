@@ -2,6 +2,7 @@ use super::Ui;
 use crate::ask::Tone;
 use crate::ask::mention::typed_after_the_mark;
 use crate::orders;
+use life_agent::talk::typed::Draft;
 use life_core::complete::Completion;
 use life_core::exchange;
 use opentui::prelude::*;
@@ -17,12 +18,12 @@ impl Ui {
         talk.tip.set(None);
         talk.typed.borrow_mut().follow(&text);
         if text.trim().is_empty() {
-            talk.offers_a_task.set(false);
-            self.forget_what_was_returned();
+            self.let_the_returned_line_go();
         }
         self.mark_mentions();
         self.suggest_in_the_window();
         self.show_hints();
+        self.tell_what_is_saved_now();
         let turn = talk.turn_of_the_draft.get() + 1;
         talk.turn_of_the_draft.set(turn);
         let ui = self.clone();
@@ -36,7 +37,10 @@ impl Ui {
     pub(in crate::ui) fn keep_the_line(&self) {
         let talk = &self.0.talk;
         talk.turn_of_the_draft.update(|turn| turn + 1);
-        let kept = talk.typed.borrow_mut().keep_draft(&talk.window.input.text());
+        let kept = talk
+            .typed
+            .borrow_mut()
+            .keep_draft(Draft { text: talk.window.input.text(), returned: talk.returned.borrow().clone() });
         if let Err(error) = kept {
             talk.window.tell(&format!("Could not keep what you typed: {error}"), Tone::Problem);
         }
@@ -69,6 +73,7 @@ impl Ui {
         };
         let is_there = line.is_some();
         if let Some(line) = line {
+            self.let_the_returned_line_go();
             self.write_in_the_line(&line);
         }
         is_there || by < 0

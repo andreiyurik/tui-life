@@ -75,8 +75,7 @@ impl Ui {
         talk.waits_for_a_call_since.set(None);
         let at_work = talk.talk.borrow().queue().at_work().cloned();
         let never_sent = talk.talk.borrow_mut().leave_the_session();
-        if let Some(Request { said, shown, .. }) = at_work {
-            talk.repeats.borrow_mut().break_off(&said, &shown);
+        if let Some(Request { said, .. }) = at_work {
             talk.window.finish(&said);
             self.keep_the_talk(&said);
         }
@@ -87,17 +86,20 @@ impl Ui {
     }
 
     pub(super) fn end_session_after(&self, problem: &str, failed: Option<Request>) {
-        let of_the_failed = failed.as_ref().map(|failed| failed.said.clone());
+        let window = &self.0.talk.window;
+        let of_the_failed = failed.as_ref().map(|failed| (failed.said.clone(), failed.all_saids()));
         let given_back = failed.into_iter().chain(self.end_session()).collect();
         let is_back = self.give_back(given_back);
         self.0.talk.offers_a_task.set(is_back);
         self.show_hints();
-        let told = of_the_failed.as_ref().map(|said| self.told_of_the_line_again(said));
-        let told = told.unwrap_or_else(|| BACK_IN_THE_LINE.to_owned());
-        let text = if is_back { format!("{problem}\n{told}") } else { problem.to_owned() };
         match of_the_failed {
-            Some(said) => self.0.talk.window.tell_of(&said, &text, Tone::Problem),
-            None => self.0.talk.window.tell(&text, Tone::Problem),
+            Some((said, saids)) => {
+                window.tell_of(&said, problem, Tone::Problem);
+                window.came_back(&said, saids);
+                self.tell_what_is_saved_now();
+            }
+            None if is_back => window.tell(&format!("{problem}\n{BACK_IN_THE_LINE}"), Tone::Problem),
+            None => window.tell(problem, Tone::Problem),
         }
     }
 
