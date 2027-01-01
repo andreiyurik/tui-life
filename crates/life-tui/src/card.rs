@@ -50,6 +50,7 @@ struct Inner {
     drawn_at: Cell<Option<Instant>>,
     is_tab_lent: Cell<bool>,
     is_enter_lent: Cell<bool>,
+    is_escape_lent: Cell<bool>,
     enter_does: Cell<&'static str>,
     on_told: RefCell<Option<Rc<dyn Fn()>>>,
 }
@@ -78,6 +79,7 @@ impl ChangeCard {
             drawn_at: Cell::new(None),
             is_tab_lent: Cell::new(false),
             is_enter_lent: Cell::new(false),
+            is_escape_lent: Cell::new(false),
             enter_does: Cell::new(""),
             on_told: RefCell::default(),
         }));
@@ -177,6 +179,12 @@ impl ChangeCard {
 
     pub fn lend_enter(&self, is_lent: bool) {
         if self.0.is_enter_lent.replace(is_lent) != is_lent && self.is_shown() {
+            self.tell_how_far();
+        }
+    }
+
+    pub fn lend_escape(&self, is_lent: bool) {
+        if self.0.is_escape_lent.replace(is_lent) != is_lent && self.is_shown() {
             self.tell_how_far();
         }
     }
@@ -299,7 +307,9 @@ impl ChangeCard {
         answers.push(told(BETWEEN, How::Quiet));
         match self.0.purpose {
             Purpose::ToAgree => {
-                answers.extend(key("Esc", refuse, Pressed::Refuse));
+                let [escape, does] = key("Esc", refuse, Pressed::Refuse);
+                let how = if self.0.is_escape_lent.get() { How::Quiet } else { escape.how };
+                answers.extend([Piece { how, ..escape }, does]);
                 answers.extend([told(BETWEEN, How::Quiet), told(OR_SAY_WHY, How::Quiet)]);
             }
             Purpose::Understood if self.0.is_tab_lent.get() => answers.push(Piece {

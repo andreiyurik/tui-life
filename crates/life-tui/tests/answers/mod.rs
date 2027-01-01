@@ -400,6 +400,24 @@ fn only_the_enter_that_acts_is_bright_while_a_card_waits() {
 }
 
 #[test]
+fn only_the_escape_that_throws_the_words_away_is_bright_while_voxtype_listens() {
+    let daemon = Daemon::ready();
+    let stage = beside(&daemon, (130, 40), claims_it_is_done);
+    asks(&stage, "Buy the chair");
+    let ink_of = |words: &str| {
+        let shown = stage.app.text();
+        let (row, line) = shown.lines().enumerate().find(|(_, line)| line.contains(words)).unwrap();
+        let column = line[..line.find(words).unwrap()].chars().count();
+        stage.app.render().cell(column as u32, row as u32).unwrap().fg
+    };
+    let bright = ink_of("Esc  do not");
+    stage.hears(&daemon, "recording");
+    assert!(!is_near(ink_of("Esc  do not"), bright) && is_near(ink_of("Esc  throw away"), bright));
+    stage.dictation_ends(&daemon);
+    assert_eq!(ink_of("Esc  do not"), bright);
+}
+
+#[test]
 fn a_folded_refusal_names_as_many_as_fit_and_always_says_how_many_more() {
     fn many(text: &str, voice: &mut Voice) {
         if text.ends_with("everything") {
