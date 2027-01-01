@@ -254,6 +254,10 @@ impl AskWindow {
         window
     }
 
+    pub fn width(&self) -> i32 {
+        self.look.get().width
+    }
+
     pub fn on_press(&self, pressed: impl Fn(Press) + 'static) {
         *self.on_press.0.borrow_mut() = Some(Rc::new(pressed));
     }

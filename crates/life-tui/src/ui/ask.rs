@@ -200,6 +200,7 @@ impl Ui {
         talk.is_open.set(false);
         self.keep_the_line();
         talk.window.panel.visible(false);
+        self.forget_the_level();
         self.show_the_sign();
         self.0.app.blur();
         self.cover_the_page();

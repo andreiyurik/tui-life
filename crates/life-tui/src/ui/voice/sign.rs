@@ -101,7 +101,8 @@ impl Ui {
             Phase::Listening => vec![
                 told("● ", How::Alarm),
                 told("Listening", How::Bright),
-                told(format!("  {}", self.seconds()), How::Told),
+                told(format!("  {}   ", self.seconds()), How::Told),
+                told(self.level_in_bars(), How::Key),
             ],
             Phase::Writing => vec![told(WRITING, How::Bright)],
             _ if self.0.talk.window.input.text().trim().is_empty() => {
