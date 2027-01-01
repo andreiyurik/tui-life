@@ -40,6 +40,28 @@ const HOURS: [(&str, u32); 24] = [
     ("одиннадцать", 11),
     ("двенадцать", 12),
 ];
+const MINUTES_AFTER_AN_HOUR: [&str; 20] = [
+    "oh",
+    "five",
+    "ten",
+    "fifteen",
+    "twenty",
+    "twenty-five",
+    "thirty",
+    "thirty-five",
+    "forty",
+    "forty-five",
+    "fifty",
+    "fifty-five",
+    "пять",
+    "десять",
+    "пятнадцать",
+    "двадцать",
+    "тридцать",
+    "сорок",
+    "пятьдесят",
+    "ноль",
+];
 const AN_HOUR_OR_PER_HOUR: &str = "час";
 const TAKES_AT_ITSELF: [&str; 8] = ["look", "looking", "aim", "good", "bad", "stare", "laugh", "shoot"];
 const DOLLARS: &str = "USD";
@@ -207,8 +229,10 @@ fn hour_in_digits(words: &[&str], at: usize) -> Option<String> {
         Some(word) => TAKES_AT_ITSELF.contains(&word),
         None => false,
     };
+    let has_minutes =
+        words.get(at + 1).is_some_and(|next| MINUTES_AFTER_AN_HOUR.contains(&bare(next).as_str()));
     let comma = if words[at].ends_with(',') { "," } else { "" };
-    (is_before_a_time(before) && !belongs_to_the_word).then(|| format!("{hour}{comma}"))
+    (!has_minutes && is_before_a_time(before) && !belongs_to_the_word).then(|| format!("{hour}{comma}"))
 }
 
 fn with_hours_in_digits(line: &str, context: Context<'_>, read: Reader) -> Option<String> {
@@ -426,6 +450,8 @@ mod tests {
             ("Friday at 15:00 dentist", "Dentist", 32, "15:00"),
             ("In 3 days water the plants", "Water the plants", 30, ""),
             ("Day after tomorrow visit Olga", "Visit Olga", 29, ""),
+            ("Tomorrow at ten thirty call Anna.", "At ten thirty call Anna", 28, ""),
+            ("Завтра в десять тридцать позвонить Анне", "В десять тридцать позвонить Анне", 28, ""),
             ("Tomorrow book a table", "Book a table", 28, ""),
         ] {
             let day = SUNDAY.saturating_add(jiff::Span::new().days(day - 27)).to_string();
@@ -485,6 +511,7 @@ mod tests {
             "Завтра не опаздывать",
             "Weight of the world",
             "Meet at ten",
+            "Call Anna tomorrow at ten thirty",
             "Meet at ten Downing Street",
             "Look at two tomorrow pictures",
             "Проехать 80 км в час",
