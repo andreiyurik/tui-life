@@ -18,7 +18,7 @@ use life_tui::voxtype::Voxtype;
 use opentui::prelude::{App, AppOptions};
 use std::env;
 use std::error::Error;
-use std::io;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 use std::sync::Arc;
@@ -116,8 +116,9 @@ fn run(arguments: &Arguments) -> Result<(), Box<dyn Error>> {
         voxtype: Voxtype::of_this_computer(),
     };
     let ui = Ui::new(&app, store, options);
-    app.run()?;
+    let end = app.run();
     ui.keep_what_is_typed();
+    end?;
     Ok(())
 }
 
@@ -133,7 +134,7 @@ fn main() -> ExitCode {
     match done {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!("life-tui: {error}");
+            let _ = writeln!(io::stderr(), "life-tui: {error}");
             ExitCode::FAILURE
         }
     }
