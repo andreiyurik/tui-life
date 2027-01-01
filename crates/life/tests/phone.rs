@@ -5,6 +5,7 @@ use life_mobile::{DataHealth, Laptop, Life, Link, LinkError, Met};
 use life_sync::{Reach, State};
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, LazyLock};
@@ -65,7 +66,19 @@ impl Desk {
     }
 
     fn stays(&self) -> Running {
-        let mut staying = self.life(&["sync"]);
+        self.stays_as(self.life(&["sync"]))
+    }
+
+    fn stays_until_a_log_is_too_long(&self) -> Running {
+        let life = self.life(&["sync"]);
+        let mut limited = Command::new("sh");
+        limited.args(["-c", "ulimit -c 0; ulimit -f $0; exec \"$1\" sync", BLOCKS_BEFORE_THE_CUT]);
+        limited.arg(life.get_program());
+        limited.envs(life.get_envs().filter_map(|(name, value)| Some((name, value?))));
+        self.stays_as(limited)
+    }
+
+    fn stays_as(&self, mut staying: Command) -> Running {
         let running = Running(staying.stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap());
         let state = State::in_folder(self.sync_folder());
         let settled = || self.sync_folder().join("place.json").exists();
@@ -221,7 +234,7 @@ fn a_restore_while_the_laptop_syncs_reaches_the_phone_and_says_so_before() {
 }
 
 const MANY: usize = 16;
-const ENOUGH_TO_GO_ON: u64 = 400_000;
+const BLOCKS_BEFORE_THE_CUT: &str = "2000";
 
 fn long(text: &str, number: usize) -> String {
     format!("{text} {number} {}", "a long line for the way ".repeat(8_000))
@@ -232,30 +245,29 @@ fn bytes_of(root: &Path, device: &str) -> u64 {
     logs.map(|log| log.unwrap().metadata().unwrap().len()).sum()
 }
 
-fn cut_when_a_part_arrived(phone: &Phone, staying: Running, arrived: impl Fn() -> u64, whole: u64) {
-    let link = Arc::clone(&phone.link);
-    let before = arrived();
-    let meeting = thread::spawn(move || link.sync());
-    let end = Instant::now() + PATIENCE;
-    while arrived() < before + ENOUGH_TO_GO_ON {
-        assert!(Instant::now() < end && !meeting.is_finished(), "too little arrived before the end");
-    }
-    drop(staying);
-    assert_eq!(meeting.join().unwrap(), Err(LinkError::NotReachable));
-    let after = arrived();
-    assert!(before + ENOUGH_TO_GO_ON <= after && after < whole, "{before} {after} {whole}");
+fn is_awaited(lock: &fs::File) -> bool {
+    let number = format!(":{} ", lock.metadata().unwrap().ino());
+    let locks = fs::read_to_string("/proc/locks").unwrap();
+    locks.lines().any(|line| line.contains("-> FLOCK") && line.contains(&number))
+}
+
+fn assert_cut(met: &Result<Option<Met>, LinkError>, arrived: u64, whole: u64) {
+    assert_eq!(*met, Err(LinkError::NotReachable));
+    assert!(0 < arrived && arrived < whole, "{arrived} {whole}");
 }
 
 #[test]
 fn a_sync_cut_while_the_phone_gives_goes_on_where_it_was_cut() {
     let (desk, phone) = (Desk::new(), Phone::named("phone-one"));
-    let staying = joined(&desk, &phone);
+    drop(joined(&desk, &phone));
+    let staying = desk.stays_until_a_log_is_too_long();
     for number in 0..MANY {
         phone.add(&long("Phone", number));
     }
     let whole = bytes_of(&phone.folder.path().join("life"), phone.name);
     let there = desk.folder.path().join("life");
-    cut_when_a_part_arrived(&phone, staying, || bytes_of(&there, phone.name), whole);
+    assert_cut(&phone.link.sync(), bytes_of(&there, phone.name), whole);
+    drop(staying);
     assert_eq!(phone.waiting().len(), MANY);
     let _staying = desk.stays();
     let met = phone.link.sync().unwrap().unwrap();
@@ -274,7 +286,16 @@ fn a_sync_cut_while_the_laptop_gives_goes_on_where_it_was_cut() {
         store.commit(Author::Me, vec![Change::create("entry", task)]).unwrap();
     }
     let here = phone.folder.path().join("life");
-    cut_when_a_part_arrived(&phone, staying, || bytes_of(&here, "desktop"), bytes_of(&there, "desktop"));
+    fs::create_dir_all(here.join("events/desktop")).unwrap();
+    let lock = fs::File::create(here.join("events/desktop/.lock")).unwrap();
+    lock.lock().unwrap();
+    let link = Arc::clone(&phone.link);
+    let meeting = thread::spawn(move || link.sync());
+    wait("the first part to arrive", || is_awaited(&lock));
+    drop(staying);
+    drop(lock);
+    let met = meeting.join().unwrap();
+    assert_cut(&met, bytes_of(&here, "desktop"), bytes_of(&there, "desktop"));
     let _staying = desk.stays();
     let met = phone.link.sync().unwrap().unwrap();
     assert!(0 < met.got && met.got < MANY as i32, "{met:?}");
