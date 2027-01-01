@@ -144,3 +144,22 @@ fn without_voxtype_space_types_itself_and_says_once_what_speaking_needs() {
         assert_eq!(stage.ui.capture_text(), " ");
     }
 }
+
+#[test]
+fn names_of_two_dictations_in_a_row_are_both_corrected() {
+    let daemon = Daemon::ready();
+    let stage = beside(&daemon, (130, 40), echo);
+    for (words, state) in [("Call Martha", "idle"), (" and Martha", "idle")] {
+        stage.hears(&daemon, "recording");
+        stage.hears(&daemon, "transcribing");
+        stage.app.type_text(words);
+        daemon.becomes(state);
+        thread::sleep(Duration::from_millis(60));
+        stage.app.wait_until(PATIENCE, || !stage.shows("Writing it down"));
+        stage.app.idle(Duration::from_millis(100));
+    }
+    wait_out_the_voice(&stage);
+    assert_eq!(stage.ui.asked_text(), "Call Marta and Marta");
+    stage.press(&["tab", "tab"]);
+    assert_eq!(stage.ui.asked_text(), "Call Martha and Martha");
+}

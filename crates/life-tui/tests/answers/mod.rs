@@ -124,7 +124,9 @@ fn a_dictated_or_pasted_yes_or_no_never_answers_and_enter_only_empties_the_line(
         stage.app.idle(Duration::from_millis(50));
         assert!(stage.ui.proposal().is_some(), "{word} {how}");
         assert_eq!((stage.ui.asked_text().as_str(), stage.count("transaction")), ("", before), "{how}");
-        stage.must_show(&["Spoken or pasted words do not answer"]);
+        let why =
+            if how == "late" { "Too fast to tell from speech" } else { "Spoken or pasted words do not" };
+        stage.must_show(&[why]);
         wait_out_the_voice(&stage);
         stage.press(&["enter"]);
         stage.wait_for_the_end();
@@ -225,4 +227,131 @@ fn a_heard_line_that_is_emptied_is_not_called_unheard() {
     stage.press(&["ctrl+c"]);
     assert!(stage.ui.asked_text().is_empty());
     assert!(!stage.shows("Nothing was heard"), "{}", stage.app.text());
+}
+
+fn a_card_while_voxtype_listens(daemon: &Daemon) -> Stage {
+    let stage = beside(daemon, (130, 40), claims_it_is_done);
+    asks(&stage, "Buy the chair");
+    stage.hears(daemon, "recording");
+    stage
+}
+
+#[test]
+fn a_second_escape_or_ctrl_c_while_the_thrown_away_words_still_arrive_touches_nothing() {
+    for (first, second) in
+        [("escape", "escape"), ("escape", "ctrl+c"), ("ctrl+c", "ctrl+c"), ("ctrl+c", "escape")]
+    {
+        let daemon = Daemon::ready();
+        let stage = a_card_while_voxtype_listens(&daemon);
+        for key in [first, second, second] {
+            stage.app.press(key);
+            stage.app.idle(Duration::from_millis(60));
+        }
+        assert!(stage.ui.proposal().is_some() && stage.ui.is_window_open(), "{first} {second}");
+        assert!(stage.ui.is_assistant_busy() && !stage.shows("Stopped"), "{first} {second}");
+        assert!(stage.app.wait_until(PATIENCE, || daemon.asked() == ["record cancel"]));
+        thread::sleep(Duration::from_millis(60));
+        wait_out_the_voice(&stage);
+        stage.press(&["escape"]);
+        stage.wait_for_the_end();
+        stage.must_show(&["Not saved: chair 900 USD"]);
+    }
+}
+
+#[test]
+fn a_voxtype_that_hangs_holds_escape_and_ctrl_c_for_two_seconds_at_most() {
+    for key in ["escape", "ctrl+c"] {
+        let daemon = Daemon::ready();
+        daemon.refuses();
+        let stage = a_card_while_voxtype_listens(&daemon);
+        stage.app.press("escape");
+        stage.app.idle(Duration::from_millis(1900));
+        stage.app.press(key);
+        assert!(stage.ui.proposal().is_some());
+        stage.app.idle(Duration::from_millis(200));
+        stage.app.press(key);
+        stage.wait_for_the_end();
+        assert!(stage.ui.proposal().is_none(), "{key}");
+    }
+}
+
+#[test]
+fn a_second_escape_before_voxtype_has_begun_leaves_the_card() {
+    let daemon = Daemon::ready();
+    daemon.starts_slowly();
+    let stage = beside(&daemon, (130, 40), claims_it_is_done);
+    asks(&stage, "Buy the chair");
+    stage.app.press("space");
+    stage.app.idle(Duration::from_millis(60));
+    for _ in 0..3 {
+        stage.app.press("escape");
+        stage.app.idle(Duration::from_millis(60));
+    }
+    assert!(stage.ui.proposal().is_some() && stage.ui.is_window_open());
+}
+
+#[test]
+fn a_spoken_yes_thrown_away_just_after_it_was_written_does_not_answer() {
+    let daemon = Daemon::ready();
+    daemon.will_hear("yes");
+    let stage = beside(&daemon, (130, 40), claims_it_is_done);
+    let before = stage.count("transaction");
+    asks(&stage, "Buy the chair");
+    stage.app.press("space");
+    stage.app.idle(Duration::from_millis(60));
+    assert!(stage.app.wait_until(PATIENCE, || stage.shows("● Listening")));
+    stage.app.press("space");
+    stage.app.idle(Duration::from_millis(150));
+    assert!(stage.app.wait_until(PATIENCE, || stage.ui.asked_text() == "yes"));
+    stage.app.press("escape");
+    wait_out_the_voice(&stage);
+    stage.app.idle(Duration::from_secs(1));
+    assert_eq!(stage.ui.asked_text(), "yes");
+    stage.press(&["enter"]);
+    assert!(stage.ui.proposal().is_some());
+    assert_eq!(stage.count("transaction"), before);
+}
+
+#[test]
+fn a_spoken_yes_typed_slowly_by_voxtype_does_not_answer_after_escape() {
+    let daemon = Daemon::ready();
+    let stage = a_card_while_voxtype_listens(&daemon);
+    let before = stage.count("transaction");
+    stage.hears(&daemon, "transcribing");
+    by_hand(&stage, "yes");
+    stage.app.press("escape");
+    daemon.becomes("idle");
+    thread::sleep(Duration::from_millis(60));
+    wait_out_the_voice(&stage);
+    stage.app.idle(Duration::from_secs(1));
+    assert_eq!(stage.ui.asked_text(), "yes");
+    stage.press(&["enter"]);
+    assert_eq!(stage.count("transaction"), before);
+    assert!(stage.ui.proposal().is_some());
+}
+
+#[test]
+fn an_answer_typed_faster_than_a_hand_says_why_it_does_not_count() {
+    let daemon = Daemon::ready();
+    let stage = beside(&daemon, (80, 24), claims_it_is_done);
+    asks(&stage, "Buy the chair");
+    stage.app.type_text("ok");
+    stage.app.idle(Duration::from_secs(1));
+    stage.press(&["enter"]);
+    stage.must_show(&["Too fast to tell from speech. Enter on the empty line answers"]);
+    assert!(!stage.shows("Spoken or pasted") && stage.ui.proposal().is_some());
+}
+
+#[test]
+fn the_own_enter_of_a_voxtype_that_was_given_up_does_not_answer_and_a_click_does() {
+    let daemon = Daemon::ready();
+    let stage = a_card_while_voxtype_listens(&daemon);
+    let before = stage.count("transaction");
+    stage.app.idle(Duration::from_secs(601));
+    stage.press(&["enter"]);
+    assert_eq!(stage.count("transaction"), before);
+    stage.must_show(&["voxtype goes on, so Enter does not answer. A click does"]);
+    stage.click_on("Enter  save");
+    stage.wait_for_the_end();
+    assert_eq!(stage.count("transaction"), before + 1);
 }

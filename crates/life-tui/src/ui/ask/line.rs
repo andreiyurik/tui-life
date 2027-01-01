@@ -21,7 +21,7 @@ impl Ui {
         talk.wants_an_answer.set(false);
         talk.typed.borrow_mut().follow(&text);
         if text.is_empty() {
-            talk.is_typed_by_hand.set(true);
+            talk.written.take();
         }
         if text.trim().is_empty() {
             self.let_the_returned_line_go();

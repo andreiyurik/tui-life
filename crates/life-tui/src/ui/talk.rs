@@ -57,6 +57,14 @@ pub(super) struct Line {
     desk: Desk,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum Written {
+    #[default]
+    ByHand,
+    TooFastForAHand,
+    BySomethingElse,
+}
+
 struct Proposal {
     said: String,
     changes: Vec<Change>,
@@ -92,7 +100,7 @@ pub(super) struct Talking {
     pub(super) offers_a_task: Cell<bool>,
     pub(super) returned: RefCell<Option<Returned>>,
     pub(super) is_the_note_sent: Cell<bool>,
-    pub(super) is_typed_by_hand: Cell<bool>,
+    pub(super) written: Cell<Written>,
     pub(super) wants_an_answer: Cell<bool>,
     phase: Cell<Phase>,
     frame: Cell<usize>,
@@ -135,7 +143,7 @@ impl Talking {
             offers_a_task: Cell::new(false),
             returned: RefCell::default(),
             is_the_note_sent: Cell::new(false),
-            is_typed_by_hand: Cell::new(true),
+            written: Cell::default(),
             wants_an_answer: Cell::new(false),
             phase: Cell::new(Phase::Resting),
             frame: Cell::new(0),

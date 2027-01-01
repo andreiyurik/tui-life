@@ -96,7 +96,7 @@ impl Ui {
     fn sign_in_the_window(&self) -> Vec<Piece<Press>> {
         let voice = &self.0.voice;
         match voice.phase.get() {
-            phase if phase.is_busy() && voice.is_given_up.get() => Vec::new(),
+            phase if phase.is_busy() && voice.is_given_up.get() => self.outcome_beside_an_empty_line(),
             phase if phase.is_busy() && voice.thrown_away.get().is_some() => {
                 vec![told(THROWING_AWAY, How::Quiet)]
             }
@@ -110,11 +110,14 @@ impl Ui {
             _ if self.is_speaking_missed_in(&self.0.talk.window.input.text()) => {
                 vec![told(SPEAKING_NEEDS, How::Quiet)]
             }
-            _ if self.0.talk.window.input.text().trim().is_empty() => {
-                voice.outcome.get().map(|outcome| told(outcome, How::Warn)).into_iter().collect()
-            }
+            _ if self.asked_text().trim().is_empty() => self.outcome_beside_an_empty_line(),
             _ => self.sign_of_a_correction().unwrap_or_default(),
         }
+    }
+
+    fn outcome_beside_an_empty_line(&self) -> Vec<Piece<Press>> {
+        let outcome = self.0.voice.outcome.get().filter(|_| self.asked_text().trim().is_empty());
+        outcome.map(|outcome| told(outcome, How::Warn)).into_iter().collect()
     }
 
     fn is_speaking_missed_in(&self, text: &str) -> bool {

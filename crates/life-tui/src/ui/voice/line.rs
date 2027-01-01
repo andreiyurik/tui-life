@@ -38,6 +38,9 @@ impl Ui {
     pub(super) fn insert_into(&self, line: SpokenLine, words: &str) {
         match line {
             SpokenLine::Window => {
+                if !words.trim().is_empty() {
+                    self.is_not_typed_by_hand();
+                }
                 self.0.talk.window.input.insert(words);
             }
             SpokenLine::Add => {
