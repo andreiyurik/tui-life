@@ -1,3 +1,4 @@
+use crate::before_and_after::{BeforeAndAfter, Does, Part};
 use jiff::civil::Date;
 use life_core::countdown::Anchor;
 use life_core::event::{Fields, Value};
@@ -20,61 +21,59 @@ use std::collections::BTreeMap;
 const TITLES: &[&str] = &["text", "title", "name", "category", "path"];
 const SPEAK_FOR_THEMSELVES: &[&str] =
     &["day", "category", "type", "time", "month", "value", "unit", "minutes", "tags", "repeat"];
-const LETTERS_BEFORE_AN_AMOUNT: usize = 60;
+const YES: &str = "yes";
+const NO: &str = "no";
 const PLACE_BY_HAND: &str = "order";
 const EXPECTED_AT_FIRST: &[(&str, &str)] =
-    &[("state", "open"), ("state", "active"), ("state", "want"), ("top", "false")];
+    &[("state", "open"), ("state", "active"), ("state", "want"), ("top", NO)];
 
 pub fn describe(change: &Change, store: &Store) -> String {
+    drawn(change, store).in_one_line()
+}
+
+pub fn before_and_after(changes: &[Change], store: &Store) -> Vec<BeforeAndAfter> {
+    changes.iter().map(|change| drawn(change, store)).collect()
+}
+
+fn drawn(change: &Change, store: &Store) -> BeforeAndAfter {
     let kind = change.kind();
     let reference = change.reference().unwrap_or_default();
     let known = store.record(kind, &reference).map(|record| &record.fields);
     let one_date = series_and_day(&reference).filter(|_| kind == "entry" && known.is_none());
-    if let (Some((series, day)), Change::Set { fields, .. }) = (one_date, change)
-        && let Some(series) = store.record(kind, series)
-    {
-        let mut planned = series.fields.clone();
-        planned.extend(fields! { "day": day });
-        let name = format!("{} {}", noun(kind, &planned), title(kind, &planned, store));
-        return format!(
-            "{} on {}: {}",
-            capitalized(&name),
-            day_text(day),
-            edits(kind, &planned, fields, store)
-        );
-    }
-    if kind == "filter" {
-        return filter(change, known, store);
-    }
-    match (change, known) {
-        (Change::Drop { .. }, Some(fields)) => {
-            format!("Remove {}", with_details(kind, fields, store, false))
-        }
-        (Change::Drop { .. }, None) => format!("Remove {kind} {reference}"),
-        (Change::Set { fields, .. }, None) if kind == "matrix" => {
-            format!("New rule for a {}", with_details(kind, fields, store, true))
-        }
-        (Change::Set { fields, .. }, None) => {
-            format!("New {}", with_details(kind, fields, store, true))
-        }
-        (Change::Set { fields, .. }, Some(known)) => {
-            let edits = edits(kind, known, fields, store);
-            let (noun, title) = (capitalized(&noun(kind, known)), title(kind, known, store));
-            match is_long(&title) {
-                true => format!("{noun}: {edits}, in {title}"),
-                false => format!("{noun} {title}: {edits}"),
+    let (does, fields, on) = match change {
+        Change::Drop { .. } => (Does::Deletes, known.cloned(), String::new()),
+        Change::Set { fields, .. } => {
+            match one_date.and_then(|(own, day)| Some((store.record(kind, own)?, day))) {
+                Some((series, day)) => {
+                    let mut planned = series.fields.clone();
+                    planned.extend(fields! { "day": day });
+                    (Does::Changes, Some(planned), day_text(day))
+                }
+                None if known.is_some() => (Does::Changes, known.cloned(), String::new()),
+                None => (Does::Adds, Some(fields.clone()), String::new()),
             }
         }
-    }
-}
-
-fn is_long(text: &str) -> bool {
-    text.chars().count() > LETTERS_BEFORE_AN_AMOUNT
-}
-
-fn short_ones_first(mut parts: Vec<String>) -> Vec<String> {
-    parts.sort_by_key(|part| is_long(part));
-    parts
+    };
+    let Some(fields) = fields else {
+        let noun = kind.replace('_', " ");
+        let gone =
+            BeforeAndAfter { does, kind: kind.to_owned(), noun, name: reference, on, parts: Vec::new() };
+        return gone.told_plainly();
+    };
+    let parts = match (change, does) {
+        (Change::Set { fields: wanted, .. }, Does::Changes) if kind == "filter" => {
+            edits_of_a_filter(&fields, wanted, store)
+        }
+        (Change::Set { fields: wanted, .. }, Does::Changes) => edits(kind, &fields, wanted, store),
+        _ if kind == "filter" => vec![Part::is(asked_by_a_filter(&fields, store))],
+        _ => details(kind, &fields, store, does == Does::Adds),
+    };
+    let noun = match (kind, does) {
+        ("matrix", Does::Adds) => format!("rule for a {}", noun(kind, &fields)),
+        _ => noun(kind, &fields),
+    };
+    let name = title(kind, &fields, store);
+    BeforeAndAfter { does, kind: kind.to_owned(), noun, name, on, parts }.told_plainly()
 }
 
 fn many(count: usize, noun: &str) -> String {
@@ -116,7 +115,7 @@ pub fn sum_of(changes: &[Change], store: &Store) -> String {
         let known = change.reference().and_then(|own| store.record(change.kind(), &own));
         let known = known.map(|record| &record.fields);
         let (does, fields) = match (change, known) {
-            (Change::Drop { .. }, known) => ("remove", known),
+            (Change::Drop { .. }, known) => ("delete", known),
             (Change::Set { fields, .. }, None) => ("new", Some(fields)),
             (Change::Set { .. }, known) => ("change", known),
         };
@@ -146,74 +145,103 @@ pub fn sum_of(changes: &[Change], store: &Store) -> String {
     capitalized(&told.collect::<Vec<_>>().join(" · "))
 }
 
-fn filter(change: &Change, known: Option<&Fields>, store: &Store) -> String {
-    let tasks = Tasks::of(store, &[]);
-    let asks = |fields: &Fields| Conditions::read(fields).unwrap_or_default().told(&tasks);
-    let title = |fields: &Fields| title("filter", fields, store);
+fn asked_by_a_filter(fields: &Fields, store: &Store) -> String {
+    Conditions::read(fields).unwrap_or_default().told(&Tasks::of(store, &[]))
+}
+
+fn edits_of_a_filter(known: &Fields, wanted: &Fields, store: &Store) -> Vec<Part> {
     let is_told_apart = |name: &str| matches!(name, "title" | "color" | "order");
-    match (change, known) {
-        (Change::Drop { reference, .. }, None) => format!("Remove filter {reference}"),
-        (Change::Drop { .. }, Some(known)) => format!("Remove filter: {}, {}", title(known), asks(known)),
-        (Change::Set { fields, .. }, None) => format!("New filter: {}, {}", title(fields), asks(fields)),
-        (Change::Set { fields, .. }, Some(known)) => {
-            let mut wanted = known.clone();
-            wanted.extend(fields.clone());
-            wanted.retain(|_, value| !value.is_null());
-            let (before, after) = (asks(known), asks(&wanted));
-            let others = fields.iter().filter(|(name, _)| is_told_apart(name));
-            let others: Fields = others.map(|(name, value)| (name.clone(), value.clone())).collect();
-            let told = match (before == after, others.is_empty()) {
-                (true, _) => edits("filter", known, &others, store),
-                (false, true) => format!("{before} → {after}"),
-                (false, false) => format!("{}, {before} → {after}", edits("filter", known, &others, store)),
-            };
-            format!("Filter {}: {told}", title(known))
-        }
+    let others = wanted.iter().filter(|(name, _)| is_told_apart(name));
+    let others: Fields = others.map(|(name, value)| (name.clone(), value.clone())).collect();
+    let mut parts = edits("filter", known, &others, store);
+    let [was, becomes] =
+        [known.clone(), after(known, wanted)].map(|fields| asked_by_a_filter(&fields, store));
+    if was != becomes {
+        parts.push(Part { was, ..Part::is(becomes) });
+    }
+    parts
+}
+
+fn after(known: &Fields, wanted: &Fields) -> Fields {
+    let mut all = known.clone();
+    all.extend(wanted.clone());
+    all.retain(|_, value| !value.is_null());
+    all
+}
+
+fn measured_in(kind: &str, name: &str, fields: &Fields, store: &Store) -> Option<String> {
+    let text = |fields: &Fields, name: &str| fields.get(name).and_then(Value::as_str).map(str::to_owned);
+    let currency_of = |account: &str| {
+        let account = text(fields, account)?;
+        text(&store.record("account", &account)?.fields, "currency")
+    };
+    match (kind, name) {
+        ("portion" | "habit", _) => None,
+        ("balance", "amount") => currency_of("account"),
+        ("transaction", "received") => currency_of("to"),
+        (_, "amount") => text(fields, "currency"),
+        ("measure" | "target", "value") => text(fields, "unit"),
+        ("goal" | "big_goal", "start" | "target") => text(fields, "unit")
+            .filter(|unit| schema::accepts(FieldType::Currency, &Value::from(unit.as_str()))),
+        _ => None,
     }
 }
 
-fn edits(kind: &str, known: &Fields, wanted: &Fields, store: &Store) -> String {
-    let edits: Vec<String> = wanted
-        .iter()
-        .filter(|(name, value)| known.get(*name).unwrap_or(&Value::Null) != *value)
-        .map(|(name, value)| {
-            let edit = edit(kind, name, known.get(name), value, store);
-            match known.get("currency").and_then(Value::as_str) {
-                Some(currency) if name == "amount" && !wanted.contains_key("currency") => {
-                    format!("{edit} {currency}")
-                }
-                _ => edit,
-            }
-        })
-        .collect();
-    let edits = short_ones_first(edits);
-    if edits.is_empty() { "stays as it is".to_owned() } else { edits.join(", ") }
+fn with_its_unit(kind: &str, name: &str, fields: &Fields, store: &Store) -> Option<String> {
+    let text = shown(field(kind, name), fields.get(name)?, store);
+    let unit = measured_in(kind, name, fields, store).filter(|_| !text.is_empty());
+    Some(unit.map_or_else(|| text.clone(), |unit| format!("{text} {unit}")))
+}
+
+fn carries_the_unit_of(kind: &str, name: &str) -> Option<&'static str> {
+    match (kind, name) {
+        ("account" | "rate", _) => None,
+        (_, "currency") => Some("amount"),
+        ("measure" | "target", "unit") => Some("value"),
+        _ => None,
+    }
+}
+
+fn edits(kind: &str, known: &Fields, wanted: &Fields, store: &Store) -> Vec<Part> {
+    let all = after(known, wanted);
+    let differs = |name: &str| known.get(name) != all.get(name);
+    let mut names: Vec<&str> = Vec::new();
+    for name in wanted.keys().map(String::as_str).filter(|name| differs(name)) {
+        let told =
+            carries_the_unit_of(kind, name).filter(|carrier| all.contains_key(*carrier)).unwrap_or(name);
+        if !names.contains(&told) {
+            names.push(told);
+        }
+    }
+    let edit = |name: &str| {
+        if name == PLACE_BY_HAND {
+            let among = match kind {
+                "list" => "the lists",
+                "filter" => "the filters",
+                "habit" => "the habits",
+                _ => "its list",
+            };
+            return Part::is(format!("another place in {among}"));
+        }
+        let value_in = |fields: &Fields| match with_its_unit(kind, name, fields, store) {
+            Some(text) if text.is_empty() => Some("nothing".to_owned()),
+            value => value,
+        };
+        let becomes = value_in(&all).unwrap_or_else(|| "nothing".to_owned());
+        Part { was: value_in(known).unwrap_or_default(), ..Part::about(name_of_a_field(name), becomes) }
+    };
+    names.into_iter().map(edit).collect()
+}
+
+fn name_of_a_field(name: &str) -> String {
+    match name {
+        "top" => "top task".to_owned(),
+        _ => name.replace('_', " "),
+    }
 }
 
 fn day_text(day: Date) -> String {
     day.strftime("%a %-d %b %Y").to_string()
-}
-
-fn edit(kind: &str, name: &str, before: Option<&Value>, after: &Value, store: &Store) -> String {
-    if name == PLACE_BY_HAND {
-        let among = match kind {
-            "list" => "the lists",
-            "filter" => "the filters",
-            "habit" => "the habits",
-            _ => "its list",
-        };
-        return format!("another place in {among}");
-    }
-    let field = field(kind, name);
-    let shown = |value: &Value| match shown(field, value, store) {
-        text if text.is_empty() => "nothing".to_owned(),
-        text => text,
-    };
-    let name = name.replace('_', " ");
-    match before.filter(|before| !before.is_null()) {
-        Some(before) => format!("{name} {} → {}", shown(before), shown(after)),
-        None => format!("{name} {}", shown(after)),
-    }
 }
 
 fn noun(kind: &str, fields: &Fields) -> String {
@@ -249,7 +277,7 @@ fn title(kind: &str, fields: &Fields, store: &Store) -> String {
     if kind == "focus" { focused() } else { named.map(str::to_owned).or_else(referred).unwrap_or_default() }
 }
 
-fn with_details(kind: &str, fields: &Fields, store: &Store, is_new: bool) -> String {
+fn details(kind: &str, fields: &Fields, store: &Store, is_new: bool) -> Vec<Part> {
     let title = title(kind, fields, store);
     let known = schema::kind(kind).map_or(&[][..], |kind| kind.fields);
     let mut details = Vec::new();
@@ -260,37 +288,31 @@ fn with_details(kind: &str, fields: &Fields, store: &Store, is_new: bool) -> Str
             is_new && EXPECTED_AT_FIRST.iter().any(|(name, usual)| *name == field.name && *usual == text);
         let is_said = text == title
             || ["place", PLACE_BY_HAND].contains(&field.name)
-            || (field.name == "currency" && fields.contains_key("amount"))
+            || carries_the_unit_of(kind, field.name).is_some_and(|carrier| fields.contains_key(carrier))
             || (field.name == "type" && (noun(kind, fields).contains(&text) || kind == "countdown"))
             || (field.name == "unit" && kind == "habit");
         if text.is_empty() || is_expected || is_said {
             continue;
         }
-        let currency = fields.get("currency").and_then(Value::as_str);
-        details.push(match (field.name, currency) {
-            ("amount", _) if kind == "portion" => amount_of_a_habit(fields, &text, store),
-            ("of", _) if kind == "portion" => continue,
-            ("amount", _) if kind == "habit" => {
+        let text = with_its_unit(kind, field.name, fields, store).unwrap_or(text);
+        details.push(match field.name {
+            "amount" if kind == "portion" => Part::is(amount_of_a_habit(fields, &text, store)),
+            "of" if kind == "portion" => continue,
+            "amount" if kind == "habit" => {
                 let unit = fields.get("unit").and_then(Value::as_str).unwrap_or_default();
-                format!("{} a day", format!("{text} {unit}").trim_end())
+                Part::is(format!("{} a day", format!("{text} {unit}").trim_end()))
             }
-            ("day", _) if kind == "countdown" && own_type(fields) == Some("since") => format!("since {text}"),
-            ("pinned", _) if text == "true" => "pinned".to_owned(),
-            ("pinned", _) => continue,
-            ("amount", Some(currency)) => format!("{text} {currency}"),
-            ("round", _) if text == "true" => "a whole round".to_owned(),
-            ("round", _) => continue,
-            (name, _) if SPEAK_FOR_THEMSELVES.contains(&name) => text,
-            (name, _) => format!("{} {text}", name.replace('_', " ")),
+            "day" if kind == "countdown" && own_type(fields) == Some("since") => Part::about("since", text),
+            "pinned" if text == YES => Part::is("pinned"),
+            "round" if text == YES => Part::is("a whole round"),
+            "top" if text == YES => Part::is(name_of_a_field("top")),
+            "pinned" | "round" => continue,
+            "amount" => Part::is(text),
+            name if SPEAK_FOR_THEMSELVES.contains(&name) => Part::is(text),
+            name => Part::about(name_of_a_field(name), text),
         });
     }
-    let noun = noun(kind, fields);
-    let details = short_ones_first(details).join(", ");
-    match details.is_empty() {
-        true => format!("{noun}: {title}"),
-        false if is_long(&title) => format!("{noun}: {details}, {title}"),
-        false => format!("{noun}: {title}, {details}"),
-    }
+    details
 }
 
 fn own_type(fields: &Fields) -> Option<&str> {
@@ -314,7 +336,7 @@ fn shown(field: Option<&Field>, value: &Value, store: &Store) -> String {
     let text = match value {
         Value::Null => return String::new(),
         Value::String(text) => text.clone(),
-        Value::Bool(flag) => return flag.to_string(),
+        Value::Bool(flag) => return if *flag { YES } else { NO }.to_owned(),
         Value::Array(names) if names.is_empty() && field.is_some_and(|field| field.name == "priorities") => {
             return "any".to_owned();
         }
@@ -466,6 +488,28 @@ mod tests {
         let told = describe(&change, &store);
         assert!(told.starts_with("Goal Launch the product: target 8 → 10, plan If it is 9:00"), "{told}");
         assert!(told.ends_with("→ nothing"), "{told}");
+    }
+
+    #[test]
+    fn money_stands_with_its_currency_before_and_after() {
+        let (_folder, mut store) = store();
+        let tea = fields! {
+            "type": "expense", "text": "Tea", "amount": "9", "currency": "USD", "day": "2026-12-27", "category": "food",
+        };
+        let saved = store.commit(Author::Me, vec![Change::create("transaction", tea)]).unwrap();
+        let lines = |change: Change| before_and_after(&[change], &store)[0].in_lines();
+        let edit = |fields: Fields| lines(Change::set("transaction", saved[0].as_str(), fields));
+        for (fields, told) in [
+            (fields! { "amount": "900" }, "  amount: 9 USD → 900 USD"),
+            (fields! { "currency": "EUR" }, "  amount: 9 USD → 9 EUR"),
+            (fields! { "amount": "8", "currency": "EUR" }, "  amount: 9 USD → 8 EUR"),
+        ] {
+            assert_eq!(edit(fields), ["Expense Tea", told]);
+        }
+        assert_eq!(edit(fields! { "amount": "9" }), ["Expense Tea: stays as it is"]);
+        let gone = lines(Change::drop("transaction", saved[0].as_str()));
+        assert!(gone.len() == 1 && gone[0].starts_with("Delete expense: Tea, "), "{gone:?}");
+        assert!(gone[0].contains("9 USD"), "{gone:?}");
     }
 
     #[test]
@@ -628,7 +672,7 @@ mod tests {
                 "Filter Tea: another place in the filters",
             ),
             (Change::set("filter", "tea", fields! { "words": "tea" }), "Filter Tea: stays as it is"),
-            (Change::drop("filter", "tea"), "Remove filter: Tea, \"tea\" in the title"),
+            (Change::drop("filter", "tea"), "Delete filter: Tea, \"tea\" in the title"),
         ] {
             assert_eq!(describe(&change, &store), told);
         }
@@ -659,9 +703,9 @@ mod tests {
         store.commit(Author::Me, vec![Change::set("transaction", "paper", expense("9"))]).unwrap();
         let more = fields! { "amount": "900", "text": format!("{} again", title.trim()) };
         let told = describe(&Change::set("transaction", "paper", more), &store);
-        assert!(told.starts_with("Expense: amount 9 → 900 USD, "), "{told}");
+        assert!(told.starts_with("Expense: amount 9 USD → 900 USD, "), "{told}");
         assert!(
-            describe(&Change::drop("transaction", "paper"), &store).starts_with("Remove expense: 9 USD, ")
+            describe(&Change::drop("transaction", "paper"), &store).starts_with("Delete expense: 9 USD, ")
         );
     }
 
@@ -678,7 +722,7 @@ mod tests {
         let (_folder, store) = store();
         let rent = reference(&store, "transaction", "Rent");
         let told = describe(&Change::drop("transaction", rent), &store);
-        assert!(told.starts_with("Remove expense: Rent, 850 USD, "), "{told}");
+        assert!(told.starts_with("Delete expense: Rent, 850 USD, "), "{told}");
     }
 
     #[test]

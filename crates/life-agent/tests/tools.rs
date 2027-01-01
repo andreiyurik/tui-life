@@ -5,6 +5,7 @@ use life_agent::server::serve;
 use life_core::caller::Caller;
 use life_core::location::Location;
 use life_core::{Author, Change, Snapshot, Store, demo, fields, short};
+use life_tools::before_and_after::BeforeAndAfter;
 use life_tools::outside::Client;
 use life_tools::person::Answer;
 use life_tools::tools::{TOOLS, Tools};
@@ -162,8 +163,8 @@ fn a_refusal_is_told_with_the_persons_words_and_saves_nothing() {
     let problem = home.tools.call("add", &json!({ "lines": ["coffee 4 usd"] })).unwrap_err();
     assert!(problem.contains("They say: it was 5"), "{problem}");
     assert_eq!(home.count("transaction"), before);
-    let Note::Asks { told, .. } = notes.recv().unwrap() else { panic!("the desk was not asked") };
-    assert!(told[0].contains("coffee, 4 USD"), "{told:?}");
+    let Note::Asks { shown, .. } = notes.recv().unwrap() else { panic!("the desk was not asked") };
+    assert!(shown[0].in_one_line().contains("coffee, 4 USD"), "{shown:?}");
 }
 
 #[test]
@@ -442,7 +443,9 @@ fn must_1_no_tool_tells_an_assistant_the_address_of_a_link() {
     let waiting = outside.tools.call("waiting", &json!({})).unwrap();
     assert!(waiting.contains("docs.example.com"), "{waiting}");
     let shown = notes.try_iter().filter_map(|note| match note {
-        Note::Asks { told, .. } => Some(told.join("\n")),
+        Note::Asks { shown, .. } => {
+            Some(shown.iter().map(BeforeAndAfter::in_one_line).collect::<Vec<_>>().join("\n"))
+        }
         _ => None,
     });
     assert!(shown.collect::<String>().contains("SECRETKEYone"), "the person sees the whole address");

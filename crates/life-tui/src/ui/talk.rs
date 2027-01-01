@@ -17,7 +17,9 @@ use life_agent::talk::queue::Request;
 use life_agent::talk::{Talk, new_request};
 use life_core::filter::Filter;
 use life_core::views::TasksView;
-use life_core::{Author, Change, Origin};
+use life_core::{Author, Change, Error, Origin};
+use life_tools::before_and_after::BeforeAndAfter;
+use life_tools::describe::before_and_after;
 use life_tools::outside::IN_THE_CHAT;
 use life_tools::person::Answer;
 use opentui::prelude::*;
@@ -32,6 +34,8 @@ use std::time::Duration;
 const BETWEEN_PROVIDER_AND_MODEL: &str = " / ";
 const TALK_FOLDER: &str = "assistant";
 const BACK_IN_THE_LINE: &str = "What was not sent is in the line again";
+const CHANGED_MEANWHILE: &str =
+    "It changed while you looked, so nothing was saved yet. This is how it is now";
 const TOOLS_ARGUMENT: &str = "tools";
 const PULSE: Duration = Duration::from_millis(120);
 pub(super) const TIME_TO_READ: Duration = Duration::from_millis(600);
@@ -63,7 +67,7 @@ pub(super) struct Line {
 struct Proposal {
     said: String,
     changes: Vec<Change>,
-    told: Vec<String>,
+    shown: Vec<BeforeAndAfter>,
     reply: Reply,
 }
 
@@ -650,17 +654,21 @@ impl Ui {
         let chat = &self.0.chat;
         match note {
             Note::Looked(what) => chat.panel.add_looked(&what),
-            Note::Saved { said, told } => {
-                self.remember_what_was_saved(&said, &told);
-                chat.panel.add_fact(&checked(&told), Tone::Good);
+            Note::Saved { said, shown } => {
+                self.show_what_was_saved(&said, &shown);
+                self.refresh();
+            }
+            Note::TookBack { said, told } => {
+                self.remember_what_was_saved(&said, std::slice::from_ref(&told));
+                chat.panel.add_fact(&format!("✓ {told}"), Tone::Good);
                 self.refresh();
             }
             Note::Asks { said, .. } if chat.talk.borrow().queue().wanted() != Some(said.as_str()) => {
                 let _ = reply.send(&Answer::Refused(String::new()));
             }
-            Note::Asks { said, changes, told } => {
+            Note::Asks { said, changes, shown } => {
                 chat.panel.end_theirs();
-                chat.proposals.borrow_mut().push_back(Proposal { said, changes, told, reply });
+                chat.proposals.borrow_mut().push_back(Proposal { said, changes, shown, reply });
                 if chat.proposals.borrow().len() == 1 {
                     self.show_proposal();
                 }
@@ -674,7 +682,7 @@ impl Ui {
     fn show_proposal(&self) {
         let chat = &self.0.chat;
         let proposals = chat.proposals.borrow();
-        chat.panel.show_card(proposals.front().map(|proposal| proposal.told.as_slice()));
+        chat.panel.show_card(proposals.front().map(|proposal| proposal.shown.as_slice()));
         chat.shown_at.set(proposals.front().map(|_| self.0.app.now()));
         drop(proposals);
         self.show_chat_state();
@@ -688,15 +696,26 @@ impl Ui {
             return;
         }
         let Some(proposal) = chat.proposals.borrow_mut().pop_front() else { return };
-        let saved = self.0.store.borrow_mut().commit_from(
-            Author::Llm,
-            Some(Origin::of(IN_THE_CHAT).approved().said_in(Some(&proposal.said))),
-            |_| Ok(proposal.changes),
-        );
+        let origin = Origin::of(IN_THE_CHAT).approved().said_in(Some(&proposal.said));
+        let mut looks_different = None;
+        let saved = self.0.store.borrow_mut().commit_from(Author::Llm, Some(origin), |store| {
+            let now = before_and_after(&proposal.changes, store);
+            if now != proposal.shown {
+                looks_different = Some(now);
+                return Err(Error::invalid(CHANGED_MEANWHILE));
+            }
+            Ok(proposal.changes.clone())
+        });
+        if let Some(shown) = looks_different {
+            chat.panel.add_fact(CHANGED_MEANWHILE, Tone::Problem);
+            chat.proposals.borrow_mut().push_front(Proposal { shown, ..proposal });
+            self.reload();
+            self.show_proposal();
+            return;
+        }
         let answer = match saved {
             Ok(references) => {
-                self.remember_what_was_saved(&proposal.said, &proposal.told);
-                chat.panel.add_fact(&checked(&proposal.told), Tone::Good);
+                self.show_what_was_saved(&proposal.said, &proposal.shown);
                 Answer::Saved(references)
             }
             Err(error) => {
@@ -707,6 +726,13 @@ impl Ui {
         let _ = proposal.reply.send(&answer);
         self.reload();
         self.show_proposal();
+    }
+
+    fn show_what_was_saved(&self, said: &str, shown: &[BeforeAndAfter]) {
+        let for_an_assistant: Vec<String> = shown.iter().map(BeforeAndAfter::for_an_assistant).collect();
+        self.remember_what_was_saved(said, &for_an_assistant);
+        let told = shown.iter().map(|change| format!("✓ {}", change.in_one_line()));
+        self.0.chat.panel.add_fact(&told.collect::<Vec<_>>().join("\n"), Tone::Good);
     }
 
     fn remember_what_was_saved(&self, said: &str, told: &[String]) {
@@ -806,10 +832,6 @@ impl Ui {
     }
 }
 
-fn checked(told: &[String]) -> String {
-    told.iter().map(|line| format!("✓ {line}")).collect::<Vec<_>>().join("\n")
-}
-
 fn topic_of(screen: &Screen) -> Option<&'static str> {
     Some(match screen.page {
         Page::Tasks if screen.tasks.view() == TasksView::Matrix => "matrix",
@@ -903,7 +925,12 @@ impl Ui {
     }
 
     pub fn proposal(&self) -> Option<Vec<String>> {
-        self.0.chat.proposals.borrow().front().map(|proposal| proposal.told.clone())
+        self.0
+            .chat
+            .proposals
+            .borrow()
+            .front()
+            .map(|proposal| proposal.shown.iter().map(BeforeAndAfter::in_one_line).collect())
     }
 
     pub(super) fn leave_chat_for(&self, screen: &Custom<Screen>) {

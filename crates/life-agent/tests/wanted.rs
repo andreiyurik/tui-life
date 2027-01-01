@@ -48,7 +48,7 @@ fn every_save_of_one_request_is_marked_and_goes_back_together() {
     tools.call("add", &add("coffee 4 usd")).unwrap_err();
     let said: Vec<String> = (0..4)
         .map(|_| match notes.recv().unwrap() {
-            Note::Saved { said, .. } | Note::Asks { said, .. } => said,
+            Note::Saved { said, .. } | Note::Asks { said, .. } | Note::TookBack { said, .. } => said,
             Note::Looked(what) => panic!("{what}"),
         })
         .collect();

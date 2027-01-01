@@ -1,6 +1,7 @@
 use crate::suggestions::SuggestionList;
 use crate::theme::Palette;
 use life_core::complete::Completion;
+use life_tools::before_and_after::{BeforeAndAfter, Does, answers_to, question_about};
 use opentui::prelude::*;
 use opentui::widget::MarkdownColors;
 use std::cell::{Cell, RefCell};
@@ -31,6 +32,17 @@ enum Piece {
     Fact { shown: Text, tone: Tone },
 }
 
+struct CardLine {
+    text: Text,
+    deletes: bool,
+}
+
+impl CardLine {
+    fn color(&self, palette: Palette) {
+        self.text.fg(if self.deletes { palette.warn } else { palette.bright }.color());
+    }
+}
+
 pub struct ChatPanel {
     app: App,
     palette: Cell<Palette>,
@@ -44,7 +56,7 @@ pub struct ChatPanel {
     card_title: Text,
     card_changes: ScrollBox,
     card_stack: View,
-    card_lines: RefCell<Vec<Text>>,
+    card_lines: RefCell<Vec<CardLine>>,
     card_keys: Text,
     pub list: Custom<SuggestionList>,
     prompt: Text,
@@ -80,11 +92,11 @@ impl ChatPanel {
                 .focusable(false),
             intro: Text::new(app, INTRO),
             card: View::new(app).column().shrink(0.0).padding_x(2).padding_y(1).visible(false),
-            card_title: Text::new(app, "Save this?").bold(),
+            card_title: Text::new(app, "").bold(),
             card_changes: ScrollBox::new(app).focusable(false).height(1),
             card_stack: View::new(app).column().shrink(0.0),
             card_lines: RefCell::default(),
-            card_keys: Text::new(app, "Enter save   Esc refuse   or reply").margin_edge(Edge::Top, 1),
+            card_keys: Text::new(app, "").margin_edge(Edge::Top, 1),
             list: Custom::new(app, SuggestionList::new(palette)).shrink(0.0).visible(false),
             prompt: Text::new(app, "› ").bold(),
             input: Textarea::new(app).grow(1.0).basis(0).max_height(MOST_INPUT_ROWS).scroll_margin(0.0),
@@ -155,23 +167,24 @@ impl ChatPanel {
         self.prompt.fg(if has_focus { palette.accent } else { palette.faint }.color());
     }
 
-    pub fn show_card(&self, changes: Option<&[String]>) {
+    pub fn show_card(&self, changes: Option<&[BeforeAndAfter]>) {
         let mut lines = self.card_lines.borrow_mut();
         for line in lines.drain(..) {
-            line.detach();
+            line.text.detach();
         }
         self.card.visible(changes.is_some());
         self.settle_scrollbar();
         let Some(changes) = changes else { return };
-        let title = match changes.len() {
-            1 => "Save this?".to_owned(),
-            count => format!("Save these {count} changes?"),
-        };
-        self.card_title.set_text(title);
+        self.card_title.set_text(question_about(changes));
+        self.card_keys.set_text(answers_to(changes));
         for change in changes {
-            let line = Text::new(&self.app, change).fg(self.palette.get().bright.color());
-            self.card_stack.add(&line);
-            lines.push(line);
+            for text in change.in_lines() {
+                let line =
+                    CardLine { text: Text::new(&self.app, text), deletes: change.does == Does::Deletes };
+                line.color(self.palette.get());
+                self.card_stack.add(&line.text);
+                lines.push(line);
+            }
         }
         self.card_changes.scroll_to(0.0, 0.0);
     }
@@ -287,7 +300,7 @@ impl ChatPanel {
         self.talk.scrollbar_colors(palette.faint.color(), raised);
         self.card_changes.scrollbar_colors(palette.muted.color(), palette.selection.color());
         for line in self.card_lines.borrow().iter() {
-            line.fg(palette.bright.color());
+            line.color(palette);
         }
         for piece in self.pieces.borrow().iter() {
             color(piece, palette);
