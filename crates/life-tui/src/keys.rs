@@ -1,15 +1,19 @@
 use crate::page::Page;
 use life_core::layout::us_key;
 use life_core::views::{GoalsView, ProjectsView, TasksView};
-use opentui::input::{KeyCode, KeyEvent};
+use opentui::input::{KeyCode, KeyEvent, Modifiers};
 use std::ops::Range;
 
 const RUSSIAN_QUESTION_MARK_KEY: char = ',';
 const RUSSIAN_HASH_KEY: char = '№';
 const RUSSIAN_SLASH_KEY: char = '.';
+const LETTERS_IN_KOI8_ORDER: &str = "юабцдефгхийклмнопярстужвьызшэщчъ";
+const FIRST_LETTER_AS_FOOT_TELLS_IT_TO_TMUX: u32 = 0x6c0;
 
 pub fn on_us_layout(key: &KeyEvent) -> KeyEvent {
     let KeyCode::Char(typed) = key.code else { return *key };
+    let is_with_ctrl = key.modifiers.contains(Modifiers::CTRL);
+    let typed = letter_from_foot_through_tmux(typed).filter(|_| is_with_ctrl).unwrap_or(typed);
     let us = match typed {
         RUSSIAN_QUESTION_MARK_KEY => Some('?'),
         RUSSIAN_HASH_KEY => Some('#'),
@@ -17,6 +21,11 @@ pub fn on_us_layout(key: &KeyEvent) -> KeyEvent {
         typed => us_key(typed),
     };
     us.map_or(*key, |us| KeyEvent { code: KeyCode::Char(us), base_layout: None, ..*key })
+}
+
+fn letter_from_foot_through_tmux(told: char) -> Option<char> {
+    let at = u32::from(told).checked_sub(FIRST_LETTER_AS_FOOT_TELLS_IT_TO_TMUX)?;
+    LETTERS_IN_KOI8_ORDER.chars().nth(at as usize)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
