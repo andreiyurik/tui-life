@@ -283,7 +283,7 @@ impl Ui {
         };
         capture.line.add(&capture.prompt).add(&capture.input);
         capture.panel.add(&capture.window).add(&capture.line).add(&capture.ghost).add(&capture.list);
-        let chat = Chat::new(app, palette, &options.assistant.folder);
+        let chat = Chat::new(app, palette, &options.assistant.folder, options.is_demo);
         app.root().add(&screen);
         let files = Files::new(app);
         app.root().add(files.picture());

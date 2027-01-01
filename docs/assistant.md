@@ -22,11 +22,13 @@ Keys are kept in the password storage of the computer through `secret-tool`, nev
 
 `Enter` sends, `Alt+Enter` starts a new line, `PageUp` and `PageDown` scroll, `Ctrl+C` stops the answer and nothing more is saved for it, `Esc` goes back to the page and a second `Esc` closes the chat.
 
+What you write during an answer waits, and the requests go one by one. `Ctrl+C` drops those that wait too. If the assistant could not be reached, your words come back into the line.
+
 | Command | What it does |
 | --- | --- |
 | `/morning` | Plans today in three steps |
 | `/week` | Looks back at the week and saves your review |
-| `/new` | Starts a new conversation |
+| `/new` | Starts a new conversation and deletes what Life kept of the earlier ones |
 | `/agent` | Chooses who answers: `claude`, `opencode`, `claude-api`, `api` or `local` |
 | `/model` | Chooses the model |
 | `/settings` | Opens the same settings as `s` |
@@ -38,6 +40,8 @@ npm install --prefix ~/.local/share/life/agents/claude @agentclientprotocol/clau
 ```
 
 What the assistant reads to answer you, including health and money, goes where the table says. Claude Code and OpenCode also keep their own history of the conversation.
+
+So that the assistant still knows tomorrow what you talked about, Life keeps the last 40 requests with their answers in `~/.local/state/life/assistant`, in files only you can read. They are not synced and not in a backup. A new conversation begins with the last 6 of them, shortened, and only with those the same assistant has heard already: what you told a local model never goes to a service. `/new` deletes them, and `--demo` keeps nothing.
 
 With the Claude API, Life uses Claude Opus 5.6 unless you choose another model. When Claude declines a question for safety reasons, the API may answer it with another Claude model.
 

@@ -39,6 +39,7 @@ struct Voice {
     writer: UnixStream,
     tools: Tools,
     stopped: Arc<Mutex<bool>>,
+    problem: Option<&'static str>,
 }
 
 impl Voice {
@@ -55,6 +56,13 @@ impl Voice {
     fn add(&mut self, line: &str) {
         let told = self.tools.call("add", &json!({ "lines": [line] }));
         self.say(&told.unwrap_or_else(|problem| problem));
+    }
+
+    fn wait_for_a_task(&self, text: &str) {
+        while !self.tools.call("list", &json!({ "kind": "entry", "text": text })).unwrap().contains("\"ref\"")
+        {
+            thread::sleep(Duration::from_millis(1));
+        }
     }
 
     fn wait_to_be_stopped(&self) {
@@ -83,6 +91,7 @@ fn fake_agent(server: &ToolServer, script: Script, heard: Arc<Mutex<Vec<Value>>>
             writer: far.try_clone().unwrap(),
             tools: tools_from(&server),
             stopped: stopped.clone(),
+            problem: None,
         }
     };
     thread::spawn(move || {
@@ -112,8 +121,12 @@ fn fake_agent(server: &ToolServer, script: Script, heard: Arc<Mutex<Vec<Value>>>
                         script(&text.join("\n"), &mut voice);
                         let reason = if *voice.stopped.lock().unwrap() { "cancelled" } else { "end_turn" };
                         *voice.stopped.lock().unwrap() = false;
-                        let result = json!({ "stopReason": reason });
-                        voice.write(&json!({ "jsonrpc": "2.0", "id": message["id"], "result": result }));
+                        let mut answer = json!({ "jsonrpc": "2.0", "id": message["id"] });
+                        match voice.problem {
+                            Some(problem) => answer["error"] = json!({ "code": -32603, "message": problem }),
+                            None => answer["result"] = json!({ "stopReason": reason }),
+                        }
+                        voice.write(&answer);
                     });
                     continue;
                 }
@@ -134,11 +147,27 @@ struct Stage {
     started: Rc<RefCell<Vec<Agent>>>,
 }
 
+const NOT_INSTALLED: &str = "not-installed";
+
+fn filled_folder() -> TempDir {
+    let folder = TempDir::new().unwrap();
+    let mut store = Store::open(folder.path().join("data"), "desktop").unwrap();
+    demo::fill(&mut store, TODAY).unwrap();
+    folder
+}
+
 impl Stage {
     fn new(width: u16, height: u16, script: Script) -> Self {
-        let folder = TempDir::new().unwrap();
-        let mut store = Store::open(folder.path().join("data"), "desktop").unwrap();
-        demo::fill(&mut store, TODAY).unwrap();
+        Self::open(width, height, script, filled_folder(), true)
+    }
+
+    fn of_the_person(script: Script, folder: TempDir) -> Self {
+        Self::open(150, 44, script, folder, false)
+    }
+
+    fn open(width: u16, height: u16, script: Script, folder: TempDir, is_demo: bool) -> Self {
+        let store = Store::open(folder.path().join("data"), "desktop").unwrap();
+        let broken = folder.path().join(NOT_INSTALLED);
         let heard = Arc::new(Mutex::new(Vec::new()));
         let started = Rc::new(RefCell::new(Vec::new()));
         let (listener, starts) = (heard.clone(), started.clone());
@@ -153,11 +182,14 @@ impl Stage {
             squares: Squares::default(),
             outside: Outside::untouched(folder.path().join("home")),
             page: Page::Cockpit,
-            is_demo: true,
+            is_demo,
             watch: None,
             voxtype: None,
             assistant: Assistant {
                 connect: Box::new(move |agent, server| {
+                    if broken.exists() {
+                        return Err("Claude Code is not installed".to_owned());
+                    }
                     starts.borrow_mut().push(agent);
                     Ok((fake_agent(server, script, listener.clone()), json!({ "cwd": "/" })))
                 }),
@@ -478,6 +510,133 @@ fn a_message_written_during_an_answer_is_sent_after_it() {
     stage.must_show(&["second heard"]);
 }
 
+fn wait_for_the_task_in_the_message(text: &str, voice: &mut Voice) {
+    let task = text.rsplit("until ").next().unwrap();
+    voice.wait_for_a_task(task);
+    voice.say(&format!("heard {task}"));
+}
+
+fn save(stage: &Stage, text: &str) {
+    let task = life_core::fields! { "type": "task", "text": text, "state": "open" };
+    stage.store().commit(Author::Me, vec![life_core::Change::create("entry", task)]).unwrap();
+}
+
+#[test]
+fn messages_written_during_an_answer_wait_and_go_one_by_one() {
+    let stage = Stage::new(150, 44, wait_for_the_task_in_the_message);
+    stage.press(&["c"]);
+    for text in ["until apples", "until pears", "until plums"] {
+        stage.ask(text);
+    }
+    stage.wait("the first prompt", || stage.sent("session/prompt").len() == 1);
+    stage.must_show(&["› until apples", ", 2 wait"]);
+    assert!(!stage.shows("until pears"));
+    save(&stage, "apples");
+    stage.wait("the second prompt", || stage.sent("session/prompt").len() == 2);
+    stage.must_show(&["heard apples", "› until pears", ", 1 waits"]);
+    assert!(stage.last_prompt().ends_with("until pears") && !stage.last_prompt().contains("plums"));
+    save(&stage, "pears");
+    save(&stage, "plums");
+    stage.wait_for_the_end();
+    let frame = stage.app.text();
+    let at = |text: &str| frame.find(text).unwrap_or_else(|| panic!("no {text} in\n{frame}"));
+    assert!(at("until pears") < at("heard pears") && at("heard pears") < at("until plums"));
+    assert_eq!(stage.sent("session/prompt").len(), 3);
+}
+
+#[test]
+fn a_request_that_fails_lets_the_next_one_go_on() {
+    let stage = Stage::new(150, 44, |text, voice| {
+        if text.ends_with("first") {
+            voice.wait_for_a_task("apples");
+            voice.problem = Some("the service is busy");
+        } else {
+            voice.say("second heard");
+        }
+    });
+    stage.press(&["c"]);
+    stage.ask("first");
+    stage.ask("second");
+    save(&stage, "apples");
+    stage.wait("the second answer", || stage.app.text().contains("second heard"));
+    stage.must_show(&["the service is busy", "› second"]);
+}
+
+#[test]
+fn what_never_reached_the_assistant_comes_back_into_the_line() {
+    let folder = filled_folder();
+    std::fs::write(folder.path().join(NOT_INSTALLED), "").unwrap();
+    let stage = Stage::of_the_person(echo, folder);
+    stage.press(&["c"]);
+    stage.ask("Move this to Friday");
+    stage.must_show(&["Claude Code is not installed", "What was not sent is in the line again"]);
+    assert_eq!(stage.ui.chat_text(), "Move this to Friday");
+    std::fs::remove_file(stage.folder.path().join(NOT_INSTALLED)).unwrap();
+    stage.press(&["enter"]);
+    stage.wait_for_the_end();
+    stage.must_show(&["Hello from the agent"]);
+    assert_eq!(stage.ui.chat_text(), "");
+}
+
+#[test]
+fn what_waited_when_the_agent_left_comes_back_and_what_it_got_does_not() {
+    let stage = Stage::new(150, 44, |_, voice| {
+        voice.wait_for_a_task("apples");
+        voice.writer.shutdown(std::net::Shutdown::Both).unwrap();
+    });
+    stage.press(&["c"]);
+    stage.ask("first");
+    stage.ask("second");
+    stage.app.type_text("thi");
+    save(&stage, "apples");
+    stage.wait_for_the_end();
+    assert_eq!(stage.ui.chat_text(), "second\nthi");
+}
+
+const BEFORE: &str = "[What was said before";
+
+#[test]
+fn tomorrow_the_assistant_still_knows_the_last_talk_until_it_is_forgotten() {
+    let today = Stage::of_the_person(remind, filled_folder());
+    today.press(&["c"]);
+    today.ask("Remind me about the plants");
+    today.wait_for_the_end();
+    assert!(!today.last_prompt().contains(BEFORE));
+    let Stage { folder, ui, app, .. } = today;
+    drop((ui, app));
+    let tomorrow = Stage::of_the_person(echo, folder);
+    tomorrow.press(&["c"]);
+    tomorrow.ask("Move it to Friday");
+    tomorrow.wait_for_the_end();
+    let prompt = tomorrow.last_prompt();
+    for told in
+        [BEFORE, "They said: Remind me about the plants", "Life saved then: New task: Water the plants"]
+    {
+        assert!(prompt.contains(told), "no {told} in {prompt}");
+    }
+    assert!(!tomorrow.shows(BEFORE));
+    tomorrow.ask("/agent opencode");
+    tomorrow.ask("Hi");
+    tomorrow.wait_for_the_end();
+    assert!(!tomorrow.last_prompt().contains(BEFORE), "another assistant is told nothing");
+    tomorrow.ask("/agent claude");
+    tomorrow.ask("/new");
+    tomorrow.ask("Hi");
+    tomorrow.wait_for_the_end();
+    assert!(!tomorrow.last_prompt().contains(BEFORE));
+    let kept = std::fs::read_to_string(tomorrow.folder.path().join("state/assistant/talk.jsonl")).unwrap();
+    assert!(!kept.contains("plants"), "{kept}");
+}
+
+#[test]
+fn the_example_keeps_no_talk() {
+    let stage = Stage::new(150, 44, echo);
+    stage.press(&["c"]);
+    stage.ask("Hi");
+    stage.wait_for_the_end();
+    assert!(!stage.folder.path().join("state/assistant").exists());
+}
+
 #[test]
 fn commands_are_offered_and_choose_the_model_and_the_agent() {
     let stage = Stage::new(150, 44, echo);
@@ -560,7 +719,7 @@ fn the_chat_fits_every_window_with_and_without_a_proposal() {
 #[test]
 fn an_agent_that_leaves_is_started_again_by_the_next_message() {
     let stage = Stage::new(150, 44, |text, voice| {
-        if text.contains("leave") {
+        if text.ends_with("please leave") {
             voice.writer.shutdown(std::net::Shutdown::Both).unwrap();
         } else {
             voice.say("I am back");

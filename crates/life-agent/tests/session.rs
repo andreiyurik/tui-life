@@ -149,6 +149,10 @@ fn models_are_read_from_plain_and_grouped_lists() {
     assert_eq!(request["params"]["value"], "large");
     let Report::Models(models) = next(&inbox) else { panic!("no new model") };
     assert_eq!(models.current_name(), "Large");
+    session.choose_model(&models.setting, "gone");
+    let id = far.hear()["id"].clone();
+    far.say(&json!({ "jsonrpc": "2.0", "id": id, "error": { "code": -32603, "message": "no such model" } }));
+    assert_eq!(next(&inbox), Report::ModelRefused("no such model".to_owned()));
 }
 
 #[test]
