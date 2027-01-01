@@ -44,9 +44,12 @@ fn after_mark(text: &str) -> Option<String> {
     (intended != rest && ORDERS.iter().any(|(order, _)| order.starts_with(word))).then_some(intended)
 }
 
-pub fn suggest(text: &str, models: Option<&Models>) -> Completion {
+pub fn suggest(text: &str, now: Agent, models: Option<&Models>) -> Completion {
     let Some(typed) = after_mark(text) else { return Completion::default() };
     let suggestion = |text: String, about: &str| Suggestion { text, about: about.to_owned() };
+    let choice = |id: &str, name: &str, is_now: bool| {
+        suggestion(id.to_owned(), &if is_now { format!("{name}, now") } else { name.to_owned() })
+    };
     let Some((word, wanted)) = typed.split_once(' ') else {
         let fits = ORDERS.iter().filter(|(word, _)| word.starts_with(&typed));
         let suggestions = fits.map(|(word, about)| suggestion(format!("{MARK}{word}"), about)).collect();
@@ -54,21 +57,31 @@ pub fn suggest(text: &str, models: Option<&Models>) -> Completion {
     };
     let start = text.find(' ').map_or(text.len(), |space| space + 1);
     let holds = |text: &str| text.to_lowercase().contains(wanted.trim());
-    let suggestions = match word {
+    let current = models.map(|models| models.current.as_str()).unwrap_or_default();
+    let mut suggestions: Vec<Suggestion> = match word {
         "agent" => Agent::ALL
             .into_iter()
-            .filter(|agent| holds(agent.id()) && agent.id() != wanted.trim())
-            .map(|agent| suggestion(agent.id().to_owned(), agent.name()))
+            .filter(|agent| holds(agent.id()))
+            .map(|agent| choice(agent.id(), agent.name(), agent == now))
             .collect(),
         "model" => models
             .into_iter()
             .flat_map(|models| &models.choices)
-            .filter(|model| (holds(&model.id) || holds(&model.name)) && model.id != wanted.trim())
-            .take(MOST_MODELS_SHOWN)
-            .map(|model| suggestion(model.id.clone(), &model.name))
+            .filter(|model| holds(&model.id) || holds(&model.name))
+            .map(|model| choice(&model.id, &model.name, model.id == current))
             .collect(),
         _ => Vec::new(),
     };
+    let first = match wanted.trim() {
+        "" if word == "agent" => now.id(),
+        "" => current,
+        wanted => wanted,
+    };
+    suggestions.sort_by_key(|suggestion| !suggestion.text.eq_ignore_ascii_case(first));
+    suggestions.truncate(MOST_MODELS_SHOWN);
+    if suggestions.len() == 1 && suggestions[0].text == wanted.trim() {
+        suggestions.clear();
+    }
     Completion { start, suggestions }
 }
 
@@ -110,7 +123,11 @@ mod tests {
 
     fn offered(text: &str) -> Vec<String> {
         let models = models();
-        suggest(text, Some(&models)).suggestions.into_iter().map(|suggestion| suggestion.text).collect()
+        suggest(text, Agent::Claude, Some(&models))
+            .suggestions
+            .into_iter()
+            .map(|suggestion| suggestion.text)
+            .collect()
     }
 
     #[test]

@@ -11,15 +11,16 @@ use crate::key_row::{BETWEEN, How, Piece, button, key, told};
 use crate::keys::{Asking, key_of_the_window};
 use crate::orders::{self, Order};
 use crate::page::Page;
-use crate::suggestions::SuggestionList;
 use answer::Answered;
 use jiff::civil::Date;
 use life_agent::agent::Agent;
 use life_core::find::What;
+use life_core::text::shortened;
 use life_tools::person::{Answer, View};
 use opentui::prelude::*;
 use std::rc::Rc;
 
+const LETTERS_OF_AN_ORDER: usize = 40;
 const WINDOW_IS_CLOSED: &str =
     "The person closed the window and does something else. Tell it in your answer.";
 const SOMETHING_IS_WRITTEN: &str = "The person is writing something else there. Tell it in your answer.";
@@ -127,6 +128,7 @@ impl Ui {
             Pressed::AskInstead => ui.take_the_other_way(ui.0.talk.window.input.text().trim()),
             Pressed::Refuse | Pressed::ShowWhole => {}
         });
+        self.listen_to_the_list();
         let inner = Rc::downgrade(&self.0);
         window.listen_to_the_wheel(move || {
             inner.upgrade().is_some_and(|inner| Ui(inner).0.talk.window.open_by_a_wheel())
@@ -311,10 +313,15 @@ impl Ui {
             Asking::Find => return false,
             Asking::Stop if talk.is_busy() => self.stop_the_assistant(),
             Asking::Stop if !text.is_empty() => self.write_in_the_line(""),
-            Asking::Leave if has_choice => window.offer(life_core::complete::Completion::default()),
+            Asking::Leave if has_choice => {
+                window.offer(life_core::complete::Completion::default());
+                self.show_hints();
+            }
             Asking::Leave if talk.is_asking() => self.refuse(""),
             Asking::Stop | Asking::Leave => self.close_the_window(),
-            Asking::Send if window.list.with(SuggestionList::is_chosen) => self.accept_in_the_window(),
+            Asking::Send if window.list.with(|list| list.is_chosen() || list.is_run_by_enter()) => {
+                self.do_what_is_highlighted();
+            }
             Asking::Send if talk.is_asking() && is_empty => self.agree(),
             Asking::Send => match talk.tip.take().filter(|_| has_tips) {
                 Some(tip) => self.write_in_the_line(tips_on(self.page())[tip]),
@@ -324,8 +331,8 @@ impl Ui {
             Asking::Take if self.is_tab_for_a_name() => self.bring_back_what_was_heard(),
             Asking::Take if talk.is_asking() => window.card.show_whole_or_short(),
             Asking::Take => self.take_the_other_way(text.trim()),
-            Asking::Down if has_choice => window.list.update(|list| list.step(1)),
-            Asking::Up if has_choice => window.list.update(|list| list.step(-1)),
+            Asking::Down if has_choice => self.step_through_the_list(1),
+            Asking::Up if has_choice => self.step_through_the_list(-1),
             Asking::Down if has_tips => self.step_through_tips(1),
             Asking::Up if talk.tip.get().is_some() => self.step_through_tips(-1),
             Asking::Down => return self.walk_through_lines(1),
@@ -339,6 +346,11 @@ impl Ui {
             Asking::Speak => return false,
         }
         true
+    }
+
+    fn step_through_the_list(&self, by: isize) {
+        self.0.talk.window.list.update(|list| list.step(by));
+        self.show_hints();
     }
 
     fn step_through_tips(&self, by: isize) {
@@ -441,6 +453,10 @@ impl Ui {
     }
 
     fn change_the_agent(&self, agent: Agent) {
+        let is_the_same = self.0.talk.preferences.borrow().is_chosen() && self.0.talk.agent() == agent;
+        if is_the_same {
+            return;
+        }
         self.0.talk.preferences.borrow_mut().prefer_agent(agent);
         self.remember_choice();
         self.start_again();
@@ -481,17 +497,21 @@ impl Ui {
             }
         } else if !is_understood {
             let (save, refuse) = talk.window.card.what_the_keys_do();
+            let order =
+                self.highlighted_order().or_else(|| orders::read(&text).is_some().then(|| text.clone()));
+            let order = order.map(|order| format!("run {}", shortened(order.trim(), LETTERS_OF_AN_ORDER)));
             let (does, other) = match orders::read(&text) {
                 None if let Some(answer) = self.answered_in_the_line(&text) => match answer {
                     Answered::Yes => (save, None),
                     Answered::No => (refuse, None),
                     Answered::WithoutAHand => ("empty the line", None),
                 },
-                Some(_) => ("do it", None),
+                _ if let Some(order) = &order => (order.as_str(), None),
+                _ if talk.window.list.with(|list| list.is_chosen()) => ("mention it", None),
                 None if is_asking => ("correct it", None),
                 None if self.is_partly_saved() => (self.what_is_left_to_ask(), None),
                 None if talk.offers_a_task.get() => ("try again", Some("save it as a task")),
-                None => ("ask", None),
+                _ => ("ask", None),
             };
             pieces.extend(button("Enter", does, Press::Send));
             if let Some(other) = other {

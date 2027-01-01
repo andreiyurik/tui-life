@@ -13,17 +13,35 @@ pub struct SuggestionList {
     at: usize,
     first: usize,
     is_chosen: bool,
+    is_run_by_enter: bool,
 }
 
 impl SuggestionList {
     pub fn new(palette: Palette) -> Self {
-        Self { palette, completion: Completion::default(), at: 0, first: 0, is_chosen: false }
+        Self {
+            palette,
+            completion: Completion::default(),
+            at: 0,
+            first: 0,
+            is_chosen: false,
+            is_run_by_enter: false,
+        }
     }
 
     pub fn show(&mut self, completion: Completion) {
         self.completion = completion;
         (self.at, self.first) = (0, 0);
         self.is_chosen = false;
+        self.is_run_by_enter = false;
+    }
+
+    pub fn show_orders(&mut self, completion: Completion) {
+        self.show(completion);
+        self.is_run_by_enter = !self.is_empty();
+    }
+
+    pub fn is_run_by_enter(&self) -> bool {
+        self.is_run_by_enter
     }
 
     pub fn is_empty(&self) -> bool {
@@ -75,6 +93,7 @@ impl SuggestionList {
         let is_there = row < rows && index < self.completion.suggestions.len();
         if is_there {
             self.at = index;
+            self.is_chosen = true;
         }
         is_there
     }
@@ -101,7 +120,7 @@ impl Component for SuggestionList {
             canvas.legible_on(Some(if is_selected { palette.selection } else { palette.raised }));
             if is_selected {
                 canvas.fill(Area::new(0, y, area.width, 1), palette.selection);
-                let key = if self.is_chosen { "Enter" } else { "Tab" };
+                let key = if self.is_chosen || self.is_run_by_enter { "Enter" } else { "Tab" };
                 canvas.right(area.width - 1, y, key, Ink::new(palette.accent));
             }
             let name = Ink::new(if is_selected { palette.bright } else { palette.text });

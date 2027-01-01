@@ -360,6 +360,10 @@ impl AskWindow {
         self.list.update(|list| list.show(completion));
     }
 
+    pub fn offer_orders(&self, orders: Completion) {
+        self.list.update(|list| list.show_orders(orders));
+    }
+
     pub fn show_who_answers(&self, answers: String) {
         self.frame.update(|frame| frame.answers = answers);
     }

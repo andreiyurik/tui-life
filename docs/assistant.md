@@ -32,6 +32,8 @@ An earlier answer that is cut has the sign `▸ more`, and a click opens it. The
 
 What you write during an answer waits, and the requests go one by one. When many wait, the window only says how many. `Ctrl+C` stops the one at work; those that wait come back into the line, and so they do after `/new`, after `/agent` and when the assistant could not be reached. `Ctrl+X` takes the last waiting one out. If the assistant does not stop within 5 seconds, or you press `Ctrl+C` once more after a second, Life closes it and your next message starts it again. Life also says so when the assistant has been silent for a minute. If Life itself was cut off during a request, the next start says so and `Ctrl+Z` takes back what was saved by then.
 
+`/` shows the commands. `Enter` or a click runs the highlighted one, and the button says which; `Esc` closes the list, and then `Enter` takes the line as it is typed.
+
 | Command | What it does |
 | --- | --- |
 | `/morning` | Plans today in three steps |

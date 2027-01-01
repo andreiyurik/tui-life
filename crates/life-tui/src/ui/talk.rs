@@ -165,7 +165,7 @@ impl Talking {
         !self.proposals.borrow().is_empty()
     }
 
-    fn agent(&self) -> Agent {
+    pub(super) fn agent(&self) -> Agent {
         self.preferences.borrow().agent()
     }
 

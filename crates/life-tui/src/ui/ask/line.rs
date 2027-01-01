@@ -2,10 +2,12 @@ use super::Ui;
 use crate::ask::Tone;
 use crate::ask::mention::typed_after_the_mark;
 use crate::orders;
+use crate::suggestions::SuggestionList;
 use life_agent::talk::typed::Draft;
 use life_core::complete::Completion;
 use life_core::exchange;
 use opentui::prelude::*;
+use std::rc::Rc;
 use std::time::Duration;
 
 const MOST_THINGS_OFFERED: usize = 8;
@@ -132,18 +134,66 @@ impl Ui {
     pub(in crate::ui) fn suggest_in_the_window(&self) {
         let talk = &self.0.talk;
         let text = talk.window.input.text();
-        let orders = orders::suggest(&text, talk.models.borrow().as_ref());
-        let is_an_order = !orders.is_empty() || text.starts_with('/');
-        talk.window.offer(if is_an_order { orders } else { self.things_to_mention(&text) });
+        let orders = orders::suggest(&text, talk.agent(), talk.models.borrow().as_ref());
+        if orders.is_empty() && !text.starts_with('/') {
+            talk.window.offer(self.things_to_mention(&text));
+        } else {
+            talk.window.offer_orders(orders);
+        }
         self.place_the_window();
+    }
+
+    pub(super) fn highlighted_order(&self) -> Option<String> {
+        let window = &self.0.talk.window;
+        let text = window.input.text();
+        window.list.with(|list| list.is_run_by_enter().then(|| list.accepted(&text)).flatten())
+    }
+
+    pub(super) fn do_what_is_highlighted(&self) {
+        match self.highlighted_order() {
+            Some(order) => {
+                self.write_in_the_line(order.trim_end());
+                self.submit_in_the_window();
+            }
+            None => self.accept_in_the_window(),
+        }
+    }
+
+    pub(super) fn listen_to_the_list(&self) {
+        let inner = Rc::downgrade(&self.0);
+        self.0.talk.window.list.on_mouse(move |cx, event| {
+            let Some(inner) = inner.upgrade() else { return };
+            let ui = Self(inner);
+            let list = &ui.0.talk.window.list;
+            let rect = list.rect();
+            let height = rect.height as usize;
+            match event.kind {
+                MouseEventKind::Down(MouseButton::Left) if !ui.is_voice_arriving() => {
+                    let row = (f64::from(event.y) - rect.screen_y).max(0.0) as usize;
+                    if list.update(|list| list.point_at(row, height)) {
+                        ui.do_what_is_highlighted();
+                    }
+                }
+                MouseEventKind::ScrollUp => ui.turn_the_list(-1, height),
+                MouseEventKind::ScrollDown => ui.turn_the_list(1, height),
+                _ => return,
+            }
+            cx.prevent_default();
+            cx.stop_propagation();
+        });
+    }
+
+    fn turn_the_list(&self, by: isize, height: usize) {
+        self.0.talk.window.list.update(|list| list.turn(by, height));
+        self.show_hints();
     }
 
     pub(in crate::ui) fn accept_in_the_window(&self) {
         let talk = &self.0.talk;
         let window = &talk.window;
         let text = window.input.text();
-        if text.starts_with('/') {
-            if let Some(completed) = window.list.with(|list| list.accepted(&text)) {
+        if window.list.with(SuggestionList::is_run_by_enter) {
+            if let Some(completed) = self.highlighted_order() {
                 self.write_in_the_line(&completed);
             }
             return;
