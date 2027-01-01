@@ -980,9 +980,8 @@ impl Ui {
         if !self.is_measuring() {
             return;
         }
-        let (width, height) = self.0.app.size();
-        let across = self.0.chat.place((i32::from(width), i32::from(height)));
-        let (_, _, body) = Screen::inside(Area::new(0, 0, across, i32::from(height)));
+        let (across, height) = self.size();
+        let (_, _, body) = Screen::inside(Area::new(0, 0, across, height));
         let field = self.0.screen.with(|screen| {
             screen.health.area.set(body);
             screen.field_on_health()

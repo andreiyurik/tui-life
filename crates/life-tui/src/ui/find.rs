@@ -46,7 +46,6 @@ pub(super) struct Finder {
     commands: RefCell<Vec<Command>>,
     acting: RefCell<Option<Acting>>,
     beneath: RefCell<Typing>,
-    was_in_chat: Cell<bool>,
     shows_all: Cell<bool>,
 }
 
@@ -61,7 +60,6 @@ impl Finder {
             commands: RefCell::default(),
             acting: RefCell::default(),
             beneath: RefCell::new(Typing::Nothing),
-            was_in_chat: Cell::new(false),
             shows_all: Cell::new(false),
         };
         let indented = || View::new(app).row().height(1).padding_x(2);
@@ -204,7 +202,6 @@ impl Ui {
         self.settle_nudges();
         let finder = &self.0.finder;
         self.forget_half_a_command();
-        finder.was_in_chat.set(self.0.chat.has_focus());
         *finder.beneath.borrow_mut() = self.0.typing.replace(Typing::Finding);
         finder.acting.take();
         finder.shows_all.set(false);
@@ -271,21 +268,16 @@ impl Ui {
         self.cover_the_page();
         match beneath {
             Typing::Choosing => self.focus_chooser(),
-            Typing::Nothing if finder.was_in_chat.get() => self.focus_chat(),
             Typing::Nothing => {}
             _ => self.0.capture.input.focus(),
         }
     }
 
     fn leave_everything_open(&self) {
-        let was_in_chat = self.0.finder.was_in_chat.get();
         self.close_finder();
         self.close_chooser();
         if *self.0.typing.borrow() != Typing::Nothing {
             self.close_capture();
-        }
-        if was_in_chat {
-            self.leave_chat();
         }
         self.close_picker();
     }

@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 
 const LETTERS_BEFORE_AN_AMOUNT: usize = 60;
 const WORDS_AROUND_A_DIFFERENCE: usize = 2;
+const APART: &str = "   ";
 const LOOKS_THE_SAME: &str = "looks the same, but something in it changes";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -124,16 +125,30 @@ impl Part {
         format!("{} {}", self.about, self.values()).trim_start().to_owned()
     }
 
-    fn in_a_line_of_its_own(&self) -> String {
-        match self.about.as_str() {
-            about if self.was == self.becomes => {
-                format!("  {about}: {}, {LOOKS_THE_SAME}", self.becomes).replacen("  : ", "  ", 1)
+    fn in_a_row(&self) -> Row {
+        let about = if self.about.is_empty() { String::new() } else { format!("{}{APART}", self.about) };
+        match self.was.as_str() {
+            was if was == self.becomes => {
+                Row { quiet: about, told: format!("{}, {LOOKS_THE_SAME}", self.becomes) }
             }
-            "" => format!("  {}", self.values()),
-            about if self.was.is_empty() => format!("  {about}: nothing → {}", self.becomes),
-            about => format!("  {about}: {}", self.values()),
+            "" if about.is_empty() => Row { quiet: about, told: self.becomes.clone() },
+            "" => Row { quiet: format!("{about}nothing → "), told: self.becomes.clone() },
+            was if self.becomes.is_empty() => Row { quiet: about, told: was.to_owned() },
+            was => Row { quiet: format!("{about}{was} → "), told: self.becomes.clone() },
         }
     }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Row {
+    pub quiet: String,
+    pub told: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InTwoColumns {
+    pub name: String,
+    pub rows: Vec<Row>,
 }
 
 impl BeforeAndAfter {
@@ -170,8 +185,32 @@ impl BeforeAndAfter {
         self.shortened() != *self
     }
 
-    pub fn in_short_lines(&self) -> Vec<String> {
-        self.shortened().in_lines()
+    pub fn in_two_columns(&self, is_whole: bool) -> InTwoColumns {
+        if !is_whole {
+            return self.shortened().in_two_columns(true);
+        }
+        let is_named = !self.name.is_empty();
+        let name = if is_named { self.name.clone() } else { capitalized(&self.noun) } + &self.on();
+        let in_one_row = |does: &str| {
+            let parts = self.parts.iter().map(Part::told).collect::<Vec<_>>().join(APART);
+            let quiet = format!("{does} {}{}", self.noun, if parts.is_empty() { "" } else { APART });
+            vec![Row { quiet, told: parts }]
+        };
+        let rows = match self.does {
+            Does::Adds => in_one_row("new"),
+            Does::Deletes => in_one_row("delete"),
+            Does::Changes if self.parts.is_empty() => {
+                vec![Row { quiet: String::new(), told: "stays as it is".to_owned() }]
+            }
+            Does::Changes => {
+                let mut rows: Vec<Row> = self.parts.iter().map(Part::in_a_row).collect();
+                if is_named && self.noun != "task" {
+                    rows[0].quiet.insert_str(0, &format!("{}{APART}", self.noun));
+                }
+                rows
+            }
+        };
+        InTwoColumns { name, rows }
     }
 
     fn matters_most(&self) -> bool {
@@ -194,14 +233,6 @@ impl BeforeAndAfter {
             false if is_long(&self.name) => format!("{does} {}: {parts}, {}", self.noun, self.name),
             false => format!("{does} {}: {}, {parts}", self.noun, self.name),
         }
-    }
-
-    pub fn in_lines(&self) -> Vec<String> {
-        if self.does != Does::Changes || self.parts.is_empty() {
-            return vec![self.in_one_line()];
-        }
-        let parts = self.parts.iter().map(Part::in_a_line_of_its_own);
-        std::iter::once(self.headline()).chain(parts).collect()
     }
 
     pub fn for_an_assistant(&self) -> String {
@@ -230,8 +261,8 @@ pub fn question_about(changes: &[BeforeAndAfter]) -> String {
 
 pub fn answers_to(changes: &[BeforeAndAfter]) -> (&'static str, &'static str) {
     match !changes.is_empty() && changes.iter().all(|change| change.does == Does::Deletes) {
-        true => ("Enter delete", "Esc keep"),
-        false => ("Enter save", "Esc refuse"),
+        true => ("delete", "keep"),
+        false => ("save", "do not"),
     }
 }
 
@@ -244,21 +275,26 @@ mod tests {
         BeforeAndAfter { does, kind, noun, name: name.to_owned(), on: String::new(), parts }.told_plainly()
     }
 
+    fn told(change: &BeforeAndAfter, is_whole: bool) -> Vec<String> {
+        let InTwoColumns { name, rows } = change.in_two_columns(is_whole);
+        std::iter::once(name).chain(rows.into_iter().map(|row| row.quiet + &row.told)).collect()
+    }
+
     #[test]
     fn a_question_about_deletions_says_delete_and_not_save() {
         let [adds, edits, deletes] =
             [Does::Adds, Does::Changes, Does::Deletes].map(|does| change(does, "Call", Vec::new()));
         for (changes, question, answers) in [
-            (vec![&adds], "Save this?", "Enter save"),
-            (vec![&deletes], "Delete this?", "Enter delete"),
-            (vec![&adds, &edits], "Save these 2 changes?", "Enter save"),
-            (vec![&deletes, &deletes], "Delete these 2?", "Enter delete"),
-            (vec![&adds, &deletes, &edits], "Save these 3 changes? 1 deletion among them", "Enter save"),
-            (vec![&deletes, &deletes, &edits], "Save these 3 changes? 2 deletions among them", "Enter save"),
+            (vec![&adds], "Save this?", "save"),
+            (vec![&deletes], "Delete this?", "delete"),
+            (vec![&adds, &edits], "Save these 2 changes?", "save"),
+            (vec![&deletes, &deletes], "Delete these 2?", "delete"),
+            (vec![&adds, &deletes, &edits], "Save these 3 changes? 1 deletion among them", "save"),
+            (vec![&deletes, &deletes, &edits], "Save these 3 changes? 2 deletions among them", "save"),
         ] {
             let changes: Vec<BeforeAndAfter> = changes.into_iter().cloned().collect();
             assert_eq!(question_about(&changes), question);
-            assert!(answers_to(&changes).0 == answers, "{question}");
+            assert_eq!(answers_to(&changes).0, answers, "{question}");
         }
     }
 
@@ -272,10 +308,10 @@ mod tests {
         let all = [long.clone(), plain.clone(), spent.clone(), gone.clone()];
         assert_eq!(most_important_first(&all), [spent.clone(), gone, long.clone(), plain.clone()]);
         assert!(long.is_shortened() && spent.is_shortened() && !plain.is_shortened());
-        assert_eq!(plain.in_short_lines(), plain.in_lines());
-        let [long, spent] = [long, spent].map(|change| change.in_short_lines().concat());
+        assert_eq!(told(&plain, false), told(&plain, true));
+        let [long, spent] = [long, spent].map(|change| told(&change, false).concat());
         assert!(long.chars().count() < 100 && long.ends_with('…'), "{long}");
-        assert!(spent.contains("…, 900 USD, food"), "{spent}");
+        assert!(spent.contains("…new task   900 USD   food"), "{spent}");
     }
 
     #[test]
@@ -284,14 +320,14 @@ mod tests {
         let edit = |was: String, becomes: String| {
             change(Does::Changes, "Plan", vec![Part { was, ..Part::about("details", becomes) }])
         };
-        let line = |was: String, becomes: String| edit(was, becomes).in_short_lines()[1].clone();
+        let line = |was: String, becomes: String| told(&edit(was, becomes), false)[1].clone();
         assert_eq!(
             line(format!("{same}Meet at 10."), format!("{same}Meet never.")),
-            "  details: …on Meet at 10. → …on Meet never."
+            "details   …on Meet at 10. → …on Meet never."
         );
         assert_eq!(
             line(format!("Pay 5 {same}"), format!("Pay 500 {same}")),
-            "  details: Pay 5 the same… → Pay 500 the same…"
+            "details   Pay 5 the same… → Pay 500 the same…"
         );
         let both = line(format!("a {same}10"), format!("b {same}never"));
         assert!(both.contains("10 → b") && both.ends_with("never"), "{both}");
@@ -315,7 +351,7 @@ mod tests {
             }
         }
         let same_look = line("Call\nAnna".to_owned(), "Call Anna".to_owned());
-        assert_eq!(same_look, "  details: Call Anna, looks the same, but something in it changes");
+        assert_eq!(same_look, "details   Call Anna, looks the same, but something in it changes");
     }
 
     #[test]
@@ -329,13 +365,13 @@ mod tests {
             (format!("{}https://evil.io/short and more", "word ".repeat(10)), "https://evil.io/short"),
         ] {
             let link = change(Does::Adds, "", vec![Part::about("url", text.clone())]);
-            let line = link.in_short_lines().concat();
+            let line = told(&link, false).concat();
             assert!(line.contains(hosts) && line.ends_with('…'), "{line}");
             let edit = Part {
                 was: format!("https://bank.example.com/{}", "path/".repeat(20)),
                 ..Part::about("url", text)
             };
-            let edit = change(Does::Changes, "Bank", vec![edit]).in_short_lines().concat();
+            let edit = told(&change(Does::Changes, "Bank", vec![edit]), false).concat();
             assert!(edit.contains("evil.io"), "{edit}");
         }
     }
@@ -343,7 +379,7 @@ mod tests {
     #[test]
     fn a_first_value_is_told_apart_from_one_that_does_not_change() {
         let edit = change(Does::Changes, "Call", vec![Part::about("priority", "high")]);
-        assert_eq!(edit.in_lines(), ["Task Call", "  priority: nothing → high"]);
+        assert_eq!(told(&edit, true), ["Call", "priority   nothing → high"]);
     }
 
     #[test]
@@ -352,8 +388,8 @@ mod tests {
         let part = Part { was: hostile.to_owned(), ..Part::about(hostile, hostile) };
         for does in [Does::Adds, Does::Changes, Does::Deletes] {
             let change = change(does, hostile, vec![part.clone()]);
-            let lines = change.in_lines();
-            assert_eq!(lines.len(), if does == Does::Changes { 2 } else { 1 }, "{lines:?}");
+            let lines = told(&change, true);
+            assert_eq!(lines.len(), 2, "{lines:?}");
             let text = lines.concat() + &change.in_one_line() + &change.for_an_assistant();
             assert!(!text.chars().any(|letter| letter.is_control() || letter == '\u{202e}'), "{text:?}");
         }

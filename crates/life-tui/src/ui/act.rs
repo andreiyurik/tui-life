@@ -167,7 +167,7 @@ impl Ui {
                 let words = if self.is_focused() { "" } else { self.0.screen.with(Screen::first_words) };
                 self.open_capture(Typing::New, words);
             }
-            Act::Chat => self.open_chat(),
+            Act::Ask => self.turn_the_window(),
             Act::Settings => self.open_settings(),
             Act::AddSubtask => self.start_subtask(),
             Act::Edit => self.edit(),
@@ -256,8 +256,6 @@ impl Ui {
         let has_message = self.0.screen.with(|screen| screen.message.is_some());
         if has_message {
             self.0.screen.update(|screen| screen.message = None);
-        } else if self.0.chat.is_open() {
-            self.close_chat();
         } else if self.is_on_focus_statistics() {
             self.leave_statistics();
         } else if self.is_focused() {

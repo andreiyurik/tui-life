@@ -1,5 +1,6 @@
 pub mod memory;
 pub mod queue;
+pub mod undoing;
 
 use jiff::Timestamp;
 use life_core::Result;
@@ -108,6 +109,14 @@ impl Talk {
     pub fn stop(&mut self) -> Vec<Request> {
         self.queue.stop();
         self.queue.take_waiting()
+    }
+
+    pub fn take_from_the_queue(&mut self, said: &str) -> Option<Request> {
+        self.queue.remove(said)
+    }
+
+    pub fn failed(&self) -> Option<Request> {
+        self.queue.at_work().filter(|_| self.is_sent && self.queue.wanted().is_some()).cloned()
     }
 
     pub fn finish(&mut self, is_answered: bool) -> Option<Request> {

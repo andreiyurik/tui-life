@@ -10,7 +10,6 @@ use life_core::timer::Keeper;
 use life_core::views::Views;
 use life_core::{Author, Store, demo};
 use life_tools::tools::Tools;
-use life_tui::chat::width_in;
 use life_tui::keys::Act;
 use life_tui::outside::Outside;
 use life_tui::page::Page;
@@ -233,7 +232,7 @@ impl Stage {
     }
 
     fn wait_for_the_end(&self) {
-        self.wait("the end of the answer", || !self.ui.is_chat_busy());
+        self.wait("the end of the answer", || !self.ui.is_assistant_busy());
     }
 
     fn wait_for_a_proposal(&self) {
@@ -290,22 +289,28 @@ fn never_end(_: &str, voice: &mut Voice) {
 }
 
 #[test]
-fn one_key_opens_the_chat_beside_the_page_and_an_answer_is_shown() {
+fn one_key_opens_the_window_over_the_page_and_an_answer_is_shown() {
     let stage = Stage::new(150, 44, echo);
     stage.press(&["c"]);
-    stage.must_show(&["Claude", "Ask about your data", "Cockpit", "Enter send"]);
+    stage.must_show(&[
+        "Ask",
+        "Claude Code, goes to Anthropic",
+        "ask, or say what to change",
+        "Cockpit",
+        "Ctrl+L close",
+    ]);
     stage.ask("Hi there");
     stage.wait_for_the_end();
-    stage.must_show(&["› Hi there", "Hello from the agent", "Fast one"]);
+    stage.must_show(&["› Hi there", "Hello from the agent"]);
     assert!(!stage.shows("**Hello**"));
-    assert_eq!(stage.ui.chat_text(), "");
+    assert_eq!(stage.ui.asked_text(), "");
 }
 
 #[test]
-fn the_russian_layout_opens_the_chat_and_reads_commands() {
+fn the_russian_layout_opens_the_window_and_reads_commands() {
     let stage = Stage::new(150, 44, echo);
     stage.press(&["с"]);
-    stage.must_show(&["Ask about your data"]);
+    stage.must_show(&["ask, or say what to change"]);
     stage.ask("Привет, как дела?");
     stage.wait_for_the_end();
     stage.must_show(&["Привет, как дела?", "Hello from the agent"]);
@@ -314,13 +319,13 @@ fn the_russian_layout_opens_the_chat_and_reads_commands() {
 }
 
 #[test]
-fn letters_typed_in_the_chat_never_reach_the_page() {
+fn letters_typed_in_the_window_never_reach_the_page() {
     let stage = Stage::new(150, 44, echo);
     let before = stage.store().next_undo().map(|(by, _)| by);
     stage.press(&["c"]);
     stage.app.type_text("dd x u 5 q C");
     stage.settle();
-    assert_eq!(stage.ui.chat_text(), "dd x u 5 q C");
+    assert_eq!(stage.ui.asked_text(), "dd x u 5 q C");
     assert_eq!(stage.store().next_undo().map(|(by, _)| by), before);
     assert_eq!(stage.ui.screen().with(|screen| screen.page), Page::Cockpit);
 }
@@ -349,7 +354,7 @@ fn a_small_addition_is_saved_at_once_shown_and_undone_with_one_key() {
     stage.press(&["c"]);
     stage.ask("Remind me about the plants");
     stage.wait_for_the_end();
-    stage.wait("the receipt", || stage.app.text().contains("✓ New task: Water the plants"));
+    stage.wait("the receipt", || stage.app.text().contains("new task"));
     assert_eq!(stage.count("entry"), before + 1);
     assert_eq!(stage.store().next_undo().unwrap().0, Author::Llm);
     stage.press(&["escape", "u"]);
@@ -363,19 +368,20 @@ fn money_waits_for_enter_and_is_saved_as_the_agents() {
     stage.press(&["c"]);
     stage.ask("Coffee, four dollars");
     stage.wait_for_a_proposal();
-    stage.must_show(&["Save this?", "New expense: coffee, 4 USD", "waits for you", "Enter save"]);
+    stage.must_show(&["? coffee", "new expense   4 USD", "Enter  save", "Esc  do not"]);
     assert_eq!(stage.count("transaction"), before);
     let frame = stage.app.text();
     let row_of = |text: &str| frame.lines().position(|line| line.contains(text)).unwrap();
-    let rows = row_of("Enter save") - row_of("Save this?");
-    assert!((3..=4).contains(&rows), "the card takes {rows} rows");
-    let in_the_chat = |line: &str| line.chars().skip(150 - width_in(150) as usize).collect::<String>();
-    let bars = frame.lines().filter(|line| in_the_chat(line).contains(['█', '▀', '▄'])).count();
+    let rows = row_of("Enter  save") - row_of("? coffee");
+    assert_eq!(rows, 3, "the card is taller than what it holds\n{frame}");
+    let in_the_window = |line: &str| line.chars().skip(26).take(98).collect::<String>();
+    let lines = frame.lines().take(row_of("Enter  save") + 1);
+    let bars = lines.filter(|line| in_the_window(line).contains(['█', '▀', '▄'])).count();
     assert_eq!(bars, 0, "a scroll bar with nothing to scroll\n{frame}");
     stage.press(&["enter"]);
     stage.wait_for_the_end();
-    stage.must_show(&["✓ New expense: coffee, 4 USD", "The person agreed"]);
-    assert!(!stage.shows("Save this?"));
+    stage.must_show(&["✓ coffee", "new expense   4 USD", "The person agreed"]);
+    assert!(!stage.shows("Enter  save"));
     assert_eq!(stage.count("transaction"), before + 1);
     assert_eq!(stage.store().next_undo().unwrap().0, Author::Llm);
 }
@@ -458,11 +464,11 @@ fn the_card_shows_what_it_was_and_what_it_becomes_and_asks_again_when_that_chang
         json!({ "do": "set", "kind": "transaction", "ref": coffee, "fields": { "amount": "900" } })
     ));
     stage.wait_for_a_proposal();
-    stage.must_show(&["Save this?", "Expense Flat white", "amount: 9 USD → 900 USD", "Enter save"]);
+    stage.must_show(&["? Flat white", "amount   9 USD → 900 USD", "Enter  save"]);
     let other = life_core::Change::set("transaction", &coffee, life_core::fields! { "amount": "12" });
     stage.store().commit(Author::Me, vec![other]).unwrap();
     stage.press(&["enter"]);
-    stage.must_show(&["It changed while you looked", "amount: 12 USD → 900 USD"]);
+    stage.must_show(&["It changed while you looked", "amount   12 USD → 900 USD"]);
     assert_eq!(amount(&stage), "12");
     stage.press(&["enter"]);
     stage.wait_for_the_end();
@@ -476,8 +482,8 @@ fn a_deletion_is_called_a_deletion_on_the_card() {
     stage.press(&["c"]);
     stage.ask(&format!("change {}", json!({ "do": "drop", "kind": "transaction", "ref": coffee })));
     stage.wait_for_a_proposal();
-    stage.must_show(&["Delete this?", "Delete expense: Flat white", "Enter delete", "Esc keep"]);
-    assert!(!stage.shows("Save this?") && !stage.shows("Enter save"));
+    stage.must_show(&["? Flat white", "delete expense   9 USD", "Enter  delete", "Esc  keep"]);
+    assert!(!stage.shows("Enter  save") && !stage.shows("Enter  save"));
     stage.press(&["enter"]);
     stage.wait_for_the_end();
     assert!(stage.store().record("transaction", &coffee).is_none());
@@ -535,24 +541,31 @@ fn an_expense_beside_a_very_long_note_is_seen_before_it_can_be_saved() {
         stage.press(&["c"]);
         stage.ask("Two things");
         stage.wait_for_a_proposal();
-        stage.must_show(&["Save these 2 changes?", "New expense: Chair, 900 USD", "New note: Plan", "…"]);
-        stage.must_show(&["Tab whole text", "Enter save"]);
+        stage.must_show(&[
+            "Save these 2 changes?",
+            "? Chair",
+            "new expense   900 USD",
+            "? Plan",
+            "new note",
+            "…",
+        ]);
+        stage.must_show(&["Tab  whole text", "Enter  save"]);
         assert!(!stage.shows("zenith") && !stage.shows("more below"));
         if is_by_mouse {
-            stage.click_on("Tab whole");
+            stage.click_on("Tab  whole");
         } else {
             stage.press(&["tab"]);
         }
-        stage.must_show(&["more below", "Enter down", "900 USD"]);
+        stage.must_show(&["more below", "Enter  down", "900 USD"]);
         let mut steps = 0;
         while !stage.shows("zenith") {
-            stage.save_by(is_by_mouse, "Enter down");
+            stage.save_by(is_by_mouse, "Enter  down");
             assert_eq!(stage.count("transaction"), before, "saved before the end was seen");
             steps += 1;
             assert!(steps < 60, "{}", stage.app.text());
         }
         assert!(steps > 1 && !stage.shows("more below"));
-        stage.save_by(is_by_mouse, "Enter save");
+        stage.save_by(is_by_mouse, "Enter  save");
         stage.wait_for_the_end();
         assert_eq!(stage.count("transaction"), before + 1);
     }
@@ -566,7 +579,7 @@ fn a_list_that_does_not_fit_is_saved_only_after_its_last_line_was_on_the_screen(
         stage.press(&["c"]);
         stage.ask("Many things");
         stage.wait_for_a_proposal();
-        stage.must_show(&["chair, 900 USD", "more below", "Enter down"]);
+        stage.must_show(&["new expense   900 USD", "more below", "Enter  down"]);
         assert!(!stage.shows("Task number 14"));
         for _ in 0..2 {
             stage.app.press("enter");
@@ -576,11 +589,11 @@ fn a_list_that_does_not_fit_is_saved_only_after_its_last_line_was_on_the_screen(
         assert_eq!(stage.count("transaction"), before);
         stage.settle();
         while !stage.shows("Task number 14") {
-            stage.save_by(is_by_mouse, "Enter down");
+            stage.save_by(is_by_mouse, "Enter  down");
             assert_eq!(stage.count("transaction"), before);
         }
-        stage.must_show(&["Enter save"]);
-        stage.save_by(is_by_mouse, "Enter save");
+        stage.must_show(&["Enter  save"]);
+        stage.save_by(is_by_mouse, "Enter  save");
         stage.wait_for_the_end();
         assert_eq!(stage.count("transaction"), before + 1);
     }
@@ -600,7 +613,7 @@ fn a_jump_to_the_end_of_the_card_is_not_taken_for_reading() {
     let column = line.chars().position(|letter| "█▄▀".contains(letter)).unwrap() as u16;
     stage.app.drag((column, top as u16), (column, top as u16 + 12));
     stage.settle();
-    stage.must_show(&["Task number 40", "Enter to the unread"]);
+    stage.must_show(&["Task number 40", "Enter  to the unread"]);
     stage.press(&["enter"]);
     assert_eq!(stage.count("transaction"), before);
     assert!(!stage.shows("Task number 40"));
@@ -667,7 +680,7 @@ fn a_late_call_of_a_stopped_request_never_saves_under_the_next_one() {
     stage.ask("second");
     assert_eq!(stage.sent("session/prompt").len(), 1, "the next one began beside an open call");
     drop(busy);
-    stage.wait("the second save", || stage.app.text().contains("✓ New task: Water the plants"));
+    stage.wait("the second save", || stage.app.text().contains("new task"));
     stage.wait_for_the_end();
     assert_eq!(stage.count("entry"), before + 1);
 }
@@ -687,7 +700,7 @@ fn a_call_that_hangs_for_ever_holds_the_next_request_only_for_seconds() {
     stage.app.idle(Duration::from_secs(4));
     stage.wait("the second prompt", || stage.sent("session/prompt").len() == 2);
     drop(busy);
-    stage.wait("the second save", || stage.app.text().contains("✓ New task: Water the plants"));
+    stage.wait("the second save", || stage.app.text().contains("new task"));
     stage.wait_for_the_end();
     assert_eq!(stage.count("entry"), before + 1, "the call of the first was saved under the second");
 }
@@ -712,7 +725,7 @@ fn an_agent_that_does_not_stop_is_closed_and_the_next_message_starts_it_again() 
         stage.press(&["ctrl+c"]);
         stage.must_show(&["stopping"]);
         stage.ask("second");
-        assert!(stage.ui.is_chat_busy());
+        assert!(stage.ui.is_assistant_busy());
         if is_pressed_twice {
             stage.press(&["ctrl+c"]);
         } else {
@@ -722,8 +735,8 @@ fn an_agent_that_does_not_stop_is_closed_and_the_next_message_starts_it_again() 
             "Claude Code did not stop, so Life closed it",
             "What was not sent is in the line again",
         ]);
-        assert!(!stage.ui.is_chat_busy());
-        assert_eq!(stage.ui.chat_text(), "second");
+        assert!(!stage.ui.is_assistant_busy());
+        assert_eq!(stage.ui.asked_text(), "second");
         stage.press(&["enter"]);
         stage.wait_for_the_end();
         stage.must_show(&["I am back"]);
@@ -758,7 +771,7 @@ fn stopping_gives_back_every_message_that_waited() {
     stage.app.type_text("fou");
     stage.press(&["ctrl+c"]);
     stage.wait_for_the_end();
-    assert_eq!(stage.ui.chat_text(), "second precious words\nthird precious words\nfou");
+    assert_eq!(stage.ui.asked_text(), "second precious words\nthird precious words\nfou");
     stage.must_show(&["What was not sent is in the line again", "Stopped"]);
     assert_eq!(stage.sent("session/prompt").len(), 1);
 }
@@ -773,7 +786,7 @@ fn a_new_talk_and_another_agent_give_back_every_message_that_waited() {
         for text in ["second precious words", "third precious words", order] {
             stage.ask(text);
         }
-        assert_eq!(stage.ui.chat_text(), "second precious words\nthird precious words", "{order}");
+        assert_eq!(stage.ui.asked_text(), "second precious words\nthird precious words", "{order}");
         stage.must_show(&["What was not sent is in the line again"]);
     }
 }
@@ -804,7 +817,7 @@ fn a_running_answer_can_be_stopped() {
     stage.press(&["c"]);
     stage.ask("Think forever");
     stage.wait("the first words", || stage.app.text().contains("Thinking about it"));
-    stage.must_show(&["Ctrl+C stop"]);
+    stage.must_show(&["Ctrl+C  stop"]);
     stage.press(&["ctrl+c"]);
     stage.wait_for_the_end();
     stage.must_show(&["Stopped"]);
@@ -822,7 +835,7 @@ fn an_agent_that_goes_on_after_it_was_stopped_saves_nothing() {
     let before = (stage.count("entry"), stage.count("transaction"));
     stage.press(&["c"]);
     stage.ask("Three things");
-    stage.wait("the first save", || stage.app.text().contains("✓ New task: Water the plants"));
+    stage.wait("the first save", || stage.app.text().contains("new task"));
     stage.press(&["ctrl+c"]);
     stage.wait_for_the_end();
     assert_eq!((stage.count("entry"), stage.count("transaction")), (before.0 + 1, before.1));
@@ -903,11 +916,10 @@ fn messages_written_during_an_answer_wait_and_go_one_by_one() {
         stage.ask(text);
     }
     stage.wait("the first prompt", || stage.sent("session/prompt").len() == 1);
-    stage.must_show(&["› until apples", ", 2 wait"]);
-    assert!(!stage.shows("until pears"));
+    stage.must_show(&["› until apples", "› until pears  waits", "› until plums  waits"]);
     save(&stage, "apples");
     stage.wait("the second prompt", || stage.sent("session/prompt").len() == 2);
-    stage.must_show(&["heard apples", "› until pears", ", 1 waits"]);
+    stage.must_show(&["heard apples", "› until pears", "› until plums  waits"]);
     assert!(stage.last_prompt().ends_with("until pears") && !stage.last_prompt().contains("plums"));
     save(&stage, "pears");
     save(&stage, "plums");
@@ -944,16 +956,16 @@ fn what_never_reached_the_assistant_comes_back_into_the_line() {
     stage.press(&["c"]);
     stage.ask("Move this to Friday");
     stage.must_show(&["Claude Code is not installed", "What was not sent is in the line again"]);
-    assert_eq!(stage.ui.chat_text(), "Move this to Friday");
+    assert_eq!(stage.ui.asked_text(), "Move this to Friday");
     std::fs::remove_file(stage.folder.path().join(NOT_INSTALLED)).unwrap();
     stage.press(&["enter"]);
     stage.wait_for_the_end();
     stage.must_show(&["Hello from the agent"]);
-    assert_eq!(stage.ui.chat_text(), "");
+    assert_eq!(stage.ui.asked_text(), "");
 }
 
 #[test]
-fn what_waited_when_the_agent_left_comes_back_and_what_it_got_does_not() {
+fn when_the_agent_leaves_all_that_has_no_answer_comes_back_into_the_line() {
     let stage = Stage::new(150, 44, |_, voice| {
         voice.wait_for_a_task("apples");
         voice.writer.shutdown(std::net::Shutdown::Both).unwrap();
@@ -964,7 +976,7 @@ fn what_waited_when_the_agent_left_comes_back_and_what_it_got_does_not() {
     stage.app.type_text("thi");
     save(&stage, "apples");
     stage.wait_for_the_end();
-    assert_eq!(stage.ui.chat_text(), "second\nthi");
+    assert_eq!(stage.ui.asked_text(), "first\nsecond\nthi");
 }
 
 const BEFORE: &str = "[What was said before";
@@ -1050,19 +1062,97 @@ fn a_ready_made_helper_shows_its_name_and_sends_the_full_request() {
 }
 
 #[test]
-fn escape_goes_back_to_the_page_and_then_closes_the_chat() {
+fn the_same_key_or_escape_closes_the_window_and_it_comes_back_as_it_was() {
     let stage = Stage::new(150, 44, echo);
     let alone = stage.app.text();
-    stage.press(&["c", "escape"]);
-    stage.must_show(&["c type"]);
-    stage.press(&["4"]);
+    for (open, close) in [
+        ("c", "escape"),
+        ("с", "escape"),
+        ("ctrl+l", "ctrl+l"),
+        ("ctrl+д", "ctrl+д"),
+        ("f7", "f7"),
+        ("f7", "ctrl+c"),
+    ] {
+        stage.press(&[open]);
+        stage.must_show(&["Ask", "ask, or say what to change"]);
+        stage.press(&[close]);
+        assert_eq!(stage.app.text(), alone, "{open} {close}");
+    }
+    stage.press(&["ctrl+l"]);
+    stage.ask("Hi there");
+    stage.wait_for_the_end();
+    stage.app.type_text("and then");
+    stage.press(&["ctrl+l", "4"]);
     assert_eq!(stage.ui.screen().with(|screen| screen.page), Page::Journal);
-    stage.press(&["1", "escape"]);
-    assert_eq!(stage.app.text(), alone);
+    assert!(!stage.shows("Hi there"));
+    stage.press(&["f7"]);
+    stage.must_show(&["› Hi there", "Hello from the agent", "› and then"]);
+    assert_eq!(stage.ui.asked_text(), "and then");
 }
 
 #[test]
-fn the_chat_fits_every_window_with_and_without_a_proposal() {
+fn the_window_opens_over_a_line_that_is_being_written_and_gives_it_back() {
+    let stage = Stage::new(150, 44, echo);
+    stage.press(&["a"]);
+    stage.app.type_text("Call An");
+    for key in ["ctrl+l", "f7"] {
+        stage.press(&[key]);
+        stage.must_show(&["ask, or say what to change"]);
+        stage.app.type_text("x");
+        stage.press(&["backspace", key]);
+    }
+    stage.app.type_text("na");
+    stage.settle();
+    assert_eq!(stage.ui.capture_text(), "Call Anna");
+    assert_eq!(stage.ui.asked_text(), "");
+}
+
+#[test]
+fn a_click_outside_the_window_closes_it_and_does_nothing_else() {
+    let stage = Stage::new(150, 44, echo);
+    stage.press(&["c"]);
+    stage.app.type_text("half a tho");
+    stage.app.click(25, 1);
+    stage.settle();
+    assert!(!stage.ui.is_window_open());
+    assert_eq!(stage.ui.screen().with(|screen| screen.page), Page::Cockpit);
+    stage.press(&["c"]);
+    assert_eq!(stage.ui.asked_text(), "half a tho");
+    stage.click_on("Ctrl+L");
+    assert!(!stage.ui.is_window_open());
+}
+
+#[test]
+fn a_tip_is_taken_by_key_and_by_click_and_goes_only_after_enter() {
+    let stage = Stage::new(150, 44, echo);
+    stage.ui.perform(Act::Go(Page::Money));
+    stage.press(&["c", "down", "down", "up", "down", "enter"]);
+    assert_eq!(stage.ui.asked_text(), "What did I spend most on?");
+    stage.press(&["ctrl+c"]);
+    stage.click_on("Which budgets are over?");
+    assert_eq!(stage.ui.asked_text(), "Which budgets are over?");
+    assert!(stage.sent("session/prompt").is_empty());
+    stage.press(&["enter"]);
+    stage.wait_for_the_end();
+    assert!(stage.last_prompt().ends_with("Which budgets are over?"));
+}
+
+const SIZES: [(u16, u16); 11] = [
+    (200, 60),
+    (120, 40),
+    (100, 30),
+    (99, 30),
+    (80, 24),
+    (60, 17),
+    (60, 16),
+    (40, 12),
+    (30, 10),
+    (12, 5),
+    (1, 1),
+];
+
+#[test]
+fn the_window_fits_every_size_with_and_without_a_proposal() {
     let stage = Stage::new(200, 60, spend);
     stage.press(&["c"]);
     for has_proposal in [false, true] {
@@ -1070,21 +1160,25 @@ fn the_chat_fits_every_window_with_and_without_a_proposal() {
             stage.ask("Coffee");
             stage.wait_for_a_proposal();
         }
-        for (width, height) in
-            [(200, 60), (120, 40), (100, 30), (99, 30), (80, 24), (60, 16), (30, 10), (12, 5), (1, 1)]
-        {
+        for (width, height) in SIZES {
             stage.app.resize(width, height);
             stage.settle();
-            for act in [Act::NextPane, Act::Help, Act::Close] {
+            for act in [Act::NextPane, Act::Help, Act::Close, Act::Ask, Act::Ask] {
                 stage.ui.perform(act);
                 stage.app.render();
             }
-            stage.press(&["c"]);
-            if height >= 24 {
-                stage.must_show(&["Claude", "›", "Esc to the page"]);
+            stage.settle();
+            let is_framed = width >= 60 && height >= 17;
+            if width >= 30 && height >= 10 {
+                stage.must_show(&["›"]);
+                assert_eq!(stage.shows("Ctrl+L close"), is_framed, "{width}x{height}\n{}", stage.app.text());
             }
-            if has_proposal && height >= 16 && width >= 60 {
-                stage.must_show(&["Save this?", "coffee, 4 USD", "Enter save"]);
+            if is_framed {
+                stage.must_show(&["Claude Code, goes to Anthropic"]);
+            }
+            if has_proposal && height >= 10 && width >= 30 {
+                stage.must_show(&["? coffee", "4 USD"]);
+                assert!(stage.shows("Enter  save") || stage.shows("more below"), "{}", stage.app.text());
             }
         }
     }

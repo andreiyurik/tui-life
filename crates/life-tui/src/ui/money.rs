@@ -39,7 +39,7 @@ impl Ui {
         let has_something = self.0.screen.with(|screen| {
             let money = &screen.money;
             let is_changed = money.shows_worth || money.category.is_some() || money.shows_year;
-            screen.message.is_none() && is_changed && !self.0.chat.is_open()
+            screen.message.is_none() && is_changed
         });
         if has_something {
             self.0.screen.update(|screen| {

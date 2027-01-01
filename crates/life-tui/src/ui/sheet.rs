@@ -380,7 +380,7 @@ impl Ui {
                 self.close_sheet();
                 self.choose_a_place();
             }
-            Wish::RestartChat => {
+            Wish::RestartTheAssistant => {
                 self.end_trial();
                 self.start_again();
             }

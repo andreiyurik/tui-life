@@ -1,0 +1,506 @@
+mod turn;
+
+use crate::canvas::{Area, Canvas, Ink};
+use crate::card::ChangeCard;
+use crate::key_row::{KeyRow, Piece, Presses};
+use crate::suggestions::SuggestionList;
+use crate::theme::Palette;
+use life_core::complete::Completion;
+use life_tools::before_and_after::BeforeAndAfter;
+use opentui::prelude::*;
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+use std::time::Duration;
+use turn::Turn;
+pub use turn::{Tone, Undone};
+
+const REVEALED: f32 = 1.0;
+const WIDEST: i32 = 100;
+const BESIDE: i32 = 2;
+const LEAST_FRAMED: (i32, i32) = (60, 17);
+const ROOMY_FROM: i32 = 30;
+const MOST_INPUT_ROWS: u32 = 6;
+const MOST_SUGGESTIONS: i32 = 9;
+const AFTER_LAYOUT: Duration = Duration::from_millis(40);
+const TITLE: &str = " Ask ";
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Press {
+    Send,
+    Stop,
+    Close,
+    Earlier,
+    Undo,
+    Redo,
+    Unfold(usize),
+    Steps(usize),
+    TakeFromTheQueue(String),
+    Try(usize),
+    Commands,
+}
+
+type Handler = Rc<dyn Fn(Press)>;
+
+#[derive(Clone, Default)]
+pub(crate) struct OnPress(Rc<RefCell<Option<Handler>>>);
+
+impl OnPress {
+    fn press(&self, press: Press) {
+        let handler = self.0.borrow().clone();
+        if let Some(handler) = handler {
+            handler(press);
+        }
+    }
+}
+
+fn pressing(row: &Custom<KeyRow<Press>>, on_press: &OnPress) {
+    let on_press = on_press.clone();
+    KeyRow::listen(row, move |press| on_press.press(press));
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Form {
+    Framed,
+    Strip,
+    Plain,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct Look {
+    palette: Palette,
+    width: i32,
+    is_strip: bool,
+    is_asking: bool,
+}
+
+struct Frame {
+    palette: Palette,
+    form: Form,
+    answers: String,
+    has_earlier: bool,
+    presses: Presses<Press>,
+}
+
+impl Component for Frame {
+    fn paint(&self, painter: &mut Painter<'_>) {
+        let palette = self.palette;
+        let mut canvas = Canvas::new(painter, palette, REVEALED);
+        let area = canvas.area();
+        canvas.fill(area, palette.raised);
+        if self.form != Form::Framed {
+            self.presses.replace(Vec::new());
+            return;
+        }
+        let edge = Ink::new(palette.accent);
+        let (left, right, bottom) = (1, area.width - 2, area.height - 1);
+        let line = "─".repeat((right - left - 1).max(0) as usize);
+        canvas.text(left, 0, &format!("╭{line}╮"), edge);
+        canvas.text(left, bottom, &format!("╰{line}╯"), edge);
+        for y in 1..bottom {
+            canvas.text(left, y, "│", edge);
+            canvas.text(right, y, "│", edge);
+        }
+        let mut label = |x: i32, y: i32, key: &str, does: &str| {
+            let place = Area::new(x, y, canvas.width_of(key) + canvas.width_of(does), 1);
+            canvas.fill(place, palette.raised);
+            let x = canvas.text(x, y, key, Ink::new(palette.accent).bold());
+            canvas.text(x, y, does, Ink::new(palette.muted));
+            place
+        };
+        label(3, 0, TITLE, "");
+        let answers = format!(" {} ", self.answers);
+        label(right - 1 - answers.chars().count() as i32, 0, "", &answers);
+        let (close, does) = (" Ctrl+L ", "close ");
+        let close = label(right - 1 - (close.len() + does.len()) as i32, bottom, close, does);
+        let mut presses = vec![(close, Press::Close)];
+        if self.has_earlier {
+            let earlier = label(3, bottom, " PageUp ", "earlier ");
+            presses.push((earlier, Press::Earlier));
+        }
+        self.presses.replace(presses);
+    }
+}
+
+pub struct AskWindow {
+    app: App,
+    palette: Cell<Palette>,
+    on_press: OnPress,
+    pub panel: View,
+    frame: Custom<Frame>,
+    body: View,
+    talk: ScrollBox,
+    stack: View,
+    pub card: ChangeCard,
+    waiting: View,
+    gap: Text,
+    line: View,
+    prompt: Text,
+    pub input: Textarea,
+    pub list: Custom<SuggestionList>,
+    gap_below: Text,
+    hints: Custom<KeyRow<Press>>,
+    tips: View,
+    turns: RefCell<Vec<Turn>>,
+    look: Cell<Look>,
+}
+
+pub fn form_in(window: (i32, i32), is_strip: bool) -> Form {
+    match window {
+        (across, down) if across < LEAST_FRAMED.0 || down < LEAST_FRAMED.1 => Form::Plain,
+        _ if is_strip => Form::Strip,
+        _ => Form::Framed,
+    }
+}
+
+fn on_the_window(palette: Palette) -> Palette {
+    palette.on_paper(palette.raised.mix(palette.text, 0.06))
+}
+
+impl AskWindow {
+    pub fn new(app: &App, palette: Palette) -> Self {
+        let palette = on_the_window(palette);
+        let gap = || Text::new(app, " ").shrink(0.0);
+        let frame = Frame {
+            palette,
+            form: Form::Framed,
+            answers: String::new(),
+            has_earlier: false,
+            presses: Presses::new(),
+        };
+        let window = Self {
+            app: app.clone(),
+            palette: Cell::new(palette),
+            on_press: OnPress::default(),
+            panel: View::new(app).absolute().column().z_index(1).visible(false),
+            frame: Custom::new(app, frame)
+                .absolute()
+                .position(Edge::Left, 0)
+                .position(Edge::Top, 0)
+                .size(Length::percent(100.0), Length::percent(100.0)),
+            body: View::new(app).column().min_height(0).shrink(1.0),
+            talk: ScrollBox::new(app).shrink(1.0).min_height(0).height(0).sticky(true).focusable(false),
+            stack: View::new(app).column().shrink(0.0).gap(1),
+            card: ChangeCard::new(app, palette),
+            waiting: View::new(app).column().shrink(0.0).margin_edge(Edge::Top, 1).visible(false),
+            gap: gap().visible(false),
+            line: View::new(app).row().shrink(0.0),
+            prompt: Text::new(app, "› ").bold().shrink(0.0),
+            input: Textarea::new(app).grow(1.0).basis(0).max_height(MOST_INPUT_ROWS).scroll_margin(0.0),
+            list: Custom::new(app, SuggestionList::new(palette)).shrink(0.0).visible(false),
+            gap_below: gap(),
+            hints: Custom::new(app, KeyRow::new(palette)).height(1).shrink(0.0),
+            tips: View::new(app).column().shrink(0.0).margin_edge(Edge::Top, 1),
+            turns: RefCell::default(),
+            look: Cell::new(Look { palette, width: 1, is_strip: false, is_asking: false }),
+        };
+        window.talk.add(&window.stack);
+        window.line.child(&window.prompt).child(&window.input);
+        window
+            .body
+            .child(&window.talk)
+            .child(window.card.view())
+            .child(&window.waiting)
+            .child(&window.gap)
+            .child(&window.line)
+            .child(&window.list)
+            .child(&window.gap_below)
+            .child(&window.hints)
+            .child(&window.tips);
+        window.panel.child(&window.frame).child(&window.body);
+        let talk = window.talk.clone();
+        window.stack.on_resize(move |_, stack| {
+            talk.height(stack.height.ceil().max(0.0) as u32);
+        });
+        pressing(&window.hints, &window.on_press);
+        let on_press = window.on_press.clone();
+        window.frame.with(|frame| frame.presses.listen(&window.frame, move |press| on_press.press(press)));
+        window.color();
+        window
+    }
+
+    pub fn on_press(&self, pressed: impl Fn(Press) + 'static) {
+        *self.on_press.0.borrow_mut() = Some(Rc::new(pressed));
+    }
+
+    pub fn place(&self, (across, down): (i32, i32), is_strip: bool) {
+        let form = form_in((across, down), is_strip);
+        let at_least_one = |value: i32| value.max(1) as u32;
+        let (wide, tall, sides, above) = match form {
+            Form::Framed if down >= ROOMY_FROM => (WIDEST.min(across - 2 * BESIDE), down * 3 / 5, 4, 2),
+            Form::Framed => (WIDEST.min(across - 2 * BESIDE), down - 3, 4, 2),
+            Form::Strip => (across, down * 2 / 5, 3, 1),
+            Form::Plain => (across, down, i32::from(across > 30), 0),
+        };
+        let panel = &self.panel;
+        panel.width(at_least_one(wide)).max_height(at_least_one(tall)).padding_x(sides as u32);
+        panel.padding_y(above).position(Edge::Left, ((across - wide) / 2).max(0) as u32);
+        if form == Form::Framed {
+            panel.position(Edge::Bottom, Length::Auto);
+            panel.position(Edge::Top, if down >= ROOMY_FROM { 2 } else { 1 });
+        } else {
+            panel.position(Edge::Top, Length::Auto).position(Edge::Bottom, 0);
+        }
+        let is_framed = form == Form::Framed;
+        let before = self.look.get();
+        let look = Look { width: wide - 2 * sides, is_strip: form == Form::Strip, ..before };
+        self.look.set(look);
+        self.card.place(look.width, if is_framed { tall } else { down });
+        let most = (tall - 2 * above - 4).min(MOST_SUGGESTIONS);
+        let rows = self.list.with(|list| list.height_within(most));
+        let changed = self.list.is_visible() != (rows > 0);
+        self.list.visible(rows > 0).height(rows.max(0) as u32).margin_edge(Edge::Top, u32::from(is_framed));
+
+        self.frame.update(|frame| frame.form = form);
+        if (before.width, before.is_strip) != (look.width, look.is_strip) {
+            self.draw_all();
+        }
+        self.show_gaps();
+        if changed {
+            self.settle_scrollbar();
+        }
+    }
+
+    fn show_gaps(&self) {
+        let has_talk = !self.turns.borrow().is_empty() || self.card.is_shown();
+        self.talk.visible(!self.turns.borrow().is_empty());
+        let form = self.frame.with(|frame| frame.form);
+        let has_hints = self.hints.with(|row| !row.pieces.is_empty());
+        self.hints.visible(has_hints && form != Form::Strip);
+        self.gap_below.visible(has_hints && form == Form::Framed);
+        self.gap.visible(has_talk && form == Form::Framed);
+        self.tips.visible(!has_talk && form == Form::Framed && self.list.with(SuggestionList::is_empty));
+    }
+
+    fn settle_scrollbar(&self) {
+        let talk = self.talk.clone();
+        self.app.set_timeout(AFTER_LAYOUT, move |_| {
+            talk.scrollbars(false).scrollbars(true);
+        });
+    }
+
+    pub fn offer(&self, completion: Completion) {
+        self.list.update(|list| list.show(completion));
+    }
+
+    pub fn show_who_answers(&self, answers: String) {
+        self.frame.update(|frame| frame.answers = answers);
+    }
+
+    pub fn show_hints(&self, pieces: Vec<Piece<Press>>, placeholder: &str) {
+        self.hints.update(|row| row.pieces = pieces);
+        self.input.placeholder(placeholder);
+        self.show_gaps();
+    }
+
+    pub fn show_tips(&self, tips: &[&str], chosen: Option<usize>) {
+        let palette = self.palette.get();
+        self.tips.clear();
+        self.tips.add(&Text::new(&self.app, "Try").fg(palette.muted.color()));
+        for (index, tip) in tips.iter().enumerate() {
+            let is_chosen = chosen == Some(index);
+            let (mark, ink) = if is_chosen { ("› ", palette.bright) } else { ("  ", palette.text) };
+            let spans: Vec<Span<'_>> = vec![mark.fg(palette.accent.color()).bold(), (*tip).fg(ink.color())];
+            let line = Text::new(&self.app, spans).truncate(true).wrap(WrapMode::None);
+            let on_press = self.on_press.clone();
+            line.on_mouse(move |_, event| {
+                if event.kind == MouseEventKind::Down(MouseButton::Left) {
+                    on_press.press(Press::Try(index));
+                }
+            });
+            self.tips.add(&line);
+        }
+    }
+
+    pub fn show_waiting(&self, waiting: &[(String, String)]) {
+        let palette = self.palette.get();
+        self.waiting.clear();
+        self.waiting.visible(!waiting.is_empty());
+        for (said, words) in waiting {
+            let row = View::new(&self.app).row().height(1).shrink(0.0);
+            let words = Text::new(&self.app, format!("› {words}")).truncate(true).wrap(WrapMode::None);
+            let after = Text::new(&self.app, "  waits  ×").fg(palette.accent.color()).shrink(0.0);
+            row.child(&words.fg(palette.muted.color()).shrink(1.0)).child(&after);
+            let (on_press, said) = (self.on_press.clone(), said.clone());
+            row.on_mouse(move |_, event| {
+                if event.kind == MouseEventKind::Down(MouseButton::Left) {
+                    on_press.press(Press::TakeFromTheQueue(said.clone()));
+                }
+            });
+            self.waiting.add(&row);
+        }
+    }
+
+    pub fn show_card(&self, changes: Option<&[BeforeAndAfter]>) {
+        self.card.show(changes);
+        self.look.set(Look { is_asking: changes.is_some(), ..self.look.get() });
+        self.draw_all();
+        self.show_gaps();
+        self.settle_scrollbar();
+    }
+
+    pub fn scroll(&self, action: ScrollAction) {
+        if self.card.is_shown() {
+            self.card.scroll(action);
+        } else {
+            self.talk.perform(action);
+        }
+    }
+
+    pub fn clear(&self) {
+        self.turns.borrow_mut().clear();
+        self.stack.clear();
+        self.talk.height(0);
+        self.show_earlier();
+        self.show_gaps();
+    }
+
+    pub fn begin(&self, said: &str, you: &str) {
+        let turn = Turn::new(&self.app, self.palette.get(), &self.on_press, (said, you));
+        self.stack.add(&turn.view);
+        self.turns.borrow_mut().push(turn);
+        self.draw_all();
+        self.show_gaps();
+        self.talk.scroll_to_bottom();
+    }
+
+    pub fn has_turns(&self) -> bool {
+        !self.turns.borrow().is_empty()
+    }
+
+    fn change(&self, said: &str, change: impl FnOnce(&mut Turn) -> bool) {
+        let mut turns = self.turns.borrow_mut();
+        let last = turns.len().saturating_sub(1);
+        if let Some((index, turn)) = turns.iter_mut().enumerate().rfind(|(_, turn)| turn.said == said)
+            && change(turn)
+        {
+            turn.draw(self.look.get(), index, index == last, &self.on_press);
+        }
+    }
+
+    pub fn set_to_work(&self, said: &str) {
+        self.change(said, |turn| {
+            turn.begin(self.app.now());
+            true
+        });
+    }
+
+    pub fn look_at(&self, said: &str, what: &str) {
+        self.change(said, |turn| {
+            turn.look_at(what);
+            turn.shows_steps
+        });
+    }
+
+    pub fn hear(&self, said: &str, chunk: &str) {
+        self.change(said, |turn| turn.hear(chunk));
+    }
+
+    pub fn save(&self, said: &str, changes: &[BeforeAndAfter]) {
+        self.change(said, |turn| {
+            turn.save(changes);
+            true
+        });
+    }
+
+    pub fn correct(&self, said: &str, words: &str) {
+        self.change(said, |turn| {
+            turn.corrections.push(words.to_owned());
+            true
+        });
+    }
+
+    pub fn finish(&self, said: &str) {
+        self.change(said, |turn| {
+            turn.forget_it_goes_on();
+            turn.finish(self.app.now());
+            true
+        });
+    }
+
+    pub fn take_back(&self, said: &str, undone: Undone, told: &str) {
+        self.change(said, |turn| {
+            (turn.undone, turn.undo_told) = (undone, Some(told.to_owned()));
+            true
+        });
+    }
+
+    pub fn tell(&self, text: &str, tone: Tone) {
+        let last = self.turns.borrow().last().map(|turn| turn.said.clone());
+        let said = last.unwrap_or_else(|| {
+            self.begin("", "");
+            String::new()
+        });
+        self.change(&said, |turn| {
+            turn.facts.push((text.to_owned(), tone));
+            true
+        });
+    }
+
+    pub fn show_work(&self, said: &str, spinner: &str, does: &str) {
+        let now = self.app.now();
+        self.change(said, |turn| {
+            turn.show_work(self.palette.get(), (spinner, does), now);
+            let is_long = turn.is_long_at_work(now);
+            if is_long { turn.tell_it_goes_on() } else { false }
+        });
+    }
+
+    pub fn unfold(&self, index: usize) {
+        self.change_at(index, |turn| turn.is_unfolded = !turn.is_unfolded);
+    }
+
+    pub fn show_steps(&self, index: usize) {
+        self.change_at(index, |turn| turn.shows_steps = !turn.shows_steps);
+    }
+
+    pub fn show_last_steps(&self) {
+        let last = self.turns.borrow().len().saturating_sub(1);
+        self.show_steps(last);
+    }
+
+    fn change_at(&self, index: usize, change: impl FnOnce(&mut Turn)) {
+        let mut turns = self.turns.borrow_mut();
+        let last = turns.len().saturating_sub(1);
+        if let Some(turn) = turns.get_mut(index) {
+            change(turn);
+            turn.draw(self.look.get(), index, index == last, &self.on_press);
+        }
+    }
+
+    fn show_earlier(&self) {
+        let has_earlier = self.turns.borrow().len() > 1;
+        self.frame.update(|frame| frame.has_earlier = has_earlier);
+    }
+
+    fn draw_all(&self) {
+        let turns = self.turns.borrow();
+        for (index, turn) in turns.iter().enumerate() {
+            turn.draw(self.look.get(), index, index + 1 == turns.len(), &self.on_press);
+        }
+        drop(turns);
+        self.show_earlier();
+    }
+
+    pub fn apply_palette(&self, palette: Palette) {
+        let palette = on_the_window(palette);
+        self.palette.set(palette);
+        self.look.set(Look { palette, ..self.look.get() });
+        self.color();
+        self.draw_all();
+    }
+
+    fn color(&self) {
+        let palette = self.palette.get();
+        self.frame.update(|frame| frame.palette = palette);
+        self.hints.update(|row| row.palette = palette);
+        self.prompt.fg(palette.accent.color());
+        self.input
+            .colors(palette.bright.color(), Color::TRANSPARENT)
+            .focused_colors(palette.bright.color(), Color::TRANSPARENT)
+            .placeholder_color(palette.muted.color())
+            .cursor_color(palette.accent.color());
+        self.list.update(|list| list.palette = palette);
+        self.card.apply_palette(palette);
+        self.talk.scrollbar_colors(palette.faint.color(), palette.raised.color());
+    }
+}

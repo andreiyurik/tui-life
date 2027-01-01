@@ -1,0 +1,315 @@
+use super::Ui;
+use crate::ask::{Form, Press, Tone, form_in};
+use crate::card::Pressed;
+use crate::key_row::{BETWEEN, How, button, key, told};
+use crate::keys::{Asking, key_of_the_window};
+use crate::orders::{self, Order};
+use crate::page::Page;
+use crate::suggestions::SuggestionList;
+use life_agent::agent::Agent;
+use opentui::prelude::*;
+use std::rc::Rc;
+
+const TIPS: [&str; 3] =
+    ["What first, with one free hour?", "How did my last week go?", "What can wait until next week?"];
+const TIPS_ON_TASKS: [&str; 3] =
+    ["What can wait until next week?", "Which tasks have stood still?", "What first, with one free hour?"];
+const TIPS_ON_TIME: [&str; 3] =
+    ["When am I free tomorrow?", "What did I do yesterday?", "Is next week too full?"];
+const TIPS_ON_GOALS: [&str; 3] = [
+    "Which goals had no time last week?",
+    "What is the next step for my main goal?",
+    "Which habits am I losing?",
+];
+const TIPS_ON_HEALTH: [&str; 3] =
+    ["How has my weight changed?", "How did I sleep this week?", "What changed most this month?"];
+const TIPS_ON_MONEY: [&str; 3] =
+    ["Which budgets are over?", "What did I spend most on?", "Which bills are next?"];
+const TIPS_ON_PROJECTS: [&str; 3] =
+    ["Which project stands still?", "What is the next step here?", "What did I decide last?"];
+
+fn tips_on(page: Page) -> &'static [&'static str; 3] {
+    match page {
+        Page::Tasks => &TIPS_ON_TASKS,
+        Page::Calendar | Page::Journal => &TIPS_ON_TIME,
+        Page::Goals => &TIPS_ON_GOALS,
+        Page::Health => &TIPS_ON_HEALTH,
+        Page::Money => &TIPS_ON_MONEY,
+        Page::Projects => &TIPS_ON_PROJECTS,
+        Page::Cockpit | Page::Library | Page::Review => &TIPS,
+    }
+}
+
+impl Ui {
+    pub(super) fn listen_to_the_window(&self) {
+        let window = &self.0.talk.window;
+        window.input.bind("alt+enter", EditorAction::Newline).bind("shift+enter", EditorAction::Newline);
+        let ui = self.clone();
+        window.input.on_key(move |cx, key| {
+            if key_of_the_window(key).is_some_and(|asked| ui.steer_the_window(asked)) {
+                cx.stop_propagation();
+                cx.prevent_default();
+            }
+        });
+        let ui = self.clone();
+        window.input.on_change(move |_, _| {
+            ui.0.talk.tip.set(None);
+            ui.suggest_in_the_window();
+            ui.show_hints();
+        });
+        let ui = self.clone();
+        window.panel.on_mouse(move |_, event| {
+            if event.kind == MouseEventKind::Down(MouseButton::Left) && ui.0.talk.is_open.get() {
+                ui.0.talk.window.input.focus();
+            }
+        });
+        let ui = self.clone();
+        window.card.on_press(move |pressed| match pressed {
+            Pressed::Save => ui.agree(),
+            Pressed::Refuse => ui.refuse(""),
+            Pressed::ShowWhole => ui.0.talk.window.card.show_whole_or_short(),
+        });
+        let inner = Rc::downgrade(&self.0);
+        window.on_press(move |pressed| {
+            if let Some(inner) = inner.upgrade() {
+                Ui(inner).press_in_the_window(pressed);
+            }
+        });
+        self.listen_to_the_assistant();
+        self.show_hints();
+    }
+
+    fn press_in_the_window(&self, pressed: Press) {
+        let window = &self.0.talk.window;
+        match pressed {
+            Press::Send => self.submit_in_the_window(),
+            Press::Stop => self.stop_the_assistant(),
+            Press::Close => self.close_the_window(),
+            Press::Earlier => window.scroll(ScrollAction::PageUp),
+            Press::Undo => self.step_through_requests(false),
+            Press::Redo => self.step_through_requests(true),
+            Press::Unfold(turn) => window.unfold(turn),
+            Press::Steps(turn) => window.show_steps(turn),
+            Press::TakeFromTheQueue(said) => self.take_from_the_queue(Some(&said)),
+            Press::Commands => self.write_in_the_line("/"),
+            Press::Try(tip) => self.write_in_the_line(tips_on(self.page())[tip]),
+        }
+    }
+
+    pub(super) fn turn_the_window(&self) {
+        if self.0.talk.is_open.get() {
+            self.close_the_window();
+        } else {
+            self.open_the_window();
+        }
+    }
+
+    fn open_the_window(&self) {
+        let talk = &self.0.talk;
+        self.forget_half_a_command();
+        *talk.came_from.borrow_mut() = self.0.app.focused();
+        talk.is_open.set(true);
+        talk.is_strip.set(false);
+        talk.window.card.begin_to_read_again();
+        talk.window.panel.visible(true);
+        self.place_the_window();
+        talk.window.input.focus();
+        self.show_hints();
+    }
+
+    pub(super) fn close_the_window(&self) {
+        let talk = &self.0.talk;
+        talk.is_open.set(false);
+        talk.window.panel.visible(false);
+        self.0.app.blur();
+        self.cover_the_page();
+        if let Some(before) = talk.came_from.take().filter(Widget::is_visible) {
+            self.0.app.focus(&before);
+        }
+    }
+
+    pub(super) fn leave_the_window_by_a_click(&self) -> bool {
+        let talk = &self.0.talk;
+        let was_open = talk.is_open.get();
+        if was_open {
+            self.close_the_window();
+        }
+        was_open && !talk.is_strip.get()
+    }
+
+    pub(super) fn is_page_covered_by_the_window(&self) -> bool {
+        let talk = &self.0.talk;
+        talk.is_open.get() && form_in(self.size(), talk.is_strip.get()) == Form::Framed
+    }
+
+    pub(super) fn place_the_window(&self) {
+        let talk = &self.0.talk;
+        talk.window.place(self.size(), talk.is_strip.get());
+        self.cover_the_page();
+    }
+
+    fn steer_the_window(&self, asked: Asking) -> bool {
+        let talk = &self.0.talk;
+        let window = &talk.window;
+        let has_choice = window.list.with(|list| !list.is_empty());
+        let text = window.input.text();
+        let is_empty = text.trim().is_empty();
+        let has_tips = is_empty && !window.has_turns() && !talk.is_asking();
+        match asked {
+            Asking::Find if text.is_empty() => {
+                self.close_the_window();
+                self.open_finder();
+            }
+            Asking::Find => return false,
+            Asking::Stop if talk.is_busy() => self.stop_the_assistant(),
+            Asking::Stop if !text.is_empty() => self.write_in_the_line(""),
+            Asking::Leave if has_choice => window.offer(life_core::complete::Completion::default()),
+            Asking::Leave if talk.is_asking() => self.refuse(""),
+            Asking::Stop | Asking::Leave => self.close_the_window(),
+            Asking::Send if window.list.with(SuggestionList::is_chosen) => self.accept_in_the_window(),
+            Asking::Send if talk.is_asking() && is_empty => self.agree(),
+            Asking::Send => match talk.tip.take().filter(|_| has_tips) {
+                Some(tip) => self.write_in_the_line(tips_on(self.page())[tip]),
+                None => self.submit_in_the_window(),
+            },
+            Asking::Take if has_choice => self.accept_in_the_window(),
+            Asking::Take if talk.is_asking() => window.card.show_whole_or_short(),
+            Asking::Take => {}
+            Asking::Down if has_choice => window.list.update(|list| list.step(1)),
+            Asking::Up if has_choice => window.list.update(|list| list.step(-1)),
+            Asking::Down if has_tips => self.step_through_tips(1),
+            Asking::Up if has_tips => self.step_through_tips(-1),
+            Asking::Down | Asking::Up => return false,
+            Asking::TakeBack => self.step_through_requests(false),
+            Asking::DoAgain => self.step_through_requests(true),
+            Asking::ShowSteps => window.show_last_steps(),
+            Asking::TakeFromTheQueue => self.take_from_the_queue(None),
+            Asking::Earlier => window.scroll(ScrollAction::PageUp),
+            Asking::Later => window.scroll(ScrollAction::PageDown),
+        }
+        true
+    }
+
+    fn step_through_tips(&self, by: isize) {
+        let count = TIPS.len() as isize;
+        let at = self.0.talk.tip.get().map(|at| at as isize);
+        let next = at.map_or(if by > 0 { 0 } else { count - 1 }, |at| (at + by).rem_euclid(count));
+        self.0.talk.tip.set(Some(next as usize));
+        self.show_hints();
+    }
+
+    pub(super) fn write_in_the_line(&self, text: &str) {
+        self.0.talk.window.input.set_text(text).perform(EditorAction::BufferEnd);
+        self.suggest_in_the_window();
+        self.show_hints();
+    }
+
+    pub(super) fn suggest_in_the_window(&self) {
+        let talk = &self.0.talk;
+        let completion = orders::suggest(&talk.window.input.text(), talk.models.borrow().as_ref());
+        talk.window.offer(completion);
+        self.place_the_window();
+    }
+
+    fn accept_in_the_window(&self) {
+        let window = &self.0.talk.window;
+        let text = window.input.text();
+        if let Some(completed) = window.list.with(|list| list.accepted(&text)) {
+            self.write_in_the_line(&completed);
+        }
+    }
+
+    fn submit_in_the_window(&self) {
+        let talk = &self.0.talk;
+        let text = talk.window.input.text();
+        let text = text.trim();
+        if text.is_empty() {
+            return;
+        }
+        let order = orders::read(text);
+        if order.is_none() && text.starts_with('/') {
+            talk.window.show_hints(vec![told("No such command. Type / to see them all", How::Warn)], "");
+            return;
+        }
+        self.write_in_the_line("");
+        match order {
+            None if talk.is_asking() => {
+                self.correct_the_request(text);
+                self.refuse(text);
+            }
+            None => self.send(text, text),
+            Some(Order::Ask(message)) => self.send(text, message),
+            Some(Order::StartAgain) => {
+                self.start_again();
+                let forgotten = talk.talk.borrow_mut().forget();
+                if let Err(error) = forgotten {
+                    talk.window.tell(&format!("Could not delete the earlier talk: {error}"), Tone::Problem);
+                }
+            }
+            Some(Order::Settings) => {
+                self.close_the_window();
+                self.open_settings();
+            }
+            Some(Order::Agent(Some(agent))) => self.change_the_agent(agent),
+            Some(Order::Agent(None)) => self.write_in_the_line("/agent "),
+            Some(Order::Model(Some(model))) => self.choose_model(&model),
+            Some(Order::Model(None)) => {
+                if talk.line.borrow().is_none() {
+                    self.start_session();
+                }
+                self.write_in_the_line("/model ");
+            }
+        }
+    }
+
+    fn change_the_agent(&self, agent: Agent) {
+        self.0.talk.preferences.borrow_mut().prefer_agent(agent);
+        self.remember_choice();
+        self.start_again();
+    }
+
+    pub(super) fn show_hints(&self) {
+        let talk = &self.0.talk;
+        let text = talk.window.input.text();
+        let is_asking = talk.is_asking();
+        let placeholder = match () {
+            () if is_asking => "or type what is wrong",
+            () if talk.window.has_turns() => "type the next thing",
+            () => "ask, or say what to change",
+        };
+        let mut pieces = Vec::new();
+        if text.trim().is_empty() {
+            if !is_asking {
+                pieces.extend(key("/", "commands", Press::Commands));
+            }
+        } else {
+            let does = match orders::read(&text) {
+                Some(_) => "do it",
+                None if is_asking => "correct it",
+                None => "ask",
+            };
+            pieces.extend(button("Enter", does, Press::Send));
+        }
+        if let Some(last) = talk.talk.borrow().queue().waiting().last() {
+            let press = Press::TakeFromTheQueue(last.said.clone());
+            pieces.extend((!pieces.is_empty()).then(|| told(BETWEEN, How::Quiet)));
+            pieces.extend(key("Ctrl+X", "takes the waiting one back", press));
+        }
+        talk.window.show_hints(pieces, placeholder);
+        talk.window.show_tips(tips_on(self.page()), talk.tip.get());
+        self.show_who_answers();
+    }
+
+    pub fn asked_text(&self) -> String {
+        self.0.talk.window.input.text()
+    }
+
+    pub fn is_window_open(&self) -> bool {
+        self.0.talk.is_open.get()
+    }
+
+    pub(super) fn size(&self) -> (i32, i32) {
+        let (width, height) = self.0.app.size();
+        (i32::from(width), i32::from(height))
+    }
+}

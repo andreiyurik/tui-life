@@ -56,9 +56,8 @@ impl Ui {
     }
 
     pub(super) fn body(&self) -> Area {
-        let (width, height) = self.0.app.size();
-        let across = self.0.chat.place((i32::from(width), i32::from(height)));
-        Screen::inside(Area::new(0, 0, across, i32::from(height))).2
+        let (across, height) = self.size();
+        Screen::inside(Area::new(0, 0, across, height)).2
     }
 
     pub(super) fn columns_beside(&self, column: Column) -> Columns {
