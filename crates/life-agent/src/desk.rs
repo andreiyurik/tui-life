@@ -8,7 +8,10 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
+use std::time::Duration;
 use tempfile::TempDir;
+
+const LONGEST_WAIT_TO_BE_HEARD: Duration = Duration::from_secs(2);
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -85,7 +88,12 @@ impl Desk {
                             let wanted = at_work().request.clone();
                             let _ = write_line(&mut &stream, &wanted);
                         }
-                        Call::Tells(note) => on_note(note, Reply(stream)),
+                        Call::Tells(note @ Note::Asks { .. }) => on_note(note, Reply(stream)),
+                        Call::Tells(note) => {
+                            let Ok(heard) = stream.try_clone() else { return };
+                            on_note(note, Reply(stream));
+                            let _ = write_line(&mut &heard, &());
+                        }
                     }
                 });
             }
@@ -139,6 +147,13 @@ fn tell(socket: &Path, call: &Call) -> io::Result<UnixStream> {
     Ok(stream)
 }
 
+fn tell_and_wait_until_heard(socket: &Path, note: Note) {
+    let Ok(stream) = tell(socket, &Call::Tells(note)) else { return };
+    if stream.set_read_timeout(Some(LONGEST_WAIT_TO_BE_HEARD)).is_ok() {
+        let _ = (&stream).read(&mut [0]);
+    }
+}
+
 fn ask(socket: &Path, note: Note) -> io::Result<Answer> {
     match read_line(&tell(socket, &Call::Tells(note))?) {
         Err(error) if error.kind() == ErrorKind::UnexpectedEof => Ok(Answer::Refused(String::new())),
@@ -163,17 +178,17 @@ impl Person for PersonAtTheDesk {
     }
 
     fn looked(&self, what: &str) {
-        let _ = tell(&self.socket, &Call::Tells(Note::Looked(what.to_owned())));
+        tell_and_wait_until_heard(&self.socket, Note::Looked(what.to_owned()));
     }
 
     fn saved(&self, said: &str, shown: &[BeforeAndAfter]) {
         let note = Note::Saved { said: said.to_owned(), shown: shown.to_vec() };
-        let _ = tell(&self.socket, &Call::Tells(note));
+        tell_and_wait_until_heard(&self.socket, note);
     }
 
     fn took_back(&self, said: &str, told: &str) {
         let note = Note::TookBack { said: said.to_owned(), told: told.to_owned() };
-        let _ = tell(&self.socket, &Call::Tells(note));
+        tell_and_wait_until_heard(&self.socket, note);
     }
 
     fn ask(&self, said: &str, changes: Vec<Change>, shown: Vec<BeforeAndAfter>) -> Result<Answer, String> {
