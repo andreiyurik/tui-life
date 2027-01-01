@@ -6,7 +6,7 @@ mod who;
 use super::Ui;
 use crate::ask::{Form, Press, Tone, form_in};
 use crate::card::Pressed;
-use crate::key_row::{BETWEEN, How, button, key, told};
+use crate::key_row::{BETWEEN, How, Piece, button, key, told};
 use crate::keys::{Asking, key_of_the_window};
 use crate::orders::{self, Order};
 use crate::page::Page;
@@ -152,6 +152,7 @@ impl Ui {
             Press::ThrowAway => {
                 self.leave_the_dictation(false);
             }
+            Press::KeepAsHeard => self.bring_back_what_was_heard(),
             Press::ChooseWho(index) => {
                 window.who.update(|who| who.point_at(index));
                 self.choose_who_answers();
@@ -303,6 +304,7 @@ impl Ui {
                 None => self.submit_in_the_window(),
             },
             Asking::Take if has_choice => self.accept_in_the_window(),
+            Asking::Take if self.is_tab_for_a_name() => self.bring_back_what_was_heard(),
             Asking::Take if talk.is_asking() => window.card.show_whole_or_short(),
             Asking::Take => self.take_the_other_way(text.trim()),
             Asking::Down if has_choice => window.list.update(|list| list.step(1)),
@@ -317,6 +319,7 @@ impl Ui {
             Asking::TakeFromTheQueue => self.take_from_the_queue(None),
             Asking::Earlier => window.scroll(ScrollAction::PageUp),
             Asking::Later => window.scroll(ScrollAction::PageDown),
+            Asking::Speak => return false,
         }
         true
     }
@@ -427,6 +430,8 @@ impl Ui {
         let text = talk.window.input.text();
         let is_asking = talk.is_asking();
         self.show_the_sign_of_the_voice();
+        let is_tab_lent = self.is_tab_for_a_name();
+        talk.window.preview.lend_tab(is_tab_lent);
         let of_the_voice = self.hints_of_the_voice();
         let who = self.show_who_could_answer();
         let what_to_read = if of_the_voice.is_some() { "" } else { text.as_str() };
@@ -464,7 +469,18 @@ impl Ui {
             pieces.extend(button("Enter", does, Press::Send));
             if let Some(other) = other {
                 pieces.push(told(BETWEEN, How::Quiet));
-                pieces.extend(key("Tab", other, Press::Take));
+                match is_tab_lent {
+                    true => pieces.push(Piece {
+                        text: other.to_owned(),
+                        how: How::Quiet,
+                        press: Some(Press::Take),
+                    }),
+                    false => pieces.extend(key("Tab", other, Press::Take)),
+                }
+            }
+            if self.may_add_speech() {
+                pieces.push(told(BETWEEN, How::Quiet));
+                pieces.extend(key("Ctrl+D", "add more by voice", Press::Speak));
             }
         }
         if let Some(last) = talk.talk.borrow().queue().waiting().last() {

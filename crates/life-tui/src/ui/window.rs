@@ -409,7 +409,8 @@ impl Ui {
             _ => words,
         };
         self.0.capture.input.placeholder(placeholder);
-        let speak = self.what_space_does();
+        let adds = self.may_add_speech().then_some(("Ctrl+D", "add speech"));
+        let speak = self.what_space_does().map(|does| ("Space", does)).or(adds);
         self.0.capture.window.update(|window| {
             window.speak = speak;
             window.reading = Reading { understood, words };

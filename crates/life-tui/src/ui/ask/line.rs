@@ -21,6 +21,7 @@ impl Ui {
         if text.trim().is_empty() {
             self.let_the_returned_line_go();
         }
+        self.forget_corrections_that_are_gone(&text);
         self.mark_mentions();
         self.suggest_in_the_window();
         self.show_hints();
@@ -93,6 +94,13 @@ impl Ui {
             if let [Ok(start), Ok(end)] = cells {
                 let style = Style::new().fg(talk.window.color_of_a_mention()).bold();
                 input.add_extmark(start..end, ExtmarkOptions::default().atomic().style(style));
+            }
+        }
+        for place in self.corrected_places() {
+            let cells = [place.start, place.end].map(|at| input.buffer().byte_index_to_cell_offset(at));
+            if let [Ok(start), Ok(end)] = cells {
+                let style = Style::new().fg(talk.window.color_of_a_mention()).bold().underline();
+                input.add_extmark(start..end, ExtmarkOptions::default().style(style));
             }
         }
     }
