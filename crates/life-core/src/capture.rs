@@ -32,6 +32,7 @@ mod measured;
 mod note;
 mod project;
 mod spent;
+mod spoken;
 mod task;
 
 pub use countdown::day_of_countdown;
@@ -253,7 +254,7 @@ pub fn refusal_into(input: &str, target: &Target, today: Date, known: &Known) ->
 }
 
 fn refusal_for(input: &str, target: Option<&Target>, today: Date, known: &Known) -> Option<String> {
-    if is_unclear_birth_date(input, today) {
+    if is_unclear_birth_date(spoken::without_the_final_stop(input), today) {
         return Some(BIRTH_DATE_WANTED.to_owned());
     }
     let context = Context { today, planned: today, known, parent: None, target };
@@ -264,6 +265,7 @@ fn refusal_for(input: &str, target: Option<&Target>, today: Date, known: &Known)
     if let note::Read::Refused(reason) = note::read(&input, context) {
         return Some(reason);
     }
+    let input = spoken::as_typed(&input, context, read_typed);
     let counts = context.goals_it_counts_for(&input);
     let input = match counts.as_slice() {
         [] => input,
@@ -293,6 +295,7 @@ fn is_goal(line: &Line<'_>) -> bool {
 pub fn unfinished_goal(input: &str, today: Date, known: &Known) -> Option<Fields> {
     let context = Context { today, planned: today, known, parent: None, target: None };
     let input = input.split_whitespace().collect::<Vec<_>>().join(" ");
+    let input = spoken::as_typed(&input, context, read_typed);
     let line = Line::read(after_a_ready_word(&input, context), context);
     if !is_goal(&line) || goal(&line.words[1..], &line, context).is_some() {
         return None;
@@ -362,6 +365,7 @@ fn is_big_goal(input: &str) -> bool {
 }
 
 pub fn title_of_a_big_goal(input: &str) -> Option<String> {
+    let input = spoken::without_the_final_stop(input);
     is_big_goal(input).then(|| input.split_whitespace().skip(2).collect::<Vec<_>>().join(" "))
 }
 
@@ -1108,11 +1112,18 @@ fn told_to_choose(counts: &[CountsFor]) -> String {
     )
 }
 
+fn read_task(input: &str, context: Context<'_>) -> Option<Capture> {
+    task_or_event(&Line::read(input, context), context)
+}
+
+fn said_task(input: &str, context: Context<'_>) -> Option<Capture> {
+    let input = input.split_whitespace().collect::<Vec<_>>().join(" ");
+    read_task(&spoken::as_typed(&input, context, read_task), context)
+}
+
 fn parse_in(input: &str, context: Context<'_>) -> Option<Capture> {
-    let today = context.today;
     if context.is_a_step() {
-        let input = input.split_whitespace().collect::<Vec<_>>().join(" ");
-        return task_or_event(&Line::read(&input, context), context);
+        return said_task(input, context);
     }
     if let Some(project) = project::with_a_place(input, context) {
         return Some(project);
@@ -1126,14 +1137,19 @@ fn parse_in(input: &str, context: Context<'_>) -> Option<Capture> {
         note::Read::Refused(_) => return None,
         note::Read::SomethingElse => {}
     }
-    if is_unclear_birth_date(&input, today) {
+    read_typed(&spoken::as_typed(&input, context, read_typed), context)
+}
+
+fn read_typed(input: &str, context: Context<'_>) -> Option<Capture> {
+    let today = context.today;
+    if is_unclear_birth_date(input, today) {
         return None;
     }
-    if is_big_goal(&input) {
-        return big_goal(&input, today, context.known);
+    if is_big_goal(input) {
+        return big_goal(input, today, context.known);
     }
-    let input = match context.goals_it_counts_for(&input).as_slice() {
-        [] => input,
+    let input = match context.goals_it_counts_for(input).as_slice() {
+        [] => input.to_owned(),
         [only] => only.line.clone(),
         _ => return None,
     };
@@ -1168,9 +1184,7 @@ pub fn time_and_length(typed: &str) -> Option<(String, Option<u32>)> {
 }
 
 pub fn parse_subtask(input: &str, parent: &str, today: Date, known: &Known) -> Option<Capture> {
-    let input = input.split_whitespace().collect::<Vec<_>>().join(" ");
-    let context = Context::inside(parent, today, known);
-    task_or_event(&Line::read(&input, context), context)
+    said_task(input, Context::inside(parent, today, known))
 }
 
 pub fn parse_subtasks<'a>(

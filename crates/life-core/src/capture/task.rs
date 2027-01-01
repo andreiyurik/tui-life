@@ -1,5 +1,5 @@
 use super::hour::{self, HourInWords, is_before_a_time};
-use super::{Capture, CaptureKind, Context, Known, KnownGoal, Line, Part};
+use super::{Capture, CaptureKind, Context, Known, KnownGoal, Line, Part, said_task};
 use crate::day_words::{self, DayInWords};
 use crate::event::{Change, Fields};
 use crate::fields;
@@ -511,7 +511,7 @@ pub(super) fn several<'a>(lines: impl IntoIterator<Item = &'a str>, context: Con
         let (text, is_done) = without_marks(line);
         let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
         let context = Context { known: &known, ..context };
-        let Some(mut capture) = task_or_event(&Line::read(&text, context), context) else { continue };
+        let Some(mut capture) = said_task(&text, context) else { continue };
         if capture.changes.len() > 1 {
             known.to_mut().learn(&capture.changes);
         }

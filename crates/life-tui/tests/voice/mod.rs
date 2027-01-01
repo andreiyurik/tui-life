@@ -237,6 +237,16 @@ fn new_lines_tabs_and_a_typed_enter_become_spaces_until_the_whole_text_is_there(
 }
 
 #[test]
+fn a_spoken_sentence_shows_its_day_and_time_before_it_is_saved_with_them() {
+    let daemon = Daemon::ready();
+    let stage = daemon.stage(Page::Tasks);
+    stage.typed_by_voxtype(&daemon, "Call Nora, tomorrow at ten.");
+    assert!(stage.shows("10:00") && stage.shows("28 Dec"), "{}", stage.app.text());
+    stage.press(&["enter"]);
+    assert!(stage.shows("Added task: 10:00 Call Nora, tomorrow"), "{}", stage.app.text());
+}
+
+#[test]
 fn letters_with_a_held_alt_are_still_letters() {
     let daemon = Daemon::ready();
     let stage = daemon.stage(Page::Tasks);

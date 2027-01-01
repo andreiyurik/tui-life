@@ -124,7 +124,7 @@ fn is_one_of(words: &[&str], wanted: &[&str]) -> bool {
     words.iter().any(|word| wanted.contains(&word.to_lowercase().as_str()))
 }
 
-fn is_a_thing_to_do(word: &str) -> bool {
+pub(super) fn is_a_thing_to_do(word: &str) -> bool {
     let word = word.to_lowercase();
     THINGS_TO_DO.contains(&word.as_str())
         || RUSSIAN_ENDINGS_OF_VERBS.iter().any(|ending| word.ends_with(ending))
