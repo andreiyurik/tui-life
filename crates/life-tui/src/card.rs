@@ -14,7 +14,7 @@ const LEAST_ROWS: i32 = 2;
 const ROWS_ABOVE_THE_CHANGES: i32 = 5;
 const GO_DOWN: &str = "down";
 const GO_TO_THE_UNREAD: &str = "to the unread";
-const ASK_INSTEAD: &str = "ask the assistant instead";
+const ASK_INSTEAD: &str = "ask the assistant";
 const LIFE_UNDERSTOOD: &str = "Life understood";
 const OR_SAY_WHY: &str = "or say what is wrong";
 

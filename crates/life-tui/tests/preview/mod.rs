@@ -111,6 +111,19 @@ fn all_that_enter_saves_was_on_the_screen_before_in_a_window_full_of_talk_and_af
 }
 
 #[test]
+fn the_other_way_is_named_in_a_narrow_window_and_works_by_a_click() {
+    let stage = Stage::new(60, 17, echo);
+    let before = stage.saved_records();
+    stage.press(&["c"]);
+    stage.app.type_text("coffee 4.50 #food");
+    stage.settle();
+    stage.click_on("ask the assistant");
+    stage.wait_for_the_end();
+    assert_eq!(stage.saved_records(), before);
+    assert!(stage.last_prompt().ends_with("coffee 4.50 #food"));
+}
+
+#[test]
 fn a_preview_that_does_not_fit_is_read_down_to_its_end_before_it_is_saved() {
     let stage = Stage::new(40, 12, echo);
     let before = stage.count("transaction");
