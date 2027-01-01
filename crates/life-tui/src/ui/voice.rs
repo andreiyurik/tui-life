@@ -6,6 +6,7 @@ mod sign;
 mod space;
 
 use super::Ui;
+use super::talk::Written;
 use crate::ask::names::Correction;
 use crate::voxtype::level::Ear;
 use crate::voxtype::{Orders, Phase, Voxtype, Watch, take_words};
@@ -32,6 +33,7 @@ const NOT_STARTED: &str = "voxtype did not start to listen. Type it here";
 const TOO_SHORT: &str = "Nothing was heard. Hold the key as long as you speak, or type it";
 const THROWN_AWAY: &str = "Thrown away. Keys act again when voxtype has ended, after 2 seconds at most";
 const NO_ANSWER: &str = "voxtype does not answer, so the keys act again";
+const CLICK_TO_ANSWER: &str = "voxtype goes on, so Enter does not answer. A click does";
 const KEPT: &str = "What you said is kept. Press Ctrl+L to look";
 
 struct Wake;
@@ -211,7 +213,9 @@ impl Ui {
 
     fn begin_the_voice(&self) {
         let voice = &self.0.voice;
-        voice.thrown_away.set(None);
+        if voice.thrown_away.take().is_none() {
+            self.correct_what_was_said();
+        }
         voice.is_given_up.set(false);
         voice.outcome.set(None);
         voice.began.set(Some(self.0.app.now()));
@@ -283,10 +287,19 @@ impl Ui {
         }
         self.type_the_space_before();
         self.look_before_a_key_acts();
+        let quits = key.matches("ctrl+c");
+        let leaves = quits || key.matches("escape");
+        if leaves && self.0.talk.is_open.get() && self.does_a_thrown_away_one_still_arrive() {
+            return true;
+        }
         let is_in_a_burst = self.feel_the_burst();
         if self.0.voice.phase.get().is_busy() && self.0.voice.is_given_up.get() {
             if key.kind == KeyEventKind::Repeat {
                 return false;
+            }
+            if self.would_answer_a_card(key) {
+                self.tell_beside_the_line(CLICK_TO_ANSWER);
+                return true;
             }
             return self.is_a_stray(key, is_in_a_burst);
         }
@@ -294,8 +307,7 @@ impl Ui {
             self.note_the_cursor_before(key);
             return false;
         }
-        let quits = key.matches("ctrl+c");
-        if quits || key.matches("escape") {
+        if leaves {
             return self.leave_the_dictation(quits);
         }
         let Some(typed) = letter_of(key) else {
@@ -306,12 +318,31 @@ impl Ui {
             return true;
         }
         let is_plain = key.code == KeyCode::Char(typed) && !key.modifiers.contains(Modifiers::ALT);
+        if self.0.talk.is_open.get() && self.0.voice.phase.get() != Phase::Listening {
+            self.is_not_typed_by_hand();
+        }
         if is_plain {
             self.part_from_the_word_before(typed);
         } else if self.0.voice.file.borrow().is_none() {
             self.type_soon(typed);
         }
         !is_plain
+    }
+
+    fn would_answer_a_card(&self, key: &KeyEvent) -> bool {
+        let talk = &self.0.talk;
+        matches!(key.code, KeyCode::Enter | KeyCode::LineFeed)
+            && talk.is_open.get()
+            && talk.is_asking()
+            && self.asked_text().trim().is_empty()
+    }
+
+    fn does_a_thrown_away_one_still_arrive(&self) -> bool {
+        let (voice, now) = (&self.0.voice, self.0.app.now());
+        let arriving = voice.thrown_away.get().filter(|_| self.is_voice_arriving());
+        let not_begun =
+            voice.unwanted.borrow().as_ref().and_then(|(until, _)| until.checked_sub(LONGEST_START));
+        arriving.or(not_begun).is_some_and(|thrown| now.duration_since(thrown) < LONGEST_FAREWELL)
     }
 
     pub(super) fn leave_the_dictation(&self, quits: bool) -> bool {
@@ -354,9 +385,10 @@ impl Ui {
         let is_a_burst = before.is_some_and(|before| now.duration_since(before) < FASTER_THAN_A_HAND);
         if is_a_burst && self.is_voice_arriving() {
             voice.last_sign.set(Some(now));
-        }
-        if is_a_burst && voice.phase.get() != Phase::Absent {
             self.is_not_typed_by_hand();
+        } else if is_a_burst && voice.phase.get() != Phase::Absent {
+            let written = &self.0.talk.written;
+            written.set(written.get().max(Written::TooFastForAHand));
         }
         is_a_burst
     }
@@ -441,7 +473,10 @@ impl Ui {
             return;
         }
         if voice.thrown_away.take().is_some() {
-            voice.line_before.take();
+            let before = voice.line_before.take();
+            if before.is_some_and(|before| before != self.asked_text()) {
+                self.is_not_typed_by_hand();
+            }
         }
         voice.outcome.set(self.asked_text().trim().is_empty().then_some(reason));
         self.correct_what_was_said();

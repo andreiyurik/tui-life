@@ -1,8 +1,10 @@
 use super::Ui;
+use crate::ui::talk::Written;
 
 const YES: [&str; 6] = ["yes", "y", "ok", "okay", "да", "ок"];
 const NO: [&str; 2] = ["no", "нет"];
 const ONLY_TYPED: &str = "Spoken or pasted words do not answer. Enter on the empty line does";
+const TOO_FAST: &str = "Too fast to tell from speech. Enter on the empty line answers";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Answered {
@@ -25,15 +27,16 @@ impl Ui {
     pub(super) fn answered_in_the_line(&self, text: &str) -> Option<Answered> {
         let talk = &self.0.talk;
         let answer = answer_in(text).filter(|_| talk.is_asking())?;
-        Some(if talk.is_typed_by_hand.get() { answer } else { Answered::WithoutAHand })
+        Some(if talk.written.get() == Written::ByHand { answer } else { Answered::WithoutAHand })
     }
 
     pub(in crate::ui) fn is_not_typed_by_hand(&self) {
-        self.0.talk.is_typed_by_hand.set(false);
+        self.0.talk.written.set(Written::BySomethingElse);
     }
 
     pub(super) fn forget_what_was_told_of_an_older_line(&self) {
-        let is_just_emptied = self.asked_text().is_empty() && self.is_told_beside_the_line(ONLY_TYPED);
+        let is_just_emptied = self.asked_text().is_empty()
+            && [ONLY_TYPED, TOO_FAST].into_iter().any(|told| self.is_told_beside_the_line(told));
         if !is_just_emptied {
             self.forget_what_the_voice_told();
         }
@@ -56,9 +59,10 @@ impl Ui {
                 self.refuse("");
             }
             Answered::WithoutAHand => {
+                let why = if talk.written.get() == Written::TooFastForAHand { TOO_FAST } else { ONLY_TYPED };
                 self.write_in_the_line("");
                 talk.window.card.begin_to_read_again();
-                self.tell_beside_the_line(ONLY_TYPED);
+                self.tell_beside_the_line(why);
             }
         }
     }

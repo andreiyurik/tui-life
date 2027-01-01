@@ -43,7 +43,11 @@ impl Ui {
         }
         if !corrections.is_empty() {
             self.write_around_the_cursor(&line, cursor);
-            voice.corrections.replace(corrections);
+            let mut all = voice.corrections.take();
+            all.retain(|one| !corrections.contains(one) && line.get(one.at.clone()) == Some(&one.known));
+            all.extend(corrections);
+            all.sort_by_key(|one| one.at.start);
+            voice.corrections.replace(all);
         }
     }
 

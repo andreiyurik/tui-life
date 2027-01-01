@@ -25,13 +25,13 @@ fn space(kind: KeyEventKind) -> Event {
 }
 
 impl Stage {
-    fn hears(&self, daemon: &Daemon, state: &str) {
+    pub(crate) fn hears(&self, daemon: &Daemon, state: &str) {
         daemon.becomes(state);
         let sign = if state == "recording" { "● Listening" } else { "Writing it down" };
         assert!(self.app.wait_until(PATIENCE, || self.shows(sign)), "{state}\n{}", self.app.text());
     }
 
-    fn dictation_ends(&self, daemon: &Daemon) {
+    pub(crate) fn dictation_ends(&self, daemon: &Daemon) {
         daemon.becomes("idle");
         thread::sleep(Duration::from_millis(60));
         self.app.idle(UNTIL_THE_LINE_IS_FREE);
