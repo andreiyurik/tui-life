@@ -24,6 +24,7 @@ use rust_decimal::Decimal;
 use std::collections::{BTreeMap, BTreeSet};
 use task::{list, task_or_event};
 
+mod alone;
 mod countdown;
 mod focus;
 mod habit;
@@ -35,6 +36,7 @@ mod spent;
 mod spoken;
 mod task;
 
+pub use alone::understood_alone;
 pub use countdown::day_of_countdown;
 pub use focus::KnownThing;
 pub(crate) use focus::time_and_length_at_start;
