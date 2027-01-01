@@ -102,17 +102,52 @@ fn a_plain_line_is_saved_before_anybody_is_chosen() {
 }
 
 #[test]
-fn a_request_before_the_choice_stays_in_the_line_and_nothing_is_sent() {
-    for request in ["What is next?", "Что дальше?", "/morning", "/model"] {
+fn a_request_before_the_choice_waits_in_the_line_and_goes_with_the_choice() {
+    for request in ["What is next?", "Что дальше?", "/morning"] {
         let stage = nobody_chosen(150, 44, &[Agent::Claude]);
         stage.ask(request);
         assert_eq!(stage.ui.asked_text(), request);
-        stage.must_show(&["Who should answer?", "Enter  choose Claude Code"]);
+        stage.must_show(&["Who should answer?", "Enter  choose Claude Code and ask", "goes to Anthropic"]);
         assert!(stage.started.borrow().is_empty() && stage.heard.lock().unwrap().is_empty());
         stage.press(&["enter"]);
         assert_eq!(chosen(&stage), Some(Agent::Claude));
-        assert_eq!(stage.ui.asked_text(), request, "the person sends it");
-        assert!(stage.started.borrow().is_empty());
+        stage.wait_for_the_end();
+        assert_eq!(*stage.started.borrow(), [Agent::Claude]);
+        assert_eq!(stage.sent("session/prompt").len(), 1, "{request}");
+        assert!(stage.ui.asked_text().is_empty());
+    }
+}
+
+#[test]
+fn a_choice_that_asks_nothing_sends_nothing() {
+    let stage = nobody_chosen(150, 44, &[Agent::Claude]);
+    stage.ask("/model");
+    stage.must_show(&["Enter  choose Claude Code"]);
+    assert!(!stage.shows("and ask"));
+    stage.press(&["enter"]);
+    assert_eq!((chosen(&stage), stage.ui.asked_text().as_str()), (Some(Agent::Claude), "/model"));
+    let stage = nobody_chosen(150, 44, &[Agent::Claude]);
+    stage.ask("What is next?");
+    stage.press(&["down"]);
+    stage.must_show(&["Enter  choose "]);
+    assert!(!stage.shows("and ask"), "what is not set up has to be connected first");
+    stage.press(&["up"]);
+    stage.app.type_text("?");
+    stage.press(&["ctrl+u", "enter"]);
+    assert_eq!(chosen(&stage), Some(Agent::Claude));
+    assert!(stage.started.borrow().is_empty() && stage.sent("session/prompt").is_empty());
+}
+
+#[test]
+fn a_choice_that_sends_says_before_that_the_note_goes_along() {
+    for size in [(150, 44), (80, 24), (60, 17)] {
+        let stage = nobody_chosen(size.0, size.1, &[Agent::Claude]);
+        stage.ask("/about");
+        stage.app.type_text("I work in the mornings");
+        stage.press(&["escape"]);
+        assert!(!stage.shows("Each request has your note"));
+        stage.ask("What is next?");
+        stage.must_show(&["Each request has your note", "choose Claude Code and ask"]);
     }
 }
 
@@ -121,8 +156,12 @@ fn the_other_way_of_an_understood_line_asks_who_should_answer_too() {
     let stage = nobody_chosen(150, 44, &[Agent::Claude]);
     stage.app.type_text("coffee 4.50 #food");
     stage.press(&["tab"]);
-    stage.must_show(&["Who should answer?"]);
+    stage.must_show(&["Who should answer?", "choose Claude Code and ask"]);
     assert!(stage.started.borrow().is_empty());
+    let before = stage.count("transaction");
+    stage.press(&["enter"]);
+    stage.wait_for_the_end();
+    assert_eq!((stage.sent("session/prompt").len(), stage.count("transaction")), (1, before));
 }
 
 #[test]

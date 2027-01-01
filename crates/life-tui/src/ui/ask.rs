@@ -368,7 +368,7 @@ impl Ui {
         }
     }
 
-    fn ask_the_assistant(&self, text: &str) {
+    pub(super) fn ask_the_assistant(&self, text: &str) {
         if self.must_choose_who_answers() {
             return;
         }
