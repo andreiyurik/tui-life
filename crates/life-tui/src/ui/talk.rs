@@ -2,7 +2,7 @@ use super::Ui;
 use super::row_for;
 use super::whereabouts::topic_of;
 use crate::ask::mention::Mentions;
-use crate::ask::{AskWindow, Tone, Undone};
+use crate::ask::{AskWindow, NOT_SAVED, Tone, Undone};
 use crate::key_row::How;
 use crate::screen::{LEAST_FOR_A_SIGN, RowId, Sign};
 use crate::theme::Palette;
@@ -758,7 +758,7 @@ impl Ui {
     pub(super) fn refuse(&self, said: &str) {
         let Some(proposal) = self.0.talk.proposals.borrow_mut().pop_front() else { return };
         if said.is_empty() {
-            self.0.talk.window.tell("Not saved", Tone::Quiet);
+            self.0.talk.window.tell(NOT_SAVED, Tone::Quiet);
         }
         let _ = proposal.reply.send(&Answer::Refused(said.to_owned()));
         self.show_proposal();

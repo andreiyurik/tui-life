@@ -640,3 +640,23 @@ fn ctrl_with_a_russian_letter_works_as_foot_tells_it_through_tmux() {
     stage.settle();
     assert!(!stage.ui.is_window_open());
 }
+
+#[test]
+fn a_refused_request_says_so_when_it_is_folded_whatever_the_assistant_claims() {
+    fn claims_it_is_done(text: &str, voice: &mut Voice) {
+        if text.ends_with("chair") {
+            voice.add("chair 900 usd");
+        }
+        voice.say("The chair is saved");
+    }
+    let stage = Stage::new(150, 44, claims_it_is_done);
+    stage.press(&["c"]);
+    stage.ask("Buy the chair");
+    stage.wait("the card asks", || stage.app.text().contains("? chair"));
+    stage.press(&["escape"]);
+    stage.wait_for_the_end();
+    stage.must_show(&["Not saved"]);
+    stage.ask("And now");
+    stage.wait_for_the_end();
+    stage.must_show(&["× not saved"]);
+}
