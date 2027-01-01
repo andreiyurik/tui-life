@@ -152,6 +152,26 @@ fn a_line_of_a_newer_life_travels_through_an_older_one_and_is_told() {
 }
 
 #[test]
+fn a_record_of_a_kind_an_older_life_does_not_know_is_kept_passed_on_and_stays_beside_later_changes() {
+    let (newer, older, third) = (TempDir::new().unwrap(), TempDir::new().unwrap(), TempDir::new().unwrap());
+    add(newer.path(), "phone", "Call");
+    let id = format!("{:.3}/9/phone", Timestamp::now());
+    let action = r#""do":"set","kind":"dream","ref":"a","fields":{"text":"Flying","order":"m"}"#;
+    let line = format!("{{\"id\":\"{id}\",\"by\":\"me\",{action}}}\n");
+    let log = log_of(newer.path(), "phone");
+    OpenOptions::new().append(true).open(log).unwrap().write_all(line.as_bytes()).unwrap();
+    assert_eq!(pass(newer.path(), older.path()), 2);
+    add(older.path(), "desktop", "Write");
+    let store = Store::open(older.path(), "desktop").unwrap();
+    assert_eq!((store.lines_of_a_newer_life(), store.damaged_lines()), (1, 0));
+    assert_eq!(pass(older.path(), newer.path()), 1);
+    assert_eq!(pass(older.path(), third.path()), 3);
+    assert_eq!(held(third.path()).unwrap(), held(newer.path()).unwrap());
+    let kept = fs::read_to_string(log_of(third.path(), "phone")).unwrap();
+    assert!(kept.contains(&line), "{kept}");
+}
+
+#[test]
 fn only_what_was_saved_after_the_last_meeting_waits() {
     let root = TempDir::new().unwrap();
     add(root.path(), "phone", "Known");

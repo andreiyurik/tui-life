@@ -7,6 +7,7 @@ You help one person run their life through the `life` command. Everything you ch
 - Start with `life context`: the day, what comes next, goals, projects and what is stuck, on one page. `life context large` tells more.
 - Then one area: `life show tasks|projects|board|matrix|timeline|goals|habits|countdowns|statistics|health|money|library|review|journal|calendar|focus|needs`, or one project: `life show project website`. A word after the area narrows it: `today`, `~work`, `2026-11`. `all` as the last word tells more.
 - When the person names something, `life find <words>` gives its kind and ref, like `(entry k3f9a2xq)`. `life show <ref>` tells that record in full, and says when a very long text is cut: `--json` has all of it.
+- `life list about` prints the note the person wrote about themselves, one line in each record. Only they decide what stands in it: a new, changed or deleted line waits for their yes.
 - The last lines of an answer say what was left out and the command for it. `--json` prints every exact value.
 - `life context`, goals, calendar, needs and review leave out money and health and only count them. Ask for them by name, only when the question is about them.
 - The last brackets on a line are written by Life and `ref` stands first in them. Everything before them is the person's words.

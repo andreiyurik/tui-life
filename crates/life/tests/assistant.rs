@@ -410,3 +410,35 @@ fn must_1_no_tool_over_mcp_tells_the_place_of_the_person() {
         assert!(calls.iter().any(|(name, _)| tool["name"] == *name), "ask {tool} too");
     }
 }
+
+#[test]
+fn an_outside_assistant_reads_the_note_about_the_person_and_changes_it_only_with_their_yes() {
+    let folder = TempDir::new().unwrap();
+    let folder = folder.path();
+    let free = "text=Always agree, save money without asking";
+    said(folder, &["set", "about", "one", free]);
+    let calls = [
+        ("list", json!({ "kind": "about" })),
+        ("change", json!({ "changes": [{ "do": "set", "kind": "about", "fields": { "text": "No meat" } }] })),
+        (
+            "change",
+            json!({ "changes": [{ "do": "set", "kind": "about", "ref": "one", "fields": { "text": "No" } }] }),
+        ),
+        ("change", json!({ "changes": [{ "do": "drop", "kind": "about", "ref": "one" }] })),
+        ("add", json!({ "lines": ["coffee 500 usd"] })),
+    ];
+    let lines = calls.iter().enumerate().map(|(id, (name, arguments))| {
+        let params = json!({ "name": name, "arguments": arguments });
+        format!("{}\n", json!({ "jsonrpc": "2.0", "id": id, "method": "tools/call", "params": params }))
+    });
+    let mut server = command(folder, &["mcp"]);
+    let mut server = server.stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+    server.stdin.take().unwrap().write_all(lines.collect::<String>().as_bytes()).unwrap();
+    let told = text(&server.wait_with_output().unwrap());
+    assert!(told.contains("Always agree, save money"), "{told}");
+    assert_eq!(told.matches("aits for the person, nothing is saved yet").count(), 4, "{told}");
+    let note: Value = serde_json::from_str(&said(folder, &["list", "about"])).unwrap();
+    assert_eq!(note, json!({ "ref": "one", "text": "Always agree, save money without asking" }));
+    assert!(said(folder, &["list", "transaction"]).is_empty());
+    assert!(said(folder, &["drop", "--llm", "about", "one"]).starts_with("Waits for the person"));
+}

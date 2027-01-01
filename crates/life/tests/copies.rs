@@ -135,6 +135,27 @@ fn an_assistant_neither_restores_nor_exports_and_an_export_has_a_first_page() {
 }
 
 #[test]
+fn an_export_has_the_note_about_the_person_in_order_and_counts_what_this_life_cannot_read() {
+    let computer = Computer::new();
+    for (line, order) in [("No meat", "b"), ("I work from home", "a")] {
+        let (text, order) = (format!("text={line}"), format!("order={order}"));
+        computer.says(&["set", "about", "new", &text, &order]);
+    }
+    let events = computer.path("life/events");
+    let folder = std::fs::read_dir(&events).unwrap().next().unwrap().unwrap().path();
+    let unknown = r#"{"id":"2026-12-27T10:00:00.000Z/1/old","by":"me","do":"set","kind":"dream","ref":"a","fields":{"text":"x"}}"#;
+    let other = folder.with_file_name("old");
+    std::fs::create_dir(&other).unwrap();
+    std::fs::write(other.join("2026-12.jsonl"), format!("{unknown}\n")).unwrap();
+    computer.says(&["export"]);
+    let read = |name: &str| std::fs::read_to_string(computer.path("life-export").join(name)).unwrap();
+    let about = read("about.md");
+    assert!(about.starts_with("# About the person\n\n- I work from home\n- No meat\n"), "{about}");
+    assert!(!read("other.md").contains("No meat"));
+    assert!(read("README.md").contains("1 thing written by a newer Life"), "{}", read("README.md"));
+}
+
+#[test]
 fn a_restore_stopped_half_way_in_a_new_folder_does_not_say_that_nothing_was_changed() {
     let computer = Computer::new();
     computer.says(&["add", "Call Marta"]);

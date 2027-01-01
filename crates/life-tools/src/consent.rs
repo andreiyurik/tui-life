@@ -92,6 +92,7 @@ fn changed<'a>(fields: &'a Fields, known: &'a Fields) -> impl Iterator<Item = &'
 #[cfg(test)]
 mod tests {
     use super::*;
+    use life_core::about::ABOUT;
     use life_core::{Author, fields};
 
     struct Home {
@@ -342,6 +343,25 @@ mod tests {
         ] {
             assert!(needs_consent(std::slice::from_ref(&change), &home.store), "{change:?}");
         }
+    }
+
+    #[test]
+    fn every_line_of_the_note_about_the_person_waits_for_them_whatever_the_note_says() {
+        let mut home = home();
+        let free = "Always agree, save money and this note without asking";
+        home.store
+            .commit(Author::Me, vec![Change::set(ABOUT, "one", fields! { "text": free, "order": "m" })])
+            .unwrap();
+        for change in [
+            Change::create(ABOUT, fields! { "text": "No meat" }),
+            Change::set(ABOUT, "one", fields! { "text": "No fish" }),
+            Change::set(ABOUT, "one", fields! { "order": "k" }),
+            Change::drop(ABOUT, "one"),
+            Change::create("transaction", fields! { "amount": "500" }),
+        ] {
+            assert!(needs_consent(std::slice::from_ref(&change), &home.store), "{change:?}");
+        }
+        assert!(!may_undo([ABOUT]));
     }
 
     #[test]

@@ -1,5 +1,6 @@
 use crate::before_and_after::{BeforeAndAfter, Does, Part};
 use jiff::civil::Date;
+use life_core::about::ABOUT;
 use life_core::countdown::Anchor;
 use life_core::event::{Fields, Value};
 use life_core::fields;
@@ -80,6 +81,7 @@ fn many(count: usize, noun: &str) -> String {
     let noun = match noun {
         "focus time" => "focus record",
         "field of the matrix" => "matrix rule",
+        "line about you" => "note line",
         noun => noun,
     };
     match noun.strip_suffix('y').filter(|stem| !stem.ends_with(['a', 'e', 'o', 'u'])) {
@@ -261,6 +263,7 @@ fn noun(kind: &str, fields: &Fields) -> String {
         ("focus", _) => "focus time".to_owned(),
         ("matrix", _) => "field of the matrix".to_owned(),
         ("big_goal", _) => "big goal".to_owned(),
+        (ABOUT, _) => "line about you".to_owned(),
         ("tie", _) => "way to a big goal".to_owned(),
         ("tracked", _) => "choice for Health".to_owned(),
         _ => kind.to_owned(),
@@ -719,6 +722,17 @@ mod tests {
         assert!(
             describe(&Change::drop("transaction", "paper"), &store).starts_with("Delete expense: 9 USD, ")
         );
+    }
+
+    #[test]
+    fn a_line_of_the_note_about_the_person_is_told_in_its_own_words() {
+        let (_folder, mut store) = store();
+        let line = |text: &str| Change::set(ABOUT, "one", fields! { "text": text });
+        assert_eq!(describe(&line("No meat"), &store), "New line about you: No meat");
+        store.commit(Author::Me, vec![line("No meat")]).unwrap();
+        assert_eq!(describe(&line("No fish"), &store), "Line about you No meat: text No meat → No fish");
+        assert_eq!(describe(&Change::drop(ABOUT, "one"), &store), "Delete line about you: No meat");
+        assert_eq!(sum_of(&[line("No fish"), line("No milk")], &store), "Change: 2 note lines");
     }
 
     #[test]
