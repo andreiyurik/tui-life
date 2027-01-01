@@ -30,6 +30,8 @@ An attached folder or file is an `attachment` record with its `list` and `path`.
 
 A filter is a `filter` record, such as `"title": "Work this week", "lists": ["work"], "dates": ["late", "next 7 days"]`. A task fits when it fits every part, and a part that is left out does not matter. All devices share your filters.
 
+The note about you is one `about` record for each line, such as `"text": "I work best in the morning", "order": "m"`. You read and edit it as one text, and only the lines you changed are written, so two devices that change different lines lose nothing.
+
 The view of each list, how it is grouped, sorted and folded, what the Calendar shows, which smart lists stand beside your tasks, the file manager and what you opened lately from the search window, is kept on this computer in `~/.local/state/life/views.json`. Which reminders were already shown is kept on this computer in `~/.local/state/life/reminders.json`, what the timer runs now in `~/.local/state/life/focus.json`, and the place you chose for the light of the day in `~/.local/state/life/place.json`. All four are outside the data, so they are not synced.
 
 ### Copy and restore
@@ -68,4 +70,4 @@ If the present data is on a disk that is away, Life does not make a new folder i
 life export
 ```
 
-writes all your data as Markdown into `~/life-export`, or into the folder you name: goals, tasks, projects, money, health, habits, journal, library and focus time. Begin with `README.md` there. Each file has a summary, and below it every record with all of its fields, for a person or an LLM. It is a copy to read: what you change there does not come back into Life. The next export replaces the folder, but only when it is exactly as Life wrote it. Life never writes into a folder with files that it did not make. Text of several lines stays as you wrote it, line by line. Of a link only the name of the site is told, since an address can open a private page.
+writes all your data as Markdown into `~/life-export`, or into the folder you name: goals, tasks, projects, money, health, habits, journal, library, focus time and the note about you. Begin with `README.md` there. Each file has a summary, and below it every record with all of its fields, for a person or an LLM. It is a copy to read: what you change there does not come back into Life. The next export replaces the folder, but only when it is exactly as Life wrote it. Life never writes into a folder with files that it did not make. Text of several lines stays as you wrote it, line by line. Of a link only the name of the site is told, since an address can open a private page.

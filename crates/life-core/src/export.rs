@@ -1,3 +1,4 @@
+use crate::about::{ABOUT, About};
 use crate::backup::{name_of, refuse_inside};
 use crate::brief;
 use crate::caller::Caller;
@@ -82,6 +83,12 @@ const FILES: &[File] = &[
         overviews: &["library"],
         records: &["item"],
     },
+    File {
+        name: "about.md",
+        about: "what the person wrote about themselves",
+        overviews: &[],
+        records: &[ABOUT],
+    },
     File { name: "focus.md", about: "focused time", overviews: &["statistics"], records: &["focus"] },
 ];
 
@@ -93,7 +100,7 @@ struct File {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-struct About {
+struct Sealed {
     made: jiff::Timestamp,
 }
 
@@ -125,7 +132,7 @@ fn may_be_written(folder: &Path) -> Result<bool> {
     if !sealed::has_seal(EXPORT, folder) {
         return Err(refused("was not made by life export"));
     }
-    match sealed::read_back::<About>(EXPORT, folder) {
+    match sealed::read_back::<Sealed>(EXPORT, folder) {
         Ok(sealed) if sealed.name == name_of(folder) => Ok(true),
         Ok(_) => Err(refused("was renamed after Life made it")),
         Err(problem) => Err(refused(&format!("was changed after Life made it ({problem})"))),
@@ -148,7 +155,7 @@ pub fn write(store: &Store, snapshot: &Snapshot, folder: &Path, now: &Zoned) -> 
     for (name, text) in &pages {
         draft.put(name, without_controls(text).as_bytes(), Path::new(name))?;
     }
-    draft.finish(&About { made: now.timestamp() }, is_there_already)?;
+    draft.finish(&Sealed { made: now.timestamp() }, is_there_already)?;
     let records = schema::KINDS.iter().map(|kind| store.records(kind.name).count()).sum();
     Ok(Exported { folder, files: pages.len(), records })
 }
@@ -185,6 +192,7 @@ fn page(file: &File, store: &Store, snapshot: &Snapshot, now: &Zoned) -> String 
     let mut parts: Vec<String> = match file.name {
         "now.md" => return summary_of_now(snapshot, now),
         "journal.md" => vec!["# Journal\n".to_owned()],
+        "about.md" => note_about_the_person(store).into_iter().collect(),
         "tasks-done.md" => vec!["# Finished and dropped\n".to_owned()],
         _ => Vec::new(),
     };
@@ -203,6 +211,12 @@ fn page(file: &File, store: &Store, snapshot: &Snapshot, now: &Zoned) -> String 
         parts.extend(listed(store, kind, records.collect()));
     }
     if parts.is_empty() { format!("# {}\n\nNothing yet.\n", file.name) } else { parts.join("\n") }
+}
+
+fn note_about_the_person(store: &Store) -> Option<String> {
+    let about = About::of(store);
+    let lines: String = about.lines.iter().map(|line| format!("- {}\n", line.text)).collect();
+    (!about.is_empty()).then(|| format!("# About the person\n\n{lines}"))
 }
 
 fn summary_of_now(snapshot: &Snapshot, now: &Zoned) -> String {
