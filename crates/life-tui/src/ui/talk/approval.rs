@@ -18,7 +18,11 @@ const LIT_SOFTLY_FOR: Duration = Duration::from_secs(2);
 
 impl Ui {
     pub(super) fn drop_proposals(&self) {
-        for proposal in self.0.talk.proposals.take() {
+        let dropped = self.0.talk.proposals.take();
+        if !dropped.is_empty() {
+            self.forget_an_answer_without_its_card();
+        }
+        for proposal in dropped {
             self.tell_what_is_declined(&proposal);
             let _ = proposal.reply.send(&Answer::Refused(String::new()));
         }
@@ -113,7 +117,7 @@ impl Ui {
         let _ = proposal.reply.send(&answer);
         self.reload();
         self.light_what_changed_for(&proposal.said);
-        self.show_proposal();
+        self.show_the_next_proposal();
     }
 
     pub(super) fn show_what_was_saved(&self, said: &str, shown: &[BeforeAndAfter]) {
@@ -156,6 +160,13 @@ impl Ui {
         let Some(proposal) = self.0.talk.proposals.borrow_mut().pop_front() else { return };
         self.tell_what_is_declined(&proposal);
         let _ = proposal.reply.send(&Answer::Refused(said.to_owned()));
+        self.show_the_next_proposal();
+    }
+
+    fn show_the_next_proposal(&self) {
+        if !self.0.talk.is_asking() {
+            self.forget_an_answer_without_its_card();
+        }
         self.show_proposal();
     }
 

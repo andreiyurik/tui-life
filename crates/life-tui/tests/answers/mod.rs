@@ -422,3 +422,21 @@ fn a_folded_refusal_names_as_many_as_fit_and_always_says_how_many_more() {
         assert!(rest.starts_with(&format!("{} more", 10 - named)), "{width} {row}");
     }
 }
+
+#[test]
+fn a_typed_answer_goes_with_its_card_and_other_words_stay() {
+    for (words, kept) in [("yes", ""), ("No.", ""), ("yes, but red", "yes, but red")] {
+        for how in ["stop", "escape", "click"] {
+            let stage = with_a_card(claims_it_is_done, "Buy the chair");
+            by_hand(&stage, words);
+            match how {
+                "stop" => stage.press(&["ctrl+c"]),
+                "escape" => stage.press(&["escape"]),
+                _ => stage.click_on("Enter  save"),
+            }
+            stage.wait_for_the_end();
+            assert!(stage.ui.proposal().is_none());
+            assert_eq!(stage.ui.asked_text(), kept, "{how}");
+        }
+    }
+}
