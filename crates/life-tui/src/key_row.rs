@@ -39,6 +39,11 @@ pub fn button<P: Clone>(key: &str, does: &str, press: P) -> [Piece<P>; 2] {
     ]
 }
 
+pub fn dimmed<P: Clone>(key: &str, does: &str, press: P) -> [Piece<P>; 2] {
+    let [key, does] = button(key, does, press);
+    [Piece { how: How::Dimmed, ..key }, Piece { how: How::Quiet, ..does }]
+}
+
 pub fn key<P: Clone>(key: &str, does: &str, press: P) -> [Piece<P>; 2] {
     let press = Some(press);
     [
@@ -101,7 +106,7 @@ impl<P: Clone + 'static> Component for KeyRow<P> {
         for (at, piece) in self.pieces.iter().enumerate() {
             let fitted = canvas.fit(&piece.text, (end - x).max(0));
             let what_it_does =
-                self.pieces.get(at + 1).filter(|_| matches!(piece.how, How::Button | How::Key));
+                self.pieces.get(at + 1).filter(|_| matches!(piece.how, How::Button | How::Key | How::Dimmed));
             let needed =
                 canvas.width_of(&piece.text) + what_it_does.map_or(0, |does| canvas.width_of(&does.text));
             if x >= end || (piece.press.is_some() && x + needed > end) {

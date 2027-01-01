@@ -467,6 +467,7 @@ impl Ui {
         self.show_the_sign_of_the_voice();
         let is_tab_lent = self.is_tab_for_a_name();
         talk.window.preview.lend_tab(is_tab_lent);
+        talk.window.card.lend_enter(!text.trim().is_empty() || self.is_voice_under_way());
         let of_the_voice = self.hints_of_the_voice();
         let who = self.show_who_could_answer();
         let what_to_read = if of_the_voice.is_some() { "" } else { text.as_str() };

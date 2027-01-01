@@ -1,5 +1,5 @@
 use crate::change_rows::{self, Stands, paper_of_a_card, rows_of};
-use crate::key_row::{BETWEEN, How, KeyRow, Piece, button, key, told};
+use crate::key_row::{BETWEEN, How, KeyRow, Piece, button, dimmed, key, told};
 use crate::theme::Palette;
 use life_tools::before_and_after::{BeforeAndAfter, answers_to, most_important_first, question_about};
 use opentui::prelude::*;
@@ -49,6 +49,7 @@ struct Inner {
     reading_since: Cell<Option<Instant>>,
     drawn_at: Cell<Option<Instant>>,
     is_tab_lent: Cell<bool>,
+    is_enter_lent: Cell<bool>,
     enter_does: Cell<&'static str>,
     on_told: RefCell<Option<Rc<dyn Fn()>>>,
 }
@@ -76,6 +77,7 @@ impl ChangeCard {
             reading_since: Cell::new(None),
             drawn_at: Cell::new(None),
             is_tab_lent: Cell::new(false),
+            is_enter_lent: Cell::new(false),
             enter_does: Cell::new(""),
             on_told: RefCell::default(),
         }));
@@ -169,6 +171,12 @@ impl ChangeCard {
 
     pub fn lend_tab(&self, is_lent: bool) {
         if self.0.is_tab_lent.replace(is_lent) != is_lent && self.is_shown() {
+            self.tell_how_far();
+        }
+    }
+
+    pub fn lend_enter(&self, is_lent: bool) {
+        if self.0.is_enter_lent.replace(is_lent) != is_lent && self.is_shown() {
             self.tell_how_far();
         }
     }
@@ -286,7 +294,8 @@ impl ChangeCard {
             false if more > 0 => GO_DOWN,
             false => GO_TO_THE_UNREAD,
         };
-        let mut answers = button("Enter", does, Pressed::Save).to_vec();
+        let enter = if self.0.is_enter_lent.get() { dimmed } else { button };
+        let mut answers = enter("Enter", does, Pressed::Save).to_vec();
         answers.push(told(BETWEEN, How::Quiet));
         match self.0.purpose {
             Purpose::ToAgree => {

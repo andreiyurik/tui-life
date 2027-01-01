@@ -151,6 +151,10 @@ impl Ui {
         (is_called && !voice.is_given_up.get()) || voice.last_sign.get().is_some_and(is_fresh)
     }
 
+    pub(super) fn is_voice_under_way(&self) -> bool {
+        self.is_voice_arriving() || self.0.voice.phase.get().is_busy()
+    }
+
     fn hear_the_voice(&self) {
         while let Ok(news) = self.0.voice.heard.try_recv() {
             match news {
