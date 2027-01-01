@@ -1,4 +1,4 @@
-mod address;
+pub(crate) mod address;
 mod chat;
 mod claude;
 mod look;

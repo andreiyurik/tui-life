@@ -507,19 +507,21 @@ mod tests {
             "type": "expense", "text": "Tea", "amount": "9", "currency": "USD", "day": "2026-12-27", "category": "food",
         };
         let saved = store.commit(Author::Me, vec![Change::create("transaction", tea)]).unwrap();
-        let lines = |change: Change| before_and_after(&[change], &store)[0].in_lines();
+        let lines = |change: Change| {
+            let told = before_and_after(&[change], &store)[0].in_two_columns(true);
+            [told.name, told.rows.into_iter().map(|row| row.quiet + &row.told).collect()]
+        };
         let edit = |fields: Fields| lines(Change::set("transaction", saved[0].as_str(), fields));
         for (fields, told) in [
-            (fields! { "amount": "900" }, "  amount: 9 USD → 900 USD"),
-            (fields! { "currency": "EUR" }, "  amount: 9 USD → 9 EUR"),
-            (fields! { "amount": "8", "currency": "EUR" }, "  amount: 9 USD → 8 EUR"),
+            (fields! { "amount": "900" }, "expense   amount   9 USD → 900 USD"),
+            (fields! { "currency": "EUR" }, "expense   amount   9 USD → 9 EUR"),
+            (fields! { "amount": "8", "currency": "EUR" }, "expense   amount   9 USD → 8 EUR"),
         ] {
-            assert_eq!(edit(fields), ["Expense Tea", told]);
+            assert_eq!(edit(fields), ["Tea", told]);
         }
-        assert_eq!(edit(fields! { "amount": "9" }), ["Expense Tea: stays as it is"]);
+        assert_eq!(edit(fields! { "amount": "9" }), ["Tea", "stays as it is"]);
         let gone = lines(Change::drop("transaction", saved[0].as_str()));
-        assert!(gone.len() == 1 && gone[0].starts_with("Delete expense: Tea, "), "{gone:?}");
-        assert!(gone[0].contains("9 USD"), "{gone:?}");
+        assert!(gone[0] == "Tea" && gone[1].starts_with("delete expense   9 USD"), "{gone:?}");
     }
 
     #[test]

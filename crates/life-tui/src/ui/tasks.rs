@@ -232,9 +232,6 @@ impl Ui {
             return true;
         }
         let has_marks = self.0.screen.with(|screen| !screen.tasks.marked.is_empty());
-        if self.0.chat.is_open() {
-            return false;
-        }
         match self.column() {
             _ if has_marks => self.0.screen.update(|screen| screen.tasks.unmark()),
             Column::Tasks => return false,

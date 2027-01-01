@@ -14,7 +14,7 @@ const KEYS: [&str; 31] = [
     "a to add a task, A to add a section",
     "a to type it",
     "a, then Up",
-    "c to look",
+    "Ctrl+L to look",
     "f to open it",
     "o to make one",
     "r to rate it",

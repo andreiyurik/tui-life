@@ -144,6 +144,12 @@ impl Ui {
             }
             return;
         }
+        if self.0.talk.is_open.get() {
+            if turn == Turn::Back {
+                self.close_the_window();
+            }
+            return;
+        }
         if self.has_a_window() {
             if turn == Turn::Back && !self.keeps_what_is_typed() {
                 let app = self.0.app.clone();

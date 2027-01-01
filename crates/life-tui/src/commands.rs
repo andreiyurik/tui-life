@@ -17,7 +17,7 @@ const USEFUL: &[Act] = &[
     Act::Focus,
     Act::GoToDay,
     Act::Undo,
-    Act::Chat,
+    Act::Ask,
     Act::Settings,
     Act::NextView,
     Act::Arrange,

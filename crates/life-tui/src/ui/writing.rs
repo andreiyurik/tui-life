@@ -293,9 +293,8 @@ impl Ui {
     pub(super) fn place_writer(&self) {
         let detail = self.0.writer.writing.borrow().as_ref().map(|writing| writing.detail.clone());
         let Some(detail) = detail else { return };
-        let (width, height) = self.0.app.size();
-        let across = self.0.chat.place((i32::from(width), i32::from(height)));
-        let (_, _, body) = Screen::inside(Area::new(0, 0, across, i32::from(height)));
+        let (across, height) = self.size();
+        let (_, _, body) = Screen::inside(Area::new(0, 0, across, height));
         let measure = |text: &str| self.width_of(text);
         let area = self.0.screen.update(|screen| {
             let (details, is_beside) = if screen.is_on_calendar() {

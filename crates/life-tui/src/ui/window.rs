@@ -197,6 +197,7 @@ impl Ui {
         let typing = self.0.typing.borrow();
         let is_framed = self.0.capture.window.with(|window| window.is_framed);
         let cover = match &*typing {
+            _ if self.is_page_covered_by_the_window() => Cover::Window,
             Typing::Finding => Cover::Window,
             _ if self.is_picking_a_sign() => Cover::Nothing,
             _ if self.0.form.borrow().is_some() => Cover::Window,

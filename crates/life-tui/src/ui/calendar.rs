@@ -189,9 +189,6 @@ impl Ui {
     }
 
     fn step_back_on_calendar(&self) -> bool {
-        if self.0.chat.is_open() {
-            return false;
-        }
         let page = |test: fn(&Screen) -> bool| self.0.screen.with(test);
         match () {
             () if page(|screen| screen.calendar.is_open) => {

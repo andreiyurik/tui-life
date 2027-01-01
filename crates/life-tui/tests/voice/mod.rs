@@ -823,7 +823,7 @@ fn words_land_where_the_cursor_stood_in_a_field_of_a_form_too() {
 #[test]
 fn every_field_for_typing_is_known_to_the_dictation() {
     const KNOWN: [&str; 13] = [
-        "chat.rs input: Textarea",
+        "ask.rs input: Textarea",
         "form.rs input: Input",
         "ui.rs input: Input",
         "ui/answers.rs text: Textarea",

@@ -1,5 +1,6 @@
 mod act;
 mod answers;
+mod ask;
 mod back;
 mod birth;
 mod board;
@@ -35,6 +36,7 @@ mod timeline;
 mod victory;
 mod voice;
 mod watch;
+mod whereabouts;
 mod window;
 mod writing;
 
@@ -42,7 +44,7 @@ use crate::bookcase::Thought;
 use crate::choices::{Choice, Pick};
 use crate::form::{Context, Form};
 use crate::history::{History, Turn};
-use crate::keys::{SHORTCUTS, on_us_layout};
+use crate::keys::{SHORTCUTS, on_us_layout, turns_the_window};
 use crate::lanes::takes_new;
 use crate::outside::Outside;
 use crate::page::Page;
@@ -97,7 +99,7 @@ use std::collections::VecDeque;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
-use talk::Chat;
+use talk::Talking;
 pub use talk::{Assistant, Connect};
 use voice::Voice;
 use watch::Watching;
@@ -195,7 +197,7 @@ struct Inner {
     store: RefCell<Store>,
     screen: Custom<Screen>,
     capture: CapturePanel,
-    chat: Chat,
+    talk: Talking,
     chooser: Chooser,
     finder: Finder,
     writer: Writer,
@@ -283,7 +285,7 @@ impl Ui {
         };
         capture.line.add(&capture.prompt).add(&capture.input);
         capture.panel.add(&capture.window).add(&capture.line).add(&capture.ghost).add(&capture.list);
-        let chat = Chat::new(app, palette, &options.assistant.folder, options.is_demo);
+        let talk = Talking::new(app, palette, &options.assistant.folder, options.is_demo);
         app.root().add(&screen);
         let files = Files::new(app);
         app.root().add(files.picture());
@@ -291,7 +293,7 @@ impl Ui {
         let measurer = Measurer::new(app);
         let answerer = Answerer::new(app);
         let midwife = Midwife::new(app);
-        app.root().add(chat.view()).add(&capture.panel);
+        app.root().add(&capture.panel).add(&talk.window.panel);
         let chooser = Chooser::new(app, palette);
         let overlay = Overlay::new(app, palette);
         let finder = Finder::new(app, palette);
@@ -302,7 +304,7 @@ impl Ui {
             store: RefCell::new(store),
             screen,
             capture,
-            chat,
+            talk,
             chooser,
             finder,
             writer,
@@ -394,7 +396,7 @@ impl Ui {
         *self.0.typing.borrow() != Typing::Nothing
             || self.0.form.borrow().is_some()
             || self.0.overlay.is_open()
-            || self.0.chat.has_focus()
+            || self.0.talk.is_open.get()
     }
 
     fn listen(&self) {
@@ -442,7 +444,12 @@ impl Ui {
             if key.modifiers.contains(Modifiers::CTRL) || key.modifiers.contains(Modifiers::ALT) {
                 ui.forget_half_a_command();
             }
-            if ui.is_typing() && on_us_layout(key).matches("ctrl+o") && !ui.is_in_a_series() {
+            let is_back = on_us_layout(key).matches("ctrl+o") && !ui.0.talk.is_open.get();
+            if turns_the_window(key) {
+                ui.turn_the_window();
+                cx.stop_propagation();
+                cx.prevent_default();
+            } else if ui.is_typing() && is_back && !ui.is_in_a_series() {
                 ui.turn(Turn::Back);
                 cx.stop_propagation();
                 cx.prevent_default();
@@ -559,8 +566,7 @@ impl Ui {
             if event.kind == MouseEventKind::Down(MouseButton::Left) {
                 ui.note_place();
                 ui.forget_problem();
-                ui.leave_chat_for(&ui.0.screen);
-                let closes_a_window = ui.is_finding() || ui.is_choosing();
+                let closes_a_window = ui.leave_the_window_by_a_click() || ui.is_finding() || ui.is_choosing();
                 ui.close_finder();
                 ui.close_chooser();
                 if closes_a_window {
@@ -573,7 +579,7 @@ impl Ui {
                     return;
                 }
             }
-            if !ui.is_typing() {
+            if !ui.is_typing() || ui.0.talk.is_strip.get() && turns_the_wheel(event) {
                 ui.point(event);
             }
         });
@@ -597,7 +603,7 @@ impl Ui {
             }
         });
         self.listen_to_window();
-        self.listen_to_chat();
+        self.listen_to_the_window();
         self.listen_to_sheet();
         self.listen_to_chooser();
         self.listen_to_finder();
@@ -770,7 +776,9 @@ impl Ui {
         ghost.fg(own.muted.color());
         list.update(|list| list.palette = own);
         window.update(|window| window.palette = own);
-        self.0.chat.apply_palette(palette);
+        self.0.talk.window.apply_palette(palette);
+        self.show_hints();
+        self.show_the_queue();
         self.0.overlay.apply_palette(palette);
         self.0.chooser.apply_palette(palette);
         self.0.finder.apply_palette(palette);
@@ -786,8 +794,8 @@ impl Ui {
 
     fn place_windows(&self) {
         let (width, height) = self.0.app.size();
-        let across = self.0.chat.place((i32::from(width), i32::from(height)));
-        self.0.screen.width(across.max(1) as u32);
+        let across = i32::from(width);
+        self.place_the_window();
         self.0.files.set_room(across, i32::from(height));
         self.0.across.set(across);
         self.place_capture();

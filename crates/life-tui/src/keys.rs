@@ -46,7 +46,7 @@ pub enum Act {
     AddList,
     AddFilter,
     AddSubtask,
-    Chat,
+    Ask,
     Waiting,
     Settings,
     Edit,
@@ -429,7 +429,7 @@ pub const SHORTCUTS: &[Shortcut] = &[
     with_next(told(Where::OnOtherViews, shortcut(Act::AddList, &["o"], "o", "new list"))),
     told(Where::OnOtherViews, shortcut(Act::AddFilter, &["shift+o"], "O", "new filter")),
     shortcut(Act::AddSubtask, &["shift+a"], "A", "add a subtask"),
-    shortcut(Act::Chat, &["c"], "c", "talk with your assistant"),
+    shortcut(Act::Ask, &["c", "ctrl+l", "f7"], "c ^L F7", "ask your assistant"),
     shortcut(Act::Waiting, &["ga"], "ga", "answer waiting changes"),
     shortcut(Act::Toggle, &["space", "x"], "Space", "done, open or update"),
     told(Where::OnTasks, shortcut(Act::Open, &["return"], "Enter", "open, or edit in place")),
@@ -469,6 +469,51 @@ pub const SHORTCUTS: &[Shortcut] = &[
     hidden(Act::Forward, &["ctrl+i", "alt+right"]),
     shortcut(Act::Quit, &["q"], "q", "quit"),
 ];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Asking {
+    Send,
+    Take,
+    Leave,
+    Stop,
+    TakeBack,
+    DoAgain,
+    ShowSteps,
+    TakeFromTheQueue,
+    Up,
+    Down,
+    Earlier,
+    Later,
+    Find,
+}
+
+pub const KEYS_OF_THE_WINDOW: &[(Asking, &[&str])] = &[
+    (Asking::Send, &["return"]),
+    (Asking::Take, &["tab"]),
+    (Asking::Leave, &["escape"]),
+    (Asking::Stop, &["ctrl+c"]),
+    (Asking::TakeBack, &["ctrl+z"]),
+    (Asking::DoAgain, &["ctrl+y"]),
+    (Asking::ShowSteps, &["ctrl+o"]),
+    (Asking::TakeFromTheQueue, &["ctrl+x"]),
+    (Asking::Up, &["up", "ctrl+p"]),
+    (Asking::Down, &["down", "ctrl+n"]),
+    (Asking::Earlier, &["pageup"]),
+    (Asking::Later, &["pagedown"]),
+    (Asking::Find, &["ctrl+k"]),
+];
+
+pub fn key_of_the_window(key: &KeyEvent) -> Option<Asking> {
+    let us = on_us_layout(key);
+    let found = KEYS_OF_THE_WINDOW.iter().find(|(_, keys)| keys.iter().any(|name| us.matches(*name)));
+    found.map(|(asking, _)| *asking)
+}
+
+pub fn turns_the_window(key: &KeyEvent) -> bool {
+    let us = on_us_layout(key);
+    let mut keys = SHORTCUTS.iter().filter(|shortcut| shortcut.act == Act::Ask).flat_map(|one| one.keys);
+    keys.any(|name| name.len() > 1 && us.matches(*name))
+}
 
 pub const WIDTH_OF_KEYS: usize = 8;
 pub const WIDTH_OF_HELP: usize = 27;

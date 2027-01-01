@@ -29,7 +29,7 @@ pub enum Wish {
     FileManager,
     Days,
     Place,
-    RestartChat,
+    RestartTheAssistant,
     LookForKey(String),
     ForgetKey(String),
     Connect(Agent, Option<(String, Secret)>),
@@ -489,7 +489,7 @@ impl Connections {
         self.standing.insert(agent, Standing::Ready("connected".to_owned()));
         self.view = View::List;
         self.at = if self.is_part_of_setup { LAST } else { self.index_of(agent) };
-        Wish::RestartChat
+        Wish::RestartTheAssistant
     }
 
     fn index_of(&self, agent: Agent) -> usize {
@@ -511,7 +511,7 @@ impl Connections {
             return match index {
                 CAUTION => {
                     self.preferences.asks_always = !self.preferences.asks_always;
-                    Wish::RestartChat
+                    Wish::RestartTheAssistant
                 }
                 FOCUS_TIMER => Wish::FocusTimer,
                 FILE_MANAGER => Wish::FileManager,
