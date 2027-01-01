@@ -23,6 +23,8 @@ pub struct Origin {
     pub approved: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub request: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub said: Option<String>,
 }
 
 fn is_false(flag: &bool) -> bool {
@@ -40,6 +42,10 @@ impl Origin {
 
     pub fn answering(self, request: &str) -> Self {
         Self { request: Some(request.to_owned()), ..self }
+    }
+
+    pub fn said_in(self, said: Option<&str>) -> Self {
+        Self { said: said.map(str::to_owned), ..self }
     }
 }
 
