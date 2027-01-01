@@ -5,6 +5,7 @@ mod covered;
 mod daemon;
 mod first_answer;
 mod preview;
+mod reading;
 mod returned;
 mod speaking;
 
