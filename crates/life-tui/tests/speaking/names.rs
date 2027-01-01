@@ -28,16 +28,49 @@ fn a_name_heard_almost_right_becomes_the_one_in_life_and_tab_brings_back_what_wa
 
 #[test]
 fn a_click_brings_back_what_was_heard_one_name_after_the_other() {
-    let (_daemon, stage) = after("Martha called Marfa and Martha", (130, 40), echo);
+    let (_daemon, stage) = after("Martha called Martta and Martha", (130, 40), echo);
     assert_eq!(stage.ui.asked_text(), "Marta called Marta and Marta");
     stage.click_on("keep \"Martha\"");
     assert_eq!(stage.ui.asked_text(), "Martha called Marta and Marta");
-    stage.click_on("keep \"Marfa\"");
-    assert_eq!(stage.ui.asked_text(), "Martha called Marfa and Marta");
+    stage.click_on("keep \"Martta\"");
+    assert_eq!(stage.ui.asked_text(), "Martha called Martta and Marta");
     stage.app.type_text(" came");
-    assert_eq!(stage.ui.asked_text(), "Martha called Marfa and Marta came");
+    assert_eq!(stage.ui.asked_text(), "Martha called Martta and Marta came");
     stage.press(&["tab"]);
-    assert_eq!(stage.ui.asked_text(), "Martha called Marfa and Martha came");
+    assert_eq!(stage.ui.asked_text(), "Martha called Martta and Martha came");
+}
+
+#[test]
+fn another_name_stays_as_heard_and_tab_or_a_click_takes_the_one_from_life() {
+    for size in SIZES {
+        for is_by_mouse in [false, true] {
+            let (_daemon, stage) = after("Call Marfa tomorrow 10:00 with Martha", size, echo);
+            assert_eq!(stage.ui.asked_text(), "Call Marfa tomorrow 10:00 with Marta");
+            stage.must_show(&["Tab  Marta, from your Life"]);
+            if is_by_mouse {
+                stage.click_on("Marta, from your Life");
+            } else {
+                stage.press(&["tab"]);
+            }
+            assert_eq!(stage.ui.asked_text(), "Call Marta tomorrow 10:00 with Marta");
+            stage.must_show(&["Tab  keep \"Martha\", as heard"]);
+            stage.press(&["tab"]);
+            assert_eq!(stage.ui.asked_text(), "Call Marta tomorrow 10:00 with Martha");
+            assert!(!stage.shows("as heard") && !stage.shows("from your Life"));
+        }
+    }
+}
+
+#[test]
+fn a_name_spoken_before_a_word_that_begins_with_the_same_letter_is_corrected_too() {
+    let daemon = Daemon::ready();
+    let stage = beside(&daemon, (130, 40), echo);
+    stage.press(&["c"]);
+    stage.app.type_text("Call Mom");
+    stage.press(&["left"; 3]);
+    stage.app.idle(Duration::from_secs(1));
+    stage.is_told(&daemon, "Martha ");
+    assert_eq!(stage.ui.asked_text(), "Call Marta Mom");
 }
 
 #[test]

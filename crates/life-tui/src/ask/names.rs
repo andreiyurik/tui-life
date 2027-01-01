@@ -13,6 +13,8 @@ const NOT_WORDS_OF_LIFE: [&str; 2] = ["setting", "measure"];
 const ENGLISH_ENDINGS: [&str; 9] = ["s", "es", "d", "ed", "r", "er", "ing", "ly", "y"];
 const ENDINGS_OF_VERBS: [&str; 5] = ["ть", "ться", "ти", "чь", "йте"];
 const LEAST_LETTERS: usize = 4;
+const LETTERS_OF_A_SHORT_WORD: usize = 5;
+const LONGEST_REST_OF_A_SHORT_WORD: usize = 1;
 const LETTERS_FOR_TWO_MISTAKES: usize = 7;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -20,9 +22,14 @@ pub struct Correction {
     pub at: Range<usize>,
     pub known: String,
     pub heard: String,
+    pub is_offered: bool,
 }
 
 impl Correction {
+    pub fn now(&self) -> &str {
+        if self.is_offered { &self.heard } else { &self.known }
+    }
+
     pub fn apply(&self, text: &str) -> String {
         format!("{}{}{}", &text[..self.at.start], self.known, &text[self.at.end..])
     }
@@ -101,10 +108,14 @@ fn is_common(word: &str) -> bool {
             .any(|stem| COMMON.contains(stem) || COMMON.contains(format!("{stem}e").as_str()));
     }
     let length = word.chars().count();
-    let needed = if length <= 5 { length - 1 } else { length - 2 };
-    ENDINGS_OF_VERBS.iter().any(|ending| word.ends_with(ending))
+    let is_short = length <= LETTERS_OF_A_SHORT_WORD;
+    let needed = if is_short { length - 1 } else { length - 2 };
+    let is_a_verb = |word: &str| ENDINGS_OF_VERBS.iter().any(|ending| word.ends_with(ending));
+    is_a_verb(word)
         || COMMON.iter().any(|common| {
-            shared_beginning(word, common) >= needed.max(3) && common.chars().count() <= length + 2
+            let (same, whole) = (shared_beginning(word, common), common.chars().count());
+            let is_near = !is_short || is_a_verb(common) || whole - same <= LONGEST_REST_OF_A_SHORT_WORD;
+            same >= needed.max(3) && whole <= length + 2 && is_near
         })
 }
 
@@ -112,6 +123,38 @@ fn is_another_form(heard: &str, known: &str) -> bool {
     let same = shared_beginning(heard, known);
     let longest_ending = if is_cyrillic(known) { 2 } else { 1 };
     [heard, known].iter().all(|word| word.chars().count() - same <= longest_ending)
+}
+
+fn sound_of(word: &str) -> String {
+    let letters: Vec<char> = word.chars().collect();
+    let mut sound = String::new();
+    for (at, letter) in letters.iter().enumerate() {
+        let before = at.checked_sub(1).map(|at| letters[at]);
+        let next = letters.get(at + 1).copied();
+        let heard = match (letter, before, next) {
+            ('p', _, Some('h')) => 'f',
+            ('h', Some('p' | 't' | 'r' | 'g'), _) => continue,
+            ('h', Some(before), next) => {
+                let is_silent = !matches!(before, 's' | 'c') && !next.is_some_and(is_a_vowel);
+                if is_silent {
+                    continue;
+                }
+                'h'
+            }
+            ('c', _, Some('h' | 'e' | 'i' | 'y')) => 'c',
+            ('c', ..) => 'k',
+            ('y', ..) => 'i',
+            (letter, ..) => *letter,
+        };
+        if !sound.ends_with(heard) {
+            sound.push(heard);
+        }
+    }
+    sound
+}
+
+fn is_a_vowel(letter: char) -> bool {
+    "aeiouy".contains(letter)
 }
 
 fn mistakes_between(one: &str, other: &str) -> usize {
@@ -160,7 +203,7 @@ impl Names {
         }
     }
 
-    fn meant_by(&self, word: &Word<'_>) -> Option<&str> {
+    fn meant_by(&self, word: &Word<'_>) -> Option<(&str, bool)> {
         if !looks_like_a_name(word.text) || word.is_part_of_something {
             return None;
         }
@@ -168,21 +211,28 @@ impl Names {
         if self.used.contains(&heard) || is_common(&heard) {
             return None;
         }
+        let sound = sound_of(&heard);
+        let mut same = self.known.iter().filter(|(known, _)| sound_of(known) == sound);
+        match (same.next(), same.next()) {
+            (Some((_, shown)), None) => return Some((shown, false)),
+            (Some(_), Some(_)) => return None,
+            _ => {}
+        }
         let letters = |word: &str| word.chars().count();
         let mut close = self.known.iter().filter(|(known, _)| {
             let is_long = letters(&heard).min(letters(known)) >= LETTERS_FOR_TWO_MISTAKES;
             mistakes_between(&heard, known) <= if is_long { 2 } else { 1 }
         });
         let (name, shown) = close.next().filter(|_| close.next().is_none())?;
-        (!is_another_form(&heard, name)).then_some(shown.as_str())
+        (!is_another_form(&heard, name)).then_some((shown.as_str(), true))
     }
 
     pub fn corrections(&self, text: &str, spoken: &Range<usize>) -> Vec<Correction> {
         let is_spoken = |word: &Word<'_>| spoken.start <= word.at.start && word.at.end <= spoken.end;
         let words = words_in(text).into_iter().filter(is_spoken);
         let corrections = words.filter_map(|word| {
-            let known = self.meant_by(&word)?.to_owned();
-            Some(Correction { at: word.at, known, heard: word.text.to_owned() })
+            let (known, is_offered) = self.meant_by(&word)?;
+            Some(Correction { at: word.at, known: known.to_owned(), heard: word.text.to_owned(), is_offered })
         });
         corrections.collect()
     }
@@ -202,18 +252,64 @@ mod tests {
 
     fn corrected(names: &Names, text: &str) -> String {
         let corrections = names.corrections(text, &(0..text.len()));
-        corrections.iter().rev().fold(text.to_owned(), |text, correction| correction.apply(&text))
+        corrections
+            .iter()
+            .rev()
+            .filter(|one| !one.is_offered)
+            .fold(text.to_owned(), |text, correction| correction.apply(&text))
     }
 
     #[test]
-    fn a_word_close_to_one_known_name_becomes_that_name() {
+    fn only_another_spelling_of_the_same_sound_is_replaced_and_another_name_is_offered() {
+        for (known, heard) in [
+            ("Marta", "Martha"),
+            ("Filip", "Philip"),
+            ("Filip", "Phillip"),
+            ("Erika", "Erica"),
+            ("Konstantin", "Constantin"),
+            ("Dominik", "Dominick"),
+            ("Mary", "Mari"),
+            ("Hanna", "Hannah"),
+            ("Sara", "Sarah"),
+            ("Ronda", "Rhonda"),
+            ("Mathew", "Matthew"),
+            ("Кирилл", "Кирил"),
+            ("Фёдор", "Федорр"),
+            ("Филипп", "Филип"),
+        ] {
+            let names = names(&[&format!("call {known}")]);
+            assert_eq!(corrected(&names, &format!("call {heard}")), format!("call {known}"));
+        }
+        for (known, heard) in [
+            ("Маша", "Миша"),
+            ("Миша", "Маша"),
+            ("Marta", "Maria"),
+            ("Толя", "Коля"),
+            ("Галя", "Валя"),
+            ("Joan", "Johan"),
+            ("Misha", "Misa"),
+            ("Anna", "Hanna"),
+            ("Alexander", "Aleksander"),
+            ("Joanna", "Johanna"),
+            ("Марина", "Мбрина"),
+        ] {
+            let names = names(&[&format!("call {known}")]);
+            let text = format!("call {heard}");
+            assert_eq!(corrected(&names, &text), text);
+            let offered = names.corrections(&text, &(0..text.len()));
+            assert!(offered.len() == 1 && offered[0].is_offered && offered[0].known == known, "{heard}");
+        }
+    }
+
+    #[test]
+    fn a_word_that_sounds_like_one_known_name_becomes_that_name() {
         let names =
             names(&["Lunch with Marta", "Write to Alexander", "Позвонить Ольге и Марине", "Ask Joanna"]);
         for (heard, known) in [
             ("Call Martha tomorrow", "Call Marta tomorrow"),
             ("Martha's birthday", "Marta's birthday"),
-            ("Write to Aleksander.", "Write to Alexander."),
-            ("Обед: Мбрине позвонить", "Обед: Марине позвонить"),
+            ("Write to Allexander.", "Write to Alexander."),
+            ("Обед: Маррине позвонить", "Обед: Марине позвонить"),
         ] {
             assert_eq!(corrected(&names, heard), known);
         }
@@ -264,7 +360,8 @@ mod tests {
         let names = names(&["Call Marta", "Call Konstantin"]);
         assert_eq!(corrected(&names, "Call Marthe and Constantinos"), "Call Marthe and Constantinos");
         assert_eq!(corrected(&names, "Call Constantin"), "Call Konstantin");
-        assert_eq!(corrected(&names, "Call Conztantin"), "Call Konstantin");
+        let text = "Call Conztantin";
+        assert_eq!(names.corrections(text, &(0..text.len()))[0].known, "Konstantin");
     }
 
     #[test]
