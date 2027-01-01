@@ -1,3 +1,5 @@
+mod sound;
+
 use super::daemon::Daemon;
 use super::*;
 use opentui::input::{Event, KeyCode, KeyEvent, KeyEventKind};

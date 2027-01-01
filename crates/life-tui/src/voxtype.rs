@@ -1,3 +1,5 @@
+pub mod level;
+
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use rustix::fd::OwnedFd;
 use rustix::fs::inotify::{CreateFlags, WatchFlags, add_watch, init};
@@ -15,6 +17,7 @@ const FOLDER: &str = "voxtype";
 const PROGRAM: &str = "voxtype";
 const STATE: &str = "state";
 const LOCK: &str = "voxtype.lock";
+const SOUND: &str = "audio.sock";
 const CHANGES: WatchFlags = WatchFlags::ONLYDIR
     .union(WatchFlags::CREATE)
     .union(WatchFlags::MOVED_TO)
@@ -79,6 +82,10 @@ impl Voxtype {
         let number = number.and_then(|number| number.trim().parse::<u32>().ok());
         let name = number.and_then(|number| fs::read_to_string(format!("/proc/{number}/comm")).ok());
         name.is_some_and(|name| name.contains(PROGRAM))
+    }
+
+    pub fn socket_of_the_sound(&self) -> PathBuf {
+        self.folder.join(SOUND)
     }
 
     pub fn file_for_words(&self) -> PathBuf {

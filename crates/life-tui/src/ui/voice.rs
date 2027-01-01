@@ -1,15 +1,18 @@
 mod cursor;
+mod level;
 mod line;
 mod sign;
 mod space;
 
 use super::Ui;
+use crate::voxtype::level::Ear;
 use crate::voxtype::{Orders, Phase, Voxtype, Watch, take_words};
 use cursor::{LastMove, moves_the_cursor};
 use line::SpokenLine;
 use opentui::input::KeyEventKind;
 use opentui::prelude::*;
 use std::cell::{Cell, OnceCell, RefCell};
+use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -34,6 +37,7 @@ struct Wake;
 enum News {
     Phase(Phase),
     NotStarted,
+    Level(Option<u8>),
 }
 
 pub(super) struct Voice {
@@ -59,6 +63,8 @@ pub(super) struct Voice {
     began: Cell<Option<Instant>>,
     opened_the_window: Cell<bool>,
     needs_a_gap: Cell<bool>,
+    ear: RefCell<Option<Ear>>,
+    levels: RefCell<VecDeque<u8>>,
     unwanted: RefCell<Option<(Instant, PathBuf)>>,
     without_a_place: RefCell<String>,
     file: RefCell<Option<PathBuf>>,
@@ -92,6 +98,8 @@ impl Voice {
             began: Cell::new(None),
             opened_the_window: Cell::new(false),
             needs_a_gap: Cell::new(false),
+            ear: RefCell::default(),
+            levels: RefCell::default(),
             unwanted: RefCell::default(),
             without_a_place: RefCell::default(),
             file: RefCell::default(),
@@ -133,6 +141,7 @@ impl Ui {
         while let Ok(news) = self.0.voice.heard.try_recv() {
             match news {
                 News::Phase(phase) => self.follow_the_voice(phase),
+                News::Level(level) => self.hear_the_level(level),
                 News::NotStarted => {
                     self.0.voice.unwanted.take();
                     if self.0.voice.file.take().is_some() {
@@ -169,12 +178,14 @@ impl Ui {
                 });
             }
             self.make_room_for_the_voice();
+            self.open_or_close_the_ear_for_the_level();
             self.show_the_voice();
             if phase == Phase::Listening {
                 self.count_the_seconds();
                 self.end_what_was_let_go_already();
             }
         } else if before.is_busy() {
+            self.forget_the_level();
             voice.is_given_up.set(false);
             voice.last_sign.set(Some(self.0.app.now()));
             self.write_from_the_file();
@@ -234,6 +245,7 @@ impl Ui {
 
     fn give_up_the_voice(&self) {
         self.0.voice.is_given_up.set(true);
+        self.forget_the_level();
         self.show_the_voice();
         self.place_the_kept_words();
     }
@@ -381,6 +393,7 @@ impl Ui {
         voice.without_a_place.take();
         if voice.phase.get().is_busy() {
             self.refuse_the_voice();
+            self.forget_the_level();
             self.say(THROWN_AWAY);
             self.show_the_voice();
         } else if let Some(file) = voice.file.take() {
