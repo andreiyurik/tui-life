@@ -101,11 +101,11 @@ Say what happened. The assistant finds the right records and changes them with L
 
 | In Life, press `c` | Your questions go to |
 | --- | --- |
-| Claude Code | Anthropic, on your Claude plan |
+| Claude Code | Anthropic, on your Claude plan or key |
 | OpenCode | The service you connected there |
 | Claude API | Anthropic, paid by use |
 | OpenAI, OpenRouter and others with the same protocol | That service |
-| Ollama, LM Studio or llama.cpp | Nowhere, unless the model you choose runs in the cloud |
+| Ollama, LM Studio or llama.cpp | Nowhere, unless the server is on another computer or the model is one that Ollama runs in its cloud |
 
 **Already have an assistant?** `life mcp --setup` prints what to copy into Claude Desktop, Claude Code or another MCP app. It gets the same tools and the same rules, and its big changes wait for you inside Life.
 

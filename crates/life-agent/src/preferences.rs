@@ -44,6 +44,10 @@ impl Preferences {
         self.addresses.get(agent.id()).map(String::as_str).or((agent == Agent::Api).then_some(USUAL_API))
     }
 
+    pub(crate) fn is_set_up(&self, agent: Agent) -> bool {
+        self.addresses.contains_key(agent.id()) || Agent::named(&self.agent) == Some(agent)
+    }
+
     pub fn prefer_address(&mut self, agent: Agent, address: &str) {
         if self.address(agent) != Some(address) {
             self.models.remove(agent.id());

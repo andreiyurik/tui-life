@@ -116,8 +116,10 @@ fn fake_agent(server: &ToolServer, script: Script, heard: Arc<Mutex<Vec<Value>>>
             let message: Value = serde_json::from_str(&line).unwrap();
             heard.lock().unwrap().push(message.clone());
             let models = |current: &Value| {
-                json!([{ "id": "model", "category": "model", "currentValue": current, "options": [
-                    { "value": "fast", "name": "Fast one" }, { "value": "deep", "name": "Deep one" },
+                json!([{ "id": "model", "category": "model", "currentValue": current,
+                    "_place": "127.0.0.1:11434", "options": [
+                    { "value": "fast", "name": "Fast one", "_cloud": false },
+                    { "value": "deep", "name": "Deep one", "_cloud": true },
                 ]}])
             };
             let result = match message["method"].as_str().unwrap_or_default() {

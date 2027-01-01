@@ -1,5 +1,6 @@
 use crate::sheet::{Field, Item, Row, Spot, Tone};
 use life_agent::agent::{Agent, Standing};
+use life_agent::destination::Destination;
 use life_agent::keys::Secret;
 use life_agent::preferences::{Preferences, USUAL_API};
 use life_agent::provider::place_of;
@@ -98,36 +99,34 @@ pub struct Connections {
     view: View,
     news: String,
     before_trying: Option<Preferences>,
+    running: Option<(Agent, Models)>,
 }
 
-pub fn where_and_for_what(agent: Agent) -> &'static str {
-    match agent {
-        Agent::Claude => "goes to Anthropic, your plan pays",
-        Agent::OpenCode => "goes to its service, free or paid",
-        Agent::ClaudeApi => "goes to Anthropic, you pay by use",
-        Agent::Api => "goes to its service, you pay it",
-        Agent::Local => "stays on this computer, free",
-    }
+pub fn where_and_for_what(agent: Agent, goes: &Destination) -> (String, &'static str) {
+    let price = match (agent, goes) {
+        (Agent::Claude, _) => ", by plan or key",
+        (Agent::ClaudeApi, _) => ", you pay by use",
+        (Agent::Local, Destination::StaysHere) => ", free",
+        (Agent::OpenCode | Agent::Api, Destination::Goes(_)) => ", free or paid",
+        _ => "",
+    };
+    (goes.to_string(), price)
 }
 
-fn about(agent: Agent) -> &'static str {
-    match agent {
+fn about(agent: Agent, goes: &Destination) -> String {
+    let (what, caution) = match agent {
         Agent::Claude => {
-            "Uses the Claude Code app you are signed in to and the plan you already pay for. Your questions and the data it looks at go to Anthropic."
+            ("Uses the Claude Code app you are signed in to, with the plan or the key you use there.", "")
         }
-        Agent::OpenCode => {
-            "Uses the OpenCode app and the services you connected there. Your questions and the data it looks at go to the service you choose."
-        }
-        Agent::ClaudeApi => {
-            "Uses a key from platform.claude.com, and you pay for what you use. Your questions and the data it looks at go to Anthropic."
-        }
-        Agent::Api => {
-            "Works with any service that speaks the OpenAI protocol, with your key. Your questions and the data it looks at go to that service."
-        }
-        Agent::Local => {
-            "Uses Ollama, LM Studio or llama.cpp, so your data stays on this computer unless you choose a model that runs in the cloud. Small models make more mistakes and can be slow without a strong graphics card."
-        }
-    }
+        Agent::OpenCode => ("Uses the OpenCode app and the services you connected there.", ""),
+        Agent::ClaudeApi => ("Uses a key from platform.claude.com, and you pay for what you use.", ""),
+        Agent::Api => ("Works with any service that speaks the OpenAI protocol.", ""),
+        Agent::Local => (
+            "Uses Ollama, LM Studio or llama.cpp.",
+            " Small models make more mistakes and can be slow without a strong graphics card.",
+        ),
+    };
+    format!("{what} Each request, with the data it looks at, {goes}.{caution}")
 }
 
 impl Details {
@@ -189,10 +188,19 @@ impl Details {
         self.place().map_or(Wish::Nothing, Wish::LookForKey)
     }
 
-    fn rows(&self) -> Vec<Row> {
+    fn goes(&self, saved: &Preferences, running: Option<&Models>) -> Destination {
+        let mut wanted = saved.clone();
+        let is_changed = saved.address(self.agent).unwrap_or_default() != self.address;
+        if is_changed || self.agent == Agent::Api {
+            wanted.prefer_address(self.agent, &self.address);
+        }
+        Destination::of(self.agent, running.filter(|_| !is_changed), &wanted)
+    }
+
+    fn rows(&self, goes: &Destination) -> Vec<Row> {
         let mut rows = vec![
             Row::Title(self.agent.name().to_owned()),
-            Row::Words(about(self.agent).to_owned(), Tone::Quiet),
+            Row::Words(about(self.agent, goes), Tone::Quiet),
             Row::Space,
         ];
         let blanks = self.blanks();
@@ -394,7 +402,20 @@ impl Connections {
             view: View::List,
             news: String::new(),
             before_trying: None,
+            running: None,
         }
+    }
+
+    pub fn knowing(self, agent: Agent, models: Option<Models>) -> Self {
+        Self { running: models.map(|models| (agent, models)), ..self }
+    }
+
+    fn models_of(&self, agent: Agent) -> Option<&Models> {
+        self.running.as_ref().filter(|(running, _)| *running == agent).map(|(_, models)| models)
+    }
+
+    fn goes(&self, agent: Agent) -> Destination {
+        Destination::of(agent, self.models_of(agent), &self.preferences)
     }
 
     pub fn is_connecting(&self) -> bool {
@@ -444,7 +465,11 @@ impl Connections {
         let wish = details.connect();
         if matches!(wish, Wish::Connect(..)) && matches!(details.agent, Agent::Api | Agent::Local) {
             self.before_trying.get_or_insert_with(|| self.preferences.clone());
-            self.preferences.prefer_address(details.agent, details.address.trim());
+            let address = details.address.trim();
+            if self.preferences.address(details.agent).unwrap_or_default() != address {
+                self.running = None;
+            }
+            self.preferences.prefer_address(details.agent, address);
         }
         wish
     }
@@ -472,6 +497,7 @@ impl Connections {
         let View::Details(details) = &self.view else { return Wish::Nothing };
         let agent = details.agent;
         let Some(models) = models.filter(|models| !models.choices.is_empty()) else {
+            self.running = None;
             return self.use_from_now(agent, None);
         };
         let preferred = self.preferences.model(agent).unwrap_or(&models.current).to_owned();
@@ -503,6 +529,8 @@ impl Connections {
         let Some(index) = choosing.fitting().get(choosing.at).copied() else { return Wish::Nothing };
         let model = &choosing.models.choices[index];
         let (agent, chosen) = (choosing.agent, (model.id.clone(), model.name.clone()));
+        let models = Models { current: model.id.clone(), ..choosing.models.clone() };
+        self.running = Some((agent, models));
         self.use_from_now(agent, Some(chosen))
     }
 
@@ -671,7 +699,9 @@ impl Connections {
     pub fn rows(&self) -> Vec<Row> {
         match &self.view {
             View::List => self.list(),
-            View::Details(details) => details.rows(),
+            View::Details(details) => {
+                details.rows(&details.goes(&self.preferences, self.models_of(details.agent)))
+            }
             View::Models(choosing) => choosing.rows(),
         }
     }
@@ -733,12 +763,13 @@ impl Connections {
                 Some(Standing::Missing(text)) => (text.clone(), Tone::Quiet),
                 None => ("…".to_owned(), Tone::Quiet),
             };
+            let (goes, price) = where_and_for_what(agent, &self.goes(agent));
             rows.push(Row::Item(Item {
                 is_a_tick: false,
                 index,
                 mark: Some(agent == chosen && self.preferences.is_chosen()),
                 name: agent.name().to_owned(),
-                note: where_and_for_what(agent).to_owned(),
+                note: [&goes, price].concat(),
                 aside,
                 tone,
                 is_active: index == self.at,
@@ -800,7 +831,7 @@ impl Connections {
         if !self.news.is_empty() {
             rows.push(Row::Words(self.news.clone(), Tone::Good));
         } else if let Some(agent) = Agent::ALL.get(self.at) {
-            rows.push(Row::Words(about(*agent).to_owned(), Tone::Plain));
+            rows.push(Row::Words(about(*agent, &self.goes(*agent)), Tone::Plain));
         }
         rows
     }

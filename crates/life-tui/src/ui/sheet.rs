@@ -235,7 +235,7 @@ impl Ui {
                     &self.0.screen.with(|screen| screen.mountains.kept.clone()).unwrap_or_default(),
                 )
         };
-        let connections = Connections::new(self.preferences(), true);
+        let connections = self.connections(true);
         let folder = {
             let store = self.0.store.borrow();
             let is_empty = store.event_count() == 0 && store.issues().is_empty();
@@ -244,12 +244,18 @@ impl Ui {
         self.open_sheet(Content::Setup(Box::new(Setup::new(answers, connections, folder))));
     }
 
+    fn connections(&self, is_part_of_setup: bool) -> Connections {
+        let preferences = self.preferences();
+        let (agent, models) = (preferences.agent(), self.0.talk.models.borrow().clone());
+        Connections::new(preferences, is_part_of_setup).knowing(agent, models)
+    }
+
     pub(super) fn open_settings(&self) {
-        self.open_sheet(Content::Settings(Box::new(Connections::new(self.preferences(), false))));
+        self.open_sheet(Content::Settings(Box::new(self.connections(false))));
     }
 
     pub(super) fn open_settings_of(&self, agent: Agent) {
-        let mut connections = Connections::new(self.preferences(), false);
+        let mut connections = self.connections(false);
         let wish = connections.open_agent(agent);
         self.open_sheet(Content::Settings(Box::new(connections)));
         self.follow(heeded(wish));

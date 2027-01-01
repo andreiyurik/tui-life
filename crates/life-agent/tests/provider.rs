@@ -234,6 +234,8 @@ fn ollama(request: &Request) -> Answer {
         "/api/tags" => {
             let models = json!([
                 { "name": "big:cloud", "size": 300, "remote_host": "https://ollama.com" },
+                { "name": "alias", "size": 300, "remote_model": "big" },
+                { "name": "named:120b-cloud", "size": 300 },
                 { "name": "drawer:1b", "size": 1_000_000_000 },
                 { "name": "helper:8b", "size": 5_200_000_000_u64 },
             ]);
@@ -265,9 +267,15 @@ fn ollama_gets_enough_context_and_offers_only_models_with_tools() {
     let server = Server::start(ollama);
     let stage = Stage::open(Agent::Local, &server.address, None);
     let models = stage.models();
-    let shown: Vec<(&str, &str)> =
-        models.choices.iter().map(|model| (model.id.as_str(), model.note.as_str())).collect();
-    assert_eq!(shown, [("helper:8b", "5.2 GB"), ("big:cloud", "runs in the cloud")]);
+    let shown: Vec<(&str, &str, Option<bool>)> = models
+        .choices
+        .iter()
+        .map(|model| (model.id.as_str(), model.note.as_str(), model.is_in_the_cloud))
+        .collect();
+    let cloud = |name| (name, "runs in the cloud", Some(true));
+    let wanted =
+        [("helper:8b", "5.2 GB", Some(false)), cloud("big:cloud"), cloud("alias"), cloud("named:120b-cloud")];
+    assert_eq!(shown, wanted);
     assert_eq!(stage.ask("Add two things"), ("Done.".to_owned(), Report::Finished(Ending::Done)));
     assert_eq!(stage.saved_entries(), 2);
     let asked = server.asked("/api/chat");

@@ -1,7 +1,10 @@
 use super::Ui;
 use crate::ask::Press;
+use crate::connections::where_and_for_what;
 use crate::key_row::{BETWEEN, How, Piece, button, key, told};
 use crate::who_answers::WhoAnswers;
+use life_agent::agent::Agent;
+use life_agent::destination::Destination;
 use life_core::about::About;
 use life_core::complete::Completion;
 use std::time::Duration;
@@ -14,7 +17,12 @@ impl Ui {
             return;
         }
         let who = &self.0.talk.window.who;
-        who.update(WhoAnswers::look);
+        let goes = {
+            let preferences = self.0.talk.preferences.borrow();
+            Agent::ALL
+                .map(|agent| (agent, where_and_for_what(agent, &Destination::of(agent, None, &preferences))))
+        };
+        who.update(|who| who.look(goes.into()));
         self.find_out_who_is_here();
         let ui = self.clone();
         self.0.app.set_timeout(LONGEST_LOOK, move |_| {

@@ -6,6 +6,10 @@ use opentui::prelude::*;
 
 impl Ui {
     pub(super) fn open_the_note(&self) {
+        if !self.save_the_note() {
+            self.show_sheet();
+            return;
+        }
         let preferences = self.preferences();
         let goes = preferences
             .is_chosen()
@@ -34,7 +38,8 @@ impl Ui {
             }
         }
         if is_saved {
-            self.say("Saved. u takes it back");
+            let is_u_a_letter = self.0.overlay.is_from_the_window.get() || self.0.talk.is_open.get();
+            self.say(if is_u_a_letter { "Saved" } else { "Saved. u takes it back" });
         }
         is_saved
     }

@@ -480,12 +480,20 @@ fn a_local_server_needs_no_key_and_a_failed_try_changes_nothing() {
     let address = service("");
     let stage = Stage::new(120, 40, true);
     stage.press(&["s", "k", "k", "k", "k", "k", "k", "k", "k", "enter"]);
-    stage.must_show(&["Local model", "found automatically", "stays on this computer"]);
+    stage.must_show(&[
+        "Local model",
+        "found automatically",
+        "Each request, with the data it looks at, stays here, unless a",
+    ]);
     stage.write(&["127.0.0.1:9"]);
     stage.wait_for("There is no answer from 127.0.0.1:9");
     stage.press(&["escape"]);
     assert_eq!(stage.preferences(), Preferences::default());
     stage.press(&["enter"]);
+    stage.app.type_text("192.168.1.5:11434");
+    stage.settle();
+    stage.must_show(&["goes to 192.168.1.5:11434"]);
+    stage.press(&["ctrl+u"]);
     stage.write(&[&address]);
     stage.wait_for("Which model should answer?");
     stage.press(&["down", "enter"]);

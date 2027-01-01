@@ -36,8 +36,88 @@ fn the_note_is_written_as_one_text_and_taken_back_by_one_key() {
     assert_eq!(note_of(&stage), "I work from home\nНе ем мясо");
     assert!(stage.ui.is_window_open(), "back where it was opened");
     stage.must_show(&["Each request has your note and goes to Anthropic"]);
+    assert!(stage.shows("Saved") && !stage.shows("u takes it back"), "u is a letter in the window");
     stage.press(&["escape", "u"]);
     assert_eq!(note_of(&stage), "");
+}
+
+#[test]
+fn the_note_opened_over_itself_shows_what_was_just_written() {
+    let stage = with_a_note(150, 44, echo, "Old line");
+    stage.press(&["c"]);
+    stage.ask("/about");
+    stage.app.type_text(" edited");
+    stage.press(&["ctrl+l"]);
+    stage.ask("/about");
+    stage.must_show(&["About you", "Old line edited"]);
+    stage.app.type_text(" twice");
+    stage.press(&["escape"]);
+    assert_eq!(note_of(&stage), "Old line edited twice");
+}
+
+#[test]
+fn a_look_at_a_note_with_odd_spaces_writes_nothing() {
+    let stage = {
+        let folder = filled_folder();
+        let mut store = Store::open(folder.path().join("data"), "desktop").unwrap();
+        let odd = ["Two  spaces  kept", "   padded   "].map(|text| fields! { "text": text });
+        store.commit(Author::Me, odd.map(|line| Change::create(ABOUT, line)).to_vec()).unwrap();
+        Stage::open(150, 44, echo, folder, true)
+    };
+    let before = stage.store().event_count();
+    stage.press(&["c"]);
+    stage.ask("/about");
+    stage.press(&["escape"]);
+    assert!(stage.store().event_count() == before && !stage.shows("Saved"));
+}
+
+fn with_a_local_model(address: &str, model: &str) -> Stage {
+    let folder = filled_folder();
+    let mut preferences = Preferences::default();
+    preferences.prefer_agent(Agent::Local);
+    preferences.prefer_address(Agent::Local, address);
+    preferences.prefer_model(Agent::Local, model);
+    preferences.save(&folder.path().join("state")).unwrap();
+    let mut store = Store::open(folder.path().join("data"), "desktop").unwrap();
+    store.commit(Author::Me, About::default().changes_to("No meat")).unwrap();
+    drop(store);
+    Stage::open(150, 44, echo, folder, true)
+}
+
+#[test]
+fn the_window_the_note_and_the_settings_say_the_same_of_where_the_note_goes() {
+    for (address, model, goes) in [
+        ("", "fast", "stays here, unless a cloud model"),
+        ("localhost:11434", "big:cloud", "goes to Ollama's cloud"),
+        ("192.168.1.5:11434", "fast", "goes to 192.168.1.5:11434"),
+    ] {
+        let stage = with_a_local_model(address, model);
+        stage.press(&["c"]);
+        stage.must_show(&[&format!("Local model, {model}, {goes}")]);
+        stage.must_show(&[&format!("Each request has your note and {goes}")]);
+        stage.ask("/about");
+        stage.must_show(&[&format!("Each request to Local model has this note and {goes}.")]);
+        stage.press(&["escape", "escape", "s"]);
+        stage.must_show(&[
+            &format!("Local model   {goes}"),
+            &format!("with the data it looks at, {}", &goes[..18]),
+        ]);
+        assert!(!stage.shows("stays on this computer"));
+    }
+}
+
+#[test]
+fn a_model_that_answers_here_is_told_apart_from_one_in_the_cloud() {
+    let stage = with_a_local_model("", "fast");
+    stage.press(&["c"]);
+    stage.ask("Hi");
+    stage.wait_for_the_end();
+    stage.must_show(&["Local model, Fast one, stays on this computer"]);
+    stage.press(&["ctrl+l", "s"]);
+    stage.must_show(&["stays on this computer, free"]);
+    stage.press(&["escape", "c"]);
+    stage.ask("/model deep");
+    stage.must_show(&["Local model, Deep one, goes to Ollama's cloud"]);
 }
 
 #[test]
