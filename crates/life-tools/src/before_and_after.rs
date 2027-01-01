@@ -318,7 +318,7 @@ mod tests {
             Part { about: String::new(), was: String::new(), becomes: "900 USD".to_owned(), is_money: true };
         let chair = change(Does::Adds, "chair", vec![price]);
         let gone = |name: &str| change(Does::Deletes, name, Vec::new());
-        assert_eq!(told_as_declined(&[chair.clone()]), "Not saved: chair 900 USD");
+        assert_eq!(told_as_declined(std::slice::from_ref(&chair)), "Not saved: chair 900 USD");
         assert_eq!(told_as_declined(&[gone("Old note")]), "Kept: Old note");
         assert_eq!(told_as_declined(&[gone("Old note"), chair]), "Not saved: chair 900 USD. Kept: Old note");
         let many = ["a", "b", "c", "d", "e"].map(gone);
