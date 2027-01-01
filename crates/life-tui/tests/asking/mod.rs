@@ -415,8 +415,10 @@ fn a_plain_line_is_saved_by_life_itself_and_goes_back_by_the_same_key() {
     let stage = Stage::new(150, 44, echo);
     let before = stage.count("transaction");
     stage.press(&["c"]);
+    stage.must_show(&["Try"]);
     stage.app.type_text("coffee 4.50 #food");
     stage.settle();
+    assert!(!stage.shows("Try"));
     stage.must_show(&[
         "Life understood  ✓ expense   coffee   4.50 USD",
         "Enter  save",
