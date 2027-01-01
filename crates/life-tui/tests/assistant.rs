@@ -740,7 +740,9 @@ fn a_silent_agent_is_told_once_with_what_to_do() {
 fn stopping_gives_back_every_message_that_waited() {
     let stage = Stage::new(150, 44, never_end);
     stage.press(&["c"]);
-    for text in ["slow first", "second precious words", "third precious words"] {
+    stage.ask("slow first");
+    stage.wait("the first words", || stage.app.text().contains("Thinking about it"));
+    for text in ["second precious words", "third precious words"] {
         stage.ask(text);
     }
     stage.app.type_text("fou");
@@ -756,7 +758,9 @@ fn a_new_talk_and_another_agent_give_back_every_message_that_waited() {
     for order in ["/new", "/agent opencode"] {
         let stage = Stage::new(150, 44, never_end);
         stage.press(&["c"]);
-        for text in ["slow first", "second precious words", "third precious words", order] {
+        stage.ask("slow first");
+        stage.wait("the first words", || stage.app.text().contains("Thinking about it"));
+        for text in ["second precious words", "third precious words", order] {
             stage.ask(text);
         }
         assert_eq!(stage.ui.chat_text(), "second precious words\nthird precious words", "{order}");
