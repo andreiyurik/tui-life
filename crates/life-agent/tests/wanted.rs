@@ -130,14 +130,13 @@ fn the_next_request_begins_only_after_every_call_of_the_stopped_one_has_ended() 
     let late = thread::spawn(move || first.call("add", &add("Buy milk")));
     thread::sleep(Duration::from_millis(300));
     desk.work_for(None);
-    assert!(!desk.begin_once_no_call_is_open("two"));
+    let (tell, told) = channel();
+    assert!(!desk.begin_or_tell_once_quiet("two", move || tell.send(()).unwrap()));
+    assert!(told.recv_timeout(Duration::from_millis(50)).is_err());
     drop(busy);
     assert!(late.join().unwrap().unwrap_err().contains("The person stopped this request"));
-    let begun = (0..200).any(|_| {
-        thread::sleep(Duration::from_millis(5));
-        desk.begin_once_no_call_is_open("two")
-    });
-    assert!(begun, "a call that ended still holds the next request");
+    told.recv_timeout(Duration::from_secs(5)).expect("a call that ended still holds the next request");
+    assert!(desk.begin_or_tell_once_quiet("two", || panic!("told though nothing was open")));
     tools(folder.path(), &desk).call("add", &add("Water the plants")).unwrap();
     assert_eq!(open(folder.path()).undo_said("two").unwrap().changed.len(), 1);
     assert_eq!(open(folder.path()).records("entry").count(), 1);

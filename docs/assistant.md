@@ -17,12 +17,12 @@ Keys are kept in the password storage of the computer through `secret-tool`, nev
 `c` opens a chat with the assistant beside the page. It knows the page and the selected line, so `Move this to Friday` works.
 
 - Small things are saved at once and shown in the chat: tasks, notes, measurements, books, an amount of a habit, a new countdown, moving or finishing a task. `u` on the page undoes them.
-- Money, goals, big goals, links, a changed habit, deletions, rewritten text and any reminder for a habit wait for you: `Enter` saves, `Esc` refuses, and a typed answer such as `it was 13.50` asks for a better version. Life itself draws what it was and what it becomes, such as `amount: 9 USD → 900 USD`, and says it when something would be deleted. If that changed while you looked, Life shows it again and saves nothing yet. Money and deletions stand first. A long text is cut with `…`, and `Tab` shows it whole. When not everything fits, the card says how much is below, and `Enter` goes down until the last line was on the screen; only then it saves.
+- Money, goals, big goals, links, a changed habit, deletions, rewritten text and any reminder for a habit wait for you: `Enter` saves, `Esc` refuses, and a typed answer such as `it was 13.50` asks for a better version. Life itself draws what it was and what it becomes, such as `amount: 9 USD → 900 USD`, and says it when something would be deleted. If that changed while you looked, Life shows it again and saves nothing yet. Money and deletions stand first. A long text is cut with `…`, but never where it changes and never inside the name of a web site, and `Tab` shows it whole. When not everything fits, the card says how much is below, and `Enter` goes down until the last line was on the screen; only then it saves.
 - The agent has only Life's own tools. It cannot run commands, open files or browse. Of a project it sees the attached paths, not the files in them.
 
 `Enter` sends, `Alt+Enter` starts a new line, `PageUp` and `PageDown` scroll, `Ctrl+C` stops the answer and nothing more is saved for it, `Esc` goes back to the page and a second `Esc` closes the chat.
 
-What you write during an answer waits, and the requests go one by one. `Ctrl+C` stops the one at work; those that wait come back into the line, and so they do after `/new`, after `/agent` and when the assistant could not be reached.
+What you write during an answer waits, and the requests go one by one. `Ctrl+C` stops the one at work; those that wait come back into the line, and so they do after `/new`, after `/agent` and when the assistant could not be reached. If the assistant does not stop within 5 seconds, or you press `Ctrl+C` once more after a second, Life closes it and your next message starts it again. Life also says so when the assistant has been silent for a minute.
 
 | Command | What it does |
 | --- | --- |

@@ -38,6 +38,7 @@ type Script = fn(&str, &mut Voice);
 struct Voice {
     writer: UnixStream,
     tools: Tools,
+    server: ToolServer,
     stopped: Arc<Mutex<bool>>,
     problem: Option<&'static str>,
 }
@@ -72,11 +73,13 @@ impl Voice {
     }
 }
 
+fn variable(server: &ToolServer, wanted: &str) -> String {
+    let found = server.environment.iter().find(|(name, _)| name == wanted);
+    found.map(|(_, value)| value.clone()).unwrap()
+}
+
 fn tools_from(server: &ToolServer) -> Tools {
-    let find = |wanted: &str| {
-        let found = server.environment.iter().find(|(name, _)| name == wanted);
-        found.map(|(_, value)| value.clone()).unwrap()
-    };
+    let find = |wanted: &str| variable(server, wanted);
     let location = Location { root: PathBuf::from(find("LIFE_DIR")), device: find("LIFE_DEVICE") };
     Tools::at(location).with_desk(PathBuf::from(find(DESK_VARIABLE)))
 }
@@ -90,6 +93,7 @@ fn fake_agent(server: &ToolServer, script: Script, heard: Arc<Mutex<Vec<Value>>>
         move || Voice {
             writer: far.try_clone().unwrap(),
             tools: tools_from(&server),
+            server: server.clone(),
             stopped: stopped.clone(),
             problem: None,
         }
@@ -494,7 +498,15 @@ fn a_long_note_and_an_expense(_: &str, voice: &mut Voice) {
 }
 
 fn many_notes_and_an_expense(_: &str, voice: &mut Voice) {
-    let mut lines: Vec<String> = (1..=14).map(|number| format!("Task number {number}")).collect();
+    add_tasks_and_an_expense(14, voice);
+}
+
+fn very_many_notes_and_an_expense(_: &str, voice: &mut Voice) {
+    add_tasks_and_an_expense(40, voice);
+}
+
+fn add_tasks_and_an_expense(count: usize, voice: &mut Voice) {
+    let mut lines: Vec<String> = (1..=count).map(|number| format!("Task number {number}")).collect();
     lines.push("chair 900 usd".to_owned());
     let told = voice.tools.call("add", &json!({ "lines": lines }));
     voice.say(&told.unwrap_or_else(|problem| problem));
@@ -573,11 +585,58 @@ fn a_list_that_does_not_fit_is_saved_only_after_its_last_line_was_on_the_screen(
     }
 }
 
+#[test]
+fn a_jump_to_the_end_of_the_card_is_not_taken_for_reading() {
+    let stage = Stage::new(80, 24, very_many_notes_and_an_expense);
+    let before = stage.count("transaction");
+    stage.press(&["c"]);
+    stage.ask("Many things");
+    stage.wait_for_a_proposal();
+    let frame = stage.app.text();
+    let of_the_card =
+        |(_, line): &(usize, &str)| line.contains('█') || line.contains('▄') || line.contains('▀');
+    let (top, line) = frame.lines().enumerate().find(of_the_card).unwrap();
+    let column = line.chars().position(|letter| "█▄▀".contains(letter)).unwrap() as u16;
+    stage.app.drag((column, top as u16), (column, top as u16 + 12));
+    stage.settle();
+    stage.must_show(&["Task number 40", "Enter to the unread"]);
+    stage.press(&["enter"]);
+    assert_eq!(stage.count("transaction"), before);
+    assert!(!stage.shows("Task number 40"));
+}
+
+#[test]
+fn a_card_of_one_visible_row_can_still_be_read_to_its_end() {
+    for height in [6, 7, 8] {
+        let stage = Stage::new(80, 24, many_notes_and_an_expense);
+        let before = stage.count("transaction");
+        stage.press(&["c"]);
+        stage.ask("Many things");
+        stage.wait_for_a_proposal();
+        stage.app.resize(80, height);
+        stage.settle();
+        for _ in 0..40 {
+            stage.press(&["enter"]);
+        }
+        assert_eq!(stage.count("transaction"), before + 1, "{}", stage.app.text());
+    }
+}
+
 fn end_before_the_own_call_has_ended(text: &str, voice: &mut Voice) {
     if text.ends_with("first") {
         let nowhere = Location { root: PathBuf::from("/nowhere"), device: "desktop".to_owned() };
         let tools = std::mem::replace(&mut voice.tools, Tools::at(nowhere));
-        thread::spawn(move || tools.call("add", &json!({ "lines": ["Buy milk"] })));
+        let mut open_call = UnixStream::connect(variable(&voice.server, DESK_VARIABLE)).unwrap();
+        writeln!(open_call, "\"begins\"").unwrap();
+        let mut begun = String::new();
+        BufReader::new(&open_call).read_line(&mut begun).unwrap();
+        assert_ne!(begun.trim(), "null");
+        let log = PathBuf::from(variable(&voice.server, "LIFE_DIR")).join("events/desktop/.lock");
+        thread::spawn(move || {
+            let _ = tools.call("add", &json!({ "lines": ["Buy milk"] }));
+            let _until_the_log_is_free = locked(&log).unwrap();
+            drop(open_call);
+        });
         voice.say("calling");
         voice.wait_to_be_stopped();
     } else {
@@ -598,9 +657,83 @@ fn a_late_call_of_a_stopped_request_never_saves_under_the_next_one() {
     stage.ask("second");
     assert_eq!(stage.sent("session/prompt").len(), 1, "the next one began beside an open call");
     drop(busy);
-    stage.wait("the second save", || stage.app.text().contains("Water the plants"));
+    stage.wait("the second save", || stage.app.text().contains("✓ New task: Water the plants"));
     stage.wait_for_the_end();
     assert_eq!(stage.count("entry"), before + 1);
+}
+
+#[test]
+fn a_call_that_hangs_for_ever_holds_the_next_request_only_for_seconds() {
+    let stage = Stage::new(150, 44, end_before_the_own_call_has_ended);
+    let before = stage.count("entry");
+    let busy = locked(&stage.folder.path().join("data/events/desktop/.lock")).unwrap();
+    stage.press(&["c"]);
+    stage.ask("first");
+    stage.wait("the first words", || stage.app.text().contains("calling"));
+    stage.press(&["ctrl+c"]);
+    stage.wait("the end of the first", || stage.app.text().contains("Stopped"));
+    stage.ask("second");
+    assert_eq!(stage.sent("session/prompt").len(), 1);
+    stage.app.idle(Duration::from_secs(4));
+    stage.wait("the second prompt", || stage.sent("session/prompt").len() == 2);
+    drop(busy);
+    stage.wait("the second save", || stage.app.text().contains("✓ New task: Water the plants"));
+    stage.wait_for_the_end();
+    assert_eq!(stage.count("entry"), before + 1, "the call of the first was saved under the second");
+}
+
+fn never_stop(text: &str, voice: &mut Voice) {
+    if text.ends_with("first") {
+        voice.say("I do not listen");
+        loop {
+            thread::sleep(Duration::from_secs(1));
+        }
+    }
+    voice.say("I am back");
+}
+
+#[test]
+fn an_agent_that_does_not_stop_is_closed_and_the_next_message_starts_it_again() {
+    for is_pressed_twice in [false, true] {
+        let stage = Stage::new(150, 44, never_stop);
+        stage.press(&["c"]);
+        stage.ask("first");
+        stage.wait("the first words", || stage.app.text().contains("I do not listen"));
+        stage.press(&["ctrl+c"]);
+        stage.must_show(&["stopping"]);
+        stage.ask("second");
+        assert!(stage.ui.is_chat_busy());
+        if is_pressed_twice {
+            stage.press(&["ctrl+c"]);
+        } else {
+            stage.app.idle(Duration::from_secs(5));
+        }
+        stage.must_show(&[
+            "Claude Code did not stop, so Life closed it",
+            "What was not sent is in the line again",
+        ]);
+        assert!(!stage.ui.is_chat_busy());
+        assert_eq!(stage.ui.chat_text(), "second");
+        stage.press(&["enter"]);
+        stage.wait_for_the_end();
+        stage.must_show(&["I am back"]);
+        assert_eq!(stage.started.borrow().len(), 2);
+    }
+}
+
+#[test]
+fn a_silent_agent_is_told_once_with_what_to_do() {
+    let stage = Stage::new(150, 44, never_end);
+    stage.press(&["c"]);
+    stage.ask("Think forever");
+    stage.wait("the first words", || stage.app.text().contains("Thinking about it"));
+    stage.app.idle(Duration::from_secs(50));
+    assert!(!stage.shows("has said nothing for a minute"));
+    stage.app.idle(Duration::from_secs(150));
+    assert_eq!(stage.app.text().matches("has said nothing for a minute").count(), 1);
+    stage.must_show(&["press Ctrl+C"]);
+    stage.press(&["ctrl+c"]);
+    stage.wait_for_the_end();
 }
 
 #[test]

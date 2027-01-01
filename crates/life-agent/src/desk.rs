@@ -39,6 +39,7 @@ impl Reply {
 struct AtWork {
     request: Option<String>,
     open_calls: usize,
+    once_quiet: Option<Box<dyn FnOnce() + Send>>,
     is_closed: bool,
 }
 
@@ -71,7 +72,14 @@ impl Desk {
                             };
                             let _ = write_line(&mut &stream, &wanted);
                             let _ = (&stream).read(&mut [0]);
-                            at_work().open_calls -= 1;
+                            let once_quiet = {
+                                let mut at_work = at_work();
+                                at_work.open_calls -= 1;
+                                if at_work.open_calls == 0 { at_work.once_quiet.take() } else { None }
+                            };
+                            if let Some(tell) = once_quiet {
+                                tell();
+                            }
                         }
                         Call::Wanted => {
                             let wanted = at_work().request.clone();
@@ -97,11 +105,13 @@ impl Desk {
         self.at_work().request = request.map(str::to_owned);
     }
 
-    pub fn begin_once_no_call_is_open(&self, request: &str) -> bool {
+    pub fn begin_or_tell_once_quiet(&self, request: &str, tell: impl FnOnce() + Send + 'static) -> bool {
         let mut at_work = self.at_work();
         let is_quiet = at_work.open_calls == 0;
         if is_quiet {
             at_work.request = Some(request.to_owned());
+        } else {
+            at_work.once_quiet = Some(Box::new(tell));
         }
         is_quiet
     }
@@ -112,6 +122,7 @@ impl Drop for Desk {
         {
             let mut at_work = self.at_work();
             at_work.request = None;
+            at_work.once_quiet = None;
             at_work.is_closed = true;
         }
         let _ = UnixStream::connect(self.socket());
