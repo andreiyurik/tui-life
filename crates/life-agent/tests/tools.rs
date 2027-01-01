@@ -99,7 +99,7 @@ fn the_server_introduces_itself_lists_tools_and_answers_every_request_once() {
     );
     assert_eq!(answers.len(), 5);
     assert_eq!(answers[0]["result"]["protocolVersion"], "2025-06-18");
-    assert_eq!(answers[1]["result"]["tools"].as_array().unwrap().len(), TOOLS.len());
+    assert_eq!(answers[1]["result"]["tools"].as_array().unwrap().len(), home().tools.offered().count());
     assert_eq!(answers[2]["result"]["isError"], false);
     assert_eq!(answers[3]["result"]["isError"], true);
     assert_eq!(answers[4]["error"]["code"], -32601);
@@ -409,6 +409,7 @@ fn every_call(tool: &str) -> Vec<Value> {
             json!({ "kind": "big_goal" }),
         ],
         "schema" => vec![json!({ "kind": "link" })],
+        "open_page" => vec![json!({ "page": "projects", "ref": "one" }), json!({ "page": "secretkey" })],
         "guide" => vec![json!({}), json!({ "topic": "projects" })],
         "add" => vec![json!({ "lines": ["Look at the plan"] })],
         "change" => vec![

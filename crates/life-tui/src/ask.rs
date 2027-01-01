@@ -268,6 +268,8 @@ impl AskWindow {
         self.hints.visible(has_hints && form != Form::Strip);
         self.gap_below.visible(has_hints && form == Form::Framed);
         self.gap.visible(has_talk && form == Form::Framed);
+        let is_apart = form == Form::Framed && !self.turns.borrow().is_empty();
+        self.card.view().margin_edge(Edge::Top, u32::from(is_apart));
         self.tips.visible(!has_talk && form == Form::Framed && self.list.with(SuggestionList::is_empty));
     }
 

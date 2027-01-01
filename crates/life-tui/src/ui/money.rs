@@ -60,7 +60,7 @@ impl Ui {
         self.show_money_of(month.saturating_add((by * step).months()));
     }
 
-    fn show_money_of(&self, month: Date) {
+    pub(super) fn show_money_of(&self, month: Date) {
         let (first, last, shows_year) = self
             .0
             .screen

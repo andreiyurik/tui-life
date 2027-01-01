@@ -6,10 +6,16 @@ use crate::keys::{Asking, key_of_the_window};
 use crate::orders::{self, Order};
 use crate::page::Page;
 use crate::suggestions::SuggestionList;
+use jiff::civil::Date;
 use life_agent::agent::Agent;
+use life_core::find::What;
+use life_tools::person::{Answer, View};
 use opentui::prelude::*;
 use std::rc::Rc;
 
+const WINDOW_IS_CLOSED: &str =
+    "The person closed the window and does something else. Tell it in your answer.";
+const SOMETHING_IS_WRITTEN: &str = "The person is writing something else there. Tell it in your answer.";
 const TIPS: [&str; 3] =
     ["What first, with one free hour?", "How did my last week go?", "What can wait until next week?"];
 const TIPS_ON_TASKS: [&str; 3] =
@@ -38,6 +44,23 @@ fn tips_on(page: Page) -> &'static [&'static str; 3] {
         Page::Projects => &TIPS_ON_PROJECTS,
         Page::Cockpit | Page::Library | Page::Review => &TIPS,
     }
+}
+
+fn what_of(kind: &str, reference: &str) -> Option<What> {
+    let reference = reference.to_owned();
+    Some(match kind {
+        "entry" => What::Entry(reference),
+        "goal" => What::Goal(reference),
+        "big_goal" => What::BigGoal(reference),
+        "habit" => What::Habit(reference),
+        "countdown" => What::Countdown(reference),
+        "item" => What::Item(reference),
+        "account" => What::Account(reference),
+        "bill" => What::Bill(reference),
+        "budget" => What::Budget(reference),
+        "transaction" => What::Transaction(reference),
+        _ => return None,
+    })
 }
 
 impl Ui {
@@ -76,6 +99,7 @@ impl Ui {
             }
         });
         self.listen_to_the_assistant();
+        self.tell_what_was_cut_off();
         self.show_hints();
     }
 
@@ -110,17 +134,20 @@ impl Ui {
         *talk.came_from.borrow_mut() = self.0.app.focused();
         talk.is_open.set(true);
         talk.is_strip.set(false);
+        talk.ended.set(None);
         talk.window.card.begin_to_read_again();
         talk.window.panel.visible(true);
         self.place_the_window();
         talk.window.input.focus();
         self.show_hints();
+        self.show_the_sign();
     }
 
     pub(super) fn close_the_window(&self) {
         let talk = &self.0.talk;
         talk.is_open.set(false);
         talk.window.panel.visible(false);
+        self.show_the_sign();
         self.0.app.blur();
         self.cover_the_page();
         if let Some(before) = talk.came_from.take().filter(Widget::is_visible) {
@@ -140,6 +167,49 @@ impl Ui {
     pub(super) fn is_page_covered_by_the_window(&self) -> bool {
         let talk = &self.0.talk;
         talk.is_open.get() && form_in(self.size(), talk.is_strip.get()) == Form::Framed
+    }
+
+    pub(super) fn open_for_the_assistant(&self, said: &str, view: &View) -> Answer {
+        let talk = &self.0.talk;
+        let is_wanted = talk.talk.borrow().queue().wanted() == Some(said);
+        let page = Page::ALL.into_iter().find(|page| page.name().eq_ignore_ascii_case(&view.page));
+        let Some(page) = page.filter(|_| is_wanted) else {
+            return Answer::Refused(String::new());
+        };
+        if !talk.is_open.get() {
+            return Answer::Refused(WINDOW_IS_CLOSED.to_owned());
+        }
+        talk.is_open.set(false);
+        let is_writing = self.is_typing();
+        talk.is_open.set(true);
+        if is_writing {
+            return Answer::Refused(SOMETHING_IS_WRITTEN.to_owned());
+        }
+        talk.is_strip.set(true);
+        *talk.came_from.borrow_mut() = None;
+        let found = view.record.as_ref().and_then(|(kind, reference)| what_of(kind, reference));
+        match (found, view.day) {
+            (Some(what), _) => self.open_found(&what),
+            (None, Some(day)) => self.open_on(page, day),
+            (None, None) => self.go(page),
+        }
+        talk.window.tell(&format!("→ opened {}", self.page().name()), Tone::Quiet);
+        self.place_the_window();
+        talk.window.input.focus();
+        Answer::Saved(Vec::new())
+    }
+
+    fn open_on(&self, page: Page, day: Date) {
+        match page {
+            Page::Calendar => self.open_calendar(day),
+            Page::Journal => self.open_day(day),
+            _ => self.go(page),
+        }
+        match page {
+            Page::Money => self.show_money_of(day.first_of_month()),
+            Page::Review => self.go_to_week(day),
+            _ => {}
+        }
     }
 
     pub(super) fn place_the_window(&self) {

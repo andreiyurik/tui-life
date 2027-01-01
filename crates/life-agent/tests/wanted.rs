@@ -23,7 +23,9 @@ fn open(folder: &Path) -> Store {
 fn desk() -> (Desk, Receiver<Note>) {
     let (notes, heard) = channel();
     let desk = Desk::open(move |note, reply| {
-        if matches!(note, Note::Asks { .. }) {
+        if matches!(note, Note::Opens { .. }) {
+            reply.send(&Answer::Saved(Vec::new())).unwrap();
+        } else if matches!(note, Note::Asks { .. }) {
             reply.send(&Answer::Refused(String::new())).unwrap();
         }
         notes.send(note).unwrap();
@@ -48,7 +50,10 @@ fn every_save_of_one_request_is_marked_and_goes_back_together() {
     tools.call("add", &add("coffee 4 usd")).unwrap_err();
     let said: Vec<String> = (0..4)
         .map(|_| match notes.recv().unwrap() {
-            Note::Saved { said, .. } | Note::Asks { said, .. } | Note::TookBack { said, .. } => said,
+            Note::Saved { said, .. }
+            | Note::Asks { said, .. }
+            | Note::Opens { said, .. }
+            | Note::TookBack { said, .. } => said,
             Note::Looked(what) => panic!("{what}"),
         })
         .collect();
@@ -90,6 +95,27 @@ fn a_stopped_request_saves_asks_and_undoes_nothing_more() {
     assert_eq!(open(folder.path()).event_count(), count);
     assert!(notes.try_recv().is_err(), "nobody is asked for a stopped request");
     assert!(tools.call("find", &json!({ "words": "Anna" })).unwrap().contains("Call Anna"));
+}
+
+#[test]
+fn a_page_is_opened_only_for_a_request_at_work_and_only_when_it_exists() {
+    let folder = TempDir::new().unwrap();
+    let (desk, notes) = desk();
+    let tools = tools(folder.path(), &desk);
+    desk.work_for(Some("one"));
+    for given in [json!({}), json!({ "page": "kitchen" }), json!({ "page": "tasks", "ref": "nobody" })] {
+        tools.call("open_page", &given).unwrap_err();
+    }
+    assert!(notes.try_recv().is_err());
+    let told = tools.call("open_page", &json!({ "page": "Money", "day": "2026-11-01" })).unwrap();
+    assert!(told.contains("sees money"), "{told}");
+    let Note::Opens { said, view } = notes.recv().unwrap() else { panic!("no page was opened") };
+    assert_eq!((said.as_str(), view.page.as_str()), ("one", "money"));
+    desk.work_for(None);
+    assert!(tools.call("open_page", &json!({ "page": "money" })).is_err());
+    assert!(notes.try_recv().is_err());
+    let outside = Tools::at(Location { root: folder.path().to_owned(), device: "desktop".to_owned() });
+    assert!(outside.call("open_page", &json!({ "page": "money" })).is_err());
 }
 
 fn what_is_left_after(stop: fn(&Desk), tool: &'static str, given: Value) -> (Result<String, String>, usize) {

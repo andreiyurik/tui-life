@@ -1,6 +1,6 @@
 use life_core::Change;
 use life_tools::before_and_after::BeforeAndAfter;
-use life_tools::person::{Answer, OpenCall, Person};
+use life_tools::person::{Answer, OpenCall, Person, View};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use std::io::{self, BufRead, BufReader, ErrorKind, Read, Write};
@@ -19,6 +19,7 @@ pub enum Note {
     Looked(String),
     Saved { said: String, shown: Vec<BeforeAndAfter> },
     TookBack { said: String, told: String },
+    Opens { said: String, view: View },
     Asks { said: String, changes: Vec<Change>, shown: Vec<BeforeAndAfter> },
 }
 
@@ -88,7 +89,9 @@ impl Desk {
                             let wanted = at_work().request.clone();
                             let _ = write_line(&mut &stream, &wanted);
                         }
-                        Call::Tells(note @ Note::Asks { .. }) => on_note(note, Reply(stream)),
+                        Call::Tells(note @ (Note::Asks { .. } | Note::Opens { .. })) => {
+                            on_note(note, Reply(stream))
+                        }
                         Call::Tells(note) => {
                             let Ok(heard) = stream.try_clone() else { return };
                             on_note(note, Reply(stream));
@@ -189,6 +192,11 @@ impl Person for PersonAtTheDesk {
     fn took_back(&self, said: &str, told: &str) {
         let note = Note::TookBack { said: said.to_owned(), told: told.to_owned() };
         tell_and_wait_until_heard(&self.socket, note);
+    }
+
+    fn opens(&self, said: &str, view: View) -> Result<Answer, String> {
+        let note = Note::Opens { said: said.to_owned(), view };
+        ask(&self.socket, note).map_err(|error| error.to_string())
     }
 
     fn ask(&self, said: &str, changes: Vec<Change>, shown: Vec<BeforeAndAfter>) -> Result<Answer, String> {

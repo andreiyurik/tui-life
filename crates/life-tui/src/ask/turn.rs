@@ -147,8 +147,9 @@ impl Turn {
     fn summary(&self) -> String {
         let first_line = || {
             let words = self.heard.lines().chain(self.facts.iter().flat_map(|(text, _)| text.lines()));
-            let words = words.map(|line| line.trim_matches(|letter| " #*->`_".contains(letter)));
-            words.into_iter().find(|line| !line.is_empty()).map(|line| shortened(line, LETTERS_OF_A_SUMMARY))
+            let words = words
+                .map(|line| line.trim_matches(|letter| " #*->`_".contains(letter)).replace(['*', '`'], ""));
+            words.into_iter().find(|line| !line.is_empty()).map(|line| shortened(&line, LETTERS_OF_A_SUMMARY))
         };
         match (self.undone, self.saved.len()) {
             (Undone::Wholly, _) => "× taken back".to_owned(),
@@ -190,10 +191,11 @@ impl Turn {
             let (mark, things) = (if self.shows_steps { "▾" } else { "▸" }, self.steps.len());
             let things = if things == 1 { "one thing".to_owned() } else { format!("{things} things") };
             let seconds = self.took.unwrap_or_default().as_secs_f32().round();
+            let took = if seconds < 1.0 { String::new() } else { format!(", {seconds} s") };
             let pieces = vec![
                 Piece { text: format!("{mark} "), how: How::Key, press: Some(Press::Steps(index)) },
                 Piece {
-                    text: format!("looked at {things}, {seconds} s"),
+                    text: format!("looked at {things}{took}"),
                     how: How::Quiet,
                     press: Some(Press::Steps(index)),
                 },
@@ -243,7 +245,7 @@ impl Turn {
                 _ => key("Ctrl+Y", "does it again", Press::Redo),
             };
             if is_last {
-                self.view.add(&row_of_keys(pieces.to_vec()));
+                self.view.add(&row_of_keys(pieces.to_vec()).margin_edge(Edge::Top, 1));
             }
         }
     }

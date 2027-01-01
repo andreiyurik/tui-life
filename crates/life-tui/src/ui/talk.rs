@@ -1,6 +1,8 @@
 use super::Ui;
 use super::whereabouts::topic_of;
 use crate::ask::{AskWindow, Tone, Undone};
+use crate::key_row::How;
+use crate::screen::{LEAST_FOR_A_SIGN, Sign};
 use crate::theme::Palette;
 use life_agent::agent::{Agent, Standing, ToolServer};
 use life_agent::desk::{Desk, Note, Reply};
@@ -31,6 +33,9 @@ const BETWEEN_PROVIDER_AND_MODEL: &str = " / ";
 const TALK_FOLDER: &str = "assistant";
 const BACK_IN_THE_LINE: &str = "What was not sent is in the line again";
 const IS_IN_THE_LINE_AGAIN: &str = "Your words are in the line again. What was saved stays saved";
+const CUT_OFF: &str = "The last request was cut off";
+const NOTHING_OF_IT_WAS_SAVED: &str = "Nothing of it was saved, and your words are in the line again";
+const SOME_OF_IT_WAS_SAVED: &str = "Something of it was saved. Ctrl+Z takes it back";
 const STOP_IT_FIRST: &str = "It is still at work. Ctrl+C stops it, then Ctrl+Z takes it back";
 const CHANGED_MEANWHILE: &str =
     "It changed while you looked, so nothing was saved yet. This is how it is now";
@@ -81,12 +86,19 @@ enum Phase {
     Writing,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Ended {
+    Answered,
+    Failed,
+}
+
 pub(super) struct Talking {
     pub(super) window: AskWindow,
     pub(super) is_open: Cell<bool>,
     pub(super) is_strip: Cell<bool>,
     pub(super) came_from: RefCell<Option<AnyWidget>>,
     pub(super) tip: Cell<Option<usize>>,
+    pub(super) ended: Cell<Option<Ended>>,
     phase: Cell<Phase>,
     frame: Cell<usize>,
     is_pulsing: Cell<bool>,
@@ -116,6 +128,7 @@ impl Talking {
             is_strip: Cell::new(false),
             came_from: RefCell::default(),
             tip: Cell::new(None),
+            ended: Cell::new(None),
             phase: Cell::new(Phase::Resting),
             frame: Cell::new(0),
             is_pulsing: Cell::new(false),
@@ -159,6 +172,35 @@ impl Ui {
     pub(super) fn listen_to_the_assistant(&self) {
         let ui = self.clone();
         self.0.app.on_message(move |_, _: &Wake| ui.hear());
+    }
+
+    pub(super) fn tell_what_was_cut_off(&self) {
+        let talk = &self.0.talk;
+        let taken = talk.talk.borrow_mut().take_what_was_cut_off();
+        let cut_off = taken.unwrap_or_else(|error| {
+            self.complain(&format!("Could not read the last talk: {error}"));
+            Vec::new()
+        });
+        for exchange in cut_off {
+            let said = &exchange.said;
+            let shown = exchange.at_work.map(|at_work| at_work.shown).unwrap_or_default();
+            talk.window.begin(said, &exchange.you);
+            talk.ended.set(Some(Ended::Failed));
+            if !self.0.store.borrow().has_saved_for(said) {
+                talk.window.tell(&format!("{CUT_OFF}\n{NOTHING_OF_IT_WAS_SAVED}"), Tone::Problem);
+                self.give_back_words(vec![exchange.you]);
+                continue;
+            }
+            talk.undoing.borrow_mut().saved(said);
+            let told = if shown.is_empty() {
+                format!("{CUT_OFF}\n{SOME_OF_IT_WAS_SAVED}")
+            } else {
+                CUT_OFF.to_owned()
+            };
+            talk.window.save(said, &shown);
+            talk.window.tell(&told, Tone::Problem);
+        }
+        self.show_the_sign();
     }
 
     pub(super) fn correct_the_request(&self, words: &str) {
@@ -228,10 +270,12 @@ impl Ui {
         talk.choices_without_an_answer.set(0);
         talk.stopped_at.set(None);
         talk.waits_for_a_call_since.set(None);
-        if let Some(said) = self.request_at_work() {
-            talk.window.finish(&said);
-        }
+        let at_work = self.request_at_work();
         let never_sent = talk.talk.borrow_mut().leave_the_session();
+        if let Some(said) = at_work {
+            talk.window.finish(&said);
+            self.keep_the_talk(&said);
+        }
         self.show_the_queue();
         self.drop_proposals();
         self.enter(Phase::Resting);
@@ -247,12 +291,15 @@ impl Ui {
     }
 
     fn give_back(&self, never_sent: Vec<Request>) -> bool {
-        if never_sent.is_empty() {
+        self.give_back_words(never_sent.into_iter().map(|request| request.shown).collect())
+    }
+
+    fn give_back_words(&self, mut words: Vec<String>) -> bool {
+        if words.is_empty() {
             return false;
         }
         let typed = self.0.talk.window.input.text();
-        let words = never_sent.into_iter().map(|request| request.shown);
-        let words: Vec<String> = words.chain((!typed.is_empty()).then_some(typed)).collect();
+        words.extend((!typed.is_empty()).then_some(typed));
         self.write_in_the_line(&words.join("\n"));
         true
     }
@@ -347,6 +394,8 @@ impl Ui {
         talk.waits_for_a_call_since.set(None);
         talk.tell_the_desk_what_is_wanted();
         if let Some(finished) = &finished {
+            let ended = if is_answered { Ended::Answered } else { Ended::Failed };
+            talk.ended.set((!talk.is_open.get()).then_some(ended));
             talk.window.finish(&finished.said);
             self.keep_the_talk(&finished.said);
         }
@@ -572,6 +621,10 @@ impl Ui {
                 talk.window.tell(&format!("✓ {told}"), Tone::Good);
                 self.refresh();
             }
+            Note::Opens { said, view } => {
+                let answer = self.open_for_the_assistant(&said, &view);
+                let _ = reply.send(&answer);
+            }
             Note::Asks { said, .. } if talk.talk.borrow().queue().wanted() != Some(said.as_str()) => {
                 let _ = reply.send(&Answer::Refused(String::new()));
             }
@@ -580,10 +633,11 @@ impl Ui {
                 if talk.proposals.borrow().len() == 1 {
                     self.show_proposal();
                 }
-                if !talk.is_open.get() {
+                if !talk.is_open.get() && self.size().0 < LEAST_FOR_A_SIGN {
                     let name = talk.agent().name();
                     self.say(&format!("{name} wants to save something. Press Ctrl+L to look"));
                 }
+                self.show_the_sign();
             }
         }
     }
@@ -593,6 +647,7 @@ impl Ui {
         let proposals = talk.proposals.borrow();
         talk.window.show_card(proposals.front().map(|proposal| proposal.shown.as_slice()));
         drop(proposals);
+        self.show_the_sign();
         self.show_hints();
     }
 
@@ -637,6 +692,7 @@ impl Ui {
     fn show_what_was_saved(&self, said: &str, shown: &[BeforeAndAfter]) {
         self.0.talk.undoing.borrow_mut().saved(said);
         let for_an_assistant: Vec<String> = shown.iter().map(BeforeAndAfter::for_an_assistant).collect();
+        self.0.talk.talk.borrow_mut().show_as_saved(said, shown);
         self.remember_what_was_saved(said, &for_an_assistant);
         self.0.talk.window.save(said, shown);
     }
@@ -741,6 +797,7 @@ impl Ui {
 
     fn pulse(&self) {
         let talk = &self.0.talk;
+        self.show_the_sign();
         if !talk.is_busy() {
             talk.is_pulsing.set(false);
             return;
@@ -750,6 +807,23 @@ impl Ui {
         self.show_status();
         let ui = self.clone();
         self.0.app.set_timeout(PULSE, move |_| ui.pulse());
+    }
+
+    pub(super) fn show_the_sign(&self) {
+        let talk = &self.0.talk;
+        let sign = match talk.ended.get() {
+            _ if talk.is_open.get() => None,
+            _ if talk.is_asking() => Some(Sign { text: "● waits for your yes".to_owned(), how: How::Warn }),
+            _ if talk.is_busy() => {
+                Some(Sign { text: format!("{} working", FRAMES[talk.frame.get()]), how: How::Told })
+            }
+            Some(Ended::Answered) => Some(Sign { text: "✓ answered".to_owned(), how: How::Good }),
+            Some(Ended::Failed) => Some(Sign { text: "● did not finish".to_owned(), how: How::Warn }),
+            None => None,
+        };
+        if self.0.screen.with(|screen| screen.sign != sign) {
+            self.0.screen.update(|screen| screen.sign = sign);
+        }
     }
 
     fn show_status(&self) {
