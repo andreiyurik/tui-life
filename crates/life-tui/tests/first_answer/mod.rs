@@ -1,4 +1,7 @@
+use super::daemon::Daemon;
+use super::speaking::wait_out_the_voice;
 use super::*;
+use opentui::input::{Event, KeyCode, KeyEvent, KeyEventKind};
 
 const FOUND: [Agent; 2] = [Agent::OpenCode, Agent::Local];
 
@@ -183,7 +186,9 @@ fn with_nothing_found_it_says_so_and_a_choice_shows_what_is_needed_and_leads_bac
 fn a_service_connected_on_the_way_leads_back_to_the_window() {
     let stage = nobody_chosen(150, 44, &FOUND);
     stage.app.type_text("What is next?");
-    stage.press(&["enter", "down", "enter"]);
+    stage.press(&["enter", "down"]);
+    stage.app.idle(Duration::from_millis(700));
+    stage.press(&["enter"]);
     stage.must_show(&["Address"]);
     stage.press(&["enter"]);
     stage.wait("the models", || stage.shows("Which model should answer?"));
@@ -241,6 +246,80 @@ fn the_choice_says_that_what_is_typed_and_read_goes_there_and_why_one_has_a_chec
                 });
                 assert!(row.unwrap().contains(standing), "{agent} {width}\n{shown}");
             }
+        }
+    }
+}
+
+#[test]
+fn a_second_or_held_enter_does_not_choose_before_the_choice_could_be_read() {
+    for is_held in [false, true] {
+        let stage = nobody_chosen(150, 44, &[Agent::Claude]);
+        stage.app.type_text("What is next?");
+        stage.settle();
+        stage.app.press("enter");
+        for _ in 0..40 {
+            stage.app.idle(Duration::from_millis(40));
+            let kind = if is_held { KeyEventKind::Repeat } else { KeyEventKind::Press };
+            stage.app.event(Event::Key(KeyEvent { kind, ..KeyEvent::from(KeyCode::Enter) }));
+        }
+        stage.must_show(&["choose Claude Code and ask"]);
+        assert!(chosen(&stage).is_none() && stage.started.borrow().is_empty(), "{is_held}");
+        stage.app.idle(Duration::from_millis(700));
+        stage.press(&["enter"]);
+        stage.wait_for_the_end();
+        assert_eq!(stage.sent("session/prompt").len(), 1);
+    }
+}
+
+#[test]
+fn the_button_of_the_choice_acts_by_a_click_but_not_by_the_second_half_of_a_double_click() {
+    for how in ["and ask", "Claude Code  goes"] {
+        let stage = nobody_chosen(150, 44, &[Agent::Claude]);
+        stage.app.type_text("What is next?");
+        stage.settle();
+        stage.app.press("enter");
+        stage.click_on(how);
+        assert!(chosen(&stage).is_none(), "{how}");
+        stage.app.idle(Duration::from_millis(700));
+        stage.click_on(how);
+        stage.wait_for_the_end();
+        assert_eq!((chosen(&stage), stage.sent("session/prompt").len()), (Some(Agent::Claude), 1));
+    }
+}
+
+#[test]
+fn nobody_is_chosen_and_nothing_is_sent_while_a_dictation_arrives() {
+    for state in ["recording", "transcribing", "just ended"] {
+        for how in ["row", "button", "enter"] {
+            let daemon = Daemon::ready();
+            VOXTYPE.replace(Some(daemon.voxtype()));
+            let stage = nobody_chosen(150, 44, &[Agent::Claude]);
+            VOXTYPE.replace(None);
+            stage.app.wait_until(Duration::from_millis(60), || false);
+            stage.ask("What is next?");
+            stage.app.idle(Duration::from_secs(1));
+            stage.hears(&daemon, "recording");
+            if state != "recording" {
+                stage.hears(&daemon, "transcribing");
+                stage.app.type_text(" Or after");
+            }
+            if state == "just ended" {
+                daemon.becomes("idle");
+                stage.app.wait_until(PATIENCE, || !stage.shows("Writing it down"));
+            }
+            let row = || stage.click_on("Claude Code  goes");
+            match how {
+                "row" => row(),
+                "button" if state == "recording" => {}
+                "button" => stage.click_on(" Enter "),
+                _ => stage.app.press("enter"),
+            }
+            assert!(chosen(&stage).is_none() && stage.started.borrow().is_empty(), "{state} {how}");
+            daemon.becomes("idle");
+            thread::sleep(Duration::from_millis(60));
+            wait_out_the_voice(&stage);
+            assert!(stage.ui.asked_text().starts_with("What is next?"));
+            assert!(stage.sent("session/prompt").is_empty());
         }
     }
 }

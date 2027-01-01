@@ -7,7 +7,11 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-pub const TIME_TO_READ: Duration = Duration::from_millis(600);
+const TIME_TO_READ: Duration = Duration::from_millis(600);
+
+pub fn had_time_to_read(shown: Option<Instant>, now: Instant) -> bool {
+    shown.is_some_and(|shown| now.duration_since(shown) >= TIME_TO_READ)
+}
 const AFTER_LAYOUT: Duration = Duration::from_millis(40);
 const SHARE_OF_THE_ROWS: i32 = 3;
 const LEAST_ROWS: i32 = 2;
@@ -201,11 +205,11 @@ impl ChangeCard {
     pub fn may_be_saved(&self) -> bool {
         self.note_what_is_on_the_screen();
         let since = self.0.reading_since.get();
-        let enough = match self.0.purpose {
-            Purpose::ToAgree => TIME_TO_READ,
-            Purpose::Understood => Duration::ZERO,
+        let had_time = match self.0.purpose {
+            Purpose::ToAgree => had_time_to_read(since, self.0.app.now()),
+            Purpose::Understood => since.is_some(),
         };
-        if since.is_none_or(|since| self.0.app.now().duration_since(since) < enough) {
+        if !had_time {
             return false;
         }
         if self.is_read() {

@@ -17,6 +17,7 @@ use life_agent::agent::Agent;
 use life_core::find::What;
 use life_core::text::shortened;
 use life_tools::person::{Answer, View};
+use opentui::input::KeyEventKind;
 use opentui::prelude::*;
 use std::rc::Rc;
 
@@ -78,7 +79,10 @@ impl Ui {
         let ui = self.clone();
         window.input.on_key(move |cx, key| {
             let leaves_the_line = key.matches("shift+tab");
+            let holds_enter =
+                key.kind == KeyEventKind::Repeat && key.matches("return") && ui.is_choosing_who_answers();
             if leaves_the_line
+                || holds_enter
                 || ui.speaks_with(key)
                 || key_of_the_window(key).is_some_and(|asked| ui.steer_the_window(asked))
             {
@@ -151,6 +155,7 @@ impl Ui {
     fn press_in_the_window(&self, pressed: Press) {
         let window = &self.0.talk.window;
         match pressed {
+            Press::Send if self.is_choosing_who_answers() => self.choose_who_answers(),
             Press::Send => self.submit_in_the_window(),
             Press::Stop => self.stop_the_assistant(),
             Press::Close => self.close_the_window(),
@@ -169,6 +174,7 @@ impl Ui {
                 self.leave_the_dictation(false);
             }
             Press::OtherName => self.take_the_other_name(),
+            Press::ChooseWho(_) if self.is_voice_arriving() => {}
             Press::ChooseWho(index) => {
                 window.who.update(|who| who.point_at(index));
                 self.choose_who_answers();
@@ -193,6 +199,7 @@ impl Ui {
         talk.is_open.set(true);
         talk.is_strip.set(false);
         talk.ended.set(None);
+        talk.choice_shown_at.set(None);
         talk.window.card.begin_to_read_again();
         talk.window.panel.visible(true);
         self.place_the_window();
@@ -326,6 +333,7 @@ impl Ui {
                 None => self.submit_in_the_window(),
             },
             Asking::Take if has_choice => self.accept_in_the_window(),
+            Asking::TakeTheOtherName => self.take_the_other_name(),
             Asking::Take if self.is_tab_for_a_name() => self.take_the_other_name(),
             Asking::Take if talk.is_asking() => window.card.show_whole_or_short(),
             Asking::Take => self.take_the_other_way(text.trim()),
@@ -333,7 +341,6 @@ impl Ui {
             Asking::Up if has_choice => self.step_through_the_list(-1),
             Asking::Down if has_tips => self.step_through_tips(1),
             Asking::Up if talk.tip.get().is_some() => self.step_through_tips(-1),
-            Asking::TakeTheOtherName => self.take_the_other_name(),
             Asking::Down => return self.walk_through_lines(1),
             Asking::Up => return self.walk_through_lines(-1),
             Asking::TakeBack => self.step_through_requests(false),
