@@ -100,12 +100,15 @@ impl Ui {
             phase if phase.is_busy() && voice.thrown_away.get().is_some() => {
                 vec![told(THROWING_AWAY, How::Quiet)]
             }
-            Phase::Listening => vec![
-                told("● ", How::Alarm),
-                told("Listening", How::Bright),
-                told(format!("  {}   ", self.seconds()), How::Told),
-                told(self.level_in_bars(), How::Key),
-            ],
+            Phase::Listening => {
+                let mut pieces = vec![
+                    told("● ", How::Alarm),
+                    told("Listening", How::Bright),
+                    told(format!("  {}   ", self.seconds()), How::Told),
+                ];
+                pieces.extend(self.level_in_bars());
+                pieces
+            }
             Phase::Writing => vec![told(WRITING, How::Bright)],
             _ if self.is_speaking_missed_in(&self.0.talk.window.input.text()) => {
                 vec![told(SPEAKING_NEEDS, How::Quiet)]

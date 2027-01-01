@@ -1,10 +1,14 @@
 use super::super::Ui;
 use super::line::SpokenLine;
 use super::{News, Wake};
+use crate::ask::Press;
+use crate::key_row::{How, Piece, told};
 use crate::voxtype::Phase;
 use crate::voxtype::level::{Ear, HEIGHTS};
 
-const MOST_LEVELS: usize = 30;
+const MOST_LEVELS: usize = 16;
+const COLUMNS_OF_A_LEVEL: i32 = 2;
+const NOT_MEASURED_YET: &str = "· ";
 const COLUMNS_BEFORE_THE_LEVELS: i32 = 21;
 const BARS: [char; HEIGHTS as usize] = ['▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'];
 
@@ -51,10 +55,19 @@ impl Ui {
         self.show_the_sign_of_the_voice();
     }
 
-    pub(super) fn level_in_bars(&self) -> String {
+    pub(super) fn level_in_bars(&self) -> Vec<Piece<Press>> {
         let levels = self.0.voice.levels.borrow();
-        let room = (self.0.talk.window.width() - COLUMNS_BEFORE_THE_LEVELS).max(0) as usize;
-        let shown = levels.iter().skip(levels.len().saturating_sub(room));
-        shown.filter_map(|level| BARS.get(usize::from(*level))).collect()
+        if levels.is_empty() {
+            return Vec::new();
+        }
+        let room = (self.0.talk.window.width() - COLUMNS_BEFORE_THE_LEVELS).max(0) / COLUMNS_OF_A_LEVEL;
+        let places = MOST_LEVELS.min(room as usize);
+        let shown = levels.iter().skip(levels.len().saturating_sub(places));
+        let track = told(NOT_MEASURED_YET.repeat(places.saturating_sub(levels.len())), How::Quiet);
+        let bars = shown.filter_map(|level| {
+            let how = if *level == 0 { How::Quiet } else { How::Key };
+            BARS.get(usize::from(*level)).map(|bar| told(format!("{bar} "), how))
+        });
+        std::iter::once(track).chain(bars).collect()
     }
 }

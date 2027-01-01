@@ -113,6 +113,24 @@ fn the_level_is_what_the_socket_tells_and_reading_ends_with_the_listening() {
 }
 
 #[test]
+fn the_level_reads_as_sound_with_a_gap_between_the_bars_and_a_track_for_what_is_not_measured_yet() {
+    for (width, places) in [(130, 16), (80, 16), (50, 13)] {
+        let daemon = Daemon::ready();
+        let _is_left = sounding(&daemon, speak);
+        let stage = beside(&daemon, (width, 24), echo);
+        stage.hears(&daemon, "recording");
+        assert!(stage.app.wait_until(PATIENCE, || !bars_in(&stage).is_empty()));
+        let shown = stage.app.text();
+        let row = shown.lines().find(|line| line.contains("● Listening")).unwrap();
+        assert!(row.contains("· · ▁"), "{row}");
+        assert!(stage.app.wait_until(PATIENCE, || bars_in(&stage).chars().count() == places), "{width}");
+        let shown = stage.app.text();
+        let row = shown.lines().find(|line| line.contains("● Listening")).unwrap();
+        assert!(!row.contains('·') && !row.contains("██") && !row.contains("▁▁"), "{row}");
+    }
+}
+
+#[test]
 fn a_closed_window_reads_no_sound() {
     let daemon = Daemon::ready();
     let is_left = sounding(&daemon, speak);
