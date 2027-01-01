@@ -2,6 +2,7 @@ use super::Ui;
 use crate::ask::Press;
 use crate::connections::where_and_for_what;
 use crate::key_row::{BETWEEN, How, Piece, button, key, told};
+use crate::orders::{self, Order};
 use crate::who_answers::WhoAnswers;
 use life_agent::agent::Agent;
 use life_agent::destination::Destination;
@@ -10,6 +11,10 @@ use life_core::complete::Completion;
 use std::time::Duration;
 
 const LONGEST_LOOK: Duration = Duration::from_secs(2);
+
+fn is_to_be_sent(text: &str) -> bool {
+    !text.trim().is_empty() && !matches!(orders::read(text), Some(Order::Model(_)))
+}
 
 impl Ui {
     pub(in crate::ui) fn look_who_could_answer(&self) {
@@ -59,11 +64,17 @@ impl Ui {
         let talk = &self.0.talk;
         let chosen = talk.window.who.with(|who| who.chosen().map(|agent| (agent, who.is_found(agent))));
         let Some((agent, is_found)) = chosen else { return };
-        talk.wants_an_answer.set(false);
+        let text = talk.window.input.text();
+        let is_asked_already = talk.wants_an_answer.take() && is_to_be_sent(&text);
         if is_found && agent.is_own_program() {
             talk.preferences.borrow_mut().prefer_agent(agent);
             self.remember_choice();
             self.show_hints();
+            if is_asked_already && orders::read(text.trim()).is_some() {
+                self.submit_in_the_window();
+            } else if is_asked_already {
+                self.ask_the_assistant(text.trim());
+            }
             return;
         }
         self.close_the_window();
@@ -75,10 +86,13 @@ impl Ui {
         let is_choosing = self.is_choosing_who_answers();
         let window = &self.0.talk.window;
         window.show_who_could_answer(is_choosing);
-        let agent = window.who.with(|who| who.chosen());
+        let agent = window.who.with(|who| who.chosen().map(|agent| (agent, who.is_found(agent))));
+        let is_asked_already = self.0.talk.wants_an_answer.get() && is_to_be_sent(&window.input.text());
         is_choosing.then(|| {
-            agent.map_or_else(Vec::new, |agent| {
-                let choose = button("Enter", &format!("choose {}", agent.name()), Press::Send);
+            agent.map_or_else(Vec::new, |(agent, is_found)| {
+                let sends = is_asked_already && is_found && agent.is_own_program();
+                let and_ask = if sends { " and ask" } else { "" };
+                let choose = button("Enter", &format!("choose {}{and_ask}", agent.name()), Press::Send);
                 let others = [told(BETWEEN, How::Quiet), told("↑ ↓  the others", How::Quiet)];
                 choose.into_iter().chain(others).collect()
             })
@@ -87,11 +101,15 @@ impl Ui {
 
     pub(super) fn show_that_the_note_goes_along(&self, is_understood: bool) {
         let talk = &self.0.talk;
-        let goes = talk.preferences.borrow().is_chosen() && !talk.is_the_note_sent.get();
+        let is_chosen = talk.preferences.borrow().is_chosen();
+        let goes = (is_chosen || talk.wants_an_answer.get()) && !talk.is_the_note_sent.get();
         let is_shown = goes && !is_understood && !talk.is_asking();
         let has_note = is_shown && !About::of(&self.0.store.borrow()).is_empty();
         let pieces = has_note.then(|| {
-            let words = format!("Each request has your note and {}", self.where_words_go());
+            let words = match is_chosen {
+                true => format!("Each request has your note and {}", self.where_words_go()),
+                false => "Each request has your note".to_owned(),
+            };
             let first = [told(words, How::Quiet), told(BETWEEN, How::Quiet)];
             first.into_iter().chain(key("/about", "opens it", Press::AboutYou)).collect()
         });

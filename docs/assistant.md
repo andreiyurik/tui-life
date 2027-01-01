@@ -2,7 +2,7 @@
 
 Which assistants work, what they see, what waits for your yes, MCP. [All guides](README.md)
 
-The first time you open the window with `c`, it asks who should answer: what is found on this computer stands first, and each choice says where what you type, and what it reads to answer, goes and whether it can cost money. "Stays on this computer" stands there only when Life knows it: the server is here and its model is not a cloud one. Until then it says "stays here, unless a cloud model". Nothing is started or sent before you choose, and plain lines such as `coffee 4.50 #food` work without a choice. Later `s` opens the same choice in Settings:
+The first time you open the window with `c`, it asks who should answer: what is found on this computer stands first, and each choice says where what you type, and what it reads to answer, goes and whether it can cost money. "Stays on this computer" stands there only when Life knows it: the server is here and its model is not a cloud one. Until then it says "stays here, unless a cloud model". Nothing is started or sent before you choose. When you had pressed `Enter` on a request already, the button reads, for example, `choose Claude Code and ask`: it chooses and sends that request in one step. Plain lines such as `coffee 4.50 #food` work without a choice. Later `s` opens the same choice in Settings:
 
 | Choice | What it needs | Where your questions go |
 | --- | --- | --- |
