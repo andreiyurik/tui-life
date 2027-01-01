@@ -355,3 +355,46 @@ fn the_own_enter_of_a_voxtype_that_was_given_up_does_not_answer_and_a_click_does
     stage.wait_for_the_end();
     assert_eq!(stage.count("transaction"), before + 1);
 }
+
+fn papers_of_enter(stage: &Stage) -> Vec<opentui::prelude::Color> {
+    let drawn = stage.app.render();
+    let shown = stage.app.text();
+    let mut papers = Vec::new();
+    for (row, line) in shown.lines().enumerate() {
+        for (at, _) in line.match_indices(" Enter  ") {
+            let column = line[..at].chars().count() + 1;
+            papers.push(drawn.cell(column as u32, row as u32).unwrap().bg);
+        }
+    }
+    papers
+}
+
+fn is_near(one: opentui::prelude::Color, other: opentui::prelude::Color) -> bool {
+    one.r.abs_diff(other.r) < 16 && one.g.abs_diff(other.g) < 16 && one.b.abs_diff(other.b) < 16
+}
+
+#[test]
+fn only_the_enter_that_acts_is_bright_while_a_card_waits() {
+    for size in [(130, 40), (80, 24), (60, 17)] {
+        let daemon = Daemon::ready();
+        let stage = beside(&daemon, size, claims_it_is_done);
+        asks(&stage, "Buy the chair");
+        let [bright] = papers_of_enter(&stage)[..] else { panic!("{}", stage.app.text()) };
+        by_hand(&stage, "it was");
+        let papers = papers_of_enter(&stage);
+        assert!(papers.len() == 2, "{}", stage.app.text());
+        assert!(!is_near(papers[0], bright) && is_near(papers[1], bright), "{bright:?} {papers:?}");
+        stage.press(&["ctrl+u"]);
+        for state in ["recording", "transcribing"] {
+            stage.hears(&daemon, state);
+            assert!(papers_of_enter(&stage).iter().all(|paper| !is_near(*paper, bright)), "{state}");
+        }
+        stage.dictation_ends(&daemon);
+        assert_eq!(papers_of_enter(&stage), [bright]);
+        by_hand(&stage, "it was");
+        let before = stage.count("transaction");
+        stage.click_on("Enter  save");
+        stage.wait_for_the_end();
+        assert_eq!(stage.count("transaction"), before + 1, "a click on the card still acts");
+    }
+}
