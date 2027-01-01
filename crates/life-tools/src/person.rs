@@ -10,7 +10,8 @@ pub enum Answer {
 }
 
 pub trait Person: Send + Sync {
+    fn request_wanted(&self) -> Result<Option<String>, String>;
     fn looked(&self, what: &str);
-    fn saved(&self, told: &[String]);
-    fn ask(&self, changes: Vec<Change>, told: Vec<String>) -> Result<Answer, String>;
+    fn saved(&self, said: &str, told: &[String]);
+    fn ask(&self, said: &str, changes: Vec<Change>, told: Vec<String>) -> Result<Answer, String>;
 }

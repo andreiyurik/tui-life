@@ -138,6 +138,7 @@ fn ask(question: &Question, wanted: &Wanted) -> Result<Talk, Box<dyn Error>> {
             }
         })?
     };
+    desk.work_for(Some("example"));
     let environment = [
         ("LIFE_DIR", data.display().to_string()),
         ("LIFE_DEVICE", "demo".to_owned()),

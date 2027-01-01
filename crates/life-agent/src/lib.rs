@@ -7,3 +7,4 @@ pub mod preferences;
 pub mod provider;
 pub mod server;
 pub mod session;
+pub mod talk;

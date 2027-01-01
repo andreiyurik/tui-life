@@ -182,6 +182,7 @@ fn a_cancelled_request_gets_no_answer() {
         let _ = reply.send(&life_tools::person::Answer::Refused(String::new()));
     })
     .unwrap();
+    desk.work_for(Some("one"));
     let call = json!({ "id": 1, "method": "tools/call", "params": { "name": "add", "arguments": { "lines": ["coffee 4 usd"] } } });
     let cancel = json!({ "method": "notifications/cancelled", "params": { "requestId": 1 } });
     let ping = json!({ "id": 2, "method": "ping" });

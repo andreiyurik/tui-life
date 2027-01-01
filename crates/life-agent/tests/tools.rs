@@ -54,6 +54,7 @@ impl Home {
             notes.send(note).unwrap();
         })
         .unwrap();
+        desk.work_for(Some("one"));
         home.tools = home.tools.with_desk(desk.socket());
         (home, desk, inbox)
     }
@@ -135,7 +136,7 @@ fn a_refused_line_is_told_beside_what_was_saved_and_the_last_star_wins() {
 #[test]
 fn without_a_window_a_big_change_waits_in_a_file_and_nothing_is_saved() {
     let home = home();
-    let before = home.count("transaction");
+    let (before, entries) = (home.count("transaction"), home.count("entry"));
     let told =
         home.tools.call_by(Client::named("an app"), "add", &json!({ "lines": ["coffee 4 usd"] })).unwrap();
     assert!(told.starts_with("Waits for the person, nothing is saved yet (waiting "), "{told}");
@@ -146,9 +147,12 @@ fn without_a_window_a_big_change_waits_in_a_file_and_nothing_is_saved() {
     let context = home.tools.call("context", &json!({})).unwrap();
     assert!(context.contains("1 about money") && context.contains("In full: waiting ref="), "{context}");
     assert!(!context.contains("coffee, 4 USD"), "{context}");
-    let gone = home.tools.with_desk("/nowhere/desk".into());
-    let problem = gone.call("add", &json!({ "lines": ["tea 4 usd"] })).unwrap_err();
-    assert!(problem.contains("needs the person's consent"), "{problem}");
+    let gone = home.tools_at(jiff::Zoned::now).with_desk("/nowhere/desk".into());
+    for line in ["tea 4 usd", "Buy tea"] {
+        let problem = gone.call("add", &json!({ "lines": [line] })).unwrap_err();
+        assert!(problem.contains("is gone, and without it nothing is saved"), "{problem}");
+    }
+    assert_eq!((home.count("transaction"), home.count("entry")), (before, entries));
 }
 
 #[test]

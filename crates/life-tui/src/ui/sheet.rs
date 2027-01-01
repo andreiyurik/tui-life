@@ -1,4 +1,5 @@
 use super::Ui;
+use super::talk::Line;
 use crate::connections::{Connections, Editing, Wish};
 use crate::keys::on_us_layout;
 use crate::page::Page;
@@ -8,7 +9,7 @@ use crate::theme::Palette;
 use crate::watching::{KeyStep, KeyWindow};
 use life_agent::agent::{Agent, Standing};
 use life_agent::keys::Secret;
-use life_agent::session::{Report, Session, Trouble};
+use life_agent::session::{Report, Trouble};
 use life_core::files::text_of_path;
 use life_core::setup::{Answers, currency_of_locale};
 use life_core::{Author, Snapshot};
@@ -45,7 +46,7 @@ pub(super) struct Overlay {
     pub(super) secret: Input,
     content: RefCell<Option<Content>>,
     editing: RefCell<Option<(usize, usize)>>,
-    trial: RefCell<Option<Session>>,
+    trial: RefCell<Option<Line>>,
     trial_number: Cell<u64>,
     is_pulsing: Cell<bool>,
     heard: Receiver<News>,
@@ -419,13 +420,14 @@ impl Ui {
     fn try_agent(&self, agent: Agent) {
         let overlay = &self.0.overlay;
         let (proxy, tell, number) = (self.0.app.proxy(), overlay.tell.clone(), overlay.trial_number.get());
-        let trial = self.open_session(agent, move |report| {
+        let report = move |report| {
             let _ = tell.send(News::Report(number, report));
             let _ = proxy.send(Wake);
-        });
+        };
+        let trial = self.open_line(agent, report, |_, _| {});
         match trial {
-            Ok(session) => {
-                overlay.trial.replace(Some(session));
+            Ok(line) => {
+                overlay.trial.replace(Some(line));
             }
             Err(problem) => self.fail_trial(&Trouble::Problem(problem)),
         }

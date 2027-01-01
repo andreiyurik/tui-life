@@ -12,6 +12,7 @@ use std::sync::{Arc, Mutex};
 use tempfile::TempDir;
 
 const WHY_NOT: &str = "Too much coffee";
+const REQUEST: &str = "one";
 const SMALL: &str = "Call Anna";
 const BIG: [&str; 2] = ["coffee 4 usd", "Buy milk"];
 
@@ -30,11 +31,15 @@ struct StubPerson {
 }
 
 impl Person for StubPerson {
+    fn request_wanted(&self) -> Result<Option<String>, String> {
+        Ok(Some(REQUEST.to_owned()))
+    }
+
     fn looked(&self, _: &str) {}
 
-    fn saved(&self, _: &[String]) {}
+    fn saved(&self, _: &str, _: &[String]) {}
 
-    fn ask(&self, changes: Vec<Change>, told: Vec<String>) -> Result<Answer, String> {
+    fn ask(&self, _: &str, changes: Vec<Change>, told: Vec<String>) -> Result<Answer, String> {
         Ok(answer(self.says, &self.folder, &self.asked, changes, told))
     }
 }
@@ -106,11 +111,12 @@ fn through_the_socket(says: Says) -> Outcome {
     let (folder, asked) = (TempDir::new().unwrap(), Asked::default());
     let (root, heard) = (folder.path().to_owned(), asked.clone());
     let desk = Desk::open(move |note, reply| {
-        if let Note::Asks { changes, told } = note {
+        if let Note::Asks { changes, told, .. } = note {
             reply.send(&answer(says, &root, &heard, changes, told)).unwrap();
         }
     })
     .unwrap();
+    desk.work_for(Some(REQUEST));
     called_beside_a_person(&folder, &tools(&folder).with_desk(desk.socket()), &asked)
 }
 

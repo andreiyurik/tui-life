@@ -11,7 +11,7 @@ use life_core::text::{one_line, shortened};
 use life_core::waiting::{
     Answer, Asked, DAYS_TO_ANSWER, ON_THE_COMMAND_LINE, Question, Taken, Waiting, clock_of,
 };
-use life_core::{Author, Change, Error, Store};
+use life_core::{Author, Change, Error, Origin, Store};
 
 pub const ANSWER_IN_LIFE: &str = "Answer in Life: ga";
 const LAST_ONE_ONLY: &str = "That change is not the last one any more, so it stays. Tell the person: they can undo step by step with u.";
@@ -72,11 +72,16 @@ pub fn own_name(claimed: &str) -> String {
 pub struct Client<'a> {
     pub name: &'a str,
     pub call: Option<&'a str>,
+    pub said: Option<&'a str>,
 }
 
 impl<'a> Client<'a> {
     pub fn named(name: &'a str) -> Self {
-        Self { name, call: None }
+        Self { name, ..Self::default() }
+    }
+
+    pub fn origin(&self) -> Origin {
+        Origin::of(self.name).said_in(self.said)
     }
 }
 
@@ -104,7 +109,7 @@ pub fn waits_instead(
     if !asks_always && !needs_consent(&all, store) {
         return Ok(None);
     }
-    let Client { name: by, call } = client;
+    let Client { name: by, call, .. } = client;
     let asked = Asked { by, call, told: told(&all, store), changes: changes.to_vec(), now };
     Waiting::beside(store).ask(store, asked).map(Some)
 }
@@ -218,7 +223,9 @@ pub fn undo_own(
     client: Client<'_>,
     needs_word: bool,
     now: Timestamp,
+    is_wanted: impl Fn() -> life_core::Result<()>,
 ) -> life_core::Result<String> {
+    is_wanted()?;
     if let Some(word) = word {
         store.refresh()?;
         if let Some(question) = Waiting::beside(store).withdraw(word, client.name, now)? {
@@ -227,6 +234,7 @@ pub fn undo_own(
         }
     }
     let may = |store: &Store| {
+        is_wanted()?;
         let Some((author, kinds)) = store.next_undo() else {
             return Err(Error::invalid("there is nothing to undo"));
         };
@@ -244,7 +252,7 @@ pub fn undo_own(
         };
         Err(Error::invalid(refused))
     };
-    let reverted = store.undo_if(Author::Llm, may)?;
+    let reverted = store.undo_from(Author::Llm, Some(client.origin()), may)?;
     Ok(reverted.map_or_else(String::new, |reverted| told_undone(&reverted)))
 }
 

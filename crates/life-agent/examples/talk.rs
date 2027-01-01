@@ -48,6 +48,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             }
         })?
     };
+    desk.work_for(Some("example"));
     let tools = ToolServer {
         program: std::env::current_exe()?,
         arguments: vec!["tools".to_owned()],

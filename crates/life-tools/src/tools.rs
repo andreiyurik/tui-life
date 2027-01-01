@@ -6,7 +6,7 @@ use jiff::civil::Date;
 use life_core::action::{as_meant_or_told, one_star_a_day};
 use life_core::caller::Caller;
 use life_core::context::{Asked, Context, LARGE};
-use life_core::event::{Fields, Origin, Value};
+use life_core::event::{Fields, Value};
 use life_core::guide;
 use life_core::location::Location;
 use life_core::need::counted;
@@ -21,7 +21,10 @@ use std::sync::{Arc, Mutex, PoisonError};
 pub const ONLY_OUTSIDE: &str = "waiting";
 const MOST_LISTED: usize = 30;
 const MOST_FOUND: usize = 20;
-const NOBODY_TO_ASK: &str = "This change needs the person's consent, and the Life window that could ask them is gone. Nothing was saved.";
+const WINDOW_IS_GONE: &str =
+    "The Life window where the person asked for this is gone, and without it nothing is saved.";
+const NOT_WANTED_ANY_MORE: &str =
+    "The person stopped this request or it is over. Nothing was saved, and nothing more will be.";
 
 const MOST_CALLS_KEPT: usize = 200;
 const SENT_BEFORE: &str = "This request was sent before and is saved once. Its receipt:";
@@ -402,15 +405,31 @@ impl Tools {
         }
     }
 
+    fn request_wanted(&self) -> Result<Option<String>, String> {
+        let Some(person) = &self.person else { return Ok(None) };
+        match person.request_wanted() {
+            Ok(Some(said)) => Ok(Some(said)),
+            Ok(None) => Err(NOT_WANTED_ANY_MORE.to_owned()),
+            Err(why) => Err(format!("{WINDOW_IS_GONE} ({why})")),
+        }
+    }
+
+    fn must_be_wanted(&self, client: Client<'_>) -> life_core::Result<()> {
+        match self.request_wanted().map_err(Error::invalid)? {
+            said if said.as_deref() == client.said => Ok(()),
+            _ => Err(Error::invalid(NOT_WANTED_ANY_MORE)),
+        }
+    }
+
     fn tell_looked(&self, what: &str) {
         if let Some(person) = &self.person {
             person.looked(what);
         }
     }
 
-    fn tell_saved(&self, told: &[String]) {
+    fn tell_saved(&self, client: Client<'_>, told: &[String]) {
         if let Some(person) = &self.person {
-            person.saved(told);
+            person.saved(client.said.unwrap_or_default(), told);
         }
     }
 
@@ -468,14 +487,17 @@ impl Tools {
                 None => self.commit(store, client, one_star_a_day(store, changes, day)),
             };
         };
+        let said = self.request_wanted()?;
+        let client = Client { said: said.as_deref(), ..client };
         let changes = one_star_a_day(store, changes, day);
         if !(self.asks_always)() && !needs_consent(&changes, store) {
             return self.commit(store, client, changes);
         }
         let told = outside::told_to_an_assistant(&changes, store);
         let told_to_the_person = outside::told(&changes, store);
-        let answer =
-            person.ask(changes, told_to_the_person).map_err(|why| format!("{NOBODY_TO_ASK} ({why})"))?;
+        let answer = person
+            .ask(said.as_deref().unwrap_or_default(), changes, told_to_the_person)
+            .map_err(|why| format!("{WINDOW_IS_GONE} ({why})"))?;
         match answer {
             Answer::Saved(references) => Ok(receipt("The person agreed. Saved", &told, &references)),
             Answer::Refused(said) if said.is_empty() => {
@@ -489,9 +511,11 @@ impl Tools {
     fn commit(&self, store: &mut Store, client: Client<'_>, changes: Vec<Change>) -> Result<String, String> {
         let told = outside::told_to_an_assistant(&changes, store);
         let references = store
-            .commit_from(Author::Llm, Some(Origin::of(client.name)), |_| Ok(changes))
+            .commit_from(Author::Llm, Some(client.origin()), |_| {
+                self.must_be_wanted(client).map(|()| changes)
+            })
             .map_err(|error| error.to_string())?;
-        self.tell_saved(&told);
+        self.tell_saved(client, &told);
         let undo = store.undo_word().unwrap_or_default();
         Ok(format!("{}\nUndo: {undo}", receipt("Saved", &told, &references)))
     }
@@ -499,9 +523,12 @@ impl Tools {
     fn undo(&self, store: &mut Store, client: Client<'_>, given: &Value) -> Result<String, String> {
         let now = (self.clock)().timestamp();
         let word = text(given, "change");
-        let told = outside::undo_own(store, word, client, self.person.is_none(), now);
+        let said = self.request_wanted()?;
+        let client = Client { said: said.as_deref(), ..client };
+        let is_wanted = || self.must_be_wanted(client);
+        let told = outside::undo_own(store, word, client, self.person.is_none(), now, is_wanted);
         let told = format!("Took back: {}", told.map_err(|error| error.to_string())?);
-        self.tell_saved(std::slice::from_ref(&told));
+        self.tell_saved(client, std::slice::from_ref(&told));
         Ok(told)
     }
 }
