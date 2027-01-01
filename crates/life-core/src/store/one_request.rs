@@ -2,7 +2,7 @@ use super::{Reverted, Store, fold, undone_targets};
 use crate::big_goal::BIG_GOAL;
 use crate::clock::Stamp;
 use crate::error::Result;
-use crate::event::{Action, Author, Event, Fields, Origin, Value};
+use crate::event::{Action, Author, Change, Event, Fields, Origin, Value};
 use crate::occurrence::{origin, series_and_day};
 use crate::schema::{self, FieldType};
 use crate::text::shortened;
@@ -159,6 +159,17 @@ impl Touched {
 }
 
 impl Store {
+    pub fn changed_for(&self, said: &str) -> Vec<(Change, String)> {
+        let own = self.events.values().filter(|event| event.is_of(said));
+        let changed = own.filter_map(|event| match &event.action {
+            Action::Set { kind, reference, fields } => {
+                Some((Change::set(kind, reference.clone(), fields.clone()), reference.clone()))
+            }
+            Action::Drop { .. } | Action::Undo { .. } => None,
+        });
+        changed.collect()
+    }
+
     pub fn has_saved_for(&self, said: &str) -> bool {
         !self.steps_of(said, false).is_empty()
     }
