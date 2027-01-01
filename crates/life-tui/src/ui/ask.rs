@@ -7,7 +7,7 @@ mod who;
 use super::Ui;
 use crate::ask::{Form, Press, Tone, form_in};
 use crate::card::Pressed;
-use crate::key_row::{BETWEEN, How, Piece, button, key, told};
+use crate::key_row::{BETWEEN, How, button, key, told};
 use crate::keys::{Asking, key_of_the_window};
 use crate::orders::{self, Order};
 use crate::page::Page;
@@ -333,6 +333,7 @@ impl Ui {
             Asking::Up if has_choice => self.step_through_the_list(-1),
             Asking::Down if has_tips => self.step_through_tips(1),
             Asking::Up if talk.tip.get().is_some() => self.step_through_tips(-1),
+            Asking::TakeTheOtherName => self.take_the_other_name(),
             Asking::Down => return self.walk_through_lines(1),
             Asking::Up => return self.walk_through_lines(-1),
             Asking::TakeBack => self.step_through_requests(false),
@@ -465,8 +466,6 @@ impl Ui {
         let text = talk.window.input.text();
         let is_asking = talk.is_asking();
         self.show_the_sign_of_the_voice();
-        let is_tab_lent = self.is_tab_for_a_name();
-        talk.window.preview.lend_tab(is_tab_lent);
         talk.window.card.lend_enter(!text.trim().is_empty() || self.is_voice_under_way());
         talk.window.card.lend_escape(self.is_voice_arriving());
         let of_the_voice = self.hints_of_the_voice();
@@ -516,14 +515,7 @@ impl Ui {
             pieces.extend(button("Enter", does, Press::Send));
             if let Some(other) = other {
                 pieces.push(told(BETWEEN, How::Quiet));
-                match is_tab_lent {
-                    true => pieces.push(Piece {
-                        text: other.to_owned(),
-                        how: How::Quiet,
-                        press: Some(Press::Take),
-                    }),
-                    false => pieces.extend(key("Tab", other, Press::Take)),
-                }
+                pieces.extend(key("Tab", other, Press::Take));
             }
             if self.may_add_speech() {
                 pieces.push(told(BETWEEN, How::Quiet));

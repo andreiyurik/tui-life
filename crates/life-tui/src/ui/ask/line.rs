@@ -102,10 +102,11 @@ impl Ui {
                 input.add_extmark(start..end, ExtmarkOptions::default().atomic().style(style));
             }
         }
-        for place in self.corrected_places() {
+        for (place, is_told_about) in self.places_to_mark() {
             let cells = [place.start, place.end].map(|at| input.buffer().byte_index_to_cell_offset(at));
             if let [Ok(start), Ok(end)] = cells {
-                let style = Style::new().fg(talk.window.color_of_a_mention()).bold().underline();
+                let style = Style::new().fg(talk.window.color_of_a_mention()).bold();
+                let style = if is_told_about { style.underline() } else { style };
                 input.add_extmark(start..end, ExtmarkOptions::default().style(style));
             }
         }

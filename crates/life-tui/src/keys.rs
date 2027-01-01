@@ -483,6 +483,7 @@ pub const SHORTCUTS: &[Shortcut] = &[
 pub enum Asking {
     Send,
     Take,
+    TakeTheOtherName,
     Leave,
     Stop,
     TakeBack,
@@ -500,6 +501,7 @@ pub enum Asking {
 pub const KEYS_OF_THE_WINDOW: &[(Asking, &[&str])] = &[
     (Asking::Send, &["return"]),
     (Asking::Take, &["tab"]),
+    (Asking::TakeTheOtherName, &["ctrl+t"]),
     (Asking::Leave, &["escape"]),
     (Asking::Stop, &["ctrl+c"]),
     (Asking::TakeBack, &["ctrl+z"]),

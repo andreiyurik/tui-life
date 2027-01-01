@@ -6,6 +6,8 @@ use crate::ask::names::{Correction, Names};
 use crate::key_row::{BETWEEN, How, Piece, key, told};
 use std::ops::Range;
 
+const KEY_FOR_THE_OTHER_NAME: &str = "Ctrl+T";
+
 fn added_to(before: &str, now: &str) -> Range<usize> {
     let same = |one: char, other: char| (one == other).then_some(one.len_utf8());
     let kept = |pairs: &mut dyn Iterator<Item = (char, char)>| -> usize {
@@ -87,15 +89,20 @@ impl Ui {
         });
     }
 
-    pub(in crate::ui) fn corrected_places(&self) -> Vec<Range<usize>> {
+    pub(in crate::ui) fn places_to_mark(&self) -> Vec<(Range<usize>, bool)> {
         let corrections = self.0.voice.corrections.borrow();
-        corrections.iter().filter(|one| !one.is_offered).map(|one| one.at.clone()).collect()
+        let marked = corrections.iter().enumerate().filter(|(index, one)| *index == 0 || !one.is_offered);
+        marked.map(|(index, one)| (one.at.clone(), index == 0)).collect()
     }
 
     pub(in crate::ui) fn is_tab_for_a_name(&self) -> bool {
         let talk = &self.0.talk;
-        let is_wanted_by_the_card = talk.is_asking() && talk.window.card.offers_the_whole_text();
-        !is_wanted_by_the_card && !self.0.voice.corrections.borrow().is_empty() && !self.is_voice_arriving()
+        let text = self.asked_text();
+        let is_wanted_elsewhere = talk.window.list.with(|list| !list.is_empty())
+            || (talk.is_asking() && talk.window.card.offers_the_whole_text())
+            || (talk.offers_a_task.get() && !talk.is_asking() && !self.is_partly_saved())
+            || self.understood(&text).is_some();
+        !is_wanted_elsewhere && !self.0.voice.corrections.borrow().is_empty() && !self.is_voice_arriving()
     }
 
     pub(in crate::ui) fn take_the_other_name(&self) {
@@ -104,21 +111,23 @@ impl Ui {
             return;
         }
         let first = corrections.remove(0);
-        let (now, other) =
-            if first.is_offered { (first.heard, first.known) } else { (first.known, first.heard) };
-        let at = first.at;
+        let other = if first.is_offered { &first.known } else { &first.heard };
+        let at = first.at.clone();
         let text = self.0.talk.window.input.text();
-        let longer = other.len() as isize - now.len() as isize;
+        let longer = other.len() as isize - first.now().len() as isize;
         let moved = |place: usize| if place > at.start { place.saturating_add_signed(longer) } else { place };
         let cursor = moved(self.cursor_in_bytes());
         for later in &mut corrections {
             later.at = moved(later.at.start)..moved(later.at.end);
         }
-        if !first.is_offered {
-            self.0.voice.kept_as_heard.borrow_mut().insert(other.clone());
+        let line = format!("{}{other}{}", &text[..at.start], &text[at.end..]);
+        if first.is_offered {
+            let taken = at.start..at.start + first.known.len();
+            corrections.insert(0, Correction { at: taken, is_offered: false, ..first });
+        } else {
+            self.0.voice.kept_as_heard.borrow_mut().insert(first.heard);
         }
         self.0.voice.corrections.replace(corrections);
-        let line = format!("{}{other}{}", &text[..at.start], &text[at.end..]);
         self.write_around_the_cursor(&line, cursor);
         self.hear_the_line();
     }
@@ -130,10 +139,8 @@ impl Ui {
             true => format!("{known}, from your Life"),
             false => format!("keep \"{heard}\", as heard"),
         };
-        let mut pieces = match self.is_tab_for_a_name() {
-            true => key("Tab", &does, Press::OtherName).to_vec(),
-            false => vec![Piece { text: does, how: How::Quiet, press: Some(Press::OtherName) }],
-        };
+        let name_of_the_key = if self.is_tab_for_a_name() { "Tab" } else { KEY_FOR_THE_OTHER_NAME };
+        let mut pieces = key(name_of_the_key, &does, Press::OtherName).to_vec();
         if !is_offered {
             let why = format!("{known} is in your Life");
             pieces.extend([told(BETWEEN, How::Quiet), told(why, How::Quiet)]);
