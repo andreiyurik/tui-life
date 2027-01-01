@@ -1,4 +1,6 @@
+use crate::before_and_after::BeforeAndAfter;
 use crate::consent::{needs_consent, never_from_an_assistant};
+use crate::describe::before_and_after;
 use crate::outside::{self, Client, IN_THE_CHAT};
 use crate::person::{Answer, Person};
 use jiff::Zoned;
@@ -427,12 +429,6 @@ impl Tools {
         }
     }
 
-    fn tell_saved(&self, client: Client<'_>, told: &[String]) {
-        if let Some(person) = &self.person {
-            person.saved(client.said.unwrap_or_default(), told);
-        }
-    }
-
     fn list(&self, store: &Store, given: &Value) -> Result<String, String> {
         let kind = text(given, "kind").ok_or("list needs a kind")?;
         if schema::kind(kind).is_none() {
@@ -493,10 +489,10 @@ impl Tools {
         if !(self.asks_always)() && !needs_consent(&changes, store) {
             return self.commit(store, client, changes);
         }
-        let told = outside::told_to_an_assistant(&changes, store);
-        let told_to_the_person = outside::told(&changes, store);
+        let shown = before_and_after(&changes, store);
+        let told: Vec<String> = shown.iter().map(BeforeAndAfter::for_an_assistant).collect();
         let answer = person
-            .ask(said.as_deref().unwrap_or_default(), changes, told_to_the_person)
+            .ask(said.as_deref().unwrap_or_default(), changes, shown)
             .map_err(|why| format!("{WINDOW_IS_GONE} ({why})"))?;
         match answer {
             Answer::Saved(references) => Ok(receipt("The person agreed. Saved", &told, &references)),
@@ -509,13 +505,16 @@ impl Tools {
     }
 
     fn commit(&self, store: &mut Store, client: Client<'_>, changes: Vec<Change>) -> Result<String, String> {
-        let told = outside::told_to_an_assistant(&changes, store);
+        let shown = before_and_after(&changes, store);
+        let told: Vec<String> = shown.iter().map(BeforeAndAfter::for_an_assistant).collect();
         let references = store
             .commit_from(Author::Llm, Some(client.origin()), |_| {
                 self.must_be_wanted(client).map(|()| changes)
             })
             .map_err(|error| error.to_string())?;
-        self.tell_saved(client, &told);
+        if let Some(person) = &self.person {
+            person.saved(client.said.unwrap_or_default(), &shown);
+        }
         let undo = store.undo_word().unwrap_or_default();
         Ok(format!("{}\nUndo: {undo}", receipt("Saved", &told, &references)))
     }
@@ -528,7 +527,9 @@ impl Tools {
         let is_wanted = || self.must_be_wanted(client);
         let told = outside::undo_own(store, word, client, self.person.is_none(), now, is_wanted);
         let told = format!("Took back: {}", told.map_err(|error| error.to_string())?);
-        self.tell_saved(client, std::slice::from_ref(&told));
+        if let Some(person) = &self.person {
+            person.took_back(client.said.unwrap_or_default(), &told);
+        }
         Ok(told)
     }
 }

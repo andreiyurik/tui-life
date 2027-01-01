@@ -455,19 +455,19 @@ fn a_long_one_begins_with_a_sum_and_scrolls() {
     stage.settle();
     assert!(stage.shows("Save these 31 changes?"));
     let sum = stage.line_with("30 expenses");
-    assert!(sum.contains("New: 30 expenses, 120 USD") && sum.contains("remove: 1 task"), "{sum}");
-    assert!(stage.shows("more lines below") && !stage.shows("Remove task"));
+    assert!(sum.contains("new: 30 expenses, 120 USD") && sum.contains("Delete: 1 task"), "{sum}");
+    assert!(stage.shows("more lines below") && !stage.shows("Delete task"));
     stage.press(&["j"; 40]);
-    assert!(stage.shows("Remove task") && stage.shows("the end"), "{}", stage.app.text());
+    assert!(stage.shows("Delete task") && stage.shows("the end"), "{}", stage.app.text());
     stage.press(&["k"]);
     assert!(stage.shows("1 more line below") && stage.shows(" above"));
     stage.press(&["g"]);
-    assert!(!stage.shows(" above") && !stage.shows("Remove task"));
+    assert!(!stage.shows(" above") && !stage.shows("Delete task"));
     stage.press(&["G"]);
-    assert!(stage.shows("Remove task") && stage.shows("the end"));
+    assert!(stage.shows("Delete task") && stage.shows("the end"));
     stage.press(&["home"]);
     stage.press(&["end"]);
-    assert!(stage.shows("Remove task"));
+    assert!(stage.shows("Delete task"));
 }
 
 #[test]

@@ -1,4 +1,5 @@
 use life_core::Change;
+use life_tools::before_and_after::BeforeAndAfter;
 use life_tools::person::{Answer, Person};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -13,8 +14,9 @@ use tempfile::TempDir;
 #[serde(rename_all = "lowercase")]
 pub enum Note {
     Looked(String),
-    Saved { said: String, told: Vec<String> },
-    Asks { said: String, changes: Vec<Change>, told: Vec<String> },
+    Saved { said: String, shown: Vec<BeforeAndAfter> },
+    TookBack { said: String, told: String },
+    Asks { said: String, changes: Vec<Change>, shown: Vec<BeforeAndAfter> },
 }
 
 #[derive(Serialize, Deserialize)]
@@ -118,13 +120,18 @@ impl Person for PersonAtTheDesk {
         let _ = tell(&self.socket, &Call::Tells(Note::Looked(what.to_owned())));
     }
 
-    fn saved(&self, said: &str, told: &[String]) {
-        let note = Note::Saved { said: said.to_owned(), told: told.to_vec() };
+    fn saved(&self, said: &str, shown: &[BeforeAndAfter]) {
+        let note = Note::Saved { said: said.to_owned(), shown: shown.to_vec() };
         let _ = tell(&self.socket, &Call::Tells(note));
     }
 
-    fn ask(&self, said: &str, changes: Vec<Change>, told: Vec<String>) -> Result<Answer, String> {
-        let note = Note::Asks { said: said.to_owned(), changes, told };
+    fn took_back(&self, said: &str, told: &str) {
+        let note = Note::TookBack { said: said.to_owned(), told: told.to_owned() };
+        let _ = tell(&self.socket, &Call::Tells(note));
+    }
+
+    fn ask(&self, said: &str, changes: Vec<Change>, shown: Vec<BeforeAndAfter>) -> Result<Answer, String> {
+        let note = Note::Asks { said: said.to_owned(), changes, shown };
         ask(&self.socket, note).map_err(|error| error.to_string())
     }
 }

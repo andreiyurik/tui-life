@@ -4,7 +4,6 @@ use jiff::Timestamp;
 use jiff::civil::Date;
 use life_core::action::one_star_a_day;
 use life_core::caller::Caller;
-use life_core::link;
 use life_core::need::counted;
 use life_core::store::Reverted;
 use life_core::text::{one_line, shortened};
@@ -26,10 +25,6 @@ const MOST_LINES_OF_EACH: usize = 2;
 
 pub fn told(changes: &[Change], store: &Store) -> Vec<String> {
     changes.iter().map(|change| describe(change, store)).collect()
-}
-
-pub fn told_to_an_assistant(changes: &[Change], store: &Store) -> Vec<String> {
-    changes.iter().map(|change| link::told_to_an_assistant(change, &describe(change, store))).collect()
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

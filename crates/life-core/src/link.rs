@@ -99,8 +99,8 @@ pub fn host_of(url: &str) -> Option<String> {
     (!host.is_empty()).then_some(host)
 }
 
-pub fn told_to_an_assistant(change: &Change, told: &str) -> String {
-    if change.kind() == LINK { without_addresses(told) } else { told.to_owned() }
+pub fn told_to_an_assistant(kind: &str, told: &str) -> String {
+    if kind == LINK { without_addresses(told) } else { told.to_owned() }
 }
 
 fn without_addresses(line: &str) -> String {

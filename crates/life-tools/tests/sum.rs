@@ -25,6 +25,6 @@ fn a_long_list_is_summed_by_what_it_does_and_by_currency() {
     ];
     assert_eq!(
         sum_of(&changes, &store),
-        "Change: 1 expense, 9 USD → 8 USD · new: 3 expenses, 3 EUR and 6.50 USD · new: 1 income, 1 000 USD · remove: 2 entries"
+        "Change: 1 expense, 9 USD → 8 USD · delete: 2 entries · new: 3 expenses, 3 EUR and 6.50 USD · new: 1 income, 1 000 USD"
     );
 }

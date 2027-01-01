@@ -424,6 +424,60 @@ fn a_proposal_that_arrives_while_the_person_is_on_the_page_calls_them_back() {
     assert_eq!(stage.count("transaction"), before + 1);
 }
 
+fn change_the_coffee(text: &str, voice: &mut Voice) {
+    let change = text.rsplit("change ").next().unwrap();
+    let changes = json!({ "changes": [serde_json::from_str::<Value>(change).unwrap()] });
+    let told = voice.tools.call("change", &changes);
+    voice.say(&told.unwrap_or_else(|problem| problem));
+}
+
+fn save_a_coffee(stage: &Stage) -> String {
+    let coffee = life_core::fields! {
+        "type": "expense", "text": "Flat white", "amount": "9", "currency": "USD",
+        "day": "2026-12-27", "category": "food",
+    };
+    let change = life_core::Change::create("transaction", coffee);
+    stage.store().commit(Author::Me, vec![change]).unwrap()[0].clone()
+}
+
+#[test]
+fn the_card_shows_what_it_was_and_what_it_becomes_and_asks_again_when_that_changed() {
+    let stage = Stage::new(150, 44, change_the_coffee);
+    let coffee = save_a_coffee(&stage);
+    let amount = |stage: &Stage| {
+        stage.store().record("transaction", &coffee).unwrap().fields["amount"].as_str().unwrap().to_owned()
+    };
+    stage.press(&["c"]);
+    stage.ask(&format!(
+        "change {}",
+        json!({ "do": "set", "kind": "transaction", "ref": coffee, "fields": { "amount": "900" } })
+    ));
+    stage.wait_for_a_proposal();
+    stage.must_show(&["Save this?", "Expense Flat white", "amount: 9 USD → 900 USD", "Enter save"]);
+    let other = life_core::Change::set("transaction", &coffee, life_core::fields! { "amount": "12" });
+    stage.store().commit(Author::Me, vec![other]).unwrap();
+    stage.press(&["enter"]);
+    stage.must_show(&["It changed while you looked", "amount: 12 USD → 900 USD"]);
+    assert_eq!(amount(&stage), "12");
+    stage.press(&["enter"]);
+    stage.wait_for_the_end();
+    assert_eq!(amount(&stage), "900");
+}
+
+#[test]
+fn a_deletion_is_called_a_deletion_on_the_card() {
+    let stage = Stage::new(150, 44, change_the_coffee);
+    let coffee = save_a_coffee(&stage);
+    stage.press(&["c"]);
+    stage.ask(&format!("change {}", json!({ "do": "drop", "kind": "transaction", "ref": coffee })));
+    stage.wait_for_a_proposal();
+    stage.must_show(&["Delete this?", "Delete expense: Flat white", "Enter delete", "Esc keep"]);
+    assert!(!stage.shows("Save this?") && !stage.shows("Enter save"));
+    stage.press(&["enter"]);
+    stage.wait_for_the_end();
+    assert!(stage.store().record("transaction", &coffee).is_none());
+}
+
 #[test]
 fn a_running_answer_can_be_stopped() {
     let stage = Stage::new(150, 44, never_end);

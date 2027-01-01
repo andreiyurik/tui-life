@@ -4,6 +4,7 @@ use life_agent::server::serve;
 use life_core::location::Location;
 use life_core::waiting::{Answer as Decided, Answered, Question, Waiting};
 use life_core::{Author, Change, Store};
+use life_tools::before_and_after::BeforeAndAfter;
 use life_tools::person::{Answer, Person};
 use life_tools::tools::Tools;
 use serde_json::{Value, json};
@@ -37,10 +38,12 @@ impl Person for StubPerson {
 
     fn looked(&self, _: &str) {}
 
-    fn saved(&self, _: &str, _: &[String]) {}
+    fn saved(&self, _: &str, _: &[BeforeAndAfter]) {}
 
-    fn ask(&self, _: &str, changes: Vec<Change>, told: Vec<String>) -> Result<Answer, String> {
-        Ok(answer(self.says, &self.folder, &self.asked, changes, told))
+    fn took_back(&self, _: &str, _: &str) {}
+
+    fn ask(&self, _: &str, changes: Vec<Change>, shown: Vec<BeforeAndAfter>) -> Result<Answer, String> {
+        Ok(answer(self.says, &self.folder, &self.asked, changes, &shown))
     }
 }
 
@@ -50,7 +53,14 @@ struct Outcome {
     asked: Vec<(Vec<Value>, Vec<String>)>,
 }
 
-fn answer(says: Says, folder: &Path, asked: &Asked, changes: Vec<Change>, told: Vec<String>) -> Answer {
+fn answer(
+    says: Says,
+    folder: &Path,
+    asked: &Asked,
+    changes: Vec<Change>,
+    shown: &[BeforeAndAfter],
+) -> Answer {
+    let told = shown.iter().map(BeforeAndAfter::in_one_line).collect();
     asked.lock().unwrap().push((changes.clone(), told));
     if says == Says::No {
         return Answer::Refused(WHY_NOT.to_owned());
@@ -111,8 +121,8 @@ fn through_the_socket(says: Says) -> Outcome {
     let (folder, asked) = (TempDir::new().unwrap(), Asked::default());
     let (root, heard) = (folder.path().to_owned(), asked.clone());
     let desk = Desk::open(move |note, reply| {
-        if let Note::Asks { changes, told, .. } = note {
-            reply.send(&answer(says, &root, &heard, changes, told)).unwrap();
+        if let Note::Asks { changes, shown, .. } = note {
+            reply.send(&answer(says, &root, &heard, changes, &shown)).unwrap();
         }
     })
     .unwrap();
