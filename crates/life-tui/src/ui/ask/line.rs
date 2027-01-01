@@ -18,6 +18,7 @@ impl Ui {
         talk.typed.borrow_mut().follow(&text);
         if text.trim().is_empty() {
             talk.offers_a_task.set(false);
+            self.forget_what_was_returned();
         }
         self.mark_mentions();
         self.suggest_in_the_window();
@@ -35,7 +36,7 @@ impl Ui {
     pub(in crate::ui) fn keep_the_line(&self) {
         let talk = &self.0.talk;
         talk.turn_of_the_draft.update(|turn| turn + 1);
-        let kept = talk.typed.borrow().keep_draft(&talk.window.input.text());
+        let kept = talk.typed.borrow_mut().keep_draft(&talk.window.input.text());
         if let Err(error) = kept {
             talk.window.tell(&format!("Could not keep what you typed: {error}"), Tone::Problem);
         }

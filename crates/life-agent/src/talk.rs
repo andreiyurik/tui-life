@@ -1,5 +1,6 @@
 pub mod memory;
 pub mod queue;
+pub mod repeat;
 pub mod typed;
 pub mod undoing;
 
@@ -8,8 +9,8 @@ use life_core::Result;
 use life_core::caller::Caller;
 use life_core::guide;
 use life_tools::before_and_after::BeforeAndAfter;
-use memory::{Exchange, Memory};
-use queue::{Queue, Request};
+use memory::{AtWork, Exchange, Memory};
+use queue::{Mentioned, Queue, Request};
 use std::collections::BTreeSet;
 use std::hash::{BuildHasher, RandomState};
 
@@ -72,7 +73,8 @@ impl Talk {
             answer: String::new(),
             saved: Vec::new(),
             is_finished: false,
-            at_work: None,
+            at_work: Some(AtWork::on(request.mentioned)),
+            is_forgotten: false,
         });
         let parts = [before, Some(request.whereabouts), topic, Some(request.message)];
         let parts: Vec<String> = parts.into_iter().flatten().filter(|part| !part.is_empty()).collect();
@@ -89,9 +91,12 @@ impl Talk {
         }
     }
 
-    pub fn correct(&mut self, words: &str) {
+    pub fn correct(&mut self, words: &str, mentioned: Vec<Mentioned>) {
         if let Some(exchange) = self.exchange_at_work() {
             exchange.you = format!("{}\n{words}", exchange.you);
+            if let Some(at_work) = &mut exchange.at_work {
+                at_work.mentioned.extend(mentioned);
+            }
         }
     }
 
@@ -170,6 +175,7 @@ mod tests {
             message: format!("do {said}"),
             whereabouts: "[It is Sunday]".to_owned(),
             topic,
+            mentioned: Vec::new(),
         }
     }
 
@@ -301,7 +307,7 @@ mod tests {
     fn a_correction_stays_with_the_request_it_corrects() {
         let mut talk = Talk::default();
         prompt(&mut talk, "one");
-        talk.correct("it was five");
+        talk.correct("it was five", Vec::new());
         assert_eq!(talk.memory().exchanges()[0].you, "ask one\nit was five");
     }
 }

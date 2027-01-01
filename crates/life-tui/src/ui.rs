@@ -622,6 +622,7 @@ impl Ui {
         self.finish_writing();
         self.finish_answer();
         self.keep_the_draft();
+        self.keep_the_line();
         self.show_sign_of_life();
     }
 

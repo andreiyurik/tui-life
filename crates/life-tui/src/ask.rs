@@ -2,8 +2,8 @@ pub mod mention;
 mod turn;
 
 use crate::canvas::{Area, Canvas, Ink};
-use crate::card::ChangeCard;
-use crate::key_row::{How, KeyRow, Piece, Presses, told};
+use crate::card::{ChangeCard, Purpose};
+use crate::key_row::{KeyRow, Piece, Presses};
 use crate::suggestions::SuggestionList;
 use crate::theme::Palette;
 use life_core::complete::Completion;
@@ -17,6 +17,8 @@ use turn::Turn;
 pub use turn::{Tone, Undone};
 
 const REVEALED: f32 = 1.0;
+const LONGEST_GAP_AT_THE_END: i32 = 12;
+const ROWS_AROUND_A_PREVIEW: i32 = 5;
 const WIDEST: i32 = 100;
 const BESIDE: i32 = 2;
 const LEAST_FRAMED: (i32, i32) = (60, 17);
@@ -142,7 +144,7 @@ pub struct AskWindow {
     pub input: Textarea,
     pub list: Custom<SuggestionList>,
     gap_below: Text,
-    understood: Custom<KeyRow<Press>>,
+    pub preview: ChangeCard,
     hints: Custom<KeyRow<Press>>,
     tips: View,
     turns: RefCell<Vec<Turn>>,
@@ -185,7 +187,7 @@ impl AskWindow {
             body: View::new(app).column().min_height(0).shrink(1.0),
             talk: ScrollBox::new(app).shrink(1.0).min_height(0).height(0).sticky(true).focusable(false),
             stack: View::new(app).column().shrink(0.0).gap(1),
-            card: ChangeCard::new(app, palette),
+            card: ChangeCard::new(app, palette, Purpose::ToAgree),
             waiting: View::new(app).column().shrink(0.0).margin_edge(Edge::Top, 1).visible(false),
             gap: gap().visible(false),
             line: View::new(app).row().shrink(0.0),
@@ -193,7 +195,7 @@ impl AskWindow {
             input: Textarea::new(app).grow(1.0).basis(0).max_height(MOST_INPUT_ROWS).scroll_margin(0.0),
             list: Custom::new(app, SuggestionList::new(palette)).shrink(0.0).visible(false),
             gap_below: gap(),
-            understood: Custom::new(app, KeyRow::new(palette)).height(1).shrink(0.0).visible(false),
+            preview: ChangeCard::new(app, palette, Purpose::Understood),
             hints: Custom::new(app, KeyRow::new(palette)).height(1).shrink(0.0),
             tips: View::new(app).column().shrink(0.0).margin_edge(Edge::Top, 1),
             turns: RefCell::default(),
@@ -210,7 +212,7 @@ impl AskWindow {
             .child(&window.line)
             .child(&window.list)
             .child(&window.gap_below)
-            .child(&window.understood)
+            .child(window.preview.view())
             .child(&window.hints)
             .child(&window.tips);
         window.panel.child(&window.frame).child(&window.body);
@@ -235,6 +237,7 @@ impl AskWindow {
         let (wide, tall, sides, above) = match form {
             Form::Framed if down >= ROOMY_FROM => (WIDEST.min(across - 2 * BESIDE), down * 3 / 5, 4, 2),
             Form::Framed => (WIDEST.min(across - 2 * BESIDE), down - 3, 4, 2),
+            Form::Strip if self.preview.is_shown() => (WIDEST.min(across - 2 * BESIDE), down - 3, 4, 1),
             Form::Strip => (WIDEST.min(across - 2 * BESIDE), down * 2 / 5, 4, 1),
             Form::Plain => (across, down, i32::from(across > 30), 0),
         };
@@ -252,6 +255,9 @@ impl AskWindow {
         let look = Look { width: wide - 2 * sides, is_strip: form == Form::Strip, ..before };
         self.look.set(look);
         self.card.place(look.width, if is_framed { tall } else { down });
+        let letters = self.input.text().chars().count() as i32;
+        let rows_of_the_line = letters / (look.width - LONGEST_GAP_AT_THE_END).max(1) + 1;
+        self.preview.fit(look.width, tall - 2 * above - rows_of_the_line - ROWS_AROUND_A_PREVIEW);
         let most = (tall - 2 * above - 4).min(MOST_SUGGESTIONS);
         let rows = self.list.with(|list| list.height_within(most));
         let changed = self.list.is_visible() != (rows > 0);
@@ -275,6 +281,7 @@ impl AskWindow {
         self.hints.visible(has_hints && form != Form::Strip);
         self.gap_below.visible(has_hints && form == Form::Framed);
         self.gap.visible(has_talk && form == Form::Framed);
+        self.preview.view().margin_edge(Edge::Top, u32::from(form == Form::Framed));
         let is_apart = form == Form::Framed && !self.turns.borrow().is_empty();
         self.card.view().margin_edge(Edge::Top, u32::from(is_apart));
         let is_untouched = !has_talk && self.input.text().is_empty();
@@ -302,17 +309,15 @@ impl AskWindow {
         self.show_gaps();
     }
 
-    pub fn show_understood(&self, reading: Option<(&str, &str)>) {
-        let pieces = reading.map(|(kind, words)| {
-            vec![
-                told("Life understood  ", How::Quiet),
-                told(format!("✓ {kind}"), How::Good),
-                told(format!("   {words}"), How::Told),
-            ]
-        });
-        let is_apart = self.frame.with(|frame| frame.form) == Form::Framed;
-        self.understood.visible(pieces.is_some()).margin_edge(Edge::Bottom, u32::from(is_apart));
-        self.understood.update(|row| row.pieces = pieces.unwrap_or_default());
+    pub fn show_preview(&self, shown: Option<&[BeforeAndAfter]>) {
+        self.preview.show_if_new(shown);
+        self.show_gaps();
+    }
+
+    pub fn names_saved_for(&self, saids: &[String]) -> Vec<String> {
+        let turns = self.turns.borrow();
+        let own = turns.iter().filter(|turn| saids.contains(&turn.said));
+        own.flat_map(|turn| turn.saved.iter().map(|change| change.in_two_columns(false).name)).collect()
     }
 
     pub fn color_of_a_mention(&self) -> Color {
@@ -527,9 +532,8 @@ impl AskWindow {
     fn color(&self) {
         let palette = self.palette.get();
         self.frame.update(|frame| frame.palette = palette);
-        for row in [&self.hints, &self.understood] {
-            row.update(|row| row.palette = palette);
-        }
+        self.hints.update(|row| row.palette = palette);
+        self.preview.apply_palette(palette);
         self.prompt.fg(palette.accent.color());
         self.input
             .colors(palette.bright.color(), Color::TRANSPARENT)

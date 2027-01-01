@@ -420,7 +420,8 @@ fn a_plain_line_is_saved_by_life_itself_and_goes_back_by_the_same_key() {
     stage.settle();
     assert!(!stage.shows("Try"));
     stage.must_show(&[
-        "Life understood  ✓ expense   coffee   4.50 USD",
+        "Life understood",
+        "✓ coffee                    new expense   4.50 USD",
         "Enter  save",
         "Tab  ask the assistant instead",
     ]);

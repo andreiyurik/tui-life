@@ -14,6 +14,8 @@ const LEAST_ROWS: i32 = 2;
 const ROWS_ABOVE_THE_CHANGES: i32 = 5;
 const GO_DOWN: &str = "down";
 const GO_TO_THE_UNREAD: &str = "to the unread";
+const ASK_INSTEAD: &str = "ask the assistant instead";
+const LIFE_UNDERSTOOD: &str = "Life understood";
 const OR_SAY_WHY: &str = "or say what is wrong";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -21,10 +23,18 @@ pub enum Pressed {
     Save,
     Refuse,
     ShowWhole,
+    AskInstead,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Purpose {
+    ToAgree,
+    Understood,
 }
 
 struct Inner {
     app: App,
+    purpose: Purpose,
     palette: Cell<Palette>,
     card: View,
     title: Text,
@@ -37,16 +47,18 @@ struct Inner {
     is_whole: Cell<bool>,
     rows_seen: Cell<i64>,
     reading_since: Cell<Option<Instant>>,
+    drawn_at: Cell<Option<Instant>>,
 }
 
 #[derive(Clone)]
 pub struct ChangeCard(Rc<Inner>);
 
 impl ChangeCard {
-    pub fn new(app: &App, palette: Palette) -> Self {
+    pub fn new(app: &App, palette: Palette, purpose: Purpose) -> Self {
         let row = || Custom::new(app, KeyRow::new(palette)).height(1).shrink(0.0);
         let card = Self(Rc::new(Inner {
             app: app.clone(),
+            purpose,
             palette: Cell::new(palette),
             card: change_rows::card(app, palette).visible(false),
             title: Text::new(app, "").bold().padding_x(1).shrink(0.0),
@@ -59,6 +71,7 @@ impl ChangeCard {
             is_whole: Cell::new(false),
             rows_seen: Cell::new(0),
             reading_since: Cell::new(None),
+            drawn_at: Cell::new(None),
         }));
         let Inner { card: view, title, changes, stack, below, answers, .. } = &*card.0;
         changes.add(stack);
@@ -98,12 +111,39 @@ impl ChangeCard {
         self.look_after_the_layout();
     }
 
+    pub fn fit(&self, width: i32, room: i32) {
+        if self.0.width.replace(width) != width && self.is_shown() {
+            self.draw();
+        }
+        self.0.changes.max_height(room.max(1) as u32);
+        self.look_after_the_layout();
+    }
+
+    pub fn shows(&self, changes: &[BeforeAndAfter]) -> bool {
+        self.is_shown() && *self.0.shown.borrow() == most_important_first(changes)
+    }
+
+    pub fn show_if_new(&self, changes: Option<&[BeforeAndAfter]>) {
+        let is_the_same = changes.map_or(!self.is_shown(), |changes| self.shows(changes));
+        if !is_the_same {
+            self.show(changes);
+        }
+    }
+
+    pub fn time_until_it_is_drawn(&self) -> Option<Duration> {
+        let passed = self.0.drawn_at.get().map(|drawn| self.0.app.now().duration_since(drawn));
+        AFTER_LAYOUT.checked_sub(passed.unwrap_or_default()).filter(|rest| !rest.is_zero())
+    }
+
     pub fn show(&self, changes: Option<&[BeforeAndAfter]>) {
         self.0.card.visible(changes.is_some());
         self.0.shown.replace(changes.map(most_important_first).unwrap_or_default());
-        self.0.is_whole.set(false);
+        self.0.is_whole.set(self.0.purpose == Purpose::Understood);
         let shown = self.0.shown.borrow();
-        self.0.title.set_text(question_about(&shown)).visible(shown.len() > 1);
+        match self.0.purpose {
+            Purpose::ToAgree => self.0.title.set_text(question_about(&shown)).visible(shown.len() > 1),
+            Purpose::Understood => self.0.title.set_text(LIFE_UNDERSTOOD).visible(true),
+        };
         drop(shown);
         self.draw();
     }
@@ -128,7 +168,11 @@ impl ChangeCard {
     pub fn may_be_saved(&self) -> bool {
         self.note_what_is_on_the_screen();
         let since = self.0.reading_since.get();
-        if since.is_none_or(|since| self.0.app.now().duration_since(since) < TIME_TO_READ) {
+        let enough = match self.0.purpose {
+            Purpose::ToAgree => TIME_TO_READ,
+            Purpose::Understood => Duration::ZERO,
+        };
+        if since.is_none_or(|since| self.0.app.now().duration_since(since) < enough) {
             return false;
         }
         if self.is_read() {
@@ -142,16 +186,21 @@ impl ChangeCard {
 
     fn draw(&self) {
         self.0.stack.clear();
+        let stands = match self.0.purpose {
+            Purpose::ToAgree => Stands::Asked,
+            Purpose::Understood => Stands::Understood,
+        };
         for change in &*self.0.shown.borrow() {
             let (app, palette) = (&self.0.app, self.0.palette.get());
             let (is_whole, width) = (self.0.is_whole.get(), self.0.width.get());
-            self.0.stack.add(&rows_of(app, palette, (change, Stands::Asked), is_whole, width));
+            self.0.stack.add(&rows_of(app, palette, (change, stands), is_whole, width));
         }
         self.read_from_the_top();
     }
 
     fn read_from_the_top(&self) {
         self.0.rows_seen.set(0);
+        self.0.drawn_at.set(Some(self.0.app.now()));
         self.0.reading_since.set(self.is_shown().then(|| self.0.app.now()));
         self.0.changes.scroll_to(0.0, 0.0);
         self.tell_how_far();
@@ -200,11 +249,12 @@ impl ChangeCard {
         if more > 0 {
             below.extend([told(format!("{more} more below"), How::Warn), told("   ", How::Quiet)]);
         }
-        if self.0.is_whole.get() || shown.iter().any(BeforeAndAfter::is_shortened) {
+        let is_offered = self.0.purpose == Purpose::ToAgree;
+        if is_offered && (self.0.is_whole.get() || shown.iter().any(BeforeAndAfter::is_shortened)) {
             let text = if self.0.is_whole.get() { "short text" } else { "whole text" };
             below.extend(key("Tab", text, Pressed::ShowWhole));
         }
-        self.0.below.update(|row| row.pieces = below);
+        self.0.below.visible(is_offered || !below.is_empty()).update(|row| row.pieces = below);
         let (save, refuse) = answers_to(&shown);
         let does = match self.is_read() || self.rows() == 0 {
             true => save,
@@ -213,8 +263,13 @@ impl ChangeCard {
         };
         let mut answers = button("Enter", does, Pressed::Save).to_vec();
         answers.push(told(BETWEEN, How::Quiet));
-        answers.extend(key("Esc", refuse, Pressed::Refuse));
-        answers.extend([told(BETWEEN, How::Quiet), told(OR_SAY_WHY, How::Quiet)]);
+        match self.0.purpose {
+            Purpose::ToAgree => {
+                answers.extend(key("Esc", refuse, Pressed::Refuse));
+                answers.extend([told(BETWEEN, How::Quiet), told(OR_SAY_WHY, How::Quiet)]);
+            }
+            Purpose::Understood => answers.extend(key("Tab", ASK_INSTEAD, Pressed::AskInstead)),
+        }
         self.0.answers.update(|row| row.pieces = answers);
     }
 
@@ -222,7 +277,8 @@ impl ChangeCard {
         let (own, paper) = (&self.0, paper_of_a_card(palette));
         own.palette.set(palette);
         let on_card = palette.on_paper(paper);
-        own.card.bg(paper.color()).border_color(on_card.warn.color());
+        let edge = if own.purpose == Purpose::ToAgree { on_card.warn } else { on_card.accent };
+        own.card.bg(paper.color()).border_color(edge.color());
         own.title.fg(on_card.accent.color());
         for row in [&own.below, &own.answers] {
             row.update(|row| row.palette = on_card);
