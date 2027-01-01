@@ -183,6 +183,54 @@ fn what_an_assistant_took_back_for_a_request_is_brought_back_with_it() {
     assert_eq!(value(&store, "dentist", "day"), Some(json!(TODAY)));
 }
 
+fn undo_by_the_assistant(store: &mut Store, said: &str) {
+    let origin = Some(Origin::of("the assistant in Life").said_in(Some(said)));
+    store.undo_from(Author::Llm, origin, |_| Ok(())).unwrap();
+}
+
+#[test]
+fn what_a_request_saved_and_took_back_itself_does_not_come_back_with_its_undo() {
+    let Home { folder: _folder, mut store } = home();
+    let before = all_of(&store);
+    save(&mut store, "one", vec![task("wrong")]);
+    undo_by_the_assistant(&mut store, "one");
+    save(&mut store, "one", vec![task("right")]);
+    let after = all_of(&store);
+    assert_eq!(store.undo_said("one").unwrap().told(), "Taken back: right");
+    assert_eq!(all_of(&store), before);
+    assert_eq!(store.redo_said("one").unwrap().told(), "Done again: right");
+    assert_eq!(all_of(&store), after);
+    save(&mut store, "two", vec![set("walk", fields! { "minutes": 30 })]);
+    undo_by_the_assistant(&mut store, "two");
+    store.redo(Author::Llm).unwrap();
+    assert_eq!(value(&store, "walk", "minutes"), Some(json!(30)));
+    assert_eq!(store.undo_said("two").unwrap().told(), "Taken back: walk");
+    assert_eq!(all_of(&store), after);
+}
+
+#[test]
+fn a_request_taken_back_on_two_devices_comes_again_once() {
+    let Home { folder, mut store } = home();
+    save(&mut store, "one", vec![task("lunch")]);
+    let other = TempDir::new().unwrap();
+    for name in ["desktop", "laptop"] {
+        let (from, to) = (folder.path().join("events").join(name), other.path().join("events").join(name));
+        fs::create_dir_all(&to).unwrap();
+        for file in fs::read_dir(&from).into_iter().flatten().map(Result::unwrap) {
+            fs::copy(file.path(), to.join(file.file_name())).unwrap();
+        }
+    }
+    open(other.path(), "laptop").undo_said("one").unwrap();
+    store.undo_said("one").unwrap();
+    let to = folder.path().join("events/laptop");
+    fs::create_dir_all(&to).unwrap();
+    for file in fs::read_dir(other.path().join("events/laptop")).unwrap().map(Result::unwrap) {
+        fs::copy(file.path(), to.join(file.file_name())).unwrap();
+    }
+    assert_eq!(store.redo_said("one").unwrap().told(), "Done again: lunch");
+    assert!(store.record("entry", "lunch").is_some());
+}
+
 #[test]
 fn one_undo_on_a_page_still_takes_back_one_save() {
     let Home { folder: _folder, mut store } = home();
@@ -233,12 +281,15 @@ fn a_life_that_knows_no_requests_still_reads_every_line() {
 const NAMES: [&str; 3] = ["a", "b", "c"];
 const FIELDS: [&str; 2] = ["minutes", "details"];
 
+type Write = (usize, Option<usize>, Option<i64>);
+
 struct Save {
     said: Option<usize>,
     is_mine: bool,
     is_from_the_page: bool,
-    writes: Vec<(usize, Option<usize>, Option<i64>)>,
+    writes: Vec<Write>,
     is_alive: bool,
+    undoes: Option<usize>,
 }
 
 #[derive(Default)]
@@ -248,13 +299,34 @@ struct Model {
 }
 
 impl Model {
+    fn lives(&self, at: usize) -> bool {
+        let is_undone = self.saves.iter().any(|undo| undo.undoes == Some(at) && undo.is_alive);
+        self.saves[at].is_alive && !is_undone
+    }
+
+    fn living(&self, from: usize) -> impl DoubleEndedIterator<Item = &Save> {
+        (from..self.saves.len()).filter(|at| self.lives(*at)).map(|at| &self.saves[at])
+    }
+
+    fn writes_of(&self, at: usize) -> Vec<Write> {
+        let own = self.saves[at].undoes.unwrap_or(at);
+        let is_an_edit = |name: usize| {
+            let before = (0..own).rev().filter(|at| self.lives(*at));
+            let mut before = before.flat_map(|at| &self.saves[at].writes);
+            before.find(|(known, ..)| *known == name).is_some_and(|write| !matches!(write, (_, None, None)))
+        };
+        let whole_unless_an_edit =
+            |(name, field, value): &Write| (*name, field.filter(|_| is_an_edit(*name)), *value);
+        self.saves[own].writes.iter().map(whole_unless_an_edit).collect()
+    }
+
     fn records(&self) -> BTreeMap<usize, BTreeMap<usize, i64>> {
         self.records_if_whole().expect("every change has its record")
     }
 
     fn records_if_whole(&self) -> Option<BTreeMap<usize, BTreeMap<usize, i64>>> {
         let mut records: BTreeMap<usize, BTreeMap<usize, i64>> = BTreeMap::new();
-        for save in self.saves.iter().filter(|save| save.is_alive) {
+        for save in self.living(0) {
             for (name, field, value) in &save.writes {
                 match (field, value) {
                     (None, None) => {
@@ -275,8 +347,13 @@ impl Model {
         Some(records)
     }
 
+    fn last_on_the_page(&self) -> Option<usize> {
+        let last = (0..self.saves.len()).rfind(|at| self.saves[*at].is_from_the_page && self.lives(*at))?;
+        self.is_in_the_way(last).is_none().then_some(last)
+    }
+
     fn is_in_the_way(&self, at: usize) -> Option<WhyItStays> {
-        let own = &self.saves[at].writes;
+        let own = self.writes_of(at);
         let overlaps = |save: &&Save| {
             save.writes.iter().any(|(name, field, _)| {
                 own.iter().any(|(own_name, own_field, _)| {
@@ -284,20 +361,25 @@ impl Model {
                 })
             })
         };
-        let later = self.saves[at + 1..].iter().rev().filter(|save| save.is_alive).find(overlaps)?;
+        let later = self.living(at + 1).rev().find(overlaps)?;
         Some(if later.is_mine { WhyItStays::ChangedByThePerson } else { WhyItStays::ChangedByAnAssistant })
     }
 
     fn take_back(&mut self, said: usize) -> (usize, Vec<WhyItStays>) {
         let (mut changed, mut stays) = (0, Vec::new());
         for at in (0..self.saves.len()).rev() {
-            if self.saves[at].said != Some(said) || !self.saves[at].is_alive {
+            if self.saves[at].said != Some(said) || !self.lives(at) {
                 continue;
             }
             match self.is_in_the_way(at) {
                 Some(why) => stays.push(why),
                 None => {
                     self.saves[at].is_alive = false;
+                    if self.records_if_whole().is_none() {
+                        self.saves[at].is_alive = true;
+                        stays.push(WhyItStays::NeededByAnother);
+                        continue;
+                    }
                     self.taken_back.push((at, self.saves.len()));
                     changed += 1;
                 }
@@ -313,8 +395,8 @@ impl Model {
                 self.taken_back.push((at, when));
                 continue;
             }
-            let own = self.saves[at].writes.clone();
-            let is_changed_since = self.saves[when..].iter().filter(|save| save.is_alive).any(|save| {
+            let own = self.writes_of(at);
+            let is_changed_since = self.living(when).any(|save| {
                 save.writes.iter().any(|(name, field, _)| {
                     own.iter().any(|(own_name, own_field, _)| {
                         name == own_name && (field.is_none() || own_field.is_none() || field == own_field)
@@ -335,7 +417,7 @@ impl Model {
     }
 }
 
-fn change_of((name, field, value): &(usize, Option<usize>, Option<i64>)) -> Change {
+fn change_of((name, field, value): &Write) -> Change {
     let value_of = |field: usize, value: Option<i64>| match (field, value) {
         (_, None) => Value::Null,
         (0, Some(value)) => json!(value),
@@ -369,7 +451,7 @@ fn taking_back_and_doing_again_follow_a_simple_model_in_any_order() {
         let mut model = Model::default();
         for step in 0..40 {
             let place = format!("start {start}, step {step}");
-            match random(10) {
+            match random(12) {
                 0 | 1 => {
                     let said = random(3);
                     let (changed, stays) = model.take_back(said);
@@ -384,17 +466,33 @@ fn taking_back_and_doing_again_follow_a_simple_model_in_any_order() {
                     assert_eq!((told.changed.len(), told.stays.len()), expected, "{place}");
                 }
                 3 => {
-                    let own = |save: &Save| save.is_from_the_page && save.is_alive;
-                    let last = model.saves.iter().rposition(own);
-                    let is_last = last.is_some_and(|at| model.is_in_the_way(at).is_none());
-                    if let Some(at) = last.filter(|_| is_last) {
+                    if let Some(at) = model.last_on_the_page() {
                         desktop.undo(Author::Me).unwrap();
                         model.saves[at].is_alive = false;
                     }
                 }
+                4 | 5 => {
+                    let Some(at) = model.last_on_the_page() else { continue };
+                    let said = random(3);
+                    undo_by_the_assistant(&mut desktop, &said.to_string());
+                    if random(3) == 0 {
+                        desktop.redo(Author::Llm).unwrap();
+                    } else if model.saves[at].said == Some(said) {
+                        model.saves[at].is_alive = false;
+                    } else {
+                        model.saves.push(Save {
+                            said: Some(said),
+                            is_mine: false,
+                            is_from_the_page: false,
+                            writes: Vec::new(),
+                            is_alive: true,
+                            undoes: Some(at),
+                        });
+                    }
+                }
                 _ => {
                     let who = random(5);
-                    let mut writes: Vec<(usize, Option<usize>, Option<i64>)> = Vec::new();
+                    let mut writes: Vec<Write> = Vec::new();
                     let records = model.records();
                     for name in 0..NAMES.len() {
                         if random(2) == 0 {
@@ -427,6 +525,7 @@ fn taking_back_and_doing_again_follow_a_simple_model_in_any_order() {
                         is_from_the_page,
                         writes,
                         is_alive: true,
+                        undoes: None,
                     });
                 }
             }
