@@ -1,12 +1,13 @@
 use crate::error::{Error, Result};
+use crate::location::{private_file, private_folder};
 use crate::parcel::in_hex;
 use serde::de::{DeserializeOwned, IgnoredAny};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
-use std::fs::{self, DirBuilder, File, OpenOptions};
+use std::fs::{self, DirBuilder, File};
 use std::io::{ErrorKind, Read, Write};
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 
 const UNFINISHED: &str = "unfinished";
@@ -55,10 +56,6 @@ fn hidden(place: &Path, name: &str, state: &str) -> PathBuf {
     place.join(format!(".{name}.{state}"))
 }
 
-pub(crate) fn private_folder(folder: &Path) -> Result<()> {
-    DirBuilder::new().recursive(true).mode(0o700).create(folder).map_err(Error::io(folder))
-}
-
 pub(crate) fn remember_on_disk(folder: &Path) -> Result<()> {
     match File::open(folder).and_then(|folder| folder.sync_all()) {
         Err(error) if !matches!(error.kind(), ErrorKind::InvalidInput | ErrorKind::Unsupported) => {
@@ -82,10 +79,6 @@ fn poured(mut from: impl Read, source: &Path, mut into: impl Write, target: &Pat
         bytes += count as u64;
     }
     Ok(Print { bytes, sha256: in_hex(&hash.finalize()) })
-}
-
-fn private_file(path: &Path) -> std::io::Result<File> {
-    OpenOptions::new().create(true).truncate(true).write(true).mode(0o600).open(path)
 }
 
 impl Draft {
