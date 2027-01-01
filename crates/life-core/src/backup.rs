@@ -1,8 +1,9 @@
 use crate::error::{Error, Result};
 use crate::files::from_home as told;
+use crate::location::private_folder;
 use crate::location::{locked, own_folder};
 use crate::parcel::changes_held;
-use crate::sealed::{self, Draft, Kind, Sealed, private_folder};
+use crate::sealed::{self, Draft, Kind, Sealed};
 use crate::store::Store;
 use jiff::civil::Date;
 use jiff::tz::TimeZone;

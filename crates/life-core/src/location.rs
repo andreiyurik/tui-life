@@ -1,7 +1,9 @@
 use crate::clock::{device_name_from, is_device_name};
 use crate::error::{Error, Result};
 use std::env;
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, DirBuilder, File, OpenOptions};
+use std::io::Write;
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
 pub fn own_folder(variable: &str, usual: &str) -> PathBuf {
@@ -21,6 +23,20 @@ pub fn locked(path: &Path) -> Result<File> {
         OpenOptions::new().create(true).truncate(false).write(true).open(path).map_err(Error::io(path))?;
     file.lock().map_err(Error::io(path))?;
     Ok(file)
+}
+
+pub fn private_folder(folder: &Path) -> Result<()> {
+    DirBuilder::new().recursive(true).mode(0o700).create(folder).map_err(Error::io(folder))
+}
+
+pub(crate) fn private_file(path: &Path) -> std::io::Result<File> {
+    OpenOptions::new().create(true).truncate(true).write(true).mode(0o600).open(path)
+}
+
+pub fn replace_private_file(folder: &Path, name: &str, text: &str) -> Result<()> {
+    let (path, fresh) = (folder.join(name), folder.join(format!(".{name}.new")));
+    let written = private_file(&fresh).and_then(|mut file| file.write_all(text.as_bytes()));
+    written.and_then(|()| fs::rename(&fresh, &path)).map_err(Error::io(&path))
 }
 
 pub(crate) fn replace_file(folder: &Path, name: &str, text: &str) -> Result<()> {
