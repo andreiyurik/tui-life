@@ -184,19 +184,29 @@ impl<'c, 'p> Canvas<'c, 'p> {
         }
     }
 
-    pub fn dim(&mut self, area: Area, bright: &[Area]) {
-        const KEPT: f32 = 0.45;
-        let Rgb(red, green, blue) = self.palette.base;
-        let toward = |channel: u8| f32::from(channel) / 255.0 * (1.0 - KEPT);
-        let matrix = ColorMatrix {
+    fn mixed_with(Rgb(red, green, blue): Rgb, kept: f32) -> ColorMatrix {
+        let toward = |channel: u8| f32::from(channel) / 255.0 * (1.0 - kept);
+        ColorMatrix {
             rows: [
-                [KEPT, 0.0, 0.0, toward(red)],
-                [0.0, KEPT, 0.0, toward(green)],
-                [0.0, 0.0, KEPT, toward(blue)],
+                [kept, 0.0, 0.0, toward(red)],
+                [0.0, kept, 0.0, toward(green)],
+                [0.0, 0.0, kept, toward(blue)],
                 [0.0, 0.0, 0.0, 1.0],
             ],
             ..ColorMatrix::IDENTITY
-        };
+        }
+    }
+
+    pub fn light(&mut self, area: Area, ink: Rgb, strength: f32) {
+        let matrix = Self::mixed_with(ink, 1.0 - strength);
+        for y in area.y..area.bottom() {
+            self.painter.color_matrix(area.x, y, area.width.max(0) as u32, 1, &matrix);
+        }
+    }
+
+    pub fn dim(&mut self, area: Area, bright: &[Area]) {
+        const KEPT: f32 = 0.45;
+        let matrix = Self::mixed_with(self.palette.base, KEPT);
         for y in area.y..area.bottom() {
             let mut x = area.x;
             while x < area.right() {

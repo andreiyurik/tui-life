@@ -1,3 +1,6 @@
+mod line;
+mod own;
+
 use super::Ui;
 use crate::ask::{Form, Press, Tone, form_in};
 use crate::card::Pressed;
@@ -75,11 +78,7 @@ impl Ui {
             }
         });
         let ui = self.clone();
-        window.input.on_change(move |_, _| {
-            ui.0.talk.tip.set(None);
-            ui.suggest_in_the_window();
-            ui.show_hints();
-        });
+        window.input.on_change(move |_, _| ui.hear_the_line());
         let ui = self.clone();
         window.panel.on_mouse(move |_, event| {
             if event.kind == MouseEventKind::Down(MouseButton::Left) && ui.0.talk.is_open.get() {
@@ -99,6 +98,10 @@ impl Ui {
             }
         });
         self.listen_to_the_assistant();
+        let draft = self.0.talk.typed.borrow().draft();
+        if !draft.is_empty() {
+            self.write_in_the_line(&draft);
+        }
         self.tell_what_was_cut_off();
         self.show_hints();
     }
@@ -116,6 +119,8 @@ impl Ui {
             Press::Steps(turn) => window.show_steps(turn),
             Press::TakeFromTheQueue(said) => self.take_from_the_queue(Some(&said)),
             Press::Commands => self.write_in_the_line("/"),
+            Press::Mention => self.write_in_the_line("@"),
+            Press::Take => self.take_the_other_way(window.input.text().trim()),
             Press::Try(tip) => self.write_in_the_line(tips_on(self.page())[tip]),
         }
     }
@@ -146,6 +151,7 @@ impl Ui {
     pub(super) fn close_the_window(&self) {
         let talk = &self.0.talk;
         talk.is_open.set(false);
+        self.keep_the_line();
         talk.window.panel.visible(false);
         self.show_the_sign();
         self.0.app.blur();
@@ -244,12 +250,13 @@ impl Ui {
             },
             Asking::Take if has_choice => self.accept_in_the_window(),
             Asking::Take if talk.is_asking() => window.card.show_whole_or_short(),
-            Asking::Take => {}
+            Asking::Take => self.take_the_other_way(text.trim()),
             Asking::Down if has_choice => window.list.update(|list| list.step(1)),
             Asking::Up if has_choice => window.list.update(|list| list.step(-1)),
             Asking::Down if has_tips => self.step_through_tips(1),
-            Asking::Up if has_tips => self.step_through_tips(-1),
-            Asking::Down | Asking::Up => return false,
+            Asking::Up if talk.tip.get().is_some() => self.step_through_tips(-1),
+            Asking::Down => return self.walk_through_lines(1),
+            Asking::Up => return self.walk_through_lines(-1),
             Asking::TakeBack => self.step_through_requests(false),
             Asking::DoAgain => self.step_through_requests(true),
             Asking::ShowSteps => window.show_last_steps(),
@@ -261,32 +268,24 @@ impl Ui {
     }
 
     fn step_through_tips(&self, by: isize) {
-        let count = TIPS.len() as isize;
-        let at = self.0.talk.tip.get().map(|at| at as isize);
-        let next = at.map_or(if by > 0 { 0 } else { count - 1 }, |at| (at + by).rem_euclid(count));
-        self.0.talk.tip.set(Some(next as usize));
+        let next = self.0.talk.tip.get().map_or(Some(0), |at| at.checked_add_signed(by));
+        self.0.talk.tip.set(next.map(|next| next.min(TIPS.len() - 1)));
         self.show_hints();
     }
 
-    pub(super) fn write_in_the_line(&self, text: &str) {
-        self.0.talk.window.input.set_text(text).perform(EditorAction::BufferEnd);
-        self.suggest_in_the_window();
-        self.show_hints();
-    }
-
-    pub(super) fn suggest_in_the_window(&self) {
-        let talk = &self.0.talk;
-        let completion = orders::suggest(&talk.window.input.text(), talk.models.borrow().as_ref());
-        talk.window.offer(completion);
-        self.place_the_window();
-    }
-
-    fn accept_in_the_window(&self) {
-        let window = &self.0.talk.window;
-        let text = window.input.text();
-        if let Some(completed) = window.list.with(|list| list.accepted(&text)) {
-            self.write_in_the_line(&completed);
+    fn take_the_other_way(&self, text: &str) {
+        if self.understood(text).is_some() {
+            self.ask_the_assistant(text);
+        } else if self.0.talk.offers_a_task.get() && !text.is_empty() {
+            self.save_as_a_task(text);
         }
+    }
+
+    fn ask_the_assistant(&self, text: &str) {
+        self.write_in_the_line("");
+        self.keep_the_line();
+        self.keep_as_said(text);
+        self.send(text, &self.with_refs(text));
     }
 
     fn submit_in_the_window(&self) {
@@ -301,13 +300,21 @@ impl Ui {
             talk.window.show_hints(vec![told("No such command. Type / to see them all", How::Warn)], "");
             return;
         }
-        self.write_in_the_line("");
-        match order {
-            None if talk.is_asking() => {
-                self.correct_the_request(text);
-                self.refuse(text);
+        if order.is_none() && !talk.is_asking() {
+            match self.understood(text) {
+                Some(capture) => self.save_as_understood(text, capture),
+                None => self.ask_the_assistant(text),
             }
-            None => self.send(text, text),
+            return;
+        }
+        self.write_in_the_line("");
+        self.keep_the_line();
+        match order {
+            None => {
+                self.keep_as_said(text);
+                self.correct_the_request(text);
+                self.refuse(&self.with_refs(text));
+            }
             Some(Order::Ask(message)) => self.send(text, message),
             Some(Order::StartAgain) => {
                 self.start_again();
@@ -342,6 +349,10 @@ impl Ui {
         let talk = &self.0.talk;
         let text = talk.window.input.text();
         let is_asking = talk.is_asking();
+        let understood = self.understood(&text);
+        let reading =
+            understood.as_ref().map(|capture| (capture.kind.name(), self.told_as_understood(capture)));
+        talk.window.show_understood(reading.as_ref().map(|(kind, told)| (*kind, told.as_str())));
         let placeholder = match () {
             () if is_asking => "or type what is wrong",
             () if talk.window.has_turns() => "type the next thing",
@@ -351,14 +362,22 @@ impl Ui {
         if text.trim().is_empty() {
             if !is_asking {
                 pieces.extend(key("/", "commands", Press::Commands));
+                pieces.push(told(BETWEEN, How::Quiet));
+                pieces.extend(key("@", "mention", Press::Mention));
             }
         } else {
-            let does = match orders::read(&text) {
-                Some(_) => "do it",
-                None if is_asking => "correct it",
-                None => "ask",
+            let (does, other) = match orders::read(&text) {
+                Some(_) => ("do it", None),
+                None if is_asking => ("correct it", None),
+                None if understood.is_some() => ("save", Some("ask the assistant instead")),
+                None if talk.offers_a_task.get() => ("try again", Some("save it as a task")),
+                None => ("ask", None),
             };
             pieces.extend(button("Enter", does, Press::Send));
+            if let Some(other) = other {
+                pieces.push(told(BETWEEN, How::Quiet));
+                pieces.extend(key("Tab", other, Press::Take));
+            }
         }
         if let Some(last) = talk.talk.borrow().queue().waiting().last() {
             let press = Press::TakeFromTheQueue(last.said.clone());

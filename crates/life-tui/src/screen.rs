@@ -132,6 +132,7 @@ pub enum Cover {
 }
 
 pub const LEAST_FOR_A_SIGN: i32 = 60;
+const LIGHT_OF_A_CHANGE: f32 = 0.16;
 const KEY_OF_THE_WINDOW: &str = " Ctrl+L ";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -263,6 +264,8 @@ pub struct Screen {
     pub waits: Option<Waits>,
     pub asking: Option<Asking>,
     pub sign: Option<Sign>,
+    pub lit: Vec<RowId>,
+    pub is_lit_softly: bool,
     pub tasks: TasksPage,
     pub calendar: CalendarPage,
     pub draft: Option<Draft>,
@@ -340,6 +343,8 @@ impl Screen {
             waits: None,
             asking: None,
             sign: None,
+            lit: Vec::new(),
+            is_lit_softly: false,
             tasks: TasksPage::new(views, data_day),
             writing: None,
             writing_hint: None,
@@ -1890,6 +1895,15 @@ impl Screen {
 }
 
 impl Screen {
+    fn light_what_changed(&self, canvas: &mut Canvas<'_, '_>) {
+        let strength = if self.is_lit_softly { LIGHT_OF_A_CHANGE / 2.0 } else { LIGHT_OF_A_CHANGE };
+        for (area, hit) in self.hits.borrow().iter().filter(|_| !self.lit.is_empty()) {
+            if matches!(hit, Hit::Row(row) if self.lit.contains(row)) {
+                canvas.light(*area, canvas.palette.good, strength);
+            }
+        }
+    }
+
     fn dim_the_page(&self, canvas: &mut Canvas<'_, '_>, area: Area) {
         if self.cover == Cover::Nothing && !self.help {
             return;
@@ -1955,6 +1969,7 @@ impl Component for Screen {
         pages::small_month::paint_picker(&mut canvas, area, self);
         pages::calendar::paint_question(&mut canvas, area, self);
         self.dim_the_page(&mut canvas, area);
+        self.light_what_changed(&mut canvas);
         if self.help {
             self.paint_help(&mut canvas, area);
         }
