@@ -16,6 +16,7 @@ impl Ui {
         let talk = &self.0.talk;
         let text = talk.window.input.text();
         talk.tip.set(None);
+        talk.wants_an_answer.set(false);
         talk.typed.borrow_mut().follow(&text);
         if text.trim().is_empty() {
             self.let_the_returned_line_go();

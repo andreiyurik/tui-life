@@ -75,7 +75,7 @@ impl Ui {
             &inner.overlay.input,
             &inner.overlay.secret,
         ];
-        let texts = [&inner.talk.window.input, &inner.writer.text, &inner.answerer.text];
+        let texts = [&inner.talk.window.input, &inner.writer.text, &inner.answerer.text, &inner.overlay.pad];
         let form = inner.form.borrow();
         let of_the_form = form.iter().flat_map(|form| form.inputs());
         let lines = lines.into_iter().chain(of_the_form).map(|line| Field::Line(line.clone()));

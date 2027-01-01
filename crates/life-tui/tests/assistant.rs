@@ -1,5 +1,7 @@
+mod about;
 mod asking;
 mod covered;
+mod first_answer;
 mod preview;
 mod returned;
 
@@ -8,6 +10,7 @@ use jiff::tz::TimeZone;
 use life_agent::agent::{Agent, Standing, ToolServer};
 use life_agent::keys::Keys;
 use life_agent::on_this_computer::{DESK_VARIABLE, OnThisComputer};
+use life_agent::preferences::Preferences;
 use life_agent::session::Link;
 use life_core::location::{Location, locked};
 use life_core::remind::Told;
@@ -162,6 +165,7 @@ struct Stage {
 }
 
 const NOT_INSTALLED: &str = "not-installed";
+const NOBODY_CHOSEN: &str = "nobody-chosen";
 
 fn filled_folder() -> TempDir {
     let folder = TempDir::new().unwrap();
@@ -180,6 +184,33 @@ impl Stage {
     }
 
     fn open(width: u16, height: u16, script: Script, folder: TempDir, is_demo: bool) -> Self {
+        let standing = |_| Standing::Ready("installed".to_owned());
+        Self::build((width, height), script, folder, is_demo, standing)
+    }
+
+    fn with_standing(
+        width: u16,
+        height: u16,
+        script: Script,
+        folder: TempDir,
+        standing: impl Fn(Agent) -> Standing + Send + Sync + 'static,
+    ) -> Self {
+        Self::build((width, height), script, folder, true, standing)
+    }
+
+    fn build(
+        (width, height): (u16, u16),
+        script: Script,
+        folder: TempDir,
+        is_demo: bool,
+        standing: impl Fn(Agent) -> Standing + Send + Sync + 'static,
+    ) -> Self {
+        let state = folder.path().join("state");
+        if !state.join("assistant.json").exists() && !folder.path().join(NOBODY_CHOSEN).exists() {
+            let mut preferences = Preferences::default();
+            preferences.prefer_agent(Agent::Claude);
+            preferences.save(&state).unwrap();
+        }
         let store = Store::open(folder.path().join("data"), "desktop").unwrap();
         let broken = folder.path().join(NOT_INSTALLED);
         let heard = Arc::new(Mutex::new(Vec::new()));
@@ -207,7 +238,7 @@ impl Stage {
                     starts.borrow_mut().push(agent);
                     Ok((fake_agent(server, script, listener.clone()), json!({ "cwd": "/" })))
                 }),
-                standing: Arc::new(|_| Standing::Ready("installed".to_owned())),
+                standing: Arc::new(standing),
                 keys: Arc::new(Keys::in_memory()),
                 program: PathBuf::from("life-tui"),
                 folder: folder.path().join("state"),

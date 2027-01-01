@@ -822,7 +822,7 @@ fn words_land_where_the_cursor_stood_in_a_field_of_a_form_too() {
 
 #[test]
 fn every_field_for_typing_is_known_to_the_dictation() {
-    const KNOWN: [&str; 13] = [
+    const KNOWN: [&str; 14] = [
         "ask.rs input: Textarea",
         "form.rs input: Input",
         "ui.rs input: Input",
@@ -832,6 +832,7 @@ fn every_field_for_typing_is_known_to_the_dictation() {
         "ui/find.rs input: Input",
         "ui/health.rs line: Input",
         "ui/sheet.rs input: Input",
+        "ui/sheet.rs pad: Textarea",
         "ui/sheet.rs secret: Input",
         "ui/voice/cursor.rs Line(Input)",
         "ui/writing.rs line: Input",

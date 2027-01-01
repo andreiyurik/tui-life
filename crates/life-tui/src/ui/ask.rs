@@ -1,6 +1,7 @@
 mod again;
 mod line;
 mod own;
+mod who;
 
 use super::Ui;
 use crate::ask::{Form, Press, Tone, form_in};
@@ -132,6 +133,11 @@ impl Ui {
             Press::Commands => self.write_in_the_line("/"),
             Press::Mention => self.write_in_the_line("@"),
             Press::Take => self.take_the_other_way(window.input.text().trim()),
+            Press::ChooseWho(index) => {
+                window.who.update(|who| who.point_at(index));
+                self.choose_who_answers();
+            }
+            Press::AboutYou => self.open_the_note_from_the_window(),
             Press::Try(tip) => self.write_in_the_line(tips_on(self.page())[tip]),
         }
     }
@@ -144,7 +150,7 @@ impl Ui {
         }
     }
 
-    fn open_the_window(&self) {
+    pub(super) fn open_the_window(&self) {
         let talk = &self.0.talk;
         self.forget_half_a_command();
         *talk.came_from.borrow_mut() = self.0.app.focused();
@@ -155,6 +161,7 @@ impl Ui {
         talk.window.panel.visible(true);
         self.place_the_window();
         talk.window.input.focus();
+        self.look_who_could_answer();
         self.show_hints();
         self.show_the_sign();
     }
@@ -249,8 +256,12 @@ impl Ui {
         let has_choice = window.list.with(|list| !list.is_empty());
         let text = window.input.text();
         let is_empty = text.trim().is_empty();
-        let has_tips = is_empty && !window.has_turns() && !talk.is_asking();
+        let is_choosing = self.is_choosing_who_answers() && !has_choice;
+        let has_tips = is_empty && !window.has_turns() && !talk.is_asking() && !is_choosing;
         match asked {
+            Asking::Send if is_choosing => self.choose_who_answers(),
+            Asking::Down if is_choosing => self.step_who_answers(1),
+            Asking::Up if is_choosing => self.step_who_answers(-1),
             Asking::Find if text.is_empty() => {
                 self.close_the_window();
                 self.open_finder();
@@ -301,6 +312,9 @@ impl Ui {
     }
 
     fn ask_the_assistant(&self, text: &str) {
+        if self.must_choose_who_answers() {
+            return;
+        }
         self.keep_as_said(text);
         self.send_with_what_is_saved(text, &self.with_refs(text));
     }
@@ -322,6 +336,10 @@ impl Ui {
                 Some(understood) => self.save_as_understood(text, understood),
                 None => self.ask_the_assistant(text),
             }
+            return;
+        }
+        let needs_an_answer = matches!(order, Some(Order::Ask(_) | Order::Model(_)));
+        if needs_an_answer && self.must_choose_who_answers() {
             return;
         }
         if let Some(Order::Ask(message)) = order {
@@ -349,6 +367,7 @@ impl Ui {
                 self.close_the_window();
                 self.open_settings();
             }
+            Some(Order::AboutYou) => self.open_the_note_from_the_window(),
             Some(Order::Agent(Some(agent))) => self.change_the_agent(agent),
             Some(Order::Agent(None)) => self.write_in_the_line("/agent "),
             Some(Order::Model(Some(model))) => self.choose_model(&model),
@@ -361,6 +380,12 @@ impl Ui {
         }
     }
 
+    fn open_the_note_from_the_window(&self) {
+        self.close_the_window();
+        self.open_the_note();
+        self.0.overlay.is_from_the_window.set(true);
+    }
+
     fn change_the_agent(&self, agent: Agent) {
         self.0.talk.preferences.borrow_mut().prefer_agent(agent);
         self.remember_choice();
@@ -371,14 +396,19 @@ impl Ui {
         let talk = &self.0.talk;
         let text = talk.window.input.text();
         let is_asking = talk.is_asking();
+        let who = self.show_who_could_answer();
         let is_understood = self.show_what_is_understood(&text);
+        self.show_that_the_note_goes_along(is_understood);
         let placeholder = match () {
             () if is_asking => "or type what is wrong",
+            () if !talk.preferences.borrow().is_chosen() => "or a plain line: coffee 4.50 #food",
             () if talk.window.has_turns() => "type the next thing",
             () => "ask, or say what to change",
         };
         let mut pieces = Vec::new();
-        if text.trim().is_empty() {
+        if let Some(who) = who {
+            pieces = who;
+        } else if text.trim().is_empty() {
             if !is_asking {
                 pieces.extend(key("/", "commands", Press::Commands));
                 pieces.push(told(BETWEEN, How::Quiet));

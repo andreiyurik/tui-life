@@ -59,6 +59,7 @@ impl Ui {
         self.0.talk.window.clear();
         self.0.talk.undoing.borrow_mut().forget();
         self.0.talk.models.take();
+        self.0.talk.is_the_note_sent.set(false);
         if self.give_back(never_sent) {
             self.0.talk.window.tell(BACK_IN_THE_LINE, Tone::Quiet);
         }
@@ -105,7 +106,7 @@ impl Ui {
 
     pub(in crate::ui) fn start_session(&self) {
         let talk = &self.0.talk;
-        if talk.is_busy() {
+        if talk.is_busy() || self.must_choose_who_answers() {
             return;
         }
         self.enter(Phase::Starting);

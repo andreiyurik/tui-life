@@ -6,6 +6,7 @@ use crate::card::{ChangeCard, Purpose};
 use crate::key_row::{KeyRow, Piece, Presses};
 use crate::suggestions::SuggestionList;
 use crate::theme::Palette;
+use crate::who_answers::WhoAnswers;
 use life_core::complete::Completion;
 use life_tools::before_and_after::BeforeAndAfter;
 use opentui::prelude::*;
@@ -44,6 +45,8 @@ pub enum Press {
     Commands,
     Mention,
     Take,
+    ChooseWho(usize),
+    AboutYou,
 }
 
 type Handler = Rc<dyn Fn(Press)>;
@@ -147,10 +150,12 @@ pub struct AskWindow {
     prompt: Text,
     pub input: Textarea,
     pub list: Custom<SuggestionList>,
+    pub who: Custom<WhoAnswers>,
     gap_below: Text,
     pub preview: ChangeCard,
     hints: Custom<KeyRow<Press>>,
     tips: View,
+    goes_along: Custom<KeyRow<Press>>,
     turns: RefCell<Vec<Turn>>,
     look: Cell<Look>,
 }
@@ -201,10 +206,12 @@ impl AskWindow {
             prompt: Text::new(app, "› ").bold().shrink(0.0),
             input: Textarea::new(app).grow(1.0).basis(0).max_height(MOST_INPUT_ROWS).scroll_margin(0.0),
             list: Custom::new(app, SuggestionList::new(palette)).shrink(0.0).visible(false),
+            who: Custom::new(app, WhoAnswers::new(palette)).shrink(0.0).visible(false),
             gap_below: gap(),
             preview: ChangeCard::new(app, palette, Purpose::Understood),
             hints: Custom::new(app, KeyRow::new(palette)).height(1).shrink(0.0),
             tips: View::new(app).column().shrink(0.0).margin_edge(Edge::Top, 1),
+            goes_along: Custom::new(app, KeyRow::new(palette)).height(1).shrink(0.0).visible(false),
             turns: RefCell::default(),
             look: Cell::new(Look { palette, width: 1, is_strip: false, is_asking: false }),
         };
@@ -218,16 +225,21 @@ impl AskWindow {
             .child(&window.gap)
             .child(&window.line)
             .child(&window.list)
+            .child(&window.who)
             .child(&window.gap_below)
             .child(window.preview.view())
             .child(&window.hints)
-            .child(&window.tips);
+            .child(&window.tips)
+            .child(&window.goes_along);
         window.panel.child(&window.frame).child(&window.body);
         let talk = window.talk.clone();
         window.stack.on_resize(move |_, stack| {
             talk.height(stack.height.ceil().max(0.0) as u32);
         });
         pressing(&window.hints, &window.on_press);
+        pressing(&window.goes_along, &window.on_press);
+        let on_press = window.on_press.clone();
+        window.who.with(|who| who.presses.listen(&window.who, move |press| on_press.press(press)));
         let on_press = window.on_press.clone();
         window.frame.with(|frame| frame.presses.listen(&window.frame, move |press| on_press.press(press)));
         window.color();
@@ -285,13 +297,18 @@ impl AskWindow {
         let form = self.frame.with(|frame| frame.form);
         let has_hints = self.hints.with(|row| !row.pieces.is_empty());
         self.hints.visible(has_hints && form != Form::Strip);
-        self.gap_below.visible(has_hints && form == Form::Framed);
+        let is_framed = u32::from(form == Form::Framed);
+        let is_choosing = self.who.is_visible();
+        self.gap_below.visible(has_hints && form == Form::Framed && !is_choosing);
+        self.who.margin_edge(Edge::Top, is_framed);
+        self.goes_along.margin_edge(Edge::Top, is_framed);
         self.gap.visible(has_talk && form == Form::Framed);
         self.preview.view().margin_edge(Edge::Top, u32::from(form == Form::Framed));
         let is_apart = form == Form::Framed && !self.turns.borrow().is_empty();
         self.card.view().margin_edge(Edge::Top, u32::from(is_apart));
         let is_untouched = !has_talk && self.input.text().is_empty();
-        self.tips.visible(is_untouched && form == Form::Framed && self.list.with(SuggestionList::is_empty));
+        let has_room = form == Form::Framed && self.list.with(SuggestionList::is_empty);
+        self.tips.visible(is_untouched && has_room && !is_choosing);
     }
 
     fn settle_scrollbar(&self) {
@@ -314,6 +331,15 @@ impl AskWindow {
         self.input.placeholder(placeholder);
         self.show_gaps();
         self.share_the_rows();
+    }
+
+    pub fn show_who_could_answer(&self, is_choosing: bool) {
+        self.who.visible(is_choosing).height(self.who.with(WhoAnswers::rows) as u32);
+    }
+
+    pub fn show_what_goes_along(&self, pieces: Vec<Piece<Press>>) {
+        self.goes_along.visible(!pieces.is_empty());
+        self.goes_along.update(|row| row.pieces = pieces);
     }
 
     pub fn show_preview(&self, shown: Option<&[BeforeAndAfter]>) {
@@ -590,6 +616,8 @@ impl AskWindow {
         let palette = self.palette.get();
         self.frame.update(|frame| frame.palette = palette);
         self.hints.update(|row| row.palette = palette);
+        self.goes_along.update(|row| row.palette = palette);
+        self.who.update(|who| who.palette = palette);
         self.preview.apply_palette(palette);
         self.prompt.fg(palette.accent.color());
         self.input

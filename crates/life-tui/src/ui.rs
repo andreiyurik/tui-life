@@ -1,3 +1,4 @@
+mod about_you;
 mod act;
 mod answers;
 mod ask;
@@ -625,6 +626,7 @@ impl Ui {
         self.settle_nudges();
         self.finish_writing();
         self.finish_answer();
+        self.save_the_note();
         self.keep_the_draft();
         self.keep_the_line();
         self.show_sign_of_life();
