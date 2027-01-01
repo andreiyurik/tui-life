@@ -2,9 +2,11 @@ use jiff::Timestamp;
 use life_core::location::{locked, private_folder, replace_private_file};
 use life_core::text::shortened;
 use life_core::{Error, Result};
+use life_tools::before_and_after::BeforeAndAfter;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
-use std::fs;
+use std::fs::{self, File};
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 const FILE: &str = "talk.jsonl";
@@ -30,6 +32,20 @@ pub struct Exchange {
     pub saved: Vec<String>,
     #[serde(default)]
     pub is_finished: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at_work: Option<AtWork>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AtWork {
+    window: String,
+    pub shown: Vec<BeforeAndAfter>,
+}
+
+#[derive(Debug)]
+struct OpenWindow {
+    name: String,
+    _lock: File,
 }
 
 impl Exchange {
@@ -64,24 +80,68 @@ impl Exchange {
 pub struct Memory {
     folder: Option<PathBuf>,
     exchanges: Vec<Exchange>,
+    window: Option<OpenWindow>,
 }
 
 impl Memory {
     pub fn in_folder(folder: impl Into<PathBuf>) -> Self {
         let folder = folder.into();
-        Self { exchanges: read(&folder), folder: Some(folder) }
+        Self { exchanges: read(&folder), folder: Some(folder), window: None }
     }
 
     pub fn exchanges(&self) -> &[Exchange] {
         &self.exchanges
     }
 
+    fn is_at_work_here(&self, exchange: &Exchange) -> bool {
+        let window = self.window.as_ref().map(|window| window.name.as_str());
+        window.is_some() && exchange.at_work.as_ref().map(|at_work| at_work.window.as_str()) == window
+    }
+
     pub(super) fn of(&mut self, said: &str) -> Option<&mut Exchange> {
         self.exchanges.iter_mut().rfind(|exchange| exchange.said == said)
     }
 
+    fn open_window(&mut self) -> Option<AtWork> {
+        let folder = self.folder.as_ref()?;
+        if self.window.is_none() {
+            let name = super::new_request();
+            private_folder(folder).ok()?;
+            let lock = locked(&lock_of_a_window(folder, &name)).ok()?;
+            self.window = Some(OpenWindow { name, _lock: lock });
+        }
+        let window = self.window.as_ref()?.name.clone();
+        Some(AtWork { window, shown: Vec::new() })
+    }
+
+    pub fn take_what_was_cut_off(&mut self) -> Result<Vec<Exchange>> {
+        let Some(folder) = self.folder.as_ref().filter(|folder| folder.is_dir()) else {
+            return Ok(Vec::new());
+        };
+        if self.exchanges.iter().all(|exchange| exchange.at_work.is_none()) {
+            return Ok(Vec::new());
+        }
+        let _lock = locked(&folder.join(LOCK))?;
+        let mut all = read(folder);
+        let mut cut_off = Vec::new();
+        for exchange in &mut all {
+            let window = exchange.at_work.as_ref().map(|at_work| lock_of_a_window(folder, &at_work.window));
+            if let Some(path) = window.filter(|path| is_let_go(path)) {
+                cut_off.push(exchange.clone());
+                exchange.at_work = None;
+                let _ = fs::remove_file(path);
+            }
+        }
+        if !cut_off.is_empty() {
+            write(folder, &all)?;
+        }
+        self.exchanges = all;
+        Ok(cut_off)
+    }
+
     pub(super) fn add(&mut self, exchange: Exchange) {
-        self.exchanges.push(exchange);
+        let at_work = self.open_window();
+        self.exchanges.push(Exchange { at_work, ..exchange });
         keep_the_last(&mut self.exchanges);
     }
 
@@ -105,12 +165,7 @@ impl Memory {
             None => return Ok(()),
         }
         keep_the_last(&mut all);
-        let mut text = String::new();
-        for exchange in &all {
-            text.push_str(&serde_json::to_string(exchange).map_err(Error::Encode)?);
-            text.push('\n');
-        }
-        replace_private_file(folder, FILE, &text)
+        write(folder, &all)
     }
 
     pub fn forget(&mut self) -> Result<()> {
@@ -142,6 +197,36 @@ impl Memory {
     }
 }
 
+impl Drop for Memory {
+    fn drop(&mut self) {
+        let is_at_rest = self.exchanges.iter().all(|exchange| !self.is_at_work_here(exchange));
+        if let (Some(folder), Some(window)) = (&self.folder, self.window.as_ref().filter(|_| is_at_rest)) {
+            let _ = fs::remove_file(lock_of_a_window(folder, &window.name));
+        }
+    }
+}
+
+fn lock_of_a_window(folder: &Path, name: &str) -> PathBuf {
+    let name: String = name.chars().filter(char::is_ascii_alphanumeric).collect();
+    folder.join(format!("window-{name}.lock"))
+}
+
+fn is_let_go(path: &Path) -> bool {
+    match File::open(path) {
+        Ok(file) => file.try_lock().is_ok(),
+        Err(error) => error.kind() == ErrorKind::NotFound,
+    }
+}
+
+fn write(folder: &Path, exchanges: &[Exchange]) -> Result<()> {
+    let mut text = String::new();
+    for exchange in exchanges {
+        text.push_str(&serde_json::to_string(exchange).map_err(Error::Encode)?);
+        text.push('\n');
+    }
+    replace_private_file(folder, FILE, &text)
+}
+
 fn keep_the_last(exchanges: &mut Vec<Exchange>) {
     exchanges.drain(..exchanges.len().saturating_sub(MOST_KEPT));
 }
@@ -169,6 +254,7 @@ mod tests {
             answer: answer.to_owned(),
             saved: Vec::new(),
             is_finished: true,
+            at_work: None,
         }
     }
 
@@ -249,6 +335,26 @@ mod tests {
         assert!(memory.exchanges().is_empty() && Memory::in_folder(folder.path()).exchanges().is_empty());
         let left = fs::read_dir(folder.path()).unwrap().map(|file| fs::read_to_string(file.unwrap().path()));
         assert!(left.into_iter().all(|text| text.unwrap().is_empty()));
+    }
+
+    #[test]
+    fn what_a_window_left_at_work_is_told_once_and_only_after_that_window_is_gone() {
+        let folder = TempDir::new().unwrap();
+        let mut gone = Memory::in_folder(folder.path());
+        keep(&mut gone, exchange("finished", "ask", "Done"));
+        gone.of("finished").unwrap().at_work = None;
+        gone.write_again("finished").unwrap();
+        keep(&mut gone, exchange("cut", "ask", ""));
+        let mut other = Memory::in_folder(folder.path());
+        assert!(other.take_what_was_cut_off().unwrap().is_empty(), "the window that asked is still open");
+        drop(gone);
+        let mut next = Memory::in_folder(folder.path());
+        let cut = next.take_what_was_cut_off().unwrap();
+        assert_eq!(cut.iter().map(|exchange| exchange.said.as_str()).collect::<Vec<_>>(), ["cut"]);
+        assert!(next.take_what_was_cut_off().unwrap().is_empty());
+        assert!(Memory::in_folder(folder.path()).take_what_was_cut_off().unwrap().is_empty());
+        let names = fs::read_dir(folder.path()).unwrap().map(|file| file.unwrap().file_name());
+        assert!(names.into_iter().all(|name| !name.to_string_lossy().starts_with("window-")));
     }
 
     #[test]
