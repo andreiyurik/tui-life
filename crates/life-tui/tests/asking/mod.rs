@@ -551,6 +551,24 @@ fn a_mention_is_deleted_and_stepped_over_as_one_thing() {
 }
 
 #[test]
+fn a_payment_lights_its_budget_among_what_needs_you_and_only_that() {
+    let stage = Stage::new(150, 44, several);
+    let paper_of = |words: &str| {
+        let shown = stage.app.text();
+        let (y, line) = shown.lines().enumerate().find(|(_, line)| line.contains(words)).unwrap();
+        let x = line[..line.find(words).unwrap()].chars().count();
+        stage.app.render().cell(x as u32, y as u32).unwrap().bg
+    };
+    stage.press(&["c"]);
+    let (gear, hosting) = (paper_of("Gear is"), paper_of("Hosting is"));
+    stage.ask("boots 20 usd #gear");
+    assert_ne!(paper_of("Gear is"), gear);
+    assert_eq!(paper_of("Hosting is"), hosting);
+    stage.app.idle(Duration::from_secs(10));
+    assert_eq!(paper_of("Gear is"), gear);
+}
+
+#[test]
 fn what_a_request_changed_is_lit_on_the_page_for_seconds_and_then_the_page_rests() {
     let stage = Stage::new(150, 44, several);
     stage.press(&["2", "c"]);

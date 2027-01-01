@@ -17,6 +17,7 @@ use life_agent::talk::queue::Request;
 use life_agent::talk::typed::Typed;
 use life_agent::talk::undoing::Undoing;
 use life_agent::talk::{Talk, new_request};
+use life_core::need::NeedType;
 use life_core::store::TakenBack;
 use life_core::{Author, Change, Error, Origin};
 use life_tools::before_and_after::BeforeAndAfter;
@@ -726,24 +727,11 @@ impl Ui {
         self.0.talk.window.save(said, shown);
     }
 
-    fn budgets_touched_by(&self, changed: &[(Change, String)]) -> Vec<RowId> {
-        let spent_on = |change: &Change| match change {
-            Change::Set { kind, fields, .. } if kind == "transaction" => fields.get("category").cloned(),
-            _ => None,
-        };
-        let spent: Vec<Value> = changed.iter().filter_map(|(change, _)| spent_on(change)).collect();
-        let store = self.0.store.borrow();
-        let budgets = store.records("budget");
-        let touched =
-            budgets.filter(|budget| budget.fields.get("category").is_some_and(|one| spent.contains(one)));
-        touched.map(|budget| RowId::Budget(budget.reference.to_string())).collect()
-    }
-
     pub(super) fn light_what_changed_for(&self, said: &str) {
         let changed = self.0.store.borrow().changed_for(said);
         let mut rows: Vec<RowId> =
             changed.iter().filter_map(|(change, reference)| row_for(change, reference)).collect();
-        rows.extend(self.budgets_touched_by(&changed));
+        rows.extend(changed.iter().filter_map(|(change, _)| budget_touched_by(change)).flatten());
         let turn = self.0.talk.turn_of_the_light.get() + 1;
         self.0.talk.turn_of_the_light.set(turn);
         self.0.screen.update(|screen| (screen.lit, screen.is_lit_softly) = (rows, false));
@@ -978,5 +966,15 @@ impl Ui {
     pub fn proposal(&self) -> Option<Vec<String>> {
         let proposals = self.0.talk.proposals.borrow();
         proposals.front().map(|proposal| proposal.shown.iter().map(BeforeAndAfter::in_one_line).collect())
+    }
+}
+
+fn budget_touched_by(change: &Change) -> Option<[RowId; 2]> {
+    match change {
+        Change::Set { kind, fields, .. } if kind == "transaction" => {
+            let category = fields.get("category")?.as_str()?.to_owned();
+            Some([RowId::Need(NeedType::Budget, category.clone()), RowId::Budget(category)])
+        }
+        _ => None,
     }
 }
