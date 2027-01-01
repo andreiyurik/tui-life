@@ -61,6 +61,7 @@ impl Ui {
             Note::Asks { said, changes, shown } => {
                 talk.proposals.borrow_mut().push_back(Proposal { said, changes, shown, reply });
                 if talk.proposals.borrow().len() == 1 {
+                    self.let_an_older_line_not_answer();
                     self.show_proposal();
                 }
                 if !talk.is_open.get() && self.size().0 < LEAST_FOR_A_SIGN {
@@ -101,7 +102,7 @@ impl Ui {
             talk.window.tell(CHANGED_MEANWHILE, Tone::Problem);
             talk.proposals.borrow_mut().push_front(Proposal { shown, ..proposal });
             self.reload();
-            self.show_proposal();
+            self.show_the_next_proposal();
             return;
         }
         let answer = match saved {
@@ -164,9 +165,8 @@ impl Ui {
     }
 
     fn show_the_next_proposal(&self) {
-        if !self.0.talk.is_asking() {
-            self.forget_an_answer_without_its_card();
-        }
+        self.forget_an_answer_without_its_card();
+        self.let_an_older_line_not_answer();
         self.show_proposal();
     }
 

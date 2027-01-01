@@ -4,6 +4,7 @@ use crate::ui::talk::Written;
 const YES: [&str; 6] = ["yes", "y", "ok", "okay", "да", "ок"];
 const NO: [&str; 2] = ["no", "нет"];
 const ONLY_TYPED: &str = "Spoken or pasted words do not answer. Enter on the empty line does";
+const BEFORE_THE_CARD: &str = "Written before this was asked. Enter on the empty line answers";
 const TOO_FAST: &str = "Too fast to tell from speech. Enter on the empty line answers";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -36,7 +37,9 @@ impl Ui {
 
     pub(super) fn forget_what_was_told_of_an_older_line(&self) {
         let is_just_emptied = self.asked_text().is_empty()
-            && [ONLY_TYPED, TOO_FAST].into_iter().any(|told| self.is_told_beside_the_line(told));
+            && [ONLY_TYPED, TOO_FAST, BEFORE_THE_CARD]
+                .into_iter()
+                .any(|told| self.is_told_beside_the_line(told));
         if !is_just_emptied {
             self.forget_what_the_voice_told();
         }
@@ -45,6 +48,13 @@ impl Ui {
     pub(in crate::ui) fn forget_an_answer_without_its_card(&self) {
         if answer_in(&self.asked_text()).is_some() {
             self.write_in_the_line("");
+        }
+    }
+
+    pub(in crate::ui) fn let_an_older_line_not_answer(&self) {
+        let written = &self.0.talk.written;
+        if !self.asked_text().is_empty() {
+            written.set(written.get().max(Written::BeforeTheCard));
         }
     }
 
@@ -65,7 +75,11 @@ impl Ui {
                 self.refuse("");
             }
             Answered::WithoutAHand => {
-                let why = if talk.written.get() == Written::TooFastForAHand { TOO_FAST } else { ONLY_TYPED };
+                let why = match talk.written.get() {
+                    Written::TooFastForAHand => TOO_FAST,
+                    Written::BeforeTheCard => BEFORE_THE_CARD,
+                    _ => ONLY_TYPED,
+                };
                 self.write_in_the_line("");
                 talk.window.card.begin_to_read_again();
                 self.tell_beside_the_line(why);

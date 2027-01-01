@@ -62,6 +62,7 @@ pub(super) enum Written {
     #[default]
     ByHand,
     TooFastForAHand,
+    BeforeTheCard,
     BySomethingElse,
     BySpeech,
 }
