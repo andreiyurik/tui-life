@@ -1,5 +1,6 @@
 pub mod memory;
 pub mod queue;
+pub mod typed;
 pub mod undoing;
 
 use jiff::Timestamp;
