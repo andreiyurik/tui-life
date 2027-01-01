@@ -398,3 +398,27 @@ fn only_the_enter_that_acts_is_bright_while_a_card_waits() {
         assert_eq!(stage.count("transaction"), before + 1, "a click on the card still acts");
     }
 }
+
+#[test]
+fn a_folded_refusal_names_as_many_as_fit_and_always_says_how_many_more() {
+    fn many(text: &str, voice: &mut Voice) {
+        if text.ends_with("everything") {
+            add_tasks_and_an_expense(9, voice);
+        }
+    }
+    for width in [46, 50, 60, 66, 72, 80, 90, 100, 130, 200] {
+        let stage = Stage::new(width, 40, many);
+        asks(&stage, "everything");
+        stage.press(&["escape"]);
+        stage.wait_for_the_end();
+        stage.ask("And now");
+        stage.wait_for_the_end();
+        let shown = stage.app.text();
+        let row =
+            shown.lines().find(|line| line.contains("Not saved: ")).unwrap_or_else(|| panic!("{shown}"));
+        let words = row.split("Not saved: ").nth(1).unwrap();
+        let (named, rest) = words.split_once(" and ").unwrap_or_else(|| panic!("{width} {row}"));
+        let named = named.split("; ").count();
+        assert!(rest.starts_with(&format!("{} more", 10 - named)), "{width} {row}");
+    }
+}

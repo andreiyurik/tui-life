@@ -3,7 +3,7 @@ use crate::change_rows::{Stands, card, rows_of};
 use crate::key_row::{How, KeyRow, Piece, key, told};
 use crate::theme::{Palette, Rgb};
 use life_core::text::shortened;
-use life_tools::before_and_after::BeforeAndAfter;
+use life_tools::before_and_after::{BeforeAndAfter, told_as_declined, told_as_declined_within};
 use opentui::prelude::*;
 use opentui::widget::MarkdownColors;
 use std::cell::RefCell;
@@ -33,6 +33,11 @@ pub enum Undone {
 const MORE: &str = "  ▸ more ";
 const STOPPED: &str = "Stopped";
 
+enum NotSaved {
+    Declined(Vec<BeforeAndAfter>),
+    Failed(String),
+}
+
 pub(super) struct Turn {
     app: App,
     pub view: View,
@@ -42,7 +47,7 @@ pub(super) struct Turn {
     pub steps: Vec<String>,
     pub saved: Vec<BeforeAndAfter>,
     pub facts: Vec<(String, Tone)>,
-    declined: Vec<String>,
+    not_saved: Vec<NotSaved>,
     is_stopped: bool,
     pub came_back_with: Vec<String>,
     pub what_is_saved: String,
@@ -74,7 +79,7 @@ impl Turn {
             steps: Vec::new(),
             saved: Vec::new(),
             facts: Vec::new(),
-            declined: Vec::new(),
+            not_saved: Vec::new(),
             is_stopped: false,
             came_back_with: Vec::new(),
             what_is_saved: String::new(),
@@ -122,9 +127,14 @@ impl Turn {
         self.saved.extend_from_slice(changes);
     }
 
-    pub fn decline(&mut self, told: &str, tone: Tone) {
-        self.declined.push(told.to_owned());
-        self.facts.push((told.to_owned(), tone));
+    pub fn decline(&mut self, changes: &[BeforeAndAfter]) {
+        self.not_saved.push(NotSaved::Declined(changes.to_vec()));
+        self.facts.push((told_as_declined(changes), Tone::Quiet));
+    }
+
+    pub fn fail_to_save(&mut self, told: &str) {
+        self.not_saved.push(NotSaved::Failed(told.to_owned()));
+        self.facts.push((told.to_owned(), Tone::Problem));
     }
 
     pub fn stop(&mut self) {
@@ -170,7 +180,27 @@ impl Turn {
         self.live.update(|row| (row.palette, row.pieces) = (palette, pieces));
     }
 
-    fn summary(&self) -> String {
+    fn summary_within(&self, width: i32) -> (String, bool) {
+        let in_full = self.summary(None);
+        if !self.tells_more_than(&in_full, width) {
+            return (in_full, false);
+        }
+        let room = usize::try_from(width - INDENT as i32).unwrap_or_default();
+        let room = room.saturating_sub(MORE.chars().count());
+        let least = self.summary(Some(0)).chars().count();
+        let (mut fitting, mut too_much) = (0, room + 1);
+        while least < room && too_much - fitting > 1 {
+            let middle = usize::midpoint(fitting, too_much);
+            if self.summary(Some(middle)).chars().count() <= room {
+                fitting = middle;
+            } else {
+                too_much = middle;
+            }
+        }
+        (self.summary(Some(fitting)), true)
+    }
+
+    fn summary(&self, room_of_each: Option<usize>) -> String {
         let first_line = || {
             let words = self.heard.lines().chain(self.facts.iter().flat_map(|(text, _)| text.lines()));
             let words = words.map(without_marks);
@@ -183,7 +213,12 @@ impl Turn {
             (_, count) => Some(format!("✓ {count} changes")),
         };
         let stopped = self.is_stopped.then(|| STOPPED.to_owned());
-        let of_life: Vec<String> = self.declined.iter().cloned().chain(saved).chain(stopped).collect();
+        let not_saved = self.not_saved.iter().map(|one| match (one, room_of_each) {
+            (NotSaved::Failed(told), _) => told.clone(),
+            (NotSaved::Declined(changes), None) => told_as_declined(changes),
+            (NotSaved::Declined(changes), Some(room)) => told_as_declined_within(changes, room),
+        });
+        let of_life: Vec<String> = not_saved.chain(saved).chain(stopped).collect();
         if of_life.is_empty() { first_line().unwrap_or_default() } else { of_life.join("   ") }
     }
 
@@ -198,7 +233,7 @@ impl Turn {
     }
 
     pub fn is_cut_within(&self, width: i32) -> bool {
-        self.is_short(false) && self.tells_more_than(&self.summary(), width)
+        self.is_short(false) && self.summary_within(width).1
     }
 
     fn tells_more_than(&self, summary: &str, width: i32) -> bool {
@@ -234,9 +269,9 @@ impl Turn {
             self.view.add(&line);
         }
         if is_short {
-            let summary = self.summary();
+            let (summary, tells_more) = self.summary_within(look.width);
             let line = self.line(("  ", palette.muted), (&summary, palette.muted));
-            if self.tells_more_than(&summary, look.width) {
+            if tells_more {
                 line.add(&Text::new(&self.app, MORE).fg(palette.accent.color()).shrink(0.0));
             }
             press_on(&line, on_press, Press::Unfold(index));

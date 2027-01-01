@@ -6,7 +6,7 @@ use life_agent::desk::{Note, Reply};
 use life_core::need::NeedType;
 use life_core::store::TakenBack;
 use life_core::{Author, Change, Error, Origin};
-use life_tools::before_and_after::{BeforeAndAfter, told_as_declined};
+use life_tools::before_and_after::BeforeAndAfter;
 use life_tools::describe::before_and_after;
 use life_tools::outside::IN_THE_CHAT;
 use life_tools::person::Answer;
@@ -26,7 +26,7 @@ impl Ui {
     }
 
     fn tell_what_is_declined(&self, proposal: &Proposal) {
-        self.0.talk.window.decline(&proposal.said, &told_as_declined(&proposal.shown), Tone::Quiet);
+        self.0.talk.window.decline(&proposal.said, &proposal.shown);
     }
 
     pub(super) fn hear_note(&self, note: Note, reply: Reply) {
@@ -106,7 +106,7 @@ impl Ui {
                 Answer::Saved(references)
             }
             Err(error) => {
-                talk.window.decline(&proposal.said, &format!("Not saved: {error}"), Tone::Problem);
+                talk.window.fail_to_save(&proposal.said, &format!("Not saved: {error}"));
                 Answer::Failed(error.to_string())
             }
         };

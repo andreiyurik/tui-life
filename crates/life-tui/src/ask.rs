@@ -634,9 +634,16 @@ impl AskWindow {
         self.tell_of(&said, text, tone);
     }
 
-    pub fn decline(&self, said: &str, told: &str, tone: Tone) {
+    pub fn decline(&self, said: &str, changes: &[BeforeAndAfter]) {
         self.change(said, |turn| {
-            turn.decline(told, tone);
+            turn.decline(changes);
+            true
+        });
+    }
+
+    pub fn fail_to_save(&self, said: &str, told: &str) {
+        self.change(said, |turn| {
+            turn.fail_to_save(told);
             true
         });
     }

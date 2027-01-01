@@ -5,6 +5,7 @@ use life_core::text::{one_line, shortened};
 use serde::{Deserialize, Serialize};
 
 const LETTERS_BEFORE_AN_AMOUNT: usize = 60;
+const FEWEST_LETTERS_OF_A_REFUSED_ONE: usize = 4;
 const LETTERS_OF_A_REFUSED_ONE: usize = 80;
 const MOST_REFUSED_NAMED: usize = 3;
 const WORDS_AROUND_A_DIFFERENCE: usize = 2;
@@ -286,12 +287,32 @@ impl BeforeAndAfter {
 }
 
 pub fn told_as_declined(changes: &[BeforeAndAfter]) -> String {
+    declined_in(changes, MOST_REFUSED_NAMED, LETTERS_OF_A_REFUSED_ONE)
+}
+
+pub fn told_as_declined_within(changes: &[BeforeAndAfter], room: usize) -> String {
+    let fewer_names = (1..=MOST_REFUSED_NAMED).rev().map(|named| (named, LETTERS_OF_A_REFUSED_ONE));
+    let shorter_names = (FEWEST_LETTERS_OF_A_REFUSED_ONE..LETTERS_OF_A_REFUSED_ONE).rev();
+    let mut told = String::new();
+    for (named, letters) in fewer_names.chain(shorter_names.map(|letters| (1, letters))) {
+        told = declined_in(changes, named, letters);
+        if told.chars().count() <= room {
+            break;
+        }
+    }
+    told
+}
+
+fn declined_in(changes: &[BeforeAndAfter], most_named: usize, letters: usize) -> String {
     let (kept, unsaved): (Vec<_>, Vec<_>) =
         most_important_first(changes).into_iter().partition(|change| change.does == Does::Deletes);
     let told = |what: &str, changes: &[BeforeAndAfter]| {
-        let named: Vec<String> =
-            changes.iter().take(MOST_REFUSED_NAMED).map(BeforeAndAfter::in_few_words).collect();
-        let more = changes.len().saturating_sub(MOST_REFUSED_NAMED);
+        let named: Vec<String> = changes
+            .iter()
+            .take(most_named)
+            .map(|change| shortened(&change.in_few_words(), letters))
+            .collect();
+        let more = changes.len().saturating_sub(most_named);
         let more = if more > 0 { format!(" and {more} more") } else { String::new() };
         (!named.is_empty()).then(|| format!("{what}: {}{more}", named.join("; ")))
     };
@@ -323,6 +344,13 @@ mod tests {
         assert_eq!(told_as_declined(&[gone("Old note"), chair]), "Not saved: chair 900 USD. Kept: Old note");
         let many = ["a", "b", "c", "d", "e"].map(gone);
         assert_eq!(told_as_declined(&many), "Kept: a; b; c and 2 more");
+        let long = ["Buy a new chair", "Call the bank", "Pay the rent", "Ask Anna"].map(gone);
+        for room in 26..120 {
+            let told = told_as_declined_within(&long, room);
+            assert!(told.chars().count() <= room && told.ends_with(" more"), "{room} {told}");
+        }
+        assert_eq!(told_as_declined_within(&long, 120), told_as_declined(&long));
+        assert_eq!(told_as_declined_within(&long, 30), "Kept: Buy a new ch… and 3 more");
         assert!(told_as_declined(&[gone(&"long ".repeat(60))]).chars().count() < 100);
     }
 
