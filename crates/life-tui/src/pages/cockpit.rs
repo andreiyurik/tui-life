@@ -389,13 +389,20 @@ fn paint_action_above(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) 
     }
 }
 
+const ASK_FIRST: &str = "or press c and ask: What first today?";
+const FIRST_QUESTION: &str = "What first today?";
+
 fn starts(screen: &Screen) -> Vec<(String, OnCockpit)> {
     let step = screen
         .goal_without_a_step()
         .map(|goal| (format!("The first step to {}", goal.title), OnCockpit::StepTo(goal.reference.clone())));
     let examples = screen.data.first_steps().into_iter();
     let examples = examples.map(|example| (example.to_owned(), OnCockpit::Try(example)));
-    step.into_iter().chain(examples).collect()
+    let mut starts: Vec<_> = step.into_iter().chain(examples).collect();
+    if !starts.is_empty() {
+        starts.push((ASK_FIRST.to_owned(), OnCockpit::Ask(FIRST_QUESTION)));
+    }
+    starts
 }
 
 fn paint_first_steps(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
@@ -408,7 +415,9 @@ fn paint_first_steps(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
         return;
     }
     let inner = section(canvas, area, "Start here", "press a and type", false);
-    for ((example, does), y) in steps.into_iter().zip(inner.y..inner.bottom()) {
+    let (most, count) = (inner.height.max(0) as usize, steps.len());
+    let steps = steps.into_iter().enumerate().filter(|(at, _)| at + 1 < most || at + 1 == count);
+    for ((_, (example, does)), y) in steps.zip(inner.y..inner.bottom()) {
         canvas.text(inner.x, y, "›", Ink::new(canvas.palette.accent));
         canvas.text(inner.x + 3, y, &canvas.fit(&example, inner.width - 3), Ink::new(canvas.palette.text));
         screen.mark(Area::new(inner.x, y, inner.width, 1), Hit::OnCockpit(does));
