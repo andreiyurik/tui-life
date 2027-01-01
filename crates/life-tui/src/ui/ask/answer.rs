@@ -42,6 +42,12 @@ impl Ui {
         }
     }
 
+    pub(in crate::ui) fn forget_an_answer_without_its_card(&self) {
+        if answer_in(&self.asked_text()).is_some() {
+            self.write_in_the_line("");
+        }
+    }
+
     pub(super) fn answer_with_the_line(&self, answer: Answered) {
         let talk = &self.0.talk;
         match answer {

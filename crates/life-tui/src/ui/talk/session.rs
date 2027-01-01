@@ -195,6 +195,9 @@ impl Ui {
             Some(_) => return,
             None => {}
         }
+        if talk.is_asking() {
+            self.forget_an_answer_without_its_card();
+        }
         let at_work = self.request_at_work();
         let waiting = talk.talk.borrow_mut().stop();
         self.show_the_queue();
