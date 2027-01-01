@@ -22,6 +22,7 @@ use opentui::testing::TestApp;
 use serde_json::{Value, json};
 use std::cell::RefCell;
 use std::io::{BufRead, BufReader, Write};
+use std::os::unix::fs::MetadataExt;
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -622,6 +623,11 @@ fn a_card_of_one_visible_row_can_still_be_read_to_its_end() {
     }
 }
 
+fn somebody_waits_for_the_lock(inode: u64) -> bool {
+    let locks = std::fs::read_to_string("/proc/locks").unwrap();
+    locks.lines().any(|line| line.contains("->") && line.contains(&format!(":{inode} ")))
+}
+
 fn end_before_the_own_call_has_ended(text: &str, voice: &mut Voice) {
     if text.ends_with("first") {
         let nowhere = Location { root: PathBuf::from("/nowhere"), device: "desktop".to_owned() };
@@ -632,11 +638,15 @@ fn end_before_the_own_call_has_ended(text: &str, voice: &mut Voice) {
         BufReader::new(&open_call).read_line(&mut begun).unwrap();
         assert_ne!(begun.trim(), "null");
         let log = PathBuf::from(variable(&voice.server, "LIFE_DIR")).join("events/desktop/.lock");
+        let inode = std::fs::metadata(&log).unwrap().ino();
         thread::spawn(move || {
             let _ = tools.call("add", &json!({ "lines": ["Buy milk"] }));
             let _until_the_log_is_free = locked(&log).unwrap();
             drop(open_call);
         });
+        while !somebody_waits_for_the_lock(inode) {
+            thread::sleep(Duration::from_millis(1));
+        }
         voice.say("calling");
         voice.wait_to_be_stopped();
     } else {
