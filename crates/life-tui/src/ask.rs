@@ -1,8 +1,9 @@
+pub mod mention;
 mod turn;
 
 use crate::canvas::{Area, Canvas, Ink};
 use crate::card::ChangeCard;
-use crate::key_row::{KeyRow, Piece, Presses};
+use crate::key_row::{How, KeyRow, Piece, Presses, told};
 use crate::suggestions::SuggestionList;
 use crate::theme::Palette;
 use life_core::complete::Completion;
@@ -37,6 +38,8 @@ pub enum Press {
     TakeFromTheQueue(String),
     Try(usize),
     Commands,
+    Mention,
+    Take,
 }
 
 type Handler = Rc<dyn Fn(Press)>;
@@ -138,6 +141,7 @@ pub struct AskWindow {
     pub input: Textarea,
     pub list: Custom<SuggestionList>,
     gap_below: Text,
+    understood: Custom<KeyRow<Press>>,
     hints: Custom<KeyRow<Press>>,
     tips: View,
     turns: RefCell<Vec<Turn>>,
@@ -188,6 +192,7 @@ impl AskWindow {
             input: Textarea::new(app).grow(1.0).basis(0).max_height(MOST_INPUT_ROWS).scroll_margin(0.0),
             list: Custom::new(app, SuggestionList::new(palette)).shrink(0.0).visible(false),
             gap_below: gap(),
+            understood: Custom::new(app, KeyRow::new(palette)).height(1).shrink(0.0).visible(false),
             hints: Custom::new(app, KeyRow::new(palette)).height(1).shrink(0.0),
             tips: View::new(app).column().shrink(0.0).margin_edge(Edge::Top, 1),
             turns: RefCell::default(),
@@ -204,6 +209,7 @@ impl AskWindow {
             .child(&window.line)
             .child(&window.list)
             .child(&window.gap_below)
+            .child(&window.understood)
             .child(&window.hints)
             .child(&window.tips);
         window.panel.child(&window.frame).child(&window.body);
@@ -292,6 +298,23 @@ impl AskWindow {
         self.hints.update(|row| row.pieces = pieces);
         self.input.placeholder(placeholder);
         self.show_gaps();
+    }
+
+    pub fn show_understood(&self, reading: Option<(&str, &str)>) {
+        let pieces = reading.map(|(kind, words)| {
+            vec![
+                told("Life understood  ", How::Quiet),
+                told(format!("✓ {kind}"), How::Good),
+                told(format!("   {words}"), How::Told),
+            ]
+        });
+        let is_apart = self.frame.with(|frame| frame.form) == Form::Framed;
+        self.understood.visible(pieces.is_some()).margin_edge(Edge::Bottom, u32::from(is_apart));
+        self.understood.update(|row| row.pieces = pieces.unwrap_or_default());
+    }
+
+    pub fn color_of_a_mention(&self) -> Color {
+        self.palette.get().cool.color()
     }
 
     pub fn show_tips(&self, tips: &[&str], chosen: Option<usize>) {
@@ -427,12 +450,20 @@ impl AskWindow {
     }
 
     pub fn tell(&self, text: &str, tone: Tone) {
-        let last = self.turns.borrow().last().map(|turn| turn.said.clone());
-        let said = last.unwrap_or_else(|| {
+        let wanted = {
+            let turns = self.turns.borrow();
+            let at_work = turns.iter().rfind(|turn| turn.is_at_work());
+            at_work.or(turns.last()).map(|turn| turn.said.clone())
+        };
+        let said = wanted.unwrap_or_else(|| {
             self.begin("", "");
             String::new()
         });
-        self.change(&said, |turn| {
+        self.tell_of(&said, text, tone);
+    }
+
+    pub fn tell_of(&self, said: &str, text: &str, tone: Tone) {
+        self.change(said, |turn| {
             turn.facts.push((text.to_owned(), tone));
             true
         });
@@ -494,7 +525,9 @@ impl AskWindow {
     fn color(&self) {
         let palette = self.palette.get();
         self.frame.update(|frame| frame.palette = palette);
-        self.hints.update(|row| row.palette = palette);
+        for row in [&self.hints, &self.understood] {
+            row.update(|row| row.palette = palette);
+        }
         self.prompt.fg(palette.accent.color());
         self.input
             .colors(palette.bright.color(), Color::TRANSPARENT)

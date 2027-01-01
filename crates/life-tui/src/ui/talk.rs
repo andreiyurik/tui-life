@@ -1,5 +1,7 @@
 use super::Ui;
+use super::row_for;
 use super::whereabouts::topic_of;
+use crate::ask::mention::Mentions;
 use crate::ask::{AskWindow, Tone, Undone};
 use crate::key_row::How;
 use crate::screen::{LEAST_FOR_A_SIGN, Sign};
@@ -12,6 +14,7 @@ use life_agent::preferences::Preferences;
 use life_agent::session::{Ending, Link, Models, Report, Session, Trouble};
 use life_agent::talk::memory::Memory;
 use life_agent::talk::queue::Request;
+use life_agent::talk::typed::Typed;
 use life_agent::talk::undoing::Undoing;
 use life_agent::talk::{Talk, new_request};
 use life_core::store::TakenBack;
@@ -45,6 +48,8 @@ const LONGEST_WAIT_FOR_A_LATE_CALL: Duration = Duration::from_secs(3);
 const LONGEST_WAIT_FOR_A_STOP: Duration = Duration::from_secs(5);
 const LEAST_BETWEEN_TWO_STOPS: Duration = Duration::from_secs(1);
 const LONG_SILENCE: Duration = Duration::from_secs(60);
+const LIT_FOR: Duration = Duration::from_secs(7);
+const LIT_SOFTLY_FOR: Duration = Duration::from_secs(2);
 const FRAMES: &[&str] = &["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 
 pub type Connect = Box<dyn Fn(Agent, &ToolServer) -> Result<(Link, Value), String>>;
@@ -99,6 +104,11 @@ pub(super) struct Talking {
     pub(super) came_from: RefCell<Option<AnyWidget>>,
     pub(super) tip: Cell<Option<usize>>,
     pub(super) ended: Cell<Option<Ended>>,
+    pub(super) typed: RefCell<Typed>,
+    pub(super) turn_of_the_draft: Cell<u64>,
+    turn_of_the_light: Cell<u64>,
+    pub(super) mentions: RefCell<Mentions>,
+    pub(super) offers_a_task: Cell<bool>,
     phase: Cell<Phase>,
     frame: Cell<usize>,
     is_pulsing: Cell<bool>,
@@ -111,7 +121,7 @@ pub(super) struct Talking {
     last_heard: Cell<Option<Instant>>,
     pub(super) models: RefCell<Option<Models>>,
     pub(super) talk: RefCell<Talk>,
-    undoing: RefCell<Undoing>,
+    pub(super) undoing: RefCell<Undoing>,
     proposals: RefCell<VecDeque<Proposal>>,
     pub(super) preferences: RefCell<Preferences>,
     heard: Receiver<(u64, Heard)>,
@@ -121,7 +131,11 @@ pub(super) struct Talking {
 impl Talking {
     pub(super) fn new(app: &App, palette: Palette, folder: &Path, is_demo: bool) -> Self {
         let (tell, heard) = channel();
-        let memory = if is_demo { Memory::default() } else { Memory::in_folder(folder.join(TALK_FOLDER)) };
+        let own = folder.join(TALK_FOLDER);
+        let (memory, typed) = match is_demo {
+            true => (Memory::default(), Typed::default()),
+            false => (Memory::in_folder(&own), Typed::in_folder(&own)),
+        };
         Self {
             window: AskWindow::new(app, palette),
             is_open: Cell::new(false),
@@ -129,6 +143,11 @@ impl Talking {
             came_from: RefCell::default(),
             tip: Cell::new(None),
             ended: Cell::new(None),
+            typed: RefCell::new(typed),
+            turn_of_the_draft: Cell::new(0),
+            turn_of_the_light: Cell::new(0),
+            mentions: RefCell::default(),
+            offers_a_task: Cell::new(false),
             phase: Cell::new(Phase::Resting),
             frame: Cell::new(0),
             is_pulsing: Cell::new(false),
@@ -284,10 +303,16 @@ impl Ui {
 
     fn end_session_after(&self, problem: &str, failed: Option<Request>) {
         let told = if failed.is_some() { IS_IN_THE_LINE_AGAIN } else { BACK_IN_THE_LINE };
+        let of_the_failed = failed.as_ref().map(|failed| failed.said.clone());
         let given_back = failed.into_iter().chain(self.end_session()).collect();
         let is_back = self.give_back(given_back);
+        self.0.talk.offers_a_task.set(is_back);
+        self.show_hints();
         let text = if is_back { format!("{problem}\n{told}") } else { problem.to_owned() };
-        self.0.talk.window.tell(&text, Tone::Problem);
+        match of_the_failed {
+            Some(said) => self.0.talk.window.tell_of(&said, &text, Tone::Problem),
+            None => self.0.talk.window.tell(&text, Tone::Problem),
+        }
     }
 
     fn give_back(&self, never_sent: Vec<Request>) -> bool {
@@ -599,7 +624,9 @@ impl Ui {
             let failed = self.finish_the_request(false);
             self.drop_proposals();
             talk.window.tell(&format!("{text}\n{IS_IN_THE_LINE_AGAIN}"), Tone::Problem);
-            self.give_back(failed.into_iter().collect());
+            let is_back = self.give_back(failed.into_iter().collect());
+            talk.offers_a_task.set(is_back);
+            self.show_hints();
             self.take_the_next_request();
         }
     }
@@ -615,6 +642,7 @@ impl Ui {
             Note::Saved { said, shown } => {
                 self.show_what_was_saved(&said, &shown);
                 self.refresh();
+                self.light_what_changed_for(&said);
             }
             Note::TookBack { said, told } => {
                 self.remember_what_was_saved(&said, std::slice::from_ref(&told));
@@ -686,6 +714,7 @@ impl Ui {
         };
         let _ = proposal.reply.send(&answer);
         self.reload();
+        self.light_what_changed_for(&proposal.said);
         self.show_proposal();
     }
 
@@ -695,6 +724,27 @@ impl Ui {
         self.0.talk.talk.borrow_mut().show_as_saved(said, shown);
         self.remember_what_was_saved(said, &for_an_assistant);
         self.0.talk.window.save(said, shown);
+    }
+
+    pub(super) fn light_what_changed_for(&self, said: &str) {
+        let changed = self.0.store.borrow().changed_for(said);
+        let rows = changed.iter().filter_map(|(change, reference)| row_for(change, reference)).collect();
+        let turn = self.0.talk.turn_of_the_light.get() + 1;
+        self.0.talk.turn_of_the_light.set(turn);
+        self.0.screen.update(|screen| (screen.lit, screen.is_lit_softly) = (rows, false));
+        for (after, is_over) in [(LIT_FOR, false), (LIT_FOR + LIT_SOFTLY_FOR, true)] {
+            let ui = self.clone();
+            self.0.app.set_timeout(after, move |_| {
+                if ui.0.talk.turn_of_the_light.get() == turn {
+                    ui.0.screen.update(|screen| {
+                        screen.is_lit_softly = true;
+                        if is_over {
+                            screen.lit.clear();
+                        }
+                    });
+                }
+            });
+        }
     }
 
     fn remember_what_was_saved(&self, said: &str, told: &[String]) {
@@ -886,6 +936,7 @@ impl Ui {
                 };
                 talk.window.take_back(&said, undone, &back.told());
                 self.reload();
+                self.light_what_changed_for(&said);
             }
             Err(error) => talk.window.tell(&error.not_saved(), Tone::Problem),
         }

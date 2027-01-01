@@ -30,6 +30,10 @@ impl SuggestionList {
         self.completion.is_empty()
     }
 
+    pub fn at(&self) -> usize {
+        self.at
+    }
+
     pub fn is_chosen(&self) -> bool {
         self.is_chosen && !self.is_empty()
     }

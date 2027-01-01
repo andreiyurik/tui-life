@@ -162,7 +162,7 @@ impl Turn {
     pub fn draw(&self, look: Look, index: usize, is_last: bool, on_press: &OnPress) {
         self.view.clear();
         let palette = look.palette;
-        let is_short = !is_last && !self.is_unfolded;
+        let is_short = !is_last && !self.is_unfolded && !self.is_at_work();
         let show = |piece: &dyn Fn() -> View| self.view.add(&piece());
         let row_of_keys = |pieces: Vec<Piece<Press>>| {
             let row = Custom::new(&self.app, KeyRow::new(palette)).height(1).shrink(0.0);

@@ -407,3 +407,157 @@ fn a_second_open_life_does_not_call_a_request_cut_off_that_is_still_at_work() {
     assert_eq!(other.exchanges().len(), 1);
     assert!(other.take_what_was_cut_off().unwrap().is_empty());
 }
+
+#[test]
+fn a_plain_line_is_saved_by_life_itself_and_goes_back_by_the_same_key() {
+    let stage = Stage::new(150, 44, echo);
+    let before = stage.count("transaction");
+    stage.press(&["c"]);
+    stage.app.type_text("coffee 4.50 #food");
+    stage.settle();
+    stage.must_show(&[
+        "Life understood  ✓ expense   coffee   4.50 USD",
+        "Enter  save",
+        "Tab  ask the assistant instead",
+    ]);
+    stage.press(&["enter"]);
+    assert_eq!(stage.count("transaction"), before + 1);
+    stage.must_show(&["✓ coffee", "Life understood this without the assistant", "Ctrl+Z  takes it back"]);
+    assert!(stage.started.borrow().is_empty(), "nobody was asked");
+    stage.press(&["ctrl+z"]);
+    assert_eq!(stage.count("transaction"), before);
+    stage.press(&["escape", "c"]);
+    stage.app.type_text("кофе 4.50 #food");
+    stage.press(&["tab"]);
+    stage.wait_for_the_end();
+    assert_eq!(stage.count("transaction"), before);
+    assert!(stage.last_prompt().ends_with("кофе 4.50 #food"));
+}
+
+#[test]
+fn an_own_line_during_an_answer_is_saved_at_once_and_the_answer_goes_on() {
+    let stage = Stage::new(150, 44, never_end);
+    stage.press(&["c"]);
+    stage.ask("Think about it");
+    stage.wait("the answer begins", || stage.app.text().contains("Thinking about it"));
+    stage.ask("Own call tomorrow");
+    assert_eq!(open_tasks(&stage), ["Own call"]);
+    stage.must_show(&["Thinking about it", "working   Ctrl+C  stop", "✓ Own call"]);
+    stage.press(&["ctrl+z"]);
+    assert!(open_tasks(&stage).is_empty() && stage.ui.is_assistant_busy());
+}
+
+#[test]
+fn without_the_assistant_the_line_comes_back_and_can_be_saved_as_a_task() {
+    let stage = Stage::new(150, 44, echo);
+    std::fs::write(stage.folder.path().join(NOT_INSTALLED), "").unwrap();
+    stage.press(&["c"]);
+    stage.ask("Own plan for Anna");
+    stage.must_show(&["Claude Code is not installed", "Enter  try again", "Tab  save it as a task"]);
+    assert_eq!(stage.ui.asked_text(), "Own plan for Anna");
+    stage.press(&["tab"]);
+    assert_eq!(open_tasks(&stage), ["Own plan for Anna"]);
+    stage.must_show(&["Saved without the assistant", "Ctrl+Z  takes it back"]);
+    assert_eq!(stage.ui.asked_text(), "");
+    stage.ask("Own one more");
+    stage.click_on("Tab  save it as a task");
+    assert_eq!(open_tasks(&stage).len(), 2);
+}
+
+#[test]
+fn what_was_half_typed_is_there_after_the_window_and_after_the_program() {
+    let stage = Stage::of_the_person(echo, filled_folder());
+    stage.press(&["c"]);
+    stage.app.type_text("Plan the trip\u{301} и ещё");
+    stage.press(&["ctrl+l", "ctrl+l"]);
+    assert_eq!(stage.ui.asked_text(), "Plan the trip\u{301} и ещё");
+    let Stage { folder, app, ui, .. } = stage;
+    drop((app, ui));
+    let stage = Stage::of_the_person(echo, folder);
+    stage.press(&["c"]);
+    assert_eq!(stage.ui.asked_text(), "Plan the trip\u{301} и ещё");
+    stage.press(&["enter"]);
+    stage.wait_for_the_end();
+    let Stage { folder, app, ui, .. } = stage;
+    drop((app, ui));
+    let stage = Stage::of_the_person(echo, folder);
+    stage.press(&["c"]);
+    assert_eq!(stage.ui.asked_text(), "");
+    stage.press(&["up"]);
+    assert_eq!(stage.ui.asked_text(), "Plan the trip\u{301} и ещё");
+}
+
+#[test]
+fn earlier_lines_are_walked_with_up_and_the_half_typed_one_is_kept() {
+    let stage = Stage::new(150, 44, echo);
+    stage.press(&["c"]);
+    for text in ["First thing", "Second thing"] {
+        stage.ask(text);
+        stage.wait_for_the_end();
+    }
+    stage.app.type_text("half");
+    stage.press(&["up"]);
+    assert_eq!(stage.ui.asked_text(), "Second thing");
+    stage.press(&["up", "up"]);
+    assert_eq!(stage.ui.asked_text(), "First thing");
+    stage.press(&["down", "down"]);
+    assert_eq!(stage.ui.asked_text(), "half");
+    stage.press(&["alt+enter"]);
+    stage.app.type_text("more");
+    stage.press(&["up"]);
+    assert_eq!(stage.ui.asked_text(), "half\nmore", "Up first goes to the line above");
+    stage.press(&["up"]);
+    assert_eq!(stage.ui.asked_text(), "Second thing");
+}
+
+#[test]
+fn a_mention_names_one_record_and_goes_with_its_ref() {
+    let stage = Stage::new(150, 44, echo);
+    stage.press(&["c"]);
+    stage.app.type_text("What blocks @launch");
+    stage.settle();
+    stage.must_show(&["@Launch the product"]);
+    stage.press(&["tab"]);
+    assert_eq!(stage.ui.asked_text(), "What blocks @Launch the product ");
+    stage.app.type_text("and @pricing");
+    stage.press(&["tab"]);
+    assert_eq!(stage.ui.asked_text(), "What blocks @Launch the product and @Finish the pricing page ");
+    stage.press(&["enter"]);
+    stage.wait_for_the_end();
+    let prompt = stage.last_prompt();
+    let asked = prompt.lines().last().unwrap();
+    assert!(asked.starts_with("What blocks @Launch the product ("), "{asked}");
+    assert_eq!(asked.matches(", ref ").count(), 2, "{asked}");
+    stage.must_show(&["› What blocks @Launch the product and @Finish the pricing page"]);
+}
+
+#[test]
+fn a_mention_is_deleted_and_stepped_over_as_one_thing() {
+    let stage = Stage::new(150, 44, echo);
+    stage.press(&["c"]);
+    stage.app.type_text("Почему @launch");
+    stage.press(&["tab", "backspace", "backspace"]);
+    assert_eq!(stage.ui.asked_text(), "Почему ");
+    stage.app.type_text("@launch");
+    stage.press(&["tab"]);
+    stage.app.type_text("x");
+    stage.press(&["left", "left", "left", "left"]);
+    stage.app.type_text("y");
+    stage.press(&["enter"]);
+    stage.wait_for_the_end();
+    assert!(stage.last_prompt().contains(", ref "), "{}", stage.last_prompt());
+}
+
+#[test]
+fn what_a_request_changed_is_lit_on_the_page_for_seconds_and_then_the_page_rests() {
+    let stage = Stage::new(150, 44, several);
+    stage.press(&["2", "c"]);
+    stage.ask("Own walk today");
+    stage.wait_for_the_end();
+    let is_lit = || stage.ui.screen().with(|screen| !screen.lit.is_empty());
+    assert!(is_lit());
+    stage.press(&["ctrl+z"]);
+    assert!(is_lit());
+    stage.app.idle(Duration::from_secs(10));
+    assert!(!is_lit());
+}
