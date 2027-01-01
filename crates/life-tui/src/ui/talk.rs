@@ -30,7 +30,7 @@ use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const BETWEEN_PROVIDER_AND_MODEL: &str = " / ";
 const TALK_FOLDER: &str = "assistant";
@@ -39,7 +39,10 @@ const CHANGED_MEANWHILE: &str =
     "It changed while you looked, so nothing was saved yet. This is how it is now";
 const TOOLS_ARGUMENT: &str = "tools";
 const PULSE: Duration = Duration::from_millis(120);
-const UNTIL_A_LATE_CALL_ENDS: Duration = Duration::from_millis(30);
+const LONGEST_WAIT_FOR_A_LATE_CALL: Duration = Duration::from_secs(3);
+const LONGEST_WAIT_FOR_A_STOP: Duration = Duration::from_secs(5);
+const LEAST_BETWEEN_TWO_STOPS: Duration = Duration::from_secs(1);
+const LONG_SILENCE: Duration = Duration::from_secs(60);
 const FRAMES: &[&str] = &["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 
 pub type Connect = Box<dyn Fn(Agent, &ToolServer) -> Result<(Link, Value), String>>;
@@ -58,6 +61,7 @@ struct Wake;
 enum Heard {
     Report(Report),
     Note(Note, Reply),
+    NoCallIsOpen,
 }
 
 pub(super) struct Line {
@@ -89,6 +93,10 @@ pub(super) struct Chat {
     conversation: Cell<u64>,
     line: RefCell<Option<Line>>,
     is_ready: Cell<bool>,
+    choices_without_an_answer: Cell<usize>,
+    stopped_at: Cell<Option<Instant>>,
+    waits_for_a_call_since: Cell<Option<Instant>>,
+    last_heard: Cell<Option<Instant>>,
     models: RefCell<Option<Models>>,
     talk: RefCell<Talk>,
     proposals: RefCell<VecDeque<Proposal>>,
@@ -110,6 +118,10 @@ impl Chat {
             conversation: Cell::new(0),
             line: RefCell::default(),
             is_ready: Cell::new(false),
+            choices_without_an_answer: Cell::new(0),
+            stopped_at: Cell::new(None),
+            waits_for_a_call_since: Cell::new(None),
+            last_heard: Cell::new(None),
             models: RefCell::default(),
             talk: RefCell::new(Talk::with(memory)),
             proposals: RefCell::default(),
@@ -348,6 +360,7 @@ impl Ui {
         };
         if let Some(line) = &*chat.line.borrow() {
             line.session.choose_model(&setting, wanted);
+            chat.choices_without_an_answer.update(|open| open + 1);
             chat.is_ready.set(false);
         }
         let agent = chat.agent();
@@ -370,6 +383,9 @@ impl Ui {
         chat.conversation.set(chat.conversation.get() + 1);
         chat.line.take();
         chat.is_ready.set(false);
+        chat.choices_without_an_answer.set(0);
+        chat.stopped_at.set(None);
+        chat.waits_for_a_call_since.set(None);
         let never_sent = chat.talk.borrow_mut().leave_the_session();
         self.drop_proposals();
         self.enter(Phase::Resting);
@@ -438,19 +454,20 @@ impl Ui {
         drop(talk);
         let Some(said) = said else { return };
         self.enter(Phase::Thinking);
+        let now = self.0.app.now();
+        let since = chat.waits_for_a_call_since.get().unwrap_or(now);
+        let tell = self.teller();
         let may_begin =
-            chat.line.borrow().as_ref().is_none_or(|line| line.desk.begin_once_no_call_is_open(&said));
-        if !may_begin {
-            let (ui, conversation) = (self.clone(), chat.conversation.get());
-            self.0.app.set_timeout(UNTIL_A_LATE_CALL_ENDS, move |_| {
-                let chat = &ui.0.chat;
-                let is_still_next = chat.talk.borrow().queue().wanted() == Some(said.as_str());
-                if chat.conversation.get() == conversation && chat.is_ready.get() && is_still_next {
-                    ui.send_what_is_at_work();
-                }
+            chat.line.borrow().as_ref().is_none_or(|line| {
+                line.desk.begin_or_tell_once_quiet(&said, move || tell(Heard::NoCallIsOpen))
             });
+        if !may_begin && now.duration_since(since) < LONGEST_WAIT_FOR_A_LATE_CALL {
+            chat.waits_for_a_call_since.set(Some(since));
             return;
         }
+        chat.waits_for_a_call_since.set(None);
+        chat.last_heard.set(Some(now));
+        chat.tell_the_desk_what_is_wanted();
         let with = chat.agent().hears_as(chat.models.borrow().as_ref());
         let prompt = chat.talk.borrow_mut().prompt(with.as_deref(), self.now().timestamp());
         let Some(prompt) = prompt else { return };
@@ -476,6 +493,8 @@ impl Ui {
     fn finish_the_request(&self, is_answered: bool) {
         let chat = &self.0.chat;
         let finished = chat.talk.borrow_mut().finish(is_answered);
+        chat.stopped_at.set(None);
+        chat.waits_for_a_call_since.set(None);
         chat.tell_the_desk_what_is_wanted();
         if let Some(finished) = finished {
             self.keep_the_talk(&finished.said);
@@ -534,17 +553,18 @@ impl Ui {
         }
     }
 
+    fn teller(&self) -> impl Fn(Heard) + Send + Clone + 'static {
+        let chat = &self.0.chat;
+        let (conversation, proxy, tell) = (chat.conversation.get(), self.0.app.proxy(), chat.tell.clone());
+        move |heard| {
+            let _ = tell.send((conversation, heard));
+            let _ = proxy.send(Wake);
+        }
+    }
+
     fn connect(&self) -> Result<Line, String> {
         let chat = &self.0.chat;
-        let conversation = chat.conversation.get();
-        let hear = || {
-            let (proxy, tell) = (self.0.app.proxy(), chat.tell.clone());
-            move |heard| {
-                let _ = tell.send((conversation, heard));
-                let _ = proxy.send(Wake);
-            }
-        };
-        let (report, note) = (hear(), hear());
+        let (report, note) = (self.teller(), self.teller());
         self.open_line(
             chat.agent(),
             move |heard| report(Heard::Report(heard)),
@@ -586,7 +606,10 @@ impl Ui {
             if conversation != self.0.chat.conversation.get() {
                 continue;
             }
+            self.0.chat.last_heard.set(Some(self.0.app.now()));
             match heard {
+                Heard::NoCallIsOpen if self.0.chat.is_ready.get() => self.send_what_is_at_work(),
+                Heard::NoCallIsOpen => {}
                 Heard::Report(report) => self.hear_report(report),
                 Heard::Note(note, reply) => self.hear_note(note, reply),
             }
@@ -631,11 +654,11 @@ impl Ui {
                     }
                 }
                 self.show_chat_state();
-                self.be_ready();
+                self.hear_that_a_choice_was_answered();
             }
             Report::ModelRefused(problem) => {
                 chat.panel.add_fact(&format!("The model stays as it was: {problem}"), Tone::Problem);
-                self.be_ready();
+                self.hear_that_a_choice_was_answered();
             }
             Report::Finished(ending) => {
                 chat.panel.end_theirs();
@@ -658,6 +681,14 @@ impl Ui {
         }
     }
 
+    fn hear_that_a_choice_was_answered(&self) {
+        let open = &self.0.chat.choices_without_an_answer;
+        open.set(open.get().saturating_sub(1));
+        if open.get() == 0 {
+            self.be_ready();
+        }
+    }
+
     fn be_ready(&self) {
         if !self.0.chat.is_ready.replace(true) {
             self.take_the_next_request();
@@ -671,6 +702,7 @@ impl Ui {
         let is_known = models.choices.iter().any(|known| known.id == model);
         if is_known {
             line.session.choose_model(&models.setting, model);
+            chat.choices_without_an_answer.update(|open| open + 1);
         }
         is_known
     }
@@ -800,6 +832,15 @@ impl Ui {
 
     fn stop_chat(&self) {
         let chat = &self.0.chat;
+        let now = self.0.app.now();
+        match chat.stopped_at.get() {
+            Some(stopped) if now.duration_since(stopped) >= LEAST_BETWEEN_TWO_STOPS => {
+                self.close_an_agent_that_does_not_stop();
+                return;
+            }
+            Some(_) => return,
+            None => {}
+        }
         let waiting = chat.talk.borrow_mut().stop();
         let is_back = self.give_back(waiting);
         if is_back {
@@ -820,7 +861,35 @@ impl Ui {
         if let Some(line) = &*chat.line.borrow() {
             line.session.stop();
         }
+        chat.stopped_at.set(Some(now));
         self.drop_proposals();
+    }
+
+    fn close_an_agent_that_does_not_stop(&self) {
+        let name = self.0.chat.agent().name();
+        self.end_session_after(&format!(
+            "{name} did not stop, so Life closed it. Your next message starts it again"
+        ));
+    }
+
+    fn watch_the_waits(&self) {
+        let chat = &self.0.chat;
+        let now = self.0.app.now();
+        let has_lasted = |since: Option<Instant>, most: Duration| {
+            since.is_some_and(|since| now.duration_since(since) >= most)
+        };
+        if has_lasted(chat.stopped_at.get(), LONGEST_WAIT_FOR_A_STOP) {
+            self.close_an_agent_that_does_not_stop();
+        } else if has_lasted(chat.waits_for_a_call_since.get(), LONGEST_WAIT_FOR_A_LATE_CALL) {
+            self.send_what_is_at_work();
+        } else if !chat.proposals.borrow().is_empty() {
+            chat.last_heard.set(Some(now));
+        } else if has_lasted(chat.last_heard.get(), LONG_SILENCE) {
+            chat.last_heard.set(None);
+            let name = chat.agent().name();
+            let text = format!("{name} has said nothing for a minute. Wait, or press Ctrl+C and ask again");
+            chat.panel.add_fact(&text, Tone::Quiet);
+        }
     }
 
     fn enter_if_busy(&self, phase: Phase) {
@@ -831,8 +900,12 @@ impl Ui {
 
     fn enter(&self, phase: Phase) {
         let chat = &self.0.chat;
-        if chat.phase.replace(phase) != phase {
+        let was = chat.phase.replace(phase);
+        if was != phase {
             self.show_chat_state();
+        }
+        if phase != Phase::Resting && was == Phase::Resting {
+            chat.last_heard.set(Some(self.0.app.now()));
         }
         if phase != Phase::Resting && !chat.is_pulsing.replace(true) {
             self.pulse();
@@ -846,6 +919,7 @@ impl Ui {
             return;
         }
         chat.frame.set((chat.frame.get() + 1) % FRAMES.len());
+        self.watch_the_waits();
         self.show_status();
         let ui = self.clone();
         self.0.app.set_timeout(PULSE, move |_| ui.pulse());
@@ -862,6 +936,7 @@ impl Ui {
                 chat.panel.show_status("", false);
                 return;
             }
+            _ if chat.stopped_at.get().is_some() => "stopping",
             Phase::Starting => "starting",
             Phase::Thinking => "thinking",
             Phase::Writing => "writing",
