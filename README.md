@@ -93,7 +93,7 @@ Say what happened. The assistant finds the right records and changes them with L
 
 ![How the assistant works: you say it, your assistant uses only the tools of Life, small changes are saved at once, money, goals and deletions wait for your Enter, every change is one line in a plain text log, and u takes it back](docs/media/how-the-assistant-works.svg)
 
-![In the chat of Life an assistant moves a task to Friday at once, then asks before it saves an expense; one key takes it back](docs/media/ai-assistant-asks-before-money.webp)
+![In Life an assistant moves a task to Friday at once, then asks before it saves an expense; one key takes it back](docs/media/ai-assistant-asks-before-money.webp)
 
 <sub>The answers in this recording come from a small script, so no model is shown. The tools, the question and the undo are the real program.</sub>
 

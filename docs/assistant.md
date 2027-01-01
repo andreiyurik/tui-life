@@ -14,15 +14,20 @@ Which assistants work, what they see, what waits for your yes, MCP. [All guides]
 
 Keys are kept in the password storage of the computer through `secret-tool`, never in `~/life`. `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` and `OPENROUTER_API_KEY` work too. A key is sent only over https or to a server on your own network. "Ask before every change" makes small additions wait for your `Enter` as well.
 
-`c` opens a chat with the assistant beside the page. It knows the page and the selected line, so `Move this to Friday` works.
+`c`, `F7` or `Ctrl+L` opens one window over the page, and `Ctrl+L` closes it again without losing anything: the assistant works on, and a sign in the lower right corner says so. It knows the page and the selected line, so `Move this to Friday` works. The page behind stays in sight, and what a request changed is lit on it for a few seconds.
 
-- Small things are saved at once and shown in the chat: tasks, notes, measurements, books, an amount of a habit, a new countdown, moving or finishing a task. `u` on the page undoes them.
+- What Life understands itself, such as `coffee 4.50 #food`, needs no assistant: the window shows how it was read, `Enter` saves it and `Tab` asks the assistant instead.
+- `@` and a few letters name one record: `What blocks @Launch the product`.
+- Ask to see something, and the assistant opens the page. The window becomes a strip at the bottom so that the page is free.
+- No assistant or no network: the line comes back, `Enter` tries again and `Tab` saves it as a task.
+
+- Small things are saved at once and shown in the window: tasks, notes, measurements, books, an amount of a habit, a new countdown, moving or finishing a task. `Ctrl+Z` in the window takes back all that the last request changed, `Ctrl+Y` does it again, and `u` on the page undoes one step.
 - Money, goals, big goals, links, a changed habit, deletions, rewritten text and any reminder for a habit wait for you: `Enter` saves, `Esc` refuses, and a typed answer such as `it was 13.50` asks for a better version. Life itself draws what it was and what it becomes, such as `amount: 9 USD → 900 USD`, and says it when something would be deleted. If that changed while you looked, Life shows it again and saves nothing yet. Money and deletions stand first. A long text is cut with `…`, but never where it changes and never inside the name of a web site, and `Tab` shows it whole. When not everything fits, the card says how much is below, and `Enter` goes down until the last line was on the screen; only then it saves.
 - The agent has only Life's own tools. It cannot run commands, open files or browse. Of a project it sees the attached paths, not the files in them.
 
-`Enter` sends, `Alt+Enter` starts a new line, `PageUp` and `PageDown` scroll, `Ctrl+C` stops the answer and nothing more is saved for it, `Esc` goes back to the page and a second `Esc` closes the chat.
+`Enter` sends, `Alt+Enter` starts a new line, `PageUp` and `PageDown` scroll, `Ctrl+C` stops the answer and nothing more is saved for it, `Ctrl+O` shows what the assistant looked at, and `Esc` closes the window. `Up` in the first row brings back what you wrote earlier, and a half-typed line is still there after Life was closed. In a terminal smaller than 60 by 17 the window is a plain line.
 
-What you write during an answer waits, and the requests go one by one. `Ctrl+C` stops the one at work; those that wait come back into the line, and so they do after `/new`, after `/agent` and when the assistant could not be reached. If the assistant does not stop within 5 seconds, or you press `Ctrl+C` once more after a second, Life closes it and your next message starts it again. Life also says so when the assistant has been silent for a minute.
+What you write during an answer waits, and the requests go one by one. `Ctrl+C` stops the one at work; those that wait come back into the line, and so they do after `/new`, after `/agent` and when the assistant could not be reached. `Ctrl+X` takes the last waiting one out. If the assistant does not stop within 5 seconds, or you press `Ctrl+C` once more after a second, Life closes it and your next message starts it again. Life also says so when the assistant has been silent for a minute. If Life itself was cut off during a request, the next start says so and `Ctrl+Z` takes back what was saved by then.
 
 | Command | What it does |
 | --- | --- |
@@ -41,7 +46,7 @@ npm install --prefix ~/.local/share/life/agents/claude @agentclientprotocol/clau
 
 What the assistant reads to answer you, including health and money, goes where the table says. Claude Code and OpenCode also keep their own history of the conversation.
 
-So that the assistant still knows tomorrow what you talked about, Life keeps the last 40 requests with their answers in `~/.local/state/life/assistant`, in files only you can read. They are not synced and not in a backup. A new conversation begins with the last 6 of them, shortened, and only with those that went to the same place: for OpenCode to the same model, for a local model or another API to the same address and model. So what you told a local model is not told to a service later. If Life does not know which model answers, it tells nothing. `/new` deletes them, and other open windows of Life do not tell them any more either; `--demo` keeps nothing.
+So that the assistant still knows tomorrow what you talked about, Life keeps the last 40 requests with their answers in `~/.local/state/life/assistant`, in files only you can read. They are not synced and not in a backup. A new conversation begins with the last 6 of them, shortened, and only with those that went to the same place: for OpenCode to the same model, for a local model or another API to the same address and model. So what you told a local model is not told to a service later. If Life does not know which model answers, it tells nothing. `/new` deletes them, and other open windows of Life do not tell them any more either. The last 200 lines you typed and the half-typed one are kept beside them, for `Up`, and stay after `/new`; `--demo` keeps nothing.
 
 With the Claude API, Life uses Claude Opus 5.6 unless you choose another model. When Claude declines a question for safety reasons, the API may answer it with another Claude model.
 
@@ -55,7 +60,7 @@ life mcp --setup
 
 prints what to copy into each app and changes nothing itself. The app gets the same tools as the assistant in Life, and nothing else of your computer from Life. An assistant that runs commands can use `life` itself: tell it to begin with `life context` and `life guide`, and to put `--llm` into every command that changes something.
 
-- Small things are saved at once, as in the chat.
+- Small things are saved at once, as in Life.
 - Money, goals, deletions and the other big changes wait for you. The Cockpit says so first under "Needs you", every page shows `1 change waits ga` in the last line, and `life due` tells it too. Life never opens the question by itself.
 - `ga` opens it: what would change, in plain words and made from your data of this moment. Text of the change stands behind a bar `│`; what stands outside the bar is said by Life. The name of the app is what the app calls itself.
 
