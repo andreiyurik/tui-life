@@ -11,7 +11,9 @@ const REVEALED: f32 = 1.0;
 const NAME: i32 = 2;
 const WHERE: i32 = 15;
 const ROOMY_FROM: i32 = 70;
+const ROOMY_ENOUGH_FOR_A_SIGN: i32 = 60;
 const QUESTION: &str = "Who should answer?";
+const WHAT_GOES: &str = "What you type, and what it reads to answer:";
 const LOOKING: &str = "Looking at what is on this computer…";
 
 pub struct WhoAnswers {
@@ -74,12 +76,22 @@ impl WhoAnswers {
         self.at = index;
     }
 
+    fn fits_beside(&self, agent: Agent, standing: &Standing, width: i32) -> bool {
+        let (Standing::Ready(told) | Standing::Missing(told)) = standing;
+        let letters = |text: &str| text.chars().count() as i32;
+        let is_fitting = |goes: i32| WHERE + goes + 2 + letters(told) < width;
+        self.goes.get(&agent).is_none_or(|(goes, price)| {
+            let may_hide_the_price = width >= ROOMY_ENOUGH_FOR_A_SIGN && self.is_found(agent);
+            is_fitting(letters(goes) + letters(price)) || (may_hide_the_price && is_fitting(letters(goes)))
+        })
+    }
+
     fn is_nothing_found(&self) -> bool {
         !self.offered.is_empty() && !self.offered.iter().any(|agent| self.is_found(*agent))
     }
 
     pub fn rows(&self) -> i32 {
-        1 + self.offered.len().max(1) as i32 + i32::from(self.is_nothing_found())
+        2 + self.offered.len().max(1) as i32 + i32::from(self.is_nothing_found())
     }
 }
 
@@ -99,7 +111,8 @@ impl Component for WhoAnswers {
         };
         let later = canvas.fit(later, width - after);
         canvas.text(after, 0, &later, quiet);
-        let mut y = 1;
+        canvas.text(0, 1, &canvas.fit(WHAT_GOES, width), Ink::new(palette.text));
+        let mut y = 2;
         if self.offered.is_empty() {
             canvas.text(0, y, &canvas.fit(LOOKING, width), quiet);
         }
@@ -126,7 +139,7 @@ impl Component for WhoAnswers {
             canvas.text(NAME, y, agent.name(), if is_chosen { name.bold() } else { name });
             let mut end = width;
             if let Some(Standing::Ready(told) | Standing::Missing(told)) =
-                self.standing.get(&agent).filter(|_| is_roomy)
+                self.standing.get(&agent).filter(|told| is_roomy || self.fits_beside(agent, told, width))
             {
                 let ink = Ink::new(if self.is_found(agent) { palette.good } else { palette.muted });
                 end = canvas.right(width - 1, y, told, ink) - 2;
