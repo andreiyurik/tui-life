@@ -1,6 +1,6 @@
 use super::{
     Context, Known, Line, MOST_WORDS_BEFORE_CENTS, NUMBERED_PARTS, decimal, is_day_and_month,
-    is_known_currency, task, with_symbol,
+    is_known_currency, spoken, task, with_symbol,
 };
 use crate::schema::{minutes_from_text, slug};
 use rust_decimal::Decimal;
@@ -161,6 +161,9 @@ fn after_a_word_for_spending(words: &[&str], context: Context<'_>) -> Option<Spe
     let rest = &rest[usize::from(code.is_some())..];
     let next = rest.first().copied().unwrap_or_default();
     let is_led = LEADS_TO_WHAT.contains(&next.to_lowercase().as_str());
+    if spoken::is_a_part_of_a_number(next) {
+        return None;
+    }
     let is_a_length = minutes_from_text(&format!("1{next}")).is_some() || is_one_of(&[next], COUNTED_IN);
     if !next.is_empty() && !is_led && is_a_length {
         return None;
@@ -187,6 +190,9 @@ fn is_usually_paid(text: &[&str], context: Context<'_>) -> bool {
 fn name_and_number(line: &Line<'_>, words: &[&str], context: Context<'_>) -> Option<Spent> {
     let (last, text) = words.split_last().filter(|(_, text)| !text.is_empty())?;
     let amount = decimal(last).filter(|_| !is_day_and_month(last))?;
+    if spoken::is_a_part_of_a_number(text[text.len() - 1]) {
+        return None;
+    }
     let name = text.join(" ");
     let known = context.known;
     let is_known = known.categories.contains_key(&slug(&name))
@@ -212,5 +218,8 @@ pub(super) fn without_a_currency(line: &Line<'_>, context: Context<'_>) -> Optio
         return None;
     }
     let words = line.without_tag();
+    if words.iter().any(|word| spoken::is_a_currency_in_words(word)) {
+        return None;
+    }
     after_a_word_for_spending(&words, context).or_else(|| name_and_number(line, &words, context))
 }

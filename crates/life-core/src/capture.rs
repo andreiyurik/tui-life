@@ -1381,6 +1381,10 @@ fn income(line: &Line<'_>, context: Context<'_>) -> Option<Capture> {
         Some((index, amount, code))
     })?;
     let code = words.get(at + 1).filter(|word| symbol.is_none() && is_known_currency(word));
+    let next = words.get(at + 1).copied().unwrap_or_default();
+    if spoken::is_a_part_of_a_number(next) || spoken::is_a_currency_in_words(next) {
+        return None;
+    }
     let is_marked = symbol.is_some() || code.is_some() || line.tag.is_some() || !line.accounts.is_empty();
     if !is_marked && at != 0 && at != words.len() - 1 {
         return None;
@@ -1406,6 +1410,11 @@ fn expense(line: &Line<'_>, context: Context<'_>) -> Option<Capture> {
         is_clear && !task::carries_a_plan(line, context, is_a_price)
     };
     let (text, amount, currency) = match words.as_slice() {
+        [.., before, amount, code]
+            if is_known_currency(code) && spoken::goes_on_as_a_number(before, amount) =>
+        {
+            return None;
+        }
         [text @ .., amount, code] if !text.is_empty() && is_known_currency(code) => {
             (text, decimal(amount)?, Some(code.to_uppercase()))
         }
