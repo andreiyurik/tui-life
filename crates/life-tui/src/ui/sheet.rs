@@ -167,7 +167,8 @@ impl Ui {
         let overlay = &self.0.overlay;
         let ui = self.clone();
         self.0.app.on_key_capture(move |cx, key| {
-            if ui.0.overlay.is_open() && ui.steer_sheet(&on_us_layout(key)) {
+            let is_covered = ui.0.talk.is_open.get();
+            if ui.0.overlay.is_open() && !is_covered && ui.steer_sheet(&on_us_layout(key)) {
                 cx.stop_propagation();
                 cx.prevent_default();
             }
@@ -192,7 +193,10 @@ impl Ui {
             }
         });
         let ui = self.clone();
-        self.0.app.on_message(move |_, _: &Wake| ui.hear_sheet());
+        self.0.app.on_message(move |_, _: &Wake| {
+            ui.hear_sheet();
+            ui.keep_the_keys_in_the_window();
+        });
     }
 
     pub fn open_setup(&self) {

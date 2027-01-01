@@ -1,4 +1,5 @@
 mod asking;
+mod covered;
 mod preview;
 
 use jiff::civil::{Date, date};

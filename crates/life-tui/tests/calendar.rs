@@ -965,3 +965,26 @@ fn the_footer_beside_to_plan_tells_where_the_task_goes() {
     stage.must_show("put on the chosen day");
     assert!(!stage.shows("put at the chosen time"));
 }
+
+#[test]
+fn no_key_of_the_window_of_the_assistant_reaches_a_line_that_is_held_in_the_calendar() {
+    let stage = Stage::with(vec![meeting(TODAY, "10:15", 60)]);
+    let to = stage.time(TOMORROW, 14 * 60);
+    stage.hold(stage.block("Meeting", TODAY), to);
+    let held = "Move to Mon 28 Dec, 14:15–15:15: Meeting";
+    stage.must_show(held);
+    stage.press(&["ctrl+l"]);
+    for letter in (' '..='~').chain(['я']) {
+        stage.app.type_text(&letter.to_string());
+        assert_eq!(stage.ui.asked_text(), letter.to_string());
+        stage.app.press("backspace");
+    }
+    for key in ["enter", "left", "right", "shift+tab"] {
+        stage.app.press(key);
+    }
+    assert_eq!(stage.ui.asked_text(), "");
+    stage.press(&["ctrl+l"]);
+    stage.must_show(held);
+    stage.let_go(to);
+    assert_eq!(stage.when("Meeting"), told("2026-12-28", "14:15", 60));
+}

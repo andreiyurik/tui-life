@@ -433,7 +433,8 @@ impl Ui {
                 cx.prevent_default();
                 return;
             }
-            if ui.end_the_walk() || ui.end_victory_with(&on_us_layout(key)) {
+            let is_the_page_free = !ui.0.talk.is_open.get();
+            if is_the_page_free && (ui.end_the_walk() || ui.end_victory_with(&on_us_layout(key))) {
                 cx.stop_propagation();
                 cx.prevent_default();
                 return;
@@ -444,7 +445,7 @@ impl Ui {
             if key.modifiers.contains(Modifiers::CTRL) || key.modifiers.contains(Modifiers::ALT) {
                 ui.forget_half_a_command();
             }
-            let is_back = on_us_layout(key).matches("ctrl+o") && !ui.0.talk.is_open.get();
+            let is_back = on_us_layout(key).matches("ctrl+o") && is_the_page_free;
             if turns_the_window(key) {
                 ui.turn_the_window();
                 cx.stop_propagation();
@@ -469,6 +470,9 @@ impl Ui {
         let ui = self.clone();
         app.on_key(move |cx, key| {
             ui.0.touched_at.set(Some(ui.0.app.now()));
+            if ui.0.talk.is_open.get() {
+                return;
+            }
             if ui.steer_the_signs(key) {
                 cx.stop_propagation();
                 cx.prevent_default();
@@ -725,6 +729,7 @@ impl Ui {
         self.renew_question();
         self.renew_finder();
         self.follow_files();
+        self.keep_the_keys_in_the_window();
     }
 
     fn refresh(&self) {

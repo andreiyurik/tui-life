@@ -73,7 +73,8 @@ impl Ui {
         window.input.bind("alt+enter", EditorAction::Newline).bind("shift+enter", EditorAction::Newline);
         let ui = self.clone();
         window.input.on_key(move |cx, key| {
-            if key_of_the_window(key).is_some_and(|asked| ui.steer_the_window(asked)) {
+            let leaves_the_line = key.matches("shift+tab");
+            if leaves_the_line || key_of_the_window(key).is_some_and(|asked| ui.steer_the_window(asked)) {
                 cx.stop_propagation();
                 cx.prevent_default();
             }
@@ -154,6 +155,14 @@ impl Ui {
         talk.window.input.focus();
         self.show_hints();
         self.show_the_sign();
+    }
+
+    pub(super) fn keep_the_keys_in_the_window(&self) {
+        let talk = &self.0.talk;
+        if talk.is_open.get() && !talk.window.input.is_focused() {
+            *talk.came_from.borrow_mut() = self.0.app.focused();
+            talk.window.input.focus();
+        }
     }
 
     pub(super) fn close_the_window(&self) {
