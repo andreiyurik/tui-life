@@ -5,6 +5,8 @@ use life_core::text::{one_line, shortened};
 use serde::{Deserialize, Serialize};
 
 const LETTERS_BEFORE_AN_AMOUNT: usize = 60;
+const WORDS_AROUND_A_DIFFERENCE: usize = 2;
+const LOOKS_THE_SAME: &str = "looks the same, but something in it changes";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -37,7 +39,58 @@ pub(crate) fn is_long(text: &str) -> bool {
     text.chars().count() > LETTERS_BEFORE_AN_AMOUNT
 }
 
+fn with_a_short_path(word: &str) -> String {
+    let address = word.find("http").and_then(|begins| Some((begins, link::host_of(&word[begins..])?)));
+    match address.filter(|_| is_long(word)) {
+        Some((_, host)) => format!("https://{host}/…"),
+        None => word.to_owned(),
+    }
+}
+
+fn cut(text: &str) -> String {
+    if !is_long(text) {
+        return text.to_owned();
+    }
+    let mut kept = String::new();
+    for word in text.split(' ').map(with_a_short_path) {
+        let longer = if kept.is_empty() { word.clone() } else { format!("{kept} {word}") };
+        if is_long(&longer) && !word.contains("://") {
+            return if kept.is_empty() { shortened(&word, LETTERS_BEFORE_AN_AMOUNT) } else { kept + "…" };
+        }
+        if is_long(&longer) {
+            return if longer.ends_with('…') { longer } else { longer + " …" };
+        }
+        kept = longer;
+    }
+    kept
+}
+
+fn cut_around_the_difference(was: &str, becomes: &str) -> (String, String) {
+    let [old, new] = [was, becomes].map(|text| text.split(' ').collect::<Vec<_>>());
+    let begins = old.iter().zip(&new).take_while(|(old, new)| old == new).count();
+    let (old_rest, new_rest) = (&old[begins..], &new[begins..]);
+    let same_after = old_rest.iter().rev().zip(new_rest.iter().rev()).take_while(|(old, new)| old == new);
+    let same_after = same_after.count();
+    let from = begins.saturating_sub(WORDS_AROUND_A_DIFFERENCE);
+    let around = |words: &[&str]| {
+        let to = (words.len() - same_after + WORDS_AROUND_A_DIFFERENCE).min(words.len());
+        let before = if from > 0 { "…" } else { "" };
+        let after = if to < words.len() { "…" } else { "" };
+        format!("{before}{}{after}", words[from..to].join(" "))
+    };
+    (around(&old), around(&new))
+}
+
 impl Part {
+    fn shortened(&self) -> Self {
+        let is_an_edit = !self.was.is_empty() && !self.becomes.is_empty() && self.was != self.becomes;
+        let (was, becomes) = match is_an_edit && (is_long(&self.was) || is_long(&self.becomes)) {
+            true => cut_around_the_difference(&self.was, &self.becomes),
+            false => (cut(&self.was), cut(&self.becomes)),
+        };
+        Self { about: cut(&self.about), was, becomes, ..*self }
+    }
+
     pub fn is(becomes: impl Into<String>) -> Self {
         Self { becomes: becomes.into(), ..Self::default() }
     }
@@ -73,6 +126,9 @@ impl Part {
 
     fn in_a_line_of_its_own(&self) -> String {
         match self.about.as_str() {
+            about if self.was == self.becomes => {
+                format!("  {about}: {}, {LOOKS_THE_SAME}", self.becomes).replacen("  : ", "  ", 1)
+            }
             "" => format!("  {}", self.values()),
             about if self.was.is_empty() => format!("  {about}: nothing → {}", self.becomes),
             about => format!("  {about}: {}", self.values()),
@@ -106,14 +162,8 @@ impl BeforeAndAfter {
     }
 
     fn shortened(&self) -> Self {
-        let short = |text: &String| shortened(text, LETTERS_BEFORE_AN_AMOUNT);
-        let parts = self.parts.iter().map(|part| Part {
-            was: short(&part.was),
-            becomes: short(&part.becomes),
-            about: short(&part.about),
-            ..*part
-        });
-        Self { name: short(&self.name), parts: parts.collect(), ..self.clone() }
+        let parts = self.parts.iter().map(Part::shortened).collect();
+        Self { name: cut(&self.name), parts, ..self.clone() }
     }
 
     pub fn is_shortened(&self) -> bool {
@@ -226,6 +276,68 @@ mod tests {
         let [long, spent] = [long, spent].map(|change| change.in_short_lines().concat());
         assert!(long.chars().count() < 100 && long.ends_with('…'), "{long}");
         assert!(spent.contains("…, 900 USD, food"), "{spent}");
+    }
+
+    #[test]
+    fn a_cut_edit_always_shows_all_that_differs() {
+        let same = "the same beginning goes on ".repeat(8);
+        let edit = |was: String, becomes: String| {
+            change(Does::Changes, "Plan", vec![Part { was, ..Part::about("details", becomes) }])
+        };
+        let line = |was: String, becomes: String| edit(was, becomes).in_short_lines()[1].clone();
+        assert_eq!(
+            line(format!("{same}Meet at 10."), format!("{same}Meet never.")),
+            "  details: …on Meet at 10. → …on Meet never."
+        );
+        assert_eq!(
+            line(format!("Pay 5 {same}"), format!("Pay 500 {same}")),
+            "  details: Pay 5 the same… → Pay 500 the same…"
+        );
+        let both = line(format!("a {same}10"), format!("b {same}never"));
+        assert!(both.contains("10 → b") && both.ends_with("never"), "{both}");
+        let added = line(same.trim().to_owned(), format!("{same}Delete it"));
+        assert!(added.ends_with("goes on → …goes on Delete it"), "{added}");
+        let mut seed: u64 = 7;
+        for _ in 0..2_000 {
+            let mut words = || {
+                let mut random = || {
+                    seed =
+                        seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+                    (seed >> 33) as usize
+                };
+                let count = 1 + random() % 40;
+                (0..count).map(|_| ["one", "two", "three"][random() % 3]).collect::<Vec<_>>().join(" ")
+            };
+            let (was, becomes) = (words(), words());
+            if was != becomes {
+                let short = edit(was.clone(), becomes.clone()).shortened();
+                assert_ne!(short.parts[0].was, short.parts[0].becomes, "{was} | {becomes}");
+            }
+        }
+        let same_look = line("Call\nAnna".to_owned(), "Call Anna".to_owned());
+        assert_eq!(same_look, "  details: Call Anna, looks the same, but something in it changes");
+    }
+
+    #[test]
+    fn a_cut_address_always_shows_where_it_really_leads() {
+        let host = format!("bank.example.com.{}evil.io", "long.".repeat(14));
+        let address = format!("https://{host}/{}", "path/".repeat(20));
+        for (text, hosts) in [
+            (address.clone(), host.as_str()),
+            (format!("https://bank.example.com:443@evil.io/{}", "path/".repeat(20)), "https://evil.io/"),
+            (format!("{}{address} and more", "word ".repeat(10)), host.as_str()),
+            (format!("{}https://evil.io/short and more", "word ".repeat(10)), "https://evil.io/short"),
+        ] {
+            let link = change(Does::Adds, "", vec![Part::about("url", text.clone())]);
+            let line = link.in_short_lines().concat();
+            assert!(line.contains(hosts) && line.ends_with('…'), "{line}");
+            let edit = Part {
+                was: format!("https://bank.example.com/{}", "path/".repeat(20)),
+                ..Part::about("url", text)
+            };
+            let edit = change(Does::Changes, "Bank", vec![edit]).in_short_lines().concat();
+            assert!(edit.contains("evil.io"), "{edit}");
+        }
     }
 
     #[test]

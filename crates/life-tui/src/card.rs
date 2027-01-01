@@ -9,7 +9,9 @@ pub const TIME_TO_READ: Duration = Duration::from_millis(600);
 const AFTER_LAYOUT: Duration = Duration::from_millis(40);
 const SHARE_OF_THE_ROWS: i32 = 3;
 const LEAST_ROWS: i32 = 2;
+const ROWS_ABOVE_THE_CHANGES: i32 = 5;
 const GO_DOWN: &str = "Enter down";
+const GO_TO_THE_UNREAD: &str = "Enter to the unread";
 const SHOW_WHOLE: &str = "Tab whole text";
 const SHOW_SHORT: &str = "Tab short text";
 
@@ -110,7 +112,9 @@ impl ChangeCard {
     }
 
     pub fn place(&self, rows_of_the_window: i32) {
-        self.0.changes.max_height((rows_of_the_window / SHARE_OF_THE_ROWS).max(LEAST_ROWS) as u32);
+        let wanted = (rows_of_the_window / SHARE_OF_THE_ROWS).max(LEAST_ROWS);
+        let room = (rows_of_the_window - ROWS_ABOVE_THE_CHANGES).max(1);
+        self.0.changes.max_height(wanted.min(room) as u32);
         self.look_after_the_layout();
     }
 
@@ -148,7 +152,9 @@ impl ChangeCard {
         if self.is_read() {
             return true;
         }
-        self.0.changes.scroll_to(0.0, (self.0.rows_seen.get() - 1).max(0) as f64);
+        let (first, end) = self.rows_on_the_screen();
+        let repeated = i64::from(end - first > 1);
+        self.0.changes.scroll_to(0.0, (self.0.rows_seen.get() - repeated).max(0) as f64);
         false
     }
 
@@ -223,7 +229,11 @@ impl ChangeCard {
             false => "",
         });
         let (save, refuse) = answers_to(&shown);
-        self.0.save.set_text(if self.is_read() || more == 0 { save } else { GO_DOWN });
+        self.0.save.set_text(match self.is_read() || self.rows() == 0 {
+            true => save,
+            false if more > 0 => GO_DOWN,
+            false => GO_TO_THE_UNREAD,
+        });
         self.0.refuse.set_text(refuse);
     }
 
