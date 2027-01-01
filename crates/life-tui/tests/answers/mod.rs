@@ -1,0 +1,210 @@
+use super::daemon::Daemon;
+use super::speaking::{beside, wait_out_the_voice};
+use super::*;
+
+fn claims_it_is_done(text: &str, voice: &mut Voice) {
+    if text.ends_with("chair") {
+        voice.add("chair 900 usd");
+    }
+    voice.say("The chair is saved");
+}
+
+fn drops(text: &str, voice: &mut Voice) {
+    let reference = text.rsplit("drop ").next().unwrap();
+    let change = json!({ "do": "drop", "kind": "entry", "ref": reference });
+    let _ = voice.tools.call("change", &json!({ "changes": [change] }));
+    voice.say("It is gone");
+}
+
+fn with_a_card(script: Script, ask: &str) -> Stage {
+    let stage = Stage::new(130, 40, script);
+    asks(&stage, ask);
+    stage
+}
+
+fn asks(stage: &Stage, ask: &str) {
+    stage.press(&["c"]);
+    stage.ask(ask);
+    stage.wait_for_a_proposal();
+    stage.app.idle(Duration::from_secs(1));
+}
+
+fn by_hand(stage: &Stage, text: &str) {
+    for letter in text.chars() {
+        stage.app.type_text(&letter.to_string());
+        stage.app.idle(Duration::from_millis(90));
+    }
+}
+
+#[test]
+fn a_typed_yes_saves_the_card_and_a_typed_no_declines_it() {
+    for (word, saves) in [
+        ("yes", true),
+        ("Y", true),
+        ("ok.", true),
+        ("да", true),
+        ("ОК", true),
+        ("no", false),
+        ("Нет.", false),
+    ] {
+        let stage = with_a_card(claims_it_is_done, "Buy the chair");
+        let before = stage.count("transaction");
+        by_hand(&stage, word);
+        stage.must_show(&[if saves { " Enter  save" } else { " Enter  do not" }]);
+        assert!(!stage.shows("correct it"), "{word}");
+        stage.press(&["enter"]);
+        stage.wait_for_the_end();
+        assert_eq!(stage.count("transaction"), before + usize::from(saves), "{word}");
+        assert!(stage.ui.asked_text().is_empty() && stage.ui.proposal().is_none());
+        assert_eq!(stage.shows("Not saved: chair 900 USD"), !saves, "{word}");
+    }
+}
+
+#[test]
+fn a_typed_yes_keeps_every_guard_of_the_card() {
+    let stage = Stage::new(130, 40, claims_it_is_done);
+    let before = stage.count("transaction");
+    stage.press(&["c"]);
+    stage.app.type_text("Buy the chair");
+    stage.app.press("enter");
+    assert!(stage.app.wait_until(PATIENCE, || stage.ui.proposal().is_some()));
+    stage.app.type_text("yes");
+    stage.app.press("enter");
+    assert_eq!((stage.ui.asked_text().as_str(), stage.count("transaction")), ("yes", before));
+    let stage = Stage::new(80, 24, very_many_notes_and_an_expense);
+    let before = stage.count("transaction");
+    asks(&stage, "All of it");
+    by_hand(&stage, "yes");
+    stage.must_show(&[" Enter  down"]);
+    stage.press(&["enter"]);
+    assert_eq!((stage.ui.asked_text().as_str(), stage.count("transaction")), ("yes", before));
+    for _ in 0..40 {
+        stage.app.idle(Duration::from_millis(700));
+        stage.press(&["enter"]);
+    }
+    assert_eq!(stage.count("transaction"), before + 1);
+    assert!(stage.ui.asked_text().is_empty() && !stage.ui.is_assistant_busy());
+}
+
+#[test]
+fn a_dictated_or_pasted_yes_or_no_never_answers_and_enter_only_empties_the_line() {
+    for (word, how) in [
+        ("yes", "typed"),
+        ("Да.", "typed"),
+        ("no", "typed"),
+        ("yes", "late"),
+        ("ok", "file"),
+        ("yes", "pasted"),
+    ] {
+        let daemon = Daemon::ready();
+        daemon.will_hear(word);
+        let stage = beside(&daemon, (130, 40), claims_it_is_done);
+        let before = stage.count("transaction");
+        asks(&stage, "Buy the chair");
+        match how {
+            "typed" => stage.is_told(&daemon, word),
+            "file" => {
+                stage.app.press("space");
+                stage.app.idle(Duration::from_millis(60));
+                assert!(stage.app.wait_until(PATIENCE, || stage.shows("● Listening")));
+                stage.app.press("space");
+                stage.app.idle(Duration::from_millis(150));
+                stage.becomes_the_line(word);
+            }
+            "late" => stage.app.type_text(word),
+            _ => stage.app.paste(word),
+        }
+        if how == "late" {
+            stage.app.press("enter");
+        } else {
+            stage.must_show(&[" Enter  empty the line"]);
+            stage.app.press("enter");
+        }
+        stage.app.press("enter");
+        stage.app.idle(Duration::from_millis(50));
+        assert!(stage.ui.proposal().is_some(), "{word} {how}");
+        assert_eq!((stage.ui.asked_text().as_str(), stage.count("transaction")), ("", before), "{how}");
+        stage.must_show(&["Spoken or pasted words do not answer"]);
+        wait_out_the_voice(&stage);
+        stage.press(&["enter"]);
+        stage.wait_for_the_end();
+        assert_eq!(stage.count("transaction"), before + 1, "{word} {how}");
+    }
+}
+
+#[test]
+fn a_yes_written_by_hand_after_a_dictated_one_answers() {
+    let daemon = Daemon::ready();
+    let stage = beside(&daemon, (130, 40), claims_it_is_done);
+    let before = stage.count("transaction");
+    asks(&stage, "Buy the chair");
+    stage.is_told(&daemon, "yes");
+    stage.press(&["enter"]);
+    by_hand(&stage, "yes");
+    stage.app.idle(Duration::from_secs(1));
+    stage.press(&["enter"]);
+    stage.wait_for_the_end();
+    assert_eq!(stage.count("transaction"), before + 1);
+}
+
+#[test]
+fn what_was_corrected_or_dropped_is_told_as_not_saved_also_when_it_is_folded() {
+    for how in ["escape", "correct", "stop"] {
+        let stage = with_a_card(claims_it_is_done, "Buy the chair");
+        match how {
+            "escape" => stage.press(&["escape"]),
+            "correct" => stage.ask("it was a table"),
+            _ => stage.press(&["ctrl+c"]),
+        }
+        stage.wait_for_the_end();
+        stage.must_show(&["Not saved: chair 900 USD"]);
+        stage.ask("And now");
+        stage.wait_for_the_end();
+        let shown = stage.app.text();
+        let row = shown.lines().skip_while(|line| !line.contains("› Buy the chair")).nth(1).unwrap();
+        assert!(row.contains("Not saved: chair 900 USD"), "{how}\n{shown}");
+        assert_eq!(row.contains("Stopped"), how == "stop", "{row}");
+    }
+}
+
+#[test]
+fn a_declined_deletion_says_that_the_record_is_kept() {
+    let stage = Stage::new(130, 40, drops);
+    let reference = {
+        let store = stage.store();
+        let task = store.records("entry").find(|task| task.fields["text"] == "Book the dentist");
+        task.unwrap().reference.clone()
+    };
+    asks(&stage, &format!("drop {reference}"));
+    stage.press(&["escape"]);
+    stage.wait_for_the_end();
+    stage.must_show(&["Kept: Book the dentist"]);
+    assert!(!stage.shows("Not saved"));
+    stage.ask("And now");
+    stage.app.idle(Duration::from_secs(1));
+    stage.must_show(&["Kept: Book the dentist"]);
+}
+
+#[test]
+fn a_stopped_request_says_stopped_for_good() {
+    fn thinks(text: &str, voice: &mut Voice) {
+        if text.ends_with("think") {
+            never_end(text, voice);
+        } else {
+            echo(text, voice);
+        }
+    }
+    let stage = Stage::new(130, 40, thinks);
+    stage.press(&["c"]);
+    stage.ask("think");
+    stage.wait("the answer begins", || stage.app.text().contains("Thinking about it"));
+    stage.ask("second");
+    stage.press(&["ctrl+c"]);
+    stage.wait_for_the_end();
+    stage.press(&["ctrl+c"]);
+    stage.ask("Go on");
+    stage.wait_for_the_end();
+    let shown = stage.app.text();
+    let row = shown.lines().skip_while(|line| !line.contains("› think")).nth(1).unwrap();
+    assert!(row.contains("Stopped") && !row.contains("in the line"), "{shown}");
+}

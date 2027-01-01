@@ -24,6 +24,7 @@ impl Ui {
         if spoken.is_empty() {
             return;
         }
+        self.is_not_typed_by_hand();
         let names = Names::in_life(&self.0.store.borrow());
         let found = names.corrections(&text, &spoken);
         let wanted = found.into_iter().filter(|found| !voice.kept_as_heard.borrow().contains(&found.heard));

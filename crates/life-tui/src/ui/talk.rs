@@ -92,6 +92,7 @@ pub(super) struct Talking {
     pub(super) offers_a_task: Cell<bool>,
     pub(super) returned: RefCell<Option<Returned>>,
     pub(super) is_the_note_sent: Cell<bool>,
+    pub(super) is_typed_by_hand: Cell<bool>,
     pub(super) wants_an_answer: Cell<bool>,
     phase: Cell<Phase>,
     frame: Cell<usize>,
@@ -134,6 +135,7 @@ impl Talking {
             offers_a_task: Cell::new(false),
             returned: RefCell::default(),
             is_the_note_sent: Cell::new(false),
+            is_typed_by_hand: Cell::new(true),
             wants_an_answer: Cell::new(false),
             phase: Cell::new(Phase::Resting),
             frame: Cell::new(0),
@@ -153,6 +155,10 @@ impl Talking {
             heard,
             tell,
         }
+    }
+
+    pub(super) fn cards(&self) -> usize {
+        self.proposals.borrow().len()
     }
 
     pub(super) fn is_asking(&self) -> bool {
@@ -243,12 +249,15 @@ impl Ui {
                 self.hear_that_a_choice_was_answered();
             }
             Report::Finished(ending) => {
-                self.finish_the_request(matches!(ending, Ending::Done | Ending::Declined));
+                let was_told_to_stop = talk.stopped_at.get().is_some();
+                let finished = self.finish_the_request(matches!(ending, Ending::Done | Ending::Declined));
                 self.drop_proposals();
                 let name = talk.agent().name();
                 match ending {
-                    Ending::Done => {}
-                    Ending::Stopped => talk.window.tell("Stopped", Tone::Quiet),
+                    Ending::Done if !was_told_to_stop => {}
+                    Ending::Done | Ending::Stopped => {
+                        talk.window.tell_it_stopped(finished.as_ref().map(|finished| finished.said.as_str()));
+                    }
                     Ending::CutShort => {
                         talk.window.tell("The answer was cut short. Ask to go on", Tone::Quiet);
                     }

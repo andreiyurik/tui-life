@@ -1,4 +1,5 @@
 mod again;
+mod answer;
 mod line;
 mod own;
 mod who;
@@ -11,6 +12,7 @@ use crate::keys::{Asking, key_of_the_window};
 use crate::orders::{self, Order};
 use crate::page::Page;
 use crate::suggestions::SuggestionList;
+use answer::Answered;
 use jiff::civil::Date;
 use life_agent::agent::Agent;
 use life_core::find::What;
@@ -86,12 +88,15 @@ impl Ui {
         let ui = self.clone();
         window.input.on_change(move |_, _| {
             if !ui.is_voice_arriving() {
-                ui.forget_what_the_voice_told();
+                if !ui.0.talk.window.input.text().is_empty() {
+                    ui.forget_what_the_voice_told();
+                }
                 ui.hear_the_line();
             }
         });
         let ui = self.clone();
         window.input.on_paste(move |cx, text| {
+            ui.is_not_typed_by_hand();
             if ui.is_refused_as_pasted(text) {
                 cx.stop_propagation();
                 cx.prevent_default();
@@ -109,6 +114,12 @@ impl Ui {
             Pressed::Refuse => ui.refuse(""),
             Pressed::ShowWhole => ui.0.talk.window.card.show_whole_or_short(),
             Pressed::AskInstead => {}
+        });
+        let inner = Rc::downgrade(&self.0);
+        window.card.when_enter_does_another_thing(move || {
+            if let Some(inner) = inner.upgrade() {
+                Ui(inner).show_hints();
+            }
         });
         let ui = self.clone();
         window.preview.on_press(move |pressed| match pressed {
@@ -359,6 +370,10 @@ impl Ui {
         if text.is_empty() {
             return;
         }
+        if let Some(answer) = self.answered_in_the_line(text) {
+            self.answer_with_the_line(answer);
+            return;
+        }
         let order = orders::read(text);
         if order.is_none() && text.starts_with('/') {
             talk.window.show_hints(vec![told("No such command. Type / to see them all", How::Warn)], "");
@@ -459,7 +474,13 @@ impl Ui {
                 pieces.extend(key("@", "mention", Press::Mention));
             }
         } else if !is_understood {
+            let (save, refuse) = talk.window.card.what_the_keys_do();
             let (does, other) = match orders::read(&text) {
+                None if let Some(answer) = self.answered_in_the_line(&text) => match answer {
+                    Answered::Yes => (save, None),
+                    Answered::No => (refuse, None),
+                    Answered::WithoutAHand => ("empty the line", None),
+                },
                 Some(_) => ("do it", None),
                 None if is_asking => ("correct it", None),
                 None if self.is_partly_saved() => (self.what_is_left_to_ask(), None),

@@ -5,6 +5,8 @@ use life_core::text::{one_line, shortened};
 use serde::{Deserialize, Serialize};
 
 const LETTERS_BEFORE_AN_AMOUNT: usize = 60;
+const LETTERS_OF_A_REFUSED_ONE: usize = 80;
+const MOST_REFUSED_NAMED: usize = 3;
 const WORDS_AROUND_A_DIFFERENCE: usize = 2;
 pub const APART: &str = "   ";
 const LOOKS_THE_SAME: &str = "looks the same, but something in it changes";
@@ -266,6 +268,36 @@ pub fn answers_to(changes: &[BeforeAndAfter]) -> (&'static str, &'static str) {
     }
 }
 
+impl BeforeAndAfter {
+    fn in_few_words(&self) -> String {
+        let name =
+            if self.name.is_empty() { capitalized(&self.noun) } else { self.name.clone() } + &self.on();
+        let amount = self.parts.iter().find(|part| part.is_money).filter(|_| self.does == Does::Adds);
+        let parts = match (self.does, amount) {
+            (Does::Adds, Some(amount)) => format!(" {}", amount.becomes),
+            (Does::Changes, _) => {
+                let told = self.parts.iter().map(Part::told).collect::<Vec<_>>().join(", ");
+                if told.is_empty() { told } else { format!(", {told}") }
+            }
+            _ => String::new(),
+        };
+        shortened(&one_line(&format!("{name}{parts}")), LETTERS_OF_A_REFUSED_ONE)
+    }
+}
+
+pub fn told_as_declined(changes: &[BeforeAndAfter]) -> String {
+    let (kept, unsaved): (Vec<_>, Vec<_>) =
+        most_important_first(changes).into_iter().partition(|change| change.does == Does::Deletes);
+    let told = |what: &str, changes: &[BeforeAndAfter]| {
+        let named: Vec<String> =
+            changes.iter().take(MOST_REFUSED_NAMED).map(BeforeAndAfter::in_few_words).collect();
+        let more = changes.len().saturating_sub(MOST_REFUSED_NAMED);
+        let more = if more > 0 { format!(" and {more} more") } else { String::new() };
+        (!named.is_empty()).then(|| format!("{what}: {}{more}", named.join("; ")))
+    };
+    [told("Not saved", &unsaved), told("Kept", &kept)].into_iter().flatten().collect::<Vec<_>>().join(". ")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -278,6 +310,20 @@ mod tests {
     fn told(change: &BeforeAndAfter, is_whole: bool) -> Vec<String> {
         let InTwoColumns { name, rows } = change.in_two_columns(is_whole);
         std::iter::once(name).chain(rows.into_iter().map(|row| row.quiet + &row.told)).collect()
+    }
+
+    #[test]
+    fn what_was_declined_is_named_and_a_record_that_stays_is_called_kept() {
+        let price =
+            Part { about: String::new(), was: String::new(), becomes: "900 USD".to_owned(), is_money: true };
+        let chair = change(Does::Adds, "chair", vec![price]);
+        let gone = |name: &str| change(Does::Deletes, name, Vec::new());
+        assert_eq!(told_as_declined(&[chair.clone()]), "Not saved: chair 900 USD");
+        assert_eq!(told_as_declined(&[gone("Old note")]), "Kept: Old note");
+        assert_eq!(told_as_declined(&[gone("Old note"), chair]), "Not saved: chair 900 USD. Kept: Old note");
+        let many = ["a", "b", "c", "d", "e"].map(gone);
+        assert_eq!(told_as_declined(&many), "Kept: a; b; c and 2 more");
+        assert!(told_as_declined(&[gone(&"long ".repeat(60))]).chars().count() < 100);
     }
 
     #[test]

@@ -117,7 +117,9 @@ fn a_model_that_answers_here_is_told_apart_from_one_in_the_cloud() {
     stage.must_show(&["stays on this computer, free"]);
     stage.press(&["escape", "c"]);
     stage.ask("/model deep");
-    stage.must_show(&["Local model, Deep one, goes to Ollama's cloud"]);
+    stage.wait("the other model answers", || {
+        stage.app.text().contains("Local model, Deep one, goes to Ollama's cloud")
+    });
 }
 
 #[test]

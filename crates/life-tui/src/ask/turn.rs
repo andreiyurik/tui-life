@@ -30,7 +30,7 @@ pub enum Undone {
     Wholly,
 }
 
-pub const NOT_SAVED: &str = "Not saved";
+const STOPPED: &str = "Stopped";
 
 pub(super) struct Turn {
     app: App,
@@ -41,6 +41,8 @@ pub(super) struct Turn {
     pub steps: Vec<String>,
     pub saved: Vec<BeforeAndAfter>,
     pub facts: Vec<(String, Tone)>,
+    declined: Vec<String>,
+    is_stopped: bool,
     pub came_back_with: Vec<String>,
     pub what_is_saved: String,
     pub undone: Undone,
@@ -70,6 +72,8 @@ impl Turn {
             steps: Vec::new(),
             saved: Vec::new(),
             facts: Vec::new(),
+            declined: Vec::new(),
+            is_stopped: false,
             came_back_with: Vec::new(),
             what_is_saved: String::new(),
             undone: Undone::No,
@@ -113,6 +117,16 @@ impl Turn {
     pub fn save(&mut self, changes: &[BeforeAndAfter]) {
         self.begins_a_paragraph = true;
         self.saved.extend_from_slice(changes);
+    }
+
+    pub fn decline(&mut self, told: &str, tone: Tone) {
+        self.declined.push(told.to_owned());
+        self.facts.push((told.to_owned(), tone));
+    }
+
+    pub fn stop(&mut self) {
+        self.is_stopped = true;
+        self.facts.push((STOPPED.to_owned(), Tone::Quiet));
     }
 
     pub fn hear(&mut self, chunk: &str) -> bool {
@@ -160,14 +174,15 @@ impl Turn {
                 .map(|line| line.trim_matches(|letter| " #*->`_".contains(letter)).replace(['*', '`'], ""));
             words.into_iter().find(|line| !line.is_empty()).map(|line| shortened(&line, LETTERS_OF_A_SUMMARY))
         };
-        let is_refused = self.facts.iter().any(|(text, _)| text == NOT_SAVED);
-        match (self.undone, self.saved.len()) {
-            (Undone::Wholly, _) => "× taken back".to_owned(),
-            (_, 0) if is_refused => "× not saved".to_owned(),
-            (_, 0) => first_line().unwrap_or_default(),
-            (_, 1) => "✓ one change".to_owned(),
-            (_, count) => format!("✓ {count} changes"),
-        }
+        let saved = match (self.undone, self.saved.len()) {
+            (Undone::Wholly, _) => Some("× taken back".to_owned()),
+            (_, 0) => None,
+            (_, 1) => Some("✓ one change".to_owned()),
+            (_, count) => Some(format!("✓ {count} changes")),
+        };
+        let stopped = self.is_stopped.then(|| STOPPED.to_owned());
+        let of_life: Vec<String> = self.declined.iter().cloned().chain(saved).chain(stopped).collect();
+        if of_life.is_empty() { first_line().unwrap_or_default() } else { of_life.join("   ") }
     }
 
     pub fn draw(&self, look: Look, index: usize, is_last: bool, on_press: &OnPress) {

@@ -355,6 +355,9 @@ impl Ui {
         if is_a_burst && self.is_voice_arriving() {
             voice.last_sign.set(Some(now));
         }
+        if is_a_burst && voice.phase.get() != Phase::Absent {
+            self.is_not_typed_by_hand();
+        }
         is_a_burst
     }
 
@@ -448,6 +451,11 @@ impl Ui {
             voice.outcome.set(None);
         }
         self.place_the_kept_words();
+    }
+
+    pub(super) fn tell_beside_the_line(&self, told: &'static str) {
+        self.0.voice.outcome.set(Some(told));
+        self.show_hints();
     }
 
     pub(super) fn forget_what_the_voice_told(&self) {

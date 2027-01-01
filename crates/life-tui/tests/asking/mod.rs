@@ -659,5 +659,5 @@ fn a_refused_request_says_so_when_it_is_folded_whatever_the_assistant_claims() {
     stage.must_show(&["Not saved"]);
     stage.ask("And now");
     stage.wait_for_the_end();
-    stage.must_show(&["× not saved"]);
+    stage.must_show(&["Not saved: chair 900 USD"]);
 }

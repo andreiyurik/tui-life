@@ -49,6 +49,8 @@ struct Inner {
     reading_since: Cell<Option<Instant>>,
     drawn_at: Cell<Option<Instant>>,
     is_tab_lent: Cell<bool>,
+    enter_does: Cell<&'static str>,
+    on_told: RefCell<Option<Rc<dyn Fn()>>>,
 }
 
 #[derive(Clone)]
@@ -74,6 +76,8 @@ impl ChangeCard {
             reading_since: Cell::new(None),
             drawn_at: Cell::new(None),
             is_tab_lent: Cell::new(false),
+            enter_does: Cell::new(""),
+            on_told: RefCell::default(),
         }));
         let Inner { card: view, title, changes, stack, below, answers, .. } = &*card.0;
         changes.add(stack);
@@ -93,6 +97,14 @@ impl ChangeCard {
         for row in [&self.0.below, &self.0.answers] {
             KeyRow::listen(row, pressed.clone());
         }
+    }
+
+    pub fn when_enter_does_another_thing(&self, told: impl Fn() + 'static) {
+        *self.0.on_told.borrow_mut() = Some(Rc::new(told));
+    }
+
+    pub fn what_the_keys_do(&self) -> (&'static str, &'static str) {
+        (self.0.enter_does.get(), answers_to(&self.0.shown.borrow()).1)
     }
 
     pub fn view(&self) -> &View {
@@ -289,6 +301,13 @@ impl ChangeCard {
             Purpose::Understood => answers.extend(key("Tab", ASK_INSTEAD, Pressed::AskInstead)),
         }
         self.0.answers.update(|row| row.pieces = answers);
+        drop(shown);
+        if self.0.enter_does.replace(does) != does {
+            let told = self.0.on_told.borrow().clone();
+            if let Some(told) = told {
+                told();
+            }
+        }
     }
 
     pub fn apply_palette(&self, palette: Palette) {
