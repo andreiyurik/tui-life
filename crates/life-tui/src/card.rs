@@ -1,5 +1,5 @@
 use crate::change_rows::{self, Stands, paper_of_a_card, rows_of};
-use crate::key_row::{BETWEEN, How, KeyRow, button, key, told};
+use crate::key_row::{BETWEEN, How, KeyRow, Piece, button, key, told};
 use crate::theme::Palette;
 use life_tools::before_and_after::{BeforeAndAfter, answers_to, most_important_first, question_about};
 use opentui::prelude::*;
@@ -48,6 +48,7 @@ struct Inner {
     rows_seen: Cell<i64>,
     reading_since: Cell<Option<Instant>>,
     drawn_at: Cell<Option<Instant>>,
+    is_tab_lent: Cell<bool>,
 }
 
 #[derive(Clone)]
@@ -72,6 +73,7 @@ impl ChangeCard {
             rows_seen: Cell::new(0),
             reading_since: Cell::new(None),
             drawn_at: Cell::new(None),
+            is_tab_lent: Cell::new(false),
         }));
         let Inner { card: view, title, changes, stack, below, answers, .. } = &*card.0;
         changes.add(stack);
@@ -146,6 +148,17 @@ impl ChangeCard {
         };
         drop(shown);
         self.draw();
+    }
+
+    pub fn offers_the_whole_text(&self) -> bool {
+        self.0.purpose == Purpose::ToAgree
+            && (self.0.is_whole.get() || self.0.shown.borrow().iter().any(BeforeAndAfter::is_shortened))
+    }
+
+    pub fn lend_tab(&self, is_lent: bool) {
+        if self.0.is_tab_lent.replace(is_lent) != is_lent && self.is_shown() {
+            self.tell_how_far();
+        }
     }
 
     pub fn show_whole_or_short(&self) {
@@ -250,7 +263,7 @@ impl ChangeCard {
             below.extend([told(format!("{more} more below"), How::Warn), told("   ", How::Quiet)]);
         }
         let is_offered = self.0.purpose == Purpose::ToAgree;
-        if is_offered && (self.0.is_whole.get() || shown.iter().any(BeforeAndAfter::is_shortened)) {
+        if self.offers_the_whole_text() {
             let text = if self.0.is_whole.get() { "short text" } else { "whole text" };
             below.extend(key("Tab", text, Pressed::ShowWhole));
         }
@@ -268,6 +281,11 @@ impl ChangeCard {
                 answers.extend(key("Esc", refuse, Pressed::Refuse));
                 answers.extend([told(BETWEEN, How::Quiet), told(OR_SAY_WHY, How::Quiet)]);
             }
+            Purpose::Understood if self.0.is_tab_lent.get() => answers.push(Piece {
+                text: ASK_INSTEAD.to_owned(),
+                how: How::Quiet,
+                press: Some(Pressed::AskInstead),
+            }),
             Purpose::Understood => answers.extend(key("Tab", ASK_INSTEAD, Pressed::AskInstead)),
         }
         self.0.answers.update(|row| row.pieces = answers);

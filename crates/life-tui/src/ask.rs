@@ -1,4 +1,5 @@
 pub mod mention;
+pub mod names;
 mod turn;
 
 use crate::canvas::{Area, Canvas, Ink};
@@ -49,6 +50,7 @@ pub enum Press {
     Take,
     Speak,
     ThrowAway,
+    KeepAsHeard,
     ChooseWho(usize),
     AboutYou,
 }

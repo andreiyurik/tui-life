@@ -1,10 +1,12 @@
 mod cursor;
+mod heard;
 mod level;
 mod line;
 mod sign;
 mod space;
 
 use super::Ui;
+use crate::ask::names::Correction;
 use crate::voxtype::level::Ear;
 use crate::voxtype::{Orders, Phase, Voxtype, Watch, take_words};
 use cursor::{LastMove, moves_the_cursor};
@@ -12,7 +14,7 @@ use line::SpokenLine;
 use opentui::input::KeyEventKind;
 use opentui::prelude::*;
 use std::cell::{Cell, OnceCell, RefCell};
-use std::collections::VecDeque;
+use std::collections::{BTreeSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -64,6 +66,11 @@ pub(super) struct Voice {
     opened_the_window: Cell<bool>,
     needs_a_gap: Cell<bool>,
     ear: RefCell<Option<Ear>>,
+    line_before: RefCell<Option<String>>,
+    corrections: RefCell<Vec<Correction>>,
+    kept_as_heard: RefCell<BTreeSet<String>>,
+    is_told_what_speaking_needs: Cell<bool>,
+    is_speaking_missed: Cell<bool>,
     levels: RefCell<VecDeque<u8>>,
     unwanted: RefCell<Option<(Instant, PathBuf)>>,
     without_a_place: RefCell<String>,
@@ -99,6 +106,11 @@ impl Voice {
             opened_the_window: Cell::new(false),
             needs_a_gap: Cell::new(false),
             ear: RefCell::default(),
+            line_before: RefCell::default(),
+            corrections: RefCell::default(),
+            kept_as_heard: RefCell::default(),
+            is_told_what_speaking_needs: Cell::new(false),
+            is_speaking_missed: Cell::new(false),
             levels: RefCell::default(),
             unwanted: RefCell::default(),
             without_a_place: RefCell::default(),
@@ -205,6 +217,7 @@ impl Ui {
         voice.began.set(Some(self.0.app.now()));
         voice.opened_the_window.set(false);
         voice.needs_a_gap.set(true);
+        voice.line_before.replace(Some(self.0.talk.window.input.text()));
         self.put_the_cursor_back();
         let unwanted = voice.unwanted.take().filter(|(until, _)| self.0.app.now() < *until);
         if let Some((_, file)) = unwanted {
@@ -424,8 +437,11 @@ impl Ui {
             });
             return;
         }
-        voice.thrown_away.set(None);
+        if voice.thrown_away.take().is_some() {
+            voice.line_before.take();
+        }
         voice.outcome.set(Some(reason));
+        self.correct_what_was_said();
         self.0.talk.window.card.begin_to_read_again();
         self.show_the_voice();
         if self.line_for_words() != Some(SpokenLine::Window) {
@@ -444,8 +460,10 @@ impl Ui {
             return;
         }
         let is_typing = self.is_typing();
+        let before = self.0.talk.window.input.text();
         self.0.talk.window.input.perform(EditorAction::BufferEnd);
         self.add_spoken(SpokenLine::Window, &words);
+        self.correct_the_names_said_after(&before);
         self.hear_the_line();
         if !is_typing {
             self.open_the_window();

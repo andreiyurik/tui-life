@@ -494,6 +494,7 @@ pub enum Asking {
     Earlier,
     Later,
     Find,
+    Speak,
 }
 
 pub const KEYS_OF_THE_WINDOW: &[(Asking, &[&str])] = &[
@@ -510,6 +511,7 @@ pub const KEYS_OF_THE_WINDOW: &[(Asking, &[&str])] = &[
     (Asking::Earlier, &["pageup"]),
     (Asking::Later, &["pagedown"]),
     (Asking::Find, &["ctrl+k"]),
+    (Asking::Speak, &["ctrl+d"]),
 ];
 
 pub fn key_of_the_window(key: &KeyEvent) -> Option<Asking> {

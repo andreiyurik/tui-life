@@ -7,6 +7,7 @@ use std::time::Duration;
 
 const A_SECOND: Duration = Duration::from_secs(1);
 const WRITING: &str = "Writing it down";
+const SPEAKING_NEEDS: &str = "Speaking here needs voxtype";
 const THROWING_AWAY: &str = "Throwing it away";
 
 impl Ui {
@@ -70,6 +71,7 @@ impl Ui {
                 Some(format!("● Listening {}. {how}", self.seconds()))
             }
             Phase::Writing => Some(WRITING.to_owned()),
+            _ if self.is_speaking_missed_in(text) => Some(SPEAKING_NEEDS.to_owned()),
             _ if text.trim().is_empty() => voice.outcome.get().map(str::to_owned),
             _ => None,
         }
@@ -105,11 +107,25 @@ impl Ui {
                 told(self.level_in_bars(), How::Key),
             ],
             Phase::Writing => vec![told(WRITING, How::Bright)],
+            _ if self.is_speaking_missed_in(&self.0.talk.window.input.text()) => {
+                vec![told(SPEAKING_NEEDS, How::Quiet)]
+            }
             _ if self.0.talk.window.input.text().trim().is_empty() => {
                 voice.outcome.get().map(|outcome| told(outcome, How::Warn)).into_iter().collect()
             }
-            _ => Vec::new(),
+            _ => self.sign_of_a_correction().unwrap_or_default(),
         }
+    }
+
+    fn is_speaking_missed_in(&self, text: &str) -> bool {
+        self.0.voice.is_speaking_missed.get() && text == " "
+    }
+
+    pub(in crate::ui) fn may_add_speech(&self) -> bool {
+        let voice = &self.0.voice;
+        let is_ready = voice.phase.get() == Phase::Silent && !self.is_voice_arriving();
+        let line = self.line_to_speak_into().filter(|_| is_ready);
+        line.is_some_and(|line| !self.text_of(line).is_empty())
     }
 
     pub(in crate::ui) fn hints_of_the_voice(&self) -> Option<Vec<Piece<Press>>> {

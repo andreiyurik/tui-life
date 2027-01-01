@@ -1,5 +1,6 @@
 use super::super::Ui;
 use super::{FASTER_THAN_A_HAND, LONGEST_START, NOT_STARTED, News, Wake};
+use crate::keys::{Asking, key_of_the_window, on_us_layout};
 use crate::voxtype::{Phase, take_words};
 use opentui::input::KeyEventKind;
 use opentui::prelude::*;
@@ -19,24 +20,42 @@ impl Ui {
 
     pub(in crate::ui) fn speaks_with(&self, key: &KeyEvent) -> bool {
         let voice = &self.0.voice;
-        let Some(line) = self.line_to_speak_into().filter(|_| voice.orders.is_some()) else {
+        let adds = key_of_the_window(key) == Some(Asking::Speak);
+        let Some(line) = self.line_to_speak_into().filter(|_| adds || key.matches("space")) else {
             return false;
         };
-        if voice.is_given_up.get() || !key.matches("space") {
+        if voice.orders.is_none() || voice.phase.get() == Phase::Absent {
+            self.miss_speaking(adds || !self.text_of(line).is_empty());
+            return false;
+        }
+        if voice.is_given_up.get() {
             return false;
         }
         let is_ours = voice.file.borrow().is_some();
         let is_held = key.kind == KeyEventKind::Repeat;
         match voice.phase.get() {
             Phase::Listening | Phase::Silent if is_ours && !is_held => self.end_after_the_last_repeat(),
+            Phase::Silent if adds && !is_ours && !self.is_voice_arriving() => {
+                if !is_held {
+                    voice.key_down.set(Some((on_us_layout(key).code, self.0.app.now())));
+                    self.start_to_speak();
+                }
+            }
             Phase::Silent if !is_ours && !self.is_voice_arriving() && self.text_of(line).is_empty() => {
                 if !is_held {
                     self.speak_unless_letters_follow(key.code);
                 }
             }
-            _ => return is_ours,
+            _ => return is_ours || adds,
         }
         true
+    }
+
+    fn miss_speaking(&self, is_about_something_else: bool) {
+        let voice = &self.0.voice;
+        if !is_about_something_else {
+            voice.is_speaking_missed.set(!voice.is_told_what_speaking_needs.replace(true));
+        }
     }
 
     fn speak_unless_letters_follow(&self, code: KeyCode) {
@@ -85,7 +104,8 @@ impl Ui {
     pub(in crate::ui) fn hear_a_key_let_go(&self, key: &KeyEvent) {
         let voice = &self.0.voice;
         voice.reports_release.set(true);
-        let Some((_, pressed)) = voice.key_down.get().filter(|(code, _)| *code == key.code) else {
+        let Some((_, pressed)) = voice.key_down.get().filter(|(code, _)| *code == on_us_layout(key).code)
+        else {
             return;
         };
         let is_short = self.0.app.now().duration_since(pressed) < TOO_SHORT_TO_SPEAK;

@@ -1,8 +1,9 @@
+mod names;
 mod sound;
 
 use super::daemon::Daemon;
 use super::*;
-use opentui::input::{Event, KeyCode, KeyEvent, KeyEventKind};
+use opentui::input::{Event, KeyCode, KeyEvent, KeyEventKind, Modifiers};
 
 const UNTIL_THE_LINE_IS_FREE: Duration = Duration::from_millis(900);
 const SIZES: [(u16, u16); 4] = [(130, 40), (80, 24), (60, 17), (50, 16)];

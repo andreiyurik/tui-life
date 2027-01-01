@@ -68,7 +68,7 @@ pub struct TypingWindow {
     pub is_showing_more: bool,
     pub is_taking: bool,
     pub enter: &'static str,
-    pub speak: Option<&'static str>,
+    pub speak: Option<(&'static str, &'static str)>,
     pub drawn: f32,
     pub outcome: Outcome,
     presses: RefCell<Vec<(Area, Press)>>,
@@ -153,7 +153,7 @@ impl TypingWindow {
         let close = Area::new(area.width - 2 - close, y, close, 1);
         self.label(canvas, close, ("Esc", "close", Press::Close));
         let more = self.is_showing_more.then_some(("Tab", "shows more", Press::More));
-        let speak = self.speak.map(|does| ("Space", does, Press::Speak));
+        let speak = self.speak.map(|(key, does)| (key, does, Press::Speak));
         let mut x = enter.right() + 1;
         for (key, does, press) in more.into_iter().chain(speak) {
             let place = Area::new(x, y, width(key, does), 1);
