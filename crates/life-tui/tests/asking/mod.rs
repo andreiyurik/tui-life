@@ -423,7 +423,7 @@ fn a_plain_line_is_saved_by_life_itself_and_goes_back_by_the_same_key() {
         "Life understood",
         "✓ coffee                    new expense   4.50 USD",
         "Enter  save",
-        "Tab  ask the assistant instead",
+        "Tab  ask the assistant",
     ]);
     stage.press(&["enter"]);
     assert_eq!(stage.count("transaction"), before + 1);
