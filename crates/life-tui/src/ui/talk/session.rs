@@ -1,16 +1,14 @@
 use super::{Heard, Line, Phase, Wake};
 use crate::ask::Tone;
 use crate::ui::Ui;
-use life_agent::agent::{Agent, ToolServer};
+use life_agent::agent::{Agent, Seat, ToolServer};
 use life_agent::desk::{Desk, Note, Reply};
-use life_agent::on_this_computer::{CAUTION_VARIABLE, DESK_VARIABLE};
 use life_agent::preferences::Preferences;
 use life_agent::session::{Report, Session};
 use life_agent::talk::queue::Request;
 use std::time::Duration;
 
 const BACK_IN_THE_LINE: &str = "What was not sent is in the line again";
-const TOOLS_ARGUMENT: &str = "tools";
 const LEAST_BETWEEN_TWO_STOPS: Duration = Duration::from_secs(1);
 
 impl Ui {
@@ -145,22 +143,16 @@ impl Ui {
     ) -> Result<Line, String> {
         let talk = &self.0.talk;
         let desk = Desk::open(note).map_err(|error| format!("Life could not open its desk: {error}"))?;
-        let mut environment = {
+        let tools = {
             let store = self.0.store.borrow();
-            let root = std::path::absolute(store.root()).map_err(|error| error.to_string())?;
-            vec![
-                ("LIFE_DIR".to_owned(), root.display().to_string()),
-                ("LIFE_DEVICE".to_owned(), store.device().to_owned()),
-            ]
-        };
-        environment.push((DESK_VARIABLE.to_owned(), desk.socket().display().to_string()));
-        if talk.preferences.borrow().asks_always {
-            environment.push((CAUTION_VARIABLE.to_owned(), "1".to_owned()));
-        }
-        let tools = ToolServer {
-            program: self.0.options.assistant.program.clone(),
-            arguments: vec![TOOLS_ARGUMENT.to_owned()],
-            environment,
+            let seat = Seat {
+                root: store.root(),
+                device: store.device(),
+                desk: &desk.socket(),
+                asks_always: talk.preferences.borrow().asks_always,
+                said_at: None,
+            };
+            ToolServer::of(&self.0.options.assistant.program, &seat)?
         };
         let (link, opening) = (self.0.options.assistant.connect)(agent, &tools)?;
         Ok(Line { session: Session::open(link, opening, report), desk })

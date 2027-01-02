@@ -564,6 +564,10 @@ impl AskWindow {
         !self.turns.borrow().is_empty()
     }
 
+    pub fn has_turn(&self, said: &str) -> bool {
+        self.turns.borrow().iter().any(|turn| turn.said == said)
+    }
+
     fn change(&self, said: &str, change: impl FnOnce(&mut Turn) -> bool) {
         let mut turns = self.turns.borrow_mut();
         let last = turns.len().saturating_sub(1);

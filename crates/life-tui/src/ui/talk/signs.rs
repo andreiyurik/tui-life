@@ -49,7 +49,13 @@ impl Ui {
         if phase != Phase::Resting && was == Phase::Resting {
             talk.last_heard.set(Some(self.0.app.now()));
         }
-        if phase != Phase::Resting && !talk.is_pulsing.replace(true) {
+        if phase != Phase::Resting {
+            self.begin_to_pulse();
+        }
+    }
+
+    pub(super) fn begin_to_pulse(&self) {
+        if !self.0.talk.is_pulsing.replace(true) {
             self.pulse();
         }
     }
@@ -57,25 +63,32 @@ impl Ui {
     pub(super) fn pulse(&self) {
         let talk = &self.0.talk;
         self.show_the_sign();
-        if !talk.is_busy() {
+        if !talk.is_busy() && !talk.phone.is_at_work() {
             talk.is_pulsing.set(false);
             return;
         }
         talk.frame.set((talk.frame.get() + 1) % FRAMES.len());
-        self.watch_the_waits();
-        self.show_status();
+        if talk.is_busy() {
+            self.watch_the_waits();
+            self.show_status();
+        }
         let ui = self.clone();
         self.0.app.set_timeout(PULSE, move |_| ui.pulse());
     }
 
     pub(in crate::ui) fn show_the_sign(&self) {
         let talk = &self.0.talk;
+        let for_the_phone = talk.phone.is_at_work().then(|| {
+            let text = format!("{} for your phone", FRAMES[talk.frame.get()]);
+            Sign { text, how: How::Told }
+        });
         let sign = match talk.ended.get() {
-            _ if talk.is_open.get() => None,
+            _ if talk.is_open.get() => for_the_phone,
             _ if talk.is_asking() => Some(Sign { text: "● waits for your yes".to_owned(), how: How::Warn }),
             _ if talk.is_busy() => {
                 Some(Sign { text: format!("{} working", FRAMES[talk.frame.get()]), how: How::Told })
             }
+            _ if talk.phone.is_at_work() => for_the_phone,
             Some(Ended::Answered) => Some(Sign { text: "✓ answered".to_owned(), how: How::Good }),
             Some(Ended::Failed) => Some(Sign { text: "● did not finish".to_owned(), how: How::Warn }),
             None => None,
