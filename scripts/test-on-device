@@ -13,7 +13,7 @@ finish() {
 trap finish EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM HUP
-cargo build -p life
+cargo build -p life -p life-tui
 scripts/sample-laptop.py target/sample-laptops &
 started+=($!)
 android/gradlew --no-daemon -p android :app:connectedDebugAndroidTest "$@" &

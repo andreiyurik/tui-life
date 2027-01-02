@@ -5,7 +5,6 @@ import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.work.ListenableWorker.Result
-import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import androidx.work.testing.TestListenableWorkerBuilder
 import app.life.panel.data.Partner
@@ -13,10 +12,6 @@ import app.life.panel.sync.HOURLY_ROUND
 import app.life.panel.sync.LaptopWorker
 import app.life.panel.sync.NEXT_ROUND
 import java.io.File
-import java.io.IOException
-import java.net.InetSocketAddress
-import java.net.Socket
-import java.time.LocalDate
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -26,28 +21,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
-
-private const val HOST_OF_THE_EMULATOR = "10.0.2.2"
-private const val PORT = 8790
-private const val ANSWERS_WITHIN = 40_000L
-
-private object SampleLaptop {
-    fun ask(vararg words: String): String = Socket().use { socket ->
-        socket.connect(InetSocketAddress(HOST_OF_THE_EMULATOR, PORT), 2_000)
-        socket.getOutputStream().write((words.joinToString("\t") + "\n").toByteArray())
-        socket.getInputStream().bufferedReader().readLine()
-    }
-
-    fun isThere(): Boolean = try {
-        ask("fresh") == "fresh"
-    } catch (_: IOException) {
-        false
-    }
-
-    fun add(text: String, day: LocalDate) = ask("run", "add", "$text @$day")
-
-    fun has(text: String) = ask("has", text) == "yes"
-}
 
 class LaptopTest {
     private val phone = Phone()
