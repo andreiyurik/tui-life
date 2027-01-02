@@ -2,6 +2,7 @@ use super::before::{what_was_said, whereabouts};
 use super::{AtTheShelf, News};
 use crate::agent::{Agent, Seat, ToolServer};
 use crate::desk::{Desk, Note, Reply};
+use crate::destination::Destination;
 use crate::preferences::Preferences;
 use crate::session::{Ending, Models, Report, Session, Trouble};
 use crate::talk::note::told_to_the_assistant;
@@ -205,6 +206,7 @@ impl AtTheShelf {
         let all = self.setting.shelf.all().unwrap_or_default();
         let note = self.store().and_then(|store| told_to_the_assistant(&About::of(store).text()));
         let now = (self.setting.clock)();
+        let preferences = self.preferences();
         let Some(work) = &mut self.work else { return };
         if work.is_sent {
             return;
@@ -213,7 +215,17 @@ impl AtTheShelf {
         let Some(errand) = own.filter(|errand| !errand.is_stop_wanted) else {
             return self.end(Stage::Stopped, "");
         };
-        let with = work.agent.hears_as(work.models.as_ref());
+        let (agent, models) = (work.agent, work.models.as_ref());
+        let really = Destination::of(agent, models, &preferences);
+        let planned = Destination::of(agent, None, &preferences);
+        let is_agreed = really.is_agreed_by(&errand.asked.goes, &planned);
+        if really != Destination::StaysHere {
+            self.found_to_go = Some((planned, really));
+        }
+        if !is_agreed {
+            return self.wait_for_the_person_to_agree();
+        }
+        let with = agent.hears_as(models);
         let before = with.as_deref().and_then(|with| what_was_said(&all, errand, with));
         let whereabouts = whereabouts(&errand.asked.said_at, now.timestamp());
         let parts = [before, note, Some(whereabouts), Some(errand.asked.words.clone())];
@@ -227,6 +239,13 @@ impl AtTheShelf {
         if !self.work.as_ref().is_some_and(|work| work.session.prompt(&[prompt])) {
             self.hear_report(Report::Failed(Trouble::Left(String::new())));
         }
+    }
+
+    fn wait_for_the_person_to_agree(&mut self) {
+        let Some(Work { from, id, .. }) = self.work.take() else { return };
+        self.number += 1;
+        let _ = self.setting.shelf.change(&from, &id, |errand| errand.stage = Stage::Waiting);
+        (self.tell)(News::Ended { id, stage: Stage::Waiting, waits_for_a_yes: false });
     }
 
     fn hear_note(&mut self, note: Note, reply: Reply) {

@@ -26,6 +26,7 @@ const MOST_BYTES_OF_ONE_PART: usize = 512 * 1024;
 const MOST_CARDS: usize = 20;
 const MOST_FACTS: usize = 50;
 const MORE_WAS_SAVED: &str = "More was saved than fits here: see it on the laptop";
+const MOST_KEPT: usize = 1_000;
 const TOO_LONG: &str = "This is too long for one request. Say it in parts";
 const TOO_MANY: &str = "Too many requests wait on the laptop already";
 const CLOCK_AHEAD: &str =
@@ -130,6 +131,12 @@ impl Errand {
         if self.facts.len() < MOST_FACTS && !self.facts.contains(&fact) {
             self.facts.push(fact);
         }
+    }
+
+    pub fn refuse_what_is_open(&mut self) {
+        let open =
+            self.cards.iter_mut().filter(|card| card.state == CardState::Open && card.decision.is_none());
+        open.for_each(|card| card.decision = Some(false));
     }
 
     fn become_gone(&mut self) {
@@ -242,6 +249,11 @@ impl Shelf {
         Ok(all)
     }
 
+    fn has_room_for(&self, from: &str) -> bool {
+        let kept = fs::read_dir(self.folder.join(from)).map_or(0, Iterator::count);
+        kept < MOST_KEPT
+    }
+
     fn all_from(&self, from: &str) -> Result<Vec<Errand>> {
         let folder = self.folder.join(from);
         let entries = match fs::read_dir(&folder) {
@@ -291,7 +303,7 @@ impl Shelf {
             let problem = match () {
                 () if is_too_long(&asked.words) => Some(TOO_LONG),
                 () if age < -FARTHEST_AHEAD => Some(CLOCK_AHEAD),
-                () if waiting >= MOST_WAITING => Some(TOO_MANY),
+                () if waiting >= MOST_WAITING || !self.has_room_for(from) => Some(TOO_MANY),
                 () => None,
             };
             if let Some(problem) = problem {
@@ -339,6 +351,9 @@ impl Shelf {
 
     fn stop(&self, from: &str, id: &str) -> Result<()> {
         if matches!(self.read(from, id), Ok(None)) {
+            if !self.has_room_for(from) {
+                return Ok(());
+            }
             return self.write(&Errand::stopped_before_it_came(from, id, (self.clock)()));
         }
         self.alter(from, id, |errand| match errand.stage {

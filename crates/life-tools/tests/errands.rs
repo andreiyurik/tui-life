@@ -238,6 +238,18 @@ fn a_request_taken_back_before_the_laptop_heard_of_it_is_never_done() {
 }
 
 #[test]
+fn taking_back_a_request_that_waits_for_a_yes_refuses_its_cards() {
+    let pair = Pair::new();
+    let id = pair.ask("Pay the rent");
+    pair.talk();
+    pair.put_a_card(&id, 900);
+    pair.talk();
+    pair.pocket.take_back(&id).unwrap();
+    pair.talk();
+    assert_eq!(pair.decisions(&id), [Some(false)]);
+}
+
+#[test]
 fn a_request_given_to_one_laptop_is_not_given_to_another() {
     let pair = Pair::new();
     let id = pair.ask("Move the dentist");

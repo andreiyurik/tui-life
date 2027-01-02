@@ -23,7 +23,7 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 use work::{Heard, Work};
 
-const GLANCE: Duration = Duration::from_millis(150);
+const GLANCE: Duration = Duration::from_millis(250);
 const BETWEEN_TWO_LOOKS: Duration = Duration::from_secs(2);
 const BETWEEN_TWO_TIDIES: Duration = Duration::from_secs(3600);
 const LONGEST_GOODBYE: Duration = Duration::from_secs(2);
@@ -75,6 +75,7 @@ impl Answerer {
                 tell: Box::new(tell),
                 store: None,
                 work: None,
+                found_to_go: None,
                 number: 0,
                 sender,
                 heard,
@@ -90,6 +91,7 @@ struct AtTheShelf {
     tell: Box<dyn Fn(News) + Send>,
     store: Option<Store>,
     work: Option<Work>,
+    found_to_go: Option<(Destination, Destination)>,
     number: u64,
     sender: Sender<(u64, Heard)>,
     heard: Receiver<(u64, Heard)>,
@@ -156,7 +158,14 @@ impl AtTheShelf {
         let Ok(errands) = self.setting.shelf.all() else { return };
         let preferences = self.preferences();
         let agent = preferences.agent();
-        let goes = Destination::of(agent, None, &preferences);
+        let planned = Destination::of(agent, None, &preferences);
+        let goes = match &self.found_to_go {
+            Some((from, really)) if *from == planned => really.clone(),
+            _ => planned.clone(),
+        };
+        let is_found = self.found_to_go.as_ref().is_some_and(|(from, _)| *from == planned);
+        let is_exact = is_found || !planned.is_told_roughly(agent);
+        let really = goes.clone();
         let today = (self.setting.clock)().date();
         let used = errands.iter().filter(|errand| errand.begun_on == Some(today)).count();
         let used = u32::try_from(used).unwrap_or(u32::MAX);
@@ -179,7 +188,9 @@ impl AtTheShelf {
         for errand in errands.iter().filter(|errand| errand.stage == Stage::Waiting) {
             let hold = match () {
                 () if !is_chosen => Some(Hold::NobodyChosen),
-                () if errand.asked.goes != goes => Some(Hold::GoesElsewhere),
+                () if is_exact && !really.is_agreed_by(&errand.asked.goes, &planned) => {
+                    Some(Hold::GoesElsewhere)
+                }
                 () if most.is_some_and(|most| used >= most) => Some(Hold::LimitOfTheDay),
                 () => None,
             };
@@ -249,8 +260,9 @@ impl AtTheShelf {
                 Stage::Done | Stage::Failed if errand.is_stop_wanted => Stage::Stopped,
                 stage => stage,
             };
-            if errand.stage != Stage::Stopped {
-                problem.clone_into(&mut errand.problem);
+            match errand.stage {
+                Stage::Stopped => errand.refuse_what_is_open(),
+                _ => problem.clone_into(&mut errand.problem),
             }
             let is_shown = !errand.saved.is_empty()
                 || !errand.facts.is_empty()
