@@ -1,4 +1,4 @@
-use crate::provider::look::{Dialect, Found, Obstacle, Offer, read, refused};
+use crate::provider::look::{Dialect, Found, MOST_BYTES_HEARD, Obstacle, Offer, read, refused};
 use crate::provider::{CUT_SHORT, Call, DONE, Outcome, Piece, Step};
 use life_core::guide;
 use life_tools::tools::in_life;
@@ -9,6 +9,7 @@ pub const WANTED_CONTEXT: u64 = 16_384;
 const LEAST_CONTEXT: u64 = 8_192;
 const BYTES_PER_TOKEN: usize = 3;
 const SHARE_FOR_HISTORY: usize = 2;
+const MOST_CALLS_AT_ONCE: usize = 128;
 const THOUGHT_STARTS: &str = "<think>";
 const THOUGHT_ENDS: &str = "</think>";
 
@@ -207,12 +208,14 @@ impl Chat {
                 Obstacle::Problem(format!("The connection to {} was lost.", self.server.address.place()))
             })?;
             let is_last = chunk.is_none();
+            let mut searched = waiting.len();
             match chunk {
                 Some(chunk) => waiting.extend_from_slice(&chunk),
                 None => waiting.push(b'\n'),
             }
-            while let Some(end) = waiting.iter().position(|byte| *byte == b'\n') {
-                let line: Vec<u8> = waiting.drain(..=end).collect();
+            while let Some(end) = waiting[searched..].iter().position(|byte| *byte == b'\n') {
+                let line: Vec<u8> = waiting.drain(..=searched + end).collect();
+                searched = 0;
                 let line = String::from_utf8_lossy(&line);
                 let line = if is_ollama { Some(line.trim()) } else { line.trim().strip_prefix("data:") };
                 let Some(message) = line.and_then(|line| serde_json::from_str::<Value>(line.trim()).ok())
@@ -230,6 +233,12 @@ impl Chat {
                     self.said.push_str(&heard.text);
                     tell(Piece::Text(&heard.text));
                 }
+            }
+            if waiting.len().max(hearing.size()) > MOST_BYTES_HEARD {
+                let place = self.server.address.place();
+                return Err(Obstacle::Problem(format!(
+                    "The answer of {place} did not end, so Life stopped it."
+                )));
             }
             if is_last {
                 return Ok(());
@@ -260,12 +269,20 @@ struct Asked {
 }
 
 impl Hearing {
+    fn size(&self) -> usize {
+        let asked = self.asked.iter().map(|asked| asked.id.len() + asked.name.len() + asked.given.len());
+        self.text.len() + self.filter.held.len() + asked.sum::<usize>()
+    }
+
     fn open_ai(&mut self, message: &Value) -> Heard {
         let choice = &message["choices"][0];
         let delta = &choice["delta"];
         for call in delta["tool_calls"].as_array().into_iter().flatten() {
             let index =
                 call["index"].as_u64().map_or(self.asked.len().saturating_sub(1), |index| index as usize);
+            if index >= MOST_CALLS_AT_ONCE {
+                continue;
+            }
             while self.asked.len() <= index {
                 self.asked.push(Asked::default());
             }
@@ -283,7 +300,8 @@ impl Hearing {
 
     fn ollama(&mut self, message: &Value) -> Heard {
         let part = &message["message"];
-        for call in part["tool_calls"].as_array().into_iter().flatten() {
+        let room = MOST_CALLS_AT_ONCE.saturating_sub(self.asked.len());
+        for call in part["tool_calls"].as_array().into_iter().flatten().take(room) {
             let function = &call["function"];
             let given = &function["arguments"];
             self.asked.push(Asked {

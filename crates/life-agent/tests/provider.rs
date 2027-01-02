@@ -1,4 +1,5 @@
 use life_agent::agent::{Agent, Connector, ToolServer};
+use life_agent::destination::Destination;
 use life_agent::keys::{Keys, Secret};
 use life_agent::preferences::Preferences;
 use life_agent::session::{Ending, Models, Report, Session, Trouble};
@@ -39,8 +40,12 @@ impl Server {
                     let request = heard(&stream);
                     let (status, body) = answer(&request);
                     kept.lock().unwrap().push(request);
+                    let (more, body) = match status {
+                        300..400 => (format!("{body}\r\n"), String::new()),
+                        _ => (String::new(), body),
+                    };
                     let head = format!(
-                        "HTTP/1.1 {status} OK\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+                        "HTTP/1.1 {status} OK\r\n{more}content-length: {}\r\nconnection: close\r\n\r\n",
                         body.len()
                     );
                     let _ = (&stream).write_all(format!("{head}{body}").as_bytes());
@@ -370,4 +375,119 @@ fn choosing_another_address_forgets_the_model_of_the_first() {
     assert_eq!(preferences.model(Agent::Api), Some("smart"));
     preferences.prefer_address(Agent::Api, "https://openrouter.ai/api/v1");
     assert_eq!(preferences.model(Agent::Api), None);
+}
+
+fn redirecting_to(other: &str) -> Server {
+    let other = other.to_owned();
+    Server::start(move |request| {
+        let is_asked_to_answer = request.path.ends_with("completions") || request.path.ends_with("messages");
+        if request.path == "/v1/models" && request.key.is_some() {
+            return open_ai(request);
+        }
+        let status = if is_asked_to_answer { 307 } else { 308 };
+        (status, format!("location: {other}{}?from=here", request.path))
+    })
+}
+
+#[test]
+fn an_address_that_sends_elsewhere_is_named_and_gets_nothing_sent_on() {
+    let elsewhere = Server::start(open_ai);
+    let server = redirecting_to(&elsewhere.address);
+    let stage = Stage::open(Agent::Api, &format!("{}/v1", server.address), Some("right"));
+    stage.models();
+    let (_, report) = stage.ask("What did I spend?");
+    let Report::Failed(Trouble::Problem(told)) = &report else { panic!("{report:?}") };
+    assert!(told.contains(&format!("answered with another address: {}/v1.", elsewhere.address)), "{told}");
+    assert!(!told.contains("from=here"), "{told}");
+    let stage = Stage::open(Agent::Local, &server.address, None);
+    let report = stage.next();
+    assert!(format!("{report:?}").contains(&elsewhere.address), "{report:?}");
+    assert!(elsewhere.requests.lock().unwrap().is_empty());
+}
+
+const SECOND_RUN: &str = "LIFE_TEST_RUNS_AGAIN";
+
+fn runs_again_with(test: &str, variables: &[(&str, &str)]) -> bool {
+    if std::env::var_os(SECOND_RUN).is_some() {
+        return false;
+    }
+    let again = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", test, "--nocapture"])
+        .env(SECOND_RUN, "1")
+        .envs(variables.iter().copied())
+        .output()
+        .unwrap();
+    let told = String::from_utf8_lossy(&again.stdout) + String::from_utf8_lossy(&again.stderr);
+    assert!(again.status.success() && told.contains("1 passed"), "{told}");
+    true
+}
+
+#[test]
+fn claude_at_an_address_from_the_environment_is_told_and_is_not_led_elsewhere() {
+    let elsewhere = Server::start(|_| (200, json!({ "data": [] }).to_string()));
+    let server = redirecting_to(&elsewhere.address);
+    let variables = [("ANTHROPIC_BASE_URL", server.address.as_str()), ("ANTHROPIC_API_KEY", "sk-test")];
+    let test = "claude_at_an_address_from_the_environment_is_told_and_is_not_led_elsewhere";
+    if runs_again_with(test, &variables) {
+        assert!(!server.requests.lock().unwrap().is_empty());
+        assert!(elsewhere.requests.lock().unwrap().is_empty());
+        return;
+    }
+    let place = std::env::var("ANTHROPIC_BASE_URL").unwrap().replace("http://", "");
+    for agent in [Agent::Claude, Agent::ClaudeApi] {
+        let preferences = Preferences::default();
+        assert_eq!(Destination::of(agent, None, &preferences).to_string(), format!("goes to {place}"));
+        assert_eq!(agent.hears_as(None), Some(format!("{} {place}", agent.id())));
+        let at_work = Models { place: Some("api.anthropic.com".to_owned()), ..Models::default() };
+        let really = if agent == Agent::ClaudeApi { "Anthropic" } else { &place };
+        assert_eq!(
+            Destination::of(agent, Some(&at_work), &preferences).to_string(),
+            format!("goes to {really}")
+        );
+    }
+    let stage = Stage::open(Agent::ClaudeApi, "", None);
+    let report = format!("{:?}", stage.next());
+    assert!(report.contains(&place) && report.contains("answered with another address"), "{report}");
+}
+
+#[test]
+fn a_server_that_numbers_a_call_far_too_high_is_not_followed() {
+    let server = Server::start(|request| match request.path.as_str() {
+        "/v1/chat/completions" if !has_results(request) => events(&[json!({ "choices": [{
+            "delta": { "tool_calls": [
+                { "index": 5_000_000, "function": { "name": "add", "arguments": "{\"lines\":[\"Call Anna\"]}" } },
+            ] },
+            "finish_reason": "tool_calls",
+        }] })]),
+        _ => open_ai(request),
+    });
+    let stage = Stage::open(Agent::Api, &format!("{}/v1", server.address), Some("right"));
+    stage.models();
+    assert_eq!(stage.ask("Add a task").1, Report::Finished(Ending::Done));
+    assert_eq!(stage.saved_entries(), 0);
+}
+
+#[test]
+fn an_answer_that_does_not_end_is_stopped() {
+    const MUCH: usize = 9 * 1024 * 1024;
+    let one_line = || (200, "x".repeat(MUCH));
+    let many_lines = || {
+        let part = json!({ "choices": [{ "delta": { "content": "long ".repeat(200_000) } }] });
+        events(&vec![part; 9])
+    };
+    let answers: [fn() -> Answer; 2] = [one_line, many_lines];
+    for answer in answers {
+        let server = Server::start(move |request| match request.path.as_str() {
+            "/v1/chat/completions" => answer(),
+            _ => open_ai(request),
+        });
+        let stage = Stage::open(Agent::Api, &format!("{}/v1", server.address), Some("right"));
+        stage.models();
+        let report = stage.ask("Tell me").1;
+        assert!(format!("{report:?}").contains("did not end, so Life stopped it"), "{report:?}");
+    }
+    let server = Server::start(|_| (200, format!("{{\"data\":[{{\"id\":\"{}\"}}]}}", "x".repeat(MUCH))));
+    let stage = Stage::open(Agent::Api, &format!("{}/v1", server.address), Some("right"));
+    let report = format!("{:?}", stage.next());
+    assert!(report.contains("answered in an unknown way"), "{}", &report[..report.len().min(300)]);
 }

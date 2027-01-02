@@ -1,3 +1,4 @@
+use crate::destination::other_place_of_claude;
 use crate::keys::Keys;
 use crate::on_this_computer::{CAUTION_VARIABLE, DESK_VARIABLE, SAID_AT_VARIABLE};
 use crate::preferences::Preferences;
@@ -132,7 +133,10 @@ impl Agent {
     pub fn hears_as(self, models: Option<&Models>) -> Option<String> {
         let model = || models.map(|models| models.current.as_str()).filter(|model| !model.is_empty());
         match self {
-            Self::Claude | Self::ClaudeApi => Some(self.id().to_owned()),
+            Self::Claude | Self::ClaudeApi => Some(match other_place_of_claude(self, models) {
+                Some(place) => format!("{} {place}", self.id()),
+                None => self.id().to_owned(),
+            }),
             Self::OpenCode => Some(format!("{} {}", self.id(), model()?)),
             Self::Api | Self::Local => {
                 Some(format!("{} {} {}", self.id(), models?.place.as_ref()?, model()?))

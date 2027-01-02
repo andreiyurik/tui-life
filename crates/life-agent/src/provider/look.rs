@@ -1,13 +1,18 @@
 use crate::destination::is_named_as_cloud;
 use crate::keys::Secret;
 use crate::provider::address::Address;
-use reqwest::{Client, Response, StatusCode};
+use life_core::text::shortened;
+use reqwest::header::LOCATION;
+use reqwest::redirect::Policy;
+use reqwest::{Client, Response, StatusCode, Url};
 use serde_json::{Value, json};
 use std::time::Duration;
 
 const TIME_TO_CONNECT: Duration = Duration::from_secs(5);
 const TIME_TO_ANSWER: Duration = Duration::from_secs(20);
 const TIME_NEARBY: Duration = Duration::from_secs(2);
+pub const MOST_BYTES_HEARD: usize = 8 * 1024 * 1024;
+const LETTERS_OF_AN_ADDRESS: usize = 120;
 const REMOTE_MARKS: &[&str] = &["remote_host", "remote_model"];
 const LLAMA_CPP: &str = "llamacpp";
 const OPENROUTER: &str = "openrouter.ai";
@@ -93,7 +98,7 @@ pub struct Looker {
 
 impl Looker {
     pub fn new(is_near: bool) -> Result<Self, Obstacle> {
-        let mut builder = Client::builder().connect_timeout(TIME_TO_CONNECT);
+        let mut builder = Client::builder().connect_timeout(TIME_TO_CONNECT).redirect(Policy::none());
         if is_near {
             builder = builder.no_proxy();
         }
@@ -225,10 +230,33 @@ pub async fn read(
     key: Option<&Secret>,
 ) -> Result<Value, Obstacle> {
     let answer = refused(answer, address, key).await?;
-    answer
-        .json()
+    json_in(answer)
         .await
-        .map_err(|_| Obstacle::Problem(format!("{} answered in an unknown way.", address.place())))
+        .ok_or_else(|| Obstacle::Problem(format!("{} answered in an unknown way.", address.place())))
+}
+
+async fn json_in(mut answer: Response) -> Option<Value> {
+    let mut body = Vec::new();
+    while let Some(chunk) = answer.chunk().await.ok()? {
+        if body.len() + chunk.len() > MOST_BYTES_HEARD {
+            return None;
+        }
+        body.extend_from_slice(&chunk);
+    }
+    serde_json::from_slice(&body).ok()
+}
+
+pub fn told_of_another_address(place: &str, base: &str, asked: &Url, location: &str) -> Option<String> {
+    let mut other = asked.join(location).ok()?;
+    other.set_query(None);
+    other.set_fragment(None);
+    let _ = other.set_username("").and_then(|()| other.set_password(None));
+    let path = asked.as_str().strip_prefix(base).unwrap_or_default();
+    let other = other.as_str();
+    let other = shortened(other.strip_suffix(path).unwrap_or(other), LETTERS_OF_AN_ADDRESS);
+    Some(format!(
+        "{place} answered with another address: {other}. Life did not follow it and sent nothing there."
+    ))
 }
 
 pub async fn refused(
@@ -250,7 +278,14 @@ pub async fn refused(
     if status == StatusCode::UNAUTHORIZED {
         return Err(key.map_or(Obstacle::NeedsKey, |_| Obstacle::WrongKey(address.place())));
     }
-    let told = answer.json::<Value>().await.unwrap_or_default();
+    let location = answer.headers().get(LOCATION).and_then(|location| location.to_str().ok());
+    let another = location.filter(|_| status.is_redirection()).and_then(|location| {
+        told_of_another_address(&address.place(), address.text(), answer.url(), location)
+    });
+    if let Some(told) = another {
+        return Err(Obstacle::Problem(told));
+    }
+    let told = json_in(answer).await.unwrap_or_default();
     let words = told["error"]["message"].as_str().or(told["error"].as_str()).or(told["message"].as_str());
     Err(Obstacle::Problem(match (words, status) {
         (_, StatusCode::TOO_MANY_REQUESTS) if words.is_none() => {
