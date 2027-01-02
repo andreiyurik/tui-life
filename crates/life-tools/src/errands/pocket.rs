@@ -398,7 +398,7 @@ impl Pocket {
         let _lock = self.lock()?;
         for kept in self.all()?.iter().filter(|kept| kept.has_lasted(now)) {
             if kept.is_over() || (kept.is_thrown_away && kept.age(now) > A_STOP_IS_KEPT_FOR) {
-                self.remove(&kept.asked.id)?;
+                let _ = self.remove(&kept.asked.id);
             }
         }
         Ok(())

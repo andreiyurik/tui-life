@@ -106,13 +106,12 @@ impl Post {
         }
     }
 
-    pub(crate) fn keep_requests_tidy(&self) -> Result<()> {
-        let Some(shelf) = &self.home.shelf else { return Ok(()) };
+    pub(crate) fn keep_requests_tidy(&self) {
+        let Some(shelf) = &self.home.shelf else { return };
         let is_known = |from: &str| {
             from.parse::<EndpointId>().is_ok_and(|id| self.home.state.is_known(id).unwrap_or(true))
         };
-        shelf.keep_only(is_known)?;
-        shelf.tidy()?;
-        Ok(())
+        let _ = shelf.keep_only(is_known);
+        let _ = shelf.tidy();
     }
 }
