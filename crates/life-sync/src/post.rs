@@ -237,7 +237,7 @@ impl Post {
 
     async fn pass_on_once(&self, news: &UnboundedSender<News>) -> Result<()> {
         self.settle()?;
-        self.keep_only_requests_of_known_devices()?;
+        self.keep_requests_tidy()?;
         for device in self.home.state.devices()? {
             if !self.is_due(device.id)? || !self.home.state.is_known(device.id)? {
                 continue;

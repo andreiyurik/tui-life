@@ -1,10 +1,10 @@
 mod side;
 
-use jiff::{SignedDuration, Zoned};
+use jiff::{SignedDuration, Timestamp, Zoned};
 use life_sync::{Company, Device as Known, Error, Home, Post, Reach, Refusal};
 use life_tools::errands::pocket::Pocket;
 use life_tools::errands::shelf::Errand;
-use life_tools::errands::{MOST_LETTERS, Stage, Standing, new_id};
+use life_tools::errands::{Asked, Carried, MOST_LETTERS, Stage, Standing, new_id};
 use serde_json::{Value, json};
 use side::{Device, OldLaptop, Stranger, days, framed};
 use std::sync::Arc;
@@ -55,6 +55,10 @@ impl Pair {
     fn stage(&self, id: &str) -> Option<Stage> {
         self.pocket.find(id).unwrap().unwrap().stage()
     }
+}
+
+fn said(ago: SignedDuration) -> Zoned {
+    Zoned::now().checked_sub(ago).unwrap()
 }
 
 fn request(words: &str) -> Value {
@@ -243,7 +247,6 @@ async fn a_laptop_that_keeps_no_requests_says_so() {
 #[tokio::test(flavor = "multi_thread")]
 async fn clocks_that_differ_are_told_and_old_words_are_not_done() {
     let pair = Pair::joined().await;
-    let said = |ago: SignedDuration| Zoned::now().checked_sub(ago).unwrap();
     let old = pair.pocket.ask("Said a week ago", "", said(days(8))).unwrap();
     let ahead = pair.pocket.ask("Said in two days", "", said(days(-2))).unwrap();
     let yesterday = pair.pocket.ask("Said yesterday", "", said(days(1))).unwrap();
@@ -271,6 +274,33 @@ async fn too_much_is_refused_before_it_is_kept() {
     assert_eq!(talk.hear().await, None);
     phone.wait_until_cut_off().await;
     assert!(laptop.shelf().all().unwrap().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn old_words_are_erased_by_the_sync_program_while_no_window_is_open() {
+    let (laptop, phone) = (Device::new("laptop"), Device::new("phone"));
+    let hand = phone.post().await;
+    let (desk, _news) = laptop.stay().await;
+    hand.join(&laptop.invite().code, Company::One).await.unwrap().first.unwrap();
+    let from = laptop.state().devices().unwrap()[0].id.to_string();
+    desk.close().await;
+    drop(desk);
+    let asked: Asked = serde_json::from_value(json!({
+        "id": new_id(), "words": "Private words", "said_at": said(days(8)).to_string(), "goes": ""
+    }))
+    .unwrap();
+    let then = laptop.shelf().with_clock(|| Timestamp::now() - days(5));
+    then.take(&from, &Carried { asked: vec![asked], ..Carried::default() }).unwrap();
+    let desk = laptop.post_after_another().await;
+    let (sender, _news) = tokio::sync::mpsc::unbounded_channel();
+    tokio::spawn(async move { desk.stay(sender).await });
+    let erased = async {
+        while laptop.shelf().all().unwrap()[0].stage != Stage::Gone {
+            sleep(Duration::from_millis(50)).await;
+        }
+    };
+    timeout(3 * SOON, erased).await.unwrap();
+    assert_eq!(laptop.shelf().all().unwrap()[0].asked.words, "");
 }
 
 #[tokio::test(flavor = "multi_thread")]
