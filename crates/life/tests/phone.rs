@@ -71,8 +71,9 @@ impl Desk {
 
     fn stays_until_a_log_is_too_long(&self) -> Running {
         let life = self.life(&["sync"]);
-        let mut limited = Command::new("sh");
-        limited.args(["-c", "ulimit -c 0; ulimit -f $0; exec \"$1\" sync", BLOCKS_BEFORE_THE_CUT]);
+        let mut limited = Command::new("prlimit");
+        limited.args([NO_CORE_AND_NO_NOTICE, "sh", "-c", "ulimit -f $0; exec \"$1\" sync"]);
+        limited.arg(BLOCKS_BEFORE_THE_CUT);
         limited.arg(life.get_program());
         limited.envs(life.get_envs().filter_map(|(name, value)| Some((name, value?))));
         self.stays_as(limited)
@@ -256,6 +257,7 @@ fn a_restore_while_the_laptop_syncs_reaches_the_phone_and_says_so_before() {
 
 const MANY: usize = 16;
 const BLOCKS_BEFORE_THE_CUT: &str = "2000";
+const NO_CORE_AND_NO_NOTICE: &str = "--core=1:1";
 
 fn long(text: &str, number: usize) -> String {
     format!("{text} {number} {}", "a long line for the way ".repeat(8_000))
