@@ -1,7 +1,7 @@
 use jiff::civil::Date;
 use jiff::{SignedDuration, Timestamp, Zoned};
 use life_core::{Author, Change, Store, fields};
-use life_mobile::{DataHealth, Laptop, Life, Link, LinkError, Met};
+use life_mobile::{Assistant, DataHealth, Laptop, Life, Link, LinkError, Met, Moment, RequestState};
 use life_sync::{Reach, State};
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
@@ -177,6 +177,27 @@ fn joined(desk: &Desk, phone: &Phone) -> Running {
 
 fn assert_same_data(desk: &Desk, phone: &Phone) {
     assert_eq!(logs(&desk.folder.path().join("life")), logs(&phone.folder.path().join("life")));
+}
+
+#[test]
+fn a_request_lies_beside_the_state_of_the_laptop_until_the_phone_is_forgotten() {
+    let (desk, phone) = (Desk::new(), Phone::named("phone-one"));
+    let _staying = joined(&desk, &phone);
+    let state = phone.folder.path().join("state").to_str().unwrap().to_owned();
+    let assistant = Assistant::of(phone.life.clone(), phone.link.clone(), state);
+    let moment =
+        Moment { day: *TODAY, minute: 600, zone: "Europe/London".to_owned(), minutes_from_greenwich: 0 };
+    assistant.ask("Move the dentist to Friday".to_owned(), String::new(), moment).unwrap();
+    assert_eq!(assistant.talk(false), Ok(true));
+    assert_eq!(assistant.lines(*TODAY).unwrap()[0].state, RequestState::WaitsForLifeToOpen);
+    let requests = desk.folder.path().join("state/life/assistant/requests");
+    let of_phones = || fs::read_dir(&requests).unwrap().flatten().filter(|entry| entry.path().is_dir());
+    let kept: Vec<_> =
+        of_phones().flat_map(|folder| fs::read_dir(folder.path()).unwrap().flatten()).collect();
+    assert_eq!((kept.len(), kept[0].metadata().unwrap().mode() & 0o777), (1, 0o600));
+    assert!(!desk.has("dentist"));
+    desk.says(&["devices", "forget", "phone-one"]);
+    assert_eq!((of_phones().count(), assistant.talk(false)), (0, Err(LinkError::Forgotten)));
 }
 
 #[test]
