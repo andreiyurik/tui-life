@@ -81,7 +81,7 @@ What came in, where it went and what stays. Scroll over the river to light up on
 </tr>
 <tr>
 <td><a href="docs/media/calendar-time-blocks.webp"><img alt="A calendar in the terminal with time blocks for three days" src="docs/media/calendar-time-blocks.webp"></a><br><b>Calendar.</b> Time blocks you drag with the mouse, from a day to a year.</td>
-<td><a href="docs/media/focus-timer-sun.webp"><img alt="A focus timer drawn as a sun that sinks while the round goes by" src="docs/media/focus-timer-sun.webp"></a><br><b>Focus.</b> The round is a sun, and it sets.</td>
+<td><a href="docs/media/focus-timer-sun.webp"><img alt="Monk mode, a timer drawn as a sun that sinks while the round goes by" src="docs/media/focus-timer-sun.webp"></a><br><b>Monk mode.</b> One task and a timer. The round is a sun, and it sets.</td>
 </tr>
 </table>
 

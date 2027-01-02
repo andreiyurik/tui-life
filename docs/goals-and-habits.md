@@ -85,7 +85,7 @@ One press adds the usual portion: 1 for a small count such as 8 glasses, and the
 
 On the Goals page `l` or `Tab` goes into the month of the habit: `h` `j` `k` `l` choose a day, `[` `]` a month, `gd` goes to a day you type, and the keys above change the chosen day. A click chooses a day, a second click fills it in. Days to come cannot be filled.
 
-When a habit is counted in minutes or hours, the focus time spent on it counts by itself. A reminder stays quiet when the day is done already.
+When a habit is counted in minutes or hours, the time spent on it in Monk mode counts by itself. A reminder stays quiet when the day is done already.
 
 ## Days that matter
 

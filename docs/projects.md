@@ -38,7 +38,7 @@ The page reads the names, sizes and dates of the files when you open it and when
 
 `v`, or a click on Kanban at the top right, shows every project as a card in one of four columns: Idea, Active, Waiting, Done. Life remembers which of the two you use.
 
-A card says what to do next, when, how much is done, the focused time of this week and the goal it leads to. A project without a next step says so, and so does one that nobody touched for a week. A waiting project says what or whom it waits for and when to ask again. On that day it also stands under Needs you in the Cockpit.
+A card says what to do next, when, how much is done, the time in Monk mode of this week and the goal it leads to. A project without a next step says so, and so does one that nobody touched for a week. A waiting project says what or whom it waits for and when to ask again. On that day it also stands under Needs you in the Cockpit.
 
 | Key | What it does |
 | --- | --- |
@@ -50,7 +50,7 @@ A card says what to do next, when, how much is done, the focused time of this we
 | `Enter` | Its tasks. A second click does the same |
 | `Space` | Everything about it on one page, the facts an LLM reads too. `J` and `K` scroll, `j` and `k` go to another project |
 | `a`, or `+` beside a column | Adds a step to the project, or a project to the column |
-| `f` | Starts to focus on its next step |
+| `f` | Monk mode on its next step |
 | `m`, or a click on the date | Another day to ask again |
 | `e` | Its stage, what it is for, what it waits for |
 | `z` | Shows and hides older finished projects |

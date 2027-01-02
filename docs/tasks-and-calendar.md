@@ -212,7 +212,7 @@ A drag moves by the rows you see: 30 minutes in a usual window, 15 in a tall one
 | `Enter` | Opens a thing, or a day in Month and Year. `Esc` goes back |
 | `z` | Opens and folds the night hours |
 | `P` | Shows and hides "To plan" |
-| `S` | Chooses what is shown: lists, finished things, payments, deadlines, countdowns, focus time |
+| `S` | Chooses what is shown: lists, finished things, payments, deadlines, countdowns, time in Monk mode |
 
 `a` adds at the chosen day and time, and the row under the typed text says so. What you type wins: `15:00 Call Anna @fri` goes to Friday. `Space`, `m`, `M`, `p`, `#`, `!`, `>`, `n`, `i`, `e` and `dd` work as on the Tasks page. `J J J` is one change, so one `u` takes it back. When something repeats, Life asks whether to move only this one or every one.
 
