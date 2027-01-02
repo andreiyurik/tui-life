@@ -8,7 +8,7 @@ Everything about Life, page by page. New here? Begin with [the README](../README
 | [Tasks and calendar](tasks-and-calendar.md) | Quick add, lists, filters, Kanban, Matrix, Timeline, repeating, reminders, time blocks |
 | [Projects and their files](projects.md) | A desk with the files and the next step of every project |
 | [Goals and habits](goals-and-habits.md) | Big goals as mountains, small goals as a path, habits, days that matter |
-| [Focus, statistics and review](focus-and-review.md) | The timer, your numbers, the weeks of your life |
+| [Monk mode, statistics and review](focus-and-review.md) | The timer, your numbers, the weeks of your life |
 | [Money](money.md) | Expenses in one line, the river, budgets, accounts, net worth |
 | [Health](health.md) | The measures that matter, the tape, a scale, a Garmin watch |
 | [Journal and library](journal-and-library.md) | The notebook of your days, books, films and articles |
