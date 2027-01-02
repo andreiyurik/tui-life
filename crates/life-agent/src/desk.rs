@@ -3,7 +3,10 @@ use life_tools::before_and_after::BeforeAndAfter;
 use life_tools::person::{Answer, OpenCall, Person, View};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
+use std::env;
+use std::fs::Permissions;
 use std::io::{self, BufRead, BufReader, ErrorKind, Read, Write};
+use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -54,8 +57,7 @@ pub struct Desk {
 
 impl Desk {
     pub fn open(on_note: impl Fn(Note, Reply) + Send + Clone + 'static) -> io::Result<Self> {
-        let folder = tempfile::Builder::new().prefix("life-").tempdir()?;
-        let listener = UnixListener::bind(socket_in(folder.path()))?;
+        let (folder, listener) = listen_where_only_this_person_may()?;
         let at_work = Arc::new(Mutex::new(AtWork::default()));
         let known = at_work.clone();
         thread::spawn(move || {
@@ -137,6 +139,20 @@ impl Drop for Desk {
             at_work.is_closed = true;
         }
         let _ = UnixStream::connect(self.socket());
+    }
+}
+
+fn listen_where_only_this_person_may() -> io::Result<(TempDir, UnixListener)> {
+    let cleared_at_logout = env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).filter(|it| it.is_absolute());
+    let listen_in = |place: PathBuf| {
+        let private = Permissions::from_mode(0o700);
+        let folder = tempfile::Builder::new().prefix("life-").permissions(private).tempdir_in(place)?;
+        let listener = UnixListener::bind(socket_in(folder.path()))?;
+        Ok((folder, listener))
+    };
+    match cleared_at_logout.map(listen_in) {
+        Some(Ok(listening)) => Ok(listening),
+        Some(Err(_)) | None => listen_in(env::temp_dir()),
     }
 }
 

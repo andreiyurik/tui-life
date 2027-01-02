@@ -1,3 +1,4 @@
+use life_tools::tools::TOOLS;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, VecDeque};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -317,7 +318,8 @@ impl<R: Fn(Report)> Listener<R> {
         let call = &given["toolCall"];
         let real_name = call["_meta"]["claudeCode"]["toolName"].as_str();
         let name = real_name.or(call["title"].as_str()).unwrap_or("something else");
-        let is_own = OWN_TOOLS.iter().any(|prefix| name.starts_with(prefix));
+        let is_one_of_life = |own: &str| real_name.is_some() || TOOLS.iter().any(|tool| tool.name == own);
+        let is_own = OWN_TOOLS.iter().filter_map(|prefix| name.strip_prefix(prefix)).any(is_one_of_life);
         let wanted = if is_own { "allow_once" } else { "reject_once" };
         let option =
             given["options"].as_array().into_iter().flatten().find(|option| option["kind"] == wanted);

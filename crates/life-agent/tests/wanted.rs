@@ -5,6 +5,7 @@ use life_core::{Author, Change, Origin, Store, fields};
 use life_tools::person::Answer;
 use life_tools::tools::Tools;
 use serde_json::{Value, json};
+use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, channel};
@@ -252,4 +253,39 @@ fn calls_at_the_same_moment_share_one_count() {
         }
     });
     assert_eq!(open(folder.path()).records("entry").count(), 10);
+}
+
+#[test]
+fn nobody_else_on_the_computer_may_reach_the_desk() {
+    const PLACE: &str = "XDG_RUNTIME_DIR";
+    const SECOND_RUN: &str = "LIFE_TEST_RUNS_AGAIN";
+    if std::env::var_os(SECOND_RUN).is_none() {
+        let cleared_at_logout = TempDir::new().unwrap();
+        let too_long = cleared_at_logout.path().join("long".repeat(40));
+        std::fs::create_dir(&too_long).unwrap();
+        for place in [cleared_at_logout.path(), &too_long, Path::new("/nobody/has/this"), Path::new("")] {
+            let again = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "nobody_else_on_the_computer_may_reach_the_desk", "--nocapture"])
+                .env(SECOND_RUN, "1")
+                .env(PLACE, place)
+                .env("TMPDIR", "/tmp")
+                .output()
+                .unwrap();
+            let told = String::from_utf8_lossy(&again.stdout) + String::from_utf8_lossy(&again.stderr);
+            assert!(again.status.success() && told.contains("1 passed"), "{}: {told}", place.display());
+            assert!(std::fs::read_dir(&too_long).unwrap().next().is_none());
+        }
+        return;
+    }
+    let (desk, _notes) = desk();
+    let socket = desk.socket();
+    let folder = socket.parent().unwrap();
+    assert_eq!(std::fs::metadata(folder).unwrap().permissions().mode() & 0o777, 0o700);
+    let place = std::env::var_os(PLACE).map(std::path::PathBuf::from).unwrap();
+    let is_short_and_there = place.is_dir() && place.as_os_str().len() < 80;
+    let expected = if is_short_and_there { place } else { "/tmp".into() };
+    assert_eq!(folder.parent(), Some(expected.as_path()));
+    let folder = folder.to_owned();
+    drop(desk);
+    assert!(!folder.exists());
 }
