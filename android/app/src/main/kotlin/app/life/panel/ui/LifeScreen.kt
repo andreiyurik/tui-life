@@ -47,6 +47,7 @@ import app.life.core.Panel
 import app.life.panel.data.LifeDesk
 import app.life.panel.data.Shown
 import app.life.panel.ui.pages.Answers
+import app.life.panel.ui.pages.AskedPage
 import app.life.panel.ui.pages.BornPage
 import app.life.panel.ui.pages.DaysPage
 import app.life.panel.ui.pages.GoalPage
@@ -169,6 +170,7 @@ private fun ColumnScope.PageAt(stop: Stop, shown: Shown, panel: Panel, now: NowP
         Stop.Health -> HealthPage(panel.health, actions)
         Stop.Library -> LibraryPage(panel.library, actions)
         Stop.Review -> ReviewPage(panel.review, panel.today, actions)
+        Stop.Asked -> AskedPage(panel.today, actions)
         Stop.Laptop -> LaptopPage(panel.healthOfData, actions)
         Stop.Scan -> ScanPage(actions)
         is Stop.TypeCode -> TypeCodePage(stop.isWithoutCamera, actions)

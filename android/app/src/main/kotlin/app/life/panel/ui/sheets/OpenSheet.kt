@@ -15,6 +15,7 @@ fun OpenSheet(sheet: Sheet, panel: Panel, shown: Shown, actions: LifeActions) {
                 val goal = sheet.goal?.let { wanted -> panel.goals.big.find { it.reference == wanted } }
                 WriteSheet(sheet, panel.today, goal, actions)
             }
+            is Sheet.Speak -> SpeakSheet(sheet, panel.today, actions)
             is Sheet.Measure ->
                 panel.health.fields.find { it.name == sheet.name }?.let { MeasureSheet(it, actions) }
             is Sheet.Entry -> EntrySheet(sheet.reference, panel, actions)

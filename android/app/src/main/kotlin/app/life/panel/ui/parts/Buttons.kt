@@ -24,6 +24,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import app.life.panel.ui.theme.LifeTheme
 import app.life.panel.ui.theme.Shape
 import app.life.panel.ui.theme.Size
@@ -55,6 +56,7 @@ fun LifeButton(
     look: ButtonLook = ButtonLook.Main,
     icon: ImageVector? = null,
     isEnabled: Boolean = true,
+    inside: Dp = Space.card,
 ) {
     val ink = inkOf(look, isEnabled)
     Row(
@@ -64,8 +66,8 @@ fun LifeButton(
             .then(ink.border?.let { Modifier.border(BorderStroke(Space.border, it), Shape.card) } ?: Modifier)
             .clickable(isEnabled, role = Role.Button, onClick = onClick)
             .heightIn(min = Space.button)
-            .padding(horizontal = Space.card, vertical = Space.tight),
-        horizontalArrangement = Arrangement.spacedBy(Space.small, Alignment.CenterHorizontally),
+            .padding(horizontal = inside, vertical = Space.tight),
+        horizontalArrangement = Arrangement.spacedBy(Space.tight, Alignment.CenterHorizontally),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         icon?.let { Picture(it, ink.text, size = Size.icon) }

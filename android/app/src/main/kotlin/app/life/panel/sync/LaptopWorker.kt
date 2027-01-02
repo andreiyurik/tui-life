@@ -8,7 +8,9 @@ import app.life.panel.LifeApp
 
 class LaptopWorker(context: Context, parameters: WorkerParameters) : CoroutineWorker(context, parameters) {
     override suspend fun doWork(): Result {
-        val laptops = (applicationContext as LifeApp).desk.laptops
+        val desk = (applicationContext as LifeApp).desk
+        val laptops = desk.laptops
+        desk.asked.passOnWhatWaits()
         val hasMet = laptops.meet()
         val partner = laptops.partner.value
         if (partner.isKnownToBeAlone) Rounds(applicationContext).end()

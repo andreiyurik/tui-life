@@ -7,6 +7,9 @@ import java.time.LocalDate
 private const val SHOWS_SAMPLES = "shows_samples"
 private const val REMINDER = "reminder"
 private const val REMINDED_ON = "reminded_on"
+private const val DRAFT = "draft"
+private const val ALLOWS_A_SPEECH_SERVICE = "allows_a_speech_service"
+private const val SPOKEN_LANGUAGE = "spoken_language"
 
 enum class ReminderChoice { Undecided, On, Off }
 
@@ -21,6 +24,18 @@ class Settings(context: Context) {
         get() = ReminderChoice.entries.find { it.name == store.getString(REMINDER, null) }
             ?: ReminderChoice.Undecided
         set(value) = store.edit { putString(REMINDER, value.name) }
+
+    var draft: String
+        get() = store.getString(DRAFT, null).orEmpty()
+        set(value) = store.edit { putString(DRAFT, value) }
+
+    var allowsASpeechService: Boolean
+        get() = store.getBoolean(ALLOWS_A_SPEECH_SERVICE, false)
+        set(value) = store.edit { putBoolean(ALLOWS_A_SPEECH_SERVICE, value) }
+
+    var spokenLanguage: String?
+        get() = store.getString(SPOKEN_LANGUAGE, null)
+        set(value) = store.edit { putString(SPOKEN_LANGUAGE, value) }
 
     var remindedOn: LocalDate?
         get() = store.getString(REMINDED_ON, null)?.let(LocalDate::parse)

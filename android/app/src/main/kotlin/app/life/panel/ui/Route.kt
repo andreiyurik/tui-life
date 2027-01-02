@@ -23,6 +23,7 @@ sealed interface Stop : Serializable {
     data object Health : Stop
     data object Library : Stop
     data object Review : Stop
+    data object Asked : Stop
     data object Laptop : Stop
     data object Scan : Stop
     data class TypeCode(val isWithoutCamera: Boolean = false) : Stop
@@ -36,8 +37,11 @@ val Stop.isWholeScreen: Boolean
         else -> false
     }
 
+data class Correction(val request: String, val card: String) : Serializable
+
 sealed interface Sheet : Serializable {
     data class Write(val words: String = "", val day: LocalDate? = null, val goal: String? = null) : Sheet
+    data class Speak(val words: String = "", val corrects: Correction? = null) : Sheet
     data class Measure(val name: String) : Sheet
     data class Entry(val reference: String) : Sheet
     data class Move(val reference: String) : Sheet

@@ -1,6 +1,7 @@
 package app.life.panel.data
 
 import android.content.Context
+import app.life.core.Assistant
 import app.life.core.Life
 import app.life.core.Link
 import java.io.File
@@ -9,6 +10,7 @@ import java.time.LocalDate
 
 private const val DEVICE_LETTERS = "abcdefghjkmnpqrstvwxyz0123456789"
 private const val DEVICE_LETTER_COUNT = 6
+private const val SAMPLE = "sample"
 
 class Vault(private val context: Context) {
     private val realFolder = File(context.filesDir, "life")
@@ -23,6 +25,8 @@ class Vault(private val context: Context) {
     private var real: Life? = null
     private var sample: Life? = null
     private var link: Link? = null
+    private var assistant: Assistant? = null
+    private var sampleAssistant: Assistant? = null
 
     @Synchronized
     fun real(): Life = real ?: open(realFolder, deviceName(), realState).also { real = it }
@@ -31,10 +35,19 @@ class Vault(private val context: Context) {
     fun link(): Link = link ?: openLink().also { link = it }
 
     @Synchronized
+    fun assistant(): Assistant = assistant ?: Assistant.of(real(), link()).also { assistant = it }
+
+    @Synchronized
+    fun sampleAssistant(today: LocalDate): Assistant = sampleAssistant
+        ?: Assistant.of(sample(today), Link.of(sampleFolder.path, SAMPLE, sampleState.path)).also { sampleAssistant = it }
+
+    @Synchronized
     fun sample(today: LocalDate): Life = sample ?: openSample(today).also { sample = it }
 
     @Synchronized
     fun forgetSample() {
+        sampleAssistant?.close()
+        sampleAssistant = null
         sample?.close()
         sample = null
         sampleFolder.deleteRecursively()
@@ -53,7 +66,7 @@ class Vault(private val context: Context) {
     private fun textOf(asset: String): String = assets.open(asset).bufferedReader().use { it.readText() }
 
     private fun openSample(today: LocalDate): Life {
-        val life = open(sampleFolder, "sample", sampleState)
+        val life = open(sampleFolder, SAMPLE, sampleState)
         if (life.panel(today).isEmpty) {
             life.fillWithSamples(today)
         }

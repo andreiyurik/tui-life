@@ -1,5 +1,7 @@
 package app.life.panel.data
 
+import app.life.core.AskedLine
+import app.life.core.AssistantInterface
 import app.life.core.Life
 import app.life.core.LifeException
 import app.life.core.Moment
@@ -50,7 +52,7 @@ fun ZonedDateTime.toMoment() = Moment(
 
 class LifeDesk(
     private val vault: Vault,
-    private val settings: Settings,
+    val settings: Settings,
     private val reminders: Reminders,
     rounds: Rounds,
     private val clock: () -> ZonedDateTime,
@@ -64,7 +66,15 @@ class LifeDesk(
     private var stillLeaving = 0
     private var passingOn: Job? = null
 
+    private var sampleDraft = ""
+    private var isInFront = false
+
     val laptops = LaptopDesk(scope, rounds, vault::link, vault::real, ::load, ::tell)
+    val asked = AssistantDesk(scope, laptops, vault::assistant, { clock().toMoment() }, ::once, ::tell)
+
+    var draft: String
+        get() = if (visit.isInSamples) sampleDraft else settings.draft
+        set(value) = if (visit.isInSamples) sampleDraft = value else settings.draft = value
 
     var visit = Visit(0, settings.showsSamples)
         private set
@@ -80,10 +90,29 @@ class LifeDesk(
         }
     }
 
-    fun leave() = laptops.leave(isSaving = beingDone.isNotEmpty() || stillLeaving > 0)
+    fun comeToTheFront() {
+        isInFront = true
+        refresh()
+        if (!visit.isInSamples) asked.stayInTouch()
+    }
+
+    fun leave() {
+        isInFront = false
+        val isWaiting = asked.conversation.value.lines.any(AskedLine::isStillOpen)
+        laptops.leave(isSaving = isWaiting || beingDone.isNotEmpty() || stillLeaving > 0)
+        asked.leave()
+    }
 
     suspend fun <Answer> ask(question: (Life, Moment) -> Answer): Answer = visit.let { here ->
         withContext(oneAtATime) { question(lifeOf(here), clock().toMoment()) }
+    }
+
+    suspend fun <Answer> askTheAssistant(question: (AssistantInterface, Moment) -> Answer): Answer = visit.let { here ->
+        withContext(oneAtATime) {
+            val now = clock()
+            val assistant = if (here.isInSamples) vault.sampleAssistant(now.toLocalDate()) else vault.assistant()
+            question(assistant, now.toMoment())
+        }
     }
 
     fun once(what: Any, work: suspend () -> Unit): Boolean {
@@ -104,6 +133,16 @@ class LifeDesk(
         onRefused: (String) -> Unit = ::tell,
         work: (Life, LocalDate) -> Said,
     ) = carryOut(what, work, onRefused) { said ->
+        noticeNow.value = Notice(said.text, said.back)
+        onDone()
+    }
+
+    fun letTheAssistant(
+        what: Any,
+        onDone: () -> Unit = {},
+        onRefused: (String) -> Unit = ::tell,
+        work: (AssistantInterface, Moment) -> Said,
+    ) = carryOutWith(what, { askTheAssistant(work) }, onRefused) { said ->
         noticeNow.value = Notice(said.text, said.back)
         onDone()
     }
@@ -134,11 +173,18 @@ class LifeDesk(
         work: (Life, LocalDate) -> Answer,
         onRefused: (String) -> Unit,
         onDone: (Answer) -> Unit,
+    ): Boolean = carryOutWith(what, { ask { life, moment -> work(life, moment.day) } }, onRefused, onDone)
+
+    private fun <Answer> carryOutWith(
+        what: Any,
+        work: suspend () -> Answer,
+        onRefused: (String) -> Unit,
+        onDone: (Answer) -> Unit,
     ): Boolean {
         val here = visit
         return once(what) {
             val then: () -> Unit = try {
-                val answer = ask { life, moment -> work(life, moment.day) };
+                val answer = work();
                 { onDone(answer) }
             } catch (error: LifeException.Refused) {
                 { onRefused(error.reason) }
@@ -169,6 +215,8 @@ class LifeDesk(
     fun showSamples(isShown: Boolean) {
         visit = Visit(visit.number + 1, isShown)
         settings.showsSamples = isShown
+        sampleDraft = ""
+        if (isShown) asked.leave() else if (isInFront) asked.stayInTouch()
         noticeNow.value = null
         leavingNow.value = emptySet()
         shownNow.value = Shown(showsSamples = isShown, reminder = settings.reminder)
@@ -219,6 +267,7 @@ class LifeDesk(
                 delay(SCREEN_FOLLOWS)
                 leavingNow.update { it - gone }
             }
+            if (!here.isInSamples && read.failure == null) asked.look()
         }
     }
 }
