@@ -65,15 +65,19 @@ pub fn merged(before: &str, mine: &str, theirs: &str) -> String {
     std::iter::once(mine.trim_end()).chain(added).collect::<Vec<_>>().join("\n")
 }
 
-const INVISIBLE: [RangeInclusive<char>; 9] = [
+const INVISIBLE: [RangeInclusive<char>; 13] = [
     '\u{ad}'..='\u{ad}',
+    '\u{34f}'..='\u{34f}',
     '\u{61c}'..='\u{61c}',
+    '\u{17b4}'..='\u{17b5}',
     '\u{200b}'..='\u{200b}',
     '\u{200e}'..='\u{200f}',
     '\u{202a}'..='\u{202e}',
-    '\u{2060}'..='\u{2064}',
-    '\u{2066}'..='\u{2069}',
+    '\u{2060}'..='\u{206f}',
+    '\u{3164}'..='\u{3164}',
     '\u{feff}'..='\u{feff}',
+    '\u{ffa0}'..='\u{ffa0}',
+    '\u{fff9}'..='\u{fffb}',
     '\u{e0000}'..='\u{e007f}',
 ];
 const FLAGS_WRITTEN_WITH_TAGS: [&str; 3] = [
@@ -93,15 +97,63 @@ pub fn with_plain_ends(text: &str) -> String {
     text.replace("\r\n", "\n").replace(['\r', '\u{2028}', '\u{2029}', '\u{85}'], "\n")
 }
 
+fn is_a_choice_of_look(letter: char) -> bool {
+    matches!(letter, '\u{180b}'..='\u{180d}' | '\u{180f}' | '\u{fe00}'..='\u{fe0f}' | '\u{e0100}'..='\u{e01ef}')
+}
+
+fn is_a_joiner(letter: char) -> bool {
+    matches!(letter, '\u{200c}' | '\u{200d}')
+}
+
+fn is_mongolian(letter: char) -> bool {
+    matches!(letter, '\u{1820}'..='\u{1878}')
+}
+
+fn is_seen(letter: char) -> bool {
+    !letter.is_whitespace()
+        && !is_unprintable(letter)
+        && !is_a_choice_of_look(letter)
+        && !is_a_joiner(letter)
+        && !matches!(letter, '\u{115f}' | '\u{1160}' | '\u{180e}')
+}
+
+fn has_a_place(before: Option<char>, letter: char, after: Option<char>) -> bool {
+    let after_a_seen_one = before.is_some_and(is_seen);
+    match letter {
+        '\u{180b}'..='\u{180d}' | '\u{180f}' => before.is_some_and(is_mongolian),
+        '\u{180e}' => {
+            before.is_some_and(|before| is_mongolian(before) || is_a_choice_of_look(before))
+                && after.is_some_and(is_mongolian)
+        }
+        '\u{e0100}'..='\u{e01ef}' => before.is_some_and(is_ideographic),
+        '\u{fe00}'..='\u{fe0f}' => {
+            after_a_seen_one && !before.is_some_and(|letter| letter.is_ascii_alphabetic())
+        }
+        '\u{200c}' | '\u{200d}' => !before.is_some_and(is_a_joiner),
+        '\u{115f}' => matches!(after, Some('\u{1161}'..='\u{11a7}' | '\u{d7b0}'..='\u{d7c6}')),
+        '\u{1160}' => matches!(before, Some('\u{1100}'..='\u{115e}' | '\u{a960}'..='\u{a97c}')),
+        _ => !is_unprintable(letter),
+    }
+}
+
+fn is_ideographic(letter: char) -> bool {
+    matches!(letter, '\u{3400}'..='\u{9fff}' | '\u{f900}'..='\u{faff}' | '\u{20000}'..='\u{3ffff}')
+}
+
 fn told_with(text: &str, mut replace: impl FnMut(&mut String, char)) -> String {
     let mut told = String::with_capacity(text.len());
     let mut rest = text;
+    let mut before = None;
     while let Some(letter) = rest.chars().next() {
         let flag = FLAGS_WRITTEN_WITH_TAGS.into_iter().find(|flag| rest.starts_with(flag));
+        let has_a_place = has_a_place(before, letter, rest.chars().nth(1));
         match flag {
             Some(flag) => told.push_str(flag),
-            None if is_unprintable(letter) => replace(&mut told, letter),
-            None => told.push(letter),
+            None if has_a_place => told.push(letter),
+            None => replace(&mut told, letter),
+        }
+        if flag.is_some() || letter.is_control() || has_a_place {
+            before = Some(letter);
         }
         rest = &rest[flag.map_or(letter.len_utf8(), str::len)..];
     }
@@ -172,6 +224,20 @@ mod tests {
             '\u{e007f}',
             '\u{202e}',
             '\u{200f}',
+            '\u{206a}',
+            '\u{206f}',
+            '\u{180e}',
+            '\u{180b}',
+            '\u{34f}',
+            '\u{115f}',
+            '\u{1160}',
+            '\u{3164}',
+            '\u{ffa0}',
+            '\u{fff9}',
+            '\u{fffb}',
+            '\u{fe00}',
+            '\u{e0100}',
+            '\u{e01ef}',
         ] {
             assert_eq!(one_line(&format!("Call{hidden} An{hidden}na")), "Call Anna", "{hidden:?}");
             let told = with_escaped_controls(&format!("\"An{hidden}na\""));
@@ -190,9 +256,33 @@ mod tests {
             "क्\u{200d}ष",
             "שלום",
             "Ёлка, naïve, 東京",
+            "한국어 안녕하세요",
+            "\u{1112}\u{1161}\u{11ab}",
+            "\u{1100}\u{1160}\u{11ab}",
+            "\u{115f}\u{1161}",
+            "ᠮᠣᠩᠭᠣᠯ",
+            "ᠬᠠᠷ\u{180e}ᠠ",
+            "ᠭ\u{180b}ᠠ",
+            "葛\u{e0100}城",
+            "1\u{fe0f}\u{20e3}",
+            "\u{1f441}\u{fe0f}\u{200d}\u{1f5e8}\u{fe0f}",
         ] {
             assert_eq!(one_line(kept), kept);
             assert_eq!(with_escaped_controls(kept), kept);
+        }
+        for (run, told) in [
+            ("\u{2764}\u{fe0f}\u{fe01}\u{fe02}!", "\u{2764}\u{fe0f}!"),
+            ("葛\u{e0100}\u{e0101}\u{e0102}城", "葛\u{e0100}城"),
+            ("\u{fe0f}\u{e0101}Call \u{fe0f}Anna", "Call Anna"),
+            ("\u{2764}\u{200b}\u{fe0f}\u{200b}\u{fe01}", "\u{2764}\u{fe0f}"),
+            ("می\u{200c}\u{200d}\u{200c}خواهم", "می\u{200c}خواهم"),
+            ("ᠭ\u{180b}\u{180c}\u{180d}ᠠ", "ᠭ\u{180b}ᠠ"),
+            ("한\u{115f}\u{1160}\u{3164}국", "한국"),
+        ] {
+            assert_eq!(one_line(run), told, "{run:?}");
+            let escaped = with_escaped_controls(&format!("\"{run}\""));
+            assert_eq!(serde_json::from_str::<String>(&escaped).unwrap(), run);
+            assert!(escaped.contains("\\u"), "{escaped}");
         }
         let smuggled = format!("{england}\u{e0070}\u{e0061}\u{e0079} \u{1f3f4}\u{e0067}\u{e0070}");
         assert_eq!(one_line(&smuggled), format!("{england} \u{1f3f4}"));
