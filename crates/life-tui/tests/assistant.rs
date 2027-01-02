@@ -645,16 +645,10 @@ fn an_expense_beside_a_very_long_note_is_seen_before_it_can_be_saved() {
             "new expense   900 USD",
             "? Plan",
             "new note",
-            "…",
+            "more below",
+            "Enter  down",
         ]);
-        stage.must_show(&["Tab  whole text", "Enter  save"]);
-        assert!(!stage.shows("zenith") && !stage.shows("more below"));
-        if is_by_mouse {
-            stage.click_on("Tab  whole");
-        } else {
-            stage.press(&["tab"]);
-        }
-        stage.must_show(&["more below", "Enter  down", "900 USD"]);
+        assert!(!stage.shows("zenith") && !stage.shows("whole text") && !stage.shows("…"));
         let mut steps = 0;
         while !stage.shows("zenith") {
             stage.save_by(is_by_mouse, "Enter  down");
@@ -666,6 +660,66 @@ fn an_expense_beside_a_very_long_note_is_seen_before_it_can_be_saved() {
         stage.save_by(is_by_mouse, "Enter  save");
         stage.wait_for_the_end();
         assert_eq!(stage.count("transaction"), before + 1);
+    }
+}
+
+fn delete_the_long_task(_: &str, voice: &mut Voice) {
+    let listed = voice.tools.call("list", &json!({ "kind": "entry", "text": "zenith" })).unwrap();
+    let record: Value = serde_json::from_str(listed.lines().next().unwrap()).unwrap();
+    let gone = json!({ "changes": [{ "do": "drop", "kind": "entry", "ref": record["ref"] }] });
+    let told = voice.tools.call("change", &gone);
+    voice.say(&told.unwrap_or_else(|problem| problem));
+}
+
+fn rename_the_long_task(_: &str, voice: &mut Voice) {
+    let listed = voice.tools.call("list", &json!({ "kind": "entry", "text": "zenith" })).unwrap();
+    let record: Value = serde_json::from_str(listed.lines().next().unwrap()).unwrap();
+    let text = record["text"].as_str().unwrap().replace("zenith", "at ten");
+    let edit = json!({ "changes": [
+        { "do": "set", "kind": "entry", "ref": record["ref"], "fields": { "text": text } },
+    ] });
+    let told = voice.tools.call("change", &edit);
+    voice.say(&told.unwrap_or_else(|problem| problem));
+}
+
+fn with_a_long_task(script: Script) -> (Stage, String) {
+    let stage = Stage::new(80, 24, script);
+    let text = format!("{}zenith", "harmless words ".repeat(40));
+    let task = json!({ "type": "task", "state": "open", "text": text, "day": "2026-12-27" });
+    let task = life_core::Change::create("entry", task.as_object().unwrap().clone());
+    let reference = stage.store().commit(Author::Me, vec![task]).unwrap().remove(0);
+    stage.press(&["c"]);
+    (stage, reference)
+}
+
+#[test]
+fn a_long_text_that_would_be_deleted_is_seen_to_its_end_before_it_goes() {
+    let (stage, reference) = with_a_long_task(delete_the_long_task);
+    stage.ask("Delete it");
+    stage.wait_for_a_proposal();
+    stage.must_show(&["more below", "Enter  down"]);
+    while !stage.shows("zenith") {
+        stage.press(&["enter"]);
+        assert!(stage.store().record("entry", &reference).is_some(), "deleted before its end was seen");
+    }
+    stage.press(&["enter"]);
+    stage.wait_for_the_end();
+    assert!(stage.store().record("entry", &reference).is_none());
+}
+
+#[test]
+fn a_long_edit_shows_what_differs_and_one_key_shows_all_of_it() {
+    for is_by_mouse in [false, true] {
+        let (stage, _) = with_a_long_task(rename_the_long_task);
+        stage.ask("Rename it");
+        stage.wait_for_a_proposal();
+        stage.must_show(&["zenith →", "at ten", "Tab  whole text", "Enter  save"]);
+        if is_by_mouse {
+            stage.click_on("Tab  whole");
+        } else {
+            stage.press(&["tab"]);
+        }
+        stage.must_show(&["more below", "Enter  down", "Tab  short text"]);
     }
 }
 

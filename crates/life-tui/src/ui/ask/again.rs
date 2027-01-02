@@ -3,6 +3,7 @@ use life_agent::talk::queue::Request;
 use life_agent::talk::repeat::Edited;
 use life_core::Change;
 use life_core::event::Action;
+use life_tools::before_and_after::Length;
 use life_tools::describe::before_and_after;
 
 const IS_IN_THE_LINE_AGAIN: &str = "Your words are in the line again";
@@ -98,7 +99,7 @@ impl Ui {
                 Action::Set { kind, reference, fields } => {
                     let change = Change::set(kind, reference.clone(), fields.clone());
                     let shown = before_and_after(&[change], &store);
-                    names.extend(shown.iter().map(|change| change.in_two_columns(false).name));
+                    names.extend(shown.iter().map(|change| change.in_two_columns(Length::Short).name));
                 }
                 Action::Drop { .. } => deleted += 1,
                 Action::Undo { .. } => {}

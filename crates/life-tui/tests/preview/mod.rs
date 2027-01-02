@@ -1,7 +1,7 @@
 use super::*;
 use life_core::Change;
 use life_core::capture::understood_alone;
-use life_tools::before_and_after::{APART, BeforeAndAfter, Does};
+use life_tools::before_and_after::{APART, BeforeAndAfter, Does, Length};
 use life_tools::describe::before_and_after;
 
 const KINDS: [&str; 5] = ["entry", "transaction", "measure", "item", "list"];
@@ -48,7 +48,7 @@ impl Stage {
 
 fn must_have_been_seen(seen: &[String], changes: &[BeforeAndAfter], about: &str) {
     for change in changes {
-        let told = change.in_two_columns(true);
+        let told = change.in_two_columns(Length::Whole);
         let values = told.rows.iter().flat_map(|row| [row.quiet.as_str(), row.told.as_str()]);
         for value in values.flat_map(|text| text.split(APART)).map(str::trim).filter(|text| !text.is_empty())
         {

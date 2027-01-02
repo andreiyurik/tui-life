@@ -1,7 +1,9 @@
 use crate::change_rows::{self, Stands, paper_of_a_card, rows_of};
 use crate::key_row::{BETWEEN, How, KeyRow, Piece, button, dimmed, key, told};
 use crate::theme::Palette;
-use life_tools::before_and_after::{BeforeAndAfter, answers_to, most_important_first, question_about};
+use life_tools::before_and_after::{
+    BeforeAndAfter, Length, answers_to, most_important_first, question_about,
+};
 use opentui::prelude::*;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -169,8 +171,11 @@ impl ChangeCard {
     }
 
     pub fn offers_the_whole_text(&self) -> bool {
-        self.0.purpose == Purpose::ToAgree
-            && (self.0.is_whole.get() || self.0.shown.borrow().iter().any(BeforeAndAfter::is_shortened))
+        self.0.purpose == Purpose::ToAgree && (self.0.is_whole.get() || self.has_a_cut_edit())
+    }
+
+    fn has_a_cut_edit(&self) -> bool {
+        self.0.shown.borrow().iter().any(|change| change.has_more_than(Length::WholeWhereNewOrGone))
     }
 
     pub fn lend_enter(&self, is_lent: bool) {
@@ -186,7 +191,7 @@ impl ChangeCard {
     }
 
     pub fn show_whole_or_short(&self) {
-        if self.0.shown.borrow().iter().any(BeforeAndAfter::is_shortened) {
+        if self.has_a_cut_edit() {
             self.0.is_whole.set(!self.0.is_whole.get());
             self.draw();
         }
@@ -229,8 +234,8 @@ impl ChangeCard {
         };
         for change in &*self.0.shown.borrow() {
             let (app, palette) = (&self.0.app, self.0.palette.get());
-            let (is_whole, width) = (self.0.is_whole.get(), self.0.width.get());
-            self.0.stack.add(&rows_of(app, palette, (change, stands), is_whole, width));
+            let length = if self.0.is_whole.get() { Length::Whole } else { Length::WholeWhereNewOrGone };
+            self.0.stack.add(&rows_of(app, palette, (change, stands), length, self.0.width.get()));
         }
         self.read_from_the_top();
     }

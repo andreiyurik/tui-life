@@ -42,6 +42,13 @@ pub struct BeforeAndAfter {
     pub parts: Vec<Part>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Length {
+    Whole,
+    WholeWhereNewOrGone,
+    Short,
+}
+
 pub(crate) fn is_long(text: &str) -> bool {
     text.chars().count() > LETTERS_BEFORE_AN_AMOUNT
 }
@@ -89,13 +96,27 @@ fn cut_around_the_difference(was: &str, becomes: &str) -> (String, String) {
 }
 
 impl Part {
+    fn is_an_edit(&self) -> bool {
+        !self.was.is_empty() && !self.becomes.is_empty() && self.was != self.becomes
+    }
+
+    fn with_short_edits(&self) -> Self {
+        if !self.is_an_edit() || !(is_long(&self.was) || is_long(&self.becomes)) {
+            return self.clone();
+        }
+        let (was, becomes) = cut_around_the_difference(&self.was, &self.becomes);
+        Self { was, becomes, ..self.clone() }
+    }
+
     fn shortened(&self) -> Self {
-        let is_an_edit = !self.was.is_empty() && !self.becomes.is_empty() && self.was != self.becomes;
-        let (was, becomes) = match is_an_edit && (is_long(&self.was) || is_long(&self.becomes)) {
-            true => cut_around_the_difference(&self.was, &self.becomes),
-            false => (cut(&self.was), cut(&self.becomes)),
-        };
-        Self { about: cut(&self.about), was, becomes, ..*self }
+        let Self { about, was, becomes, is_money } = self.with_short_edits();
+        let cut_unless_an_edit = |text: String| if self.is_an_edit() { text } else { cut(&text) };
+        Self {
+            about: cut(&about),
+            was: cut_unless_an_edit(was),
+            becomes: cut_unless_an_edit(becomes),
+            is_money,
+        }
     }
 
     pub fn is(becomes: impl Into<String>) -> Self {
@@ -182,19 +203,26 @@ impl BeforeAndAfter {
         format!("{} {}{}", capitalized(&self.noun), self.name, self.on()).trim_end().to_owned()
     }
 
-    fn shortened(&self) -> Self {
-        let parts = self.parts.iter().map(Part::shortened).collect();
-        Self { name: cut(&self.name), parts, ..self.clone() }
-    }
-
-    pub fn is_shortened(&self) -> bool {
-        self.shortened() != *self
-    }
-
-    pub fn in_two_columns(&self, is_whole: bool) -> InTwoColumns {
-        if !is_whole {
-            return self.shortened().in_two_columns(true);
+    fn at_length(&self, length: Length) -> Self {
+        let parts = |told: fn(&Part) -> Part| self.parts.iter().map(told).collect();
+        match length {
+            Length::WholeWhereNewOrGone if self.does == Does::Changes => {
+                Self { name: cut(&self.name), parts: parts(Part::with_short_edits), ..self.clone() }
+            }
+            Length::Short => Self { name: cut(&self.name), parts: parts(Part::shortened), ..self.clone() },
+            Length::Whole | Length::WholeWhereNewOrGone => self.clone(),
         }
+    }
+
+    pub fn has_more_than(&self, length: Length) -> bool {
+        self.at_length(length) != *self
+    }
+
+    pub fn in_two_columns(&self, length: Length) -> InTwoColumns {
+        self.at_length(length).in_two_columns_as_it_is()
+    }
+
+    fn in_two_columns_as_it_is(&self) -> InTwoColumns {
         let is_named = !self.name.is_empty();
         let name = if is_named { self.name.clone() } else { capitalized(&self.noun) } + &self.on();
         let in_one_row = |does: &str| {
@@ -352,8 +380,8 @@ mod tests {
         BeforeAndAfter { does, kind, noun, name: name.to_owned(), on: String::new(), parts }.told_plainly()
     }
 
-    fn told(change: &BeforeAndAfter, is_whole: bool) -> Vec<String> {
-        let InTwoColumns { name, rows } = change.in_two_columns(is_whole);
+    fn told(change: &BeforeAndAfter, length: Length) -> Vec<String> {
+        let InTwoColumns { name, rows } = change.in_two_columns(length);
         std::iter::once(name).chain(rows.into_iter().map(|row| row.quiet + &row.told)).collect()
     }
 
@@ -405,11 +433,39 @@ mod tests {
         let gone = change(Does::Deletes, "Tea", Vec::new());
         let all = [long.clone(), plain.clone(), spent.clone(), gone.clone()];
         assert_eq!(most_important_first(&all), [spent.clone(), gone, long.clone(), plain.clone()]);
-        assert!(long.is_shortened() && spent.is_shortened() && !plain.is_shortened());
-        assert_eq!(told(&plain, false), told(&plain, true));
-        let [long, spent] = [long, spent].map(|change| told(&change, false).concat());
+        let is_cut = |change: &BeforeAndAfter| change.has_more_than(Length::Short);
+        assert!(is_cut(&long) && is_cut(&spent) && !is_cut(&plain));
+        assert_eq!(told(&plain, Length::Short), told(&plain, Length::Whole));
+        let [long, spent] = [long, spent].map(|change| told(&change, Length::Short).concat());
         assert!(long.chars().count() < 100 && long.ends_with('…'), "{long}");
         assert!(spent.contains("…new task   900 USD   food"), "{spent}");
+    }
+
+    #[test]
+    fn only_an_edit_of_a_text_is_cut_on_a_card_that_asks() {
+        let long = format!("{}zenith", "harmless words ".repeat(20));
+        let part = |was: &str, becomes: &str| Part {
+            was: was.to_owned(),
+            ..Part::about("details", becomes.to_owned())
+        };
+        let on_a_card = |change: &BeforeAndAfter| told(change, Length::WholeWhereNewOrGone);
+        for (does, new_or_gone) in [
+            (Does::Adds, part("", &long)),
+            (Does::Deletes, part("", &long)),
+            (Does::Changes, part("", &long)),
+            (Does::Changes, part(&long, "")),
+        ] {
+            let change = change(does, "Plan", vec![new_or_gone]);
+            assert!(on_a_card(&change).concat().contains(&long), "{change:?}");
+            assert!(!change.has_more_than(Length::WholeWhereNewOrGone));
+        }
+        for does in [Does::Adds, Does::Deletes] {
+            assert_eq!(on_a_card(&change(does, &long, Vec::new()))[0], long);
+        }
+        let edit = change(Does::Changes, &long, vec![part(&long, &format!("{long} at ten"))]);
+        assert!(edit.has_more_than(Length::WholeWhereNewOrGone));
+        let edit = on_a_card(&edit).concat();
+        assert!(edit.contains("zenith at ten") && edit.chars().count() < 160, "{edit}");
     }
 
     #[test]
@@ -418,7 +474,7 @@ mod tests {
         let edit = |was: String, becomes: String| {
             change(Does::Changes, "Plan", vec![Part { was, ..Part::about("details", becomes) }])
         };
-        let line = |was: String, becomes: String| told(&edit(was, becomes), false)[1].clone();
+        let line = |was: String, becomes: String| told(&edit(was, becomes), Length::Short)[1].clone();
         assert_eq!(
             line(format!("{same}Meet at 10."), format!("{same}Meet never.")),
             "details   …on Meet at 10. → …on Meet never."
@@ -444,7 +500,7 @@ mod tests {
             };
             let (was, becomes) = (words(), words());
             if was != becomes {
-                let short = edit(was.clone(), becomes.clone()).shortened();
+                let short = edit(was.clone(), becomes.clone()).at_length(Length::Short);
                 assert_ne!(short.parts[0].was, short.parts[0].becomes, "{was} | {becomes}");
             }
         }
@@ -463,13 +519,13 @@ mod tests {
             (format!("{}https://evil.io/short and more", "word ".repeat(10)), "https://evil.io/short"),
         ] {
             let link = change(Does::Adds, "", vec![Part::about("url", text.clone())]);
-            let line = told(&link, false).concat();
+            let line = told(&link, Length::Short).concat();
             assert!(line.contains(hosts) && line.ends_with('…'), "{line}");
             let edit = Part {
                 was: format!("https://bank.example.com/{}", "path/".repeat(20)),
                 ..Part::about("url", text)
             };
-            let edit = told(&change(Does::Changes, "Bank", vec![edit]), false).concat();
+            let edit = told(&change(Does::Changes, "Bank", vec![edit]), Length::Short).concat();
             assert!(edit.contains("evil.io"), "{edit}");
         }
     }
@@ -477,7 +533,7 @@ mod tests {
     #[test]
     fn a_first_value_is_told_apart_from_one_that_does_not_change() {
         let edit = change(Does::Changes, "Call", vec![Part::about("priority", "high")]);
-        assert_eq!(told(&edit, true), ["Call", "priority   nothing → high"]);
+        assert_eq!(told(&edit, Length::Whole), ["Call", "priority   nothing → high"]);
     }
 
     #[test]
@@ -486,7 +542,7 @@ mod tests {
         let part = Part { was: hostile.to_owned(), ..Part::about(hostile, hostile) };
         for does in [Does::Adds, Does::Changes, Does::Deletes] {
             let change = change(does, hostile, vec![part.clone()]);
-            let lines = told(&change, true);
+            let lines = told(&change, Length::Whole);
             assert_eq!(lines.len(), 2, "{lines:?}");
             let text = lines.concat() + &change.in_one_line() + &change.for_an_assistant();
             assert!(!text.chars().any(|letter| letter.is_control() || letter == '\u{202e}'), "{text:?}");

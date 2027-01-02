@@ -12,7 +12,7 @@ use life_core::capture::{
 use life_core::store::Store;
 use life_sync::{Device, Error, OpenPost};
 use life_tools::before_and_after::{
-    self as shown, BeforeAndAfter, answers_to, question_about, sums_together, told_as_declined,
+    self as shown, BeforeAndAfter, Length, answers_to, question_about, sums_together, told_as_declined,
 };
 use life_tools::describe::before_and_after;
 use life_tools::errands::pocket::{Kept, Pocket};
@@ -42,7 +42,7 @@ pub struct ChangeShown {
 
 impl ChangeShown {
     fn of(change: &BeforeAndAfter) -> Self {
-        let whole = change.in_two_columns(true);
+        let whole = change.in_two_columns(Length::Whole);
         let rows = whole.rows.into_iter().map(|row| RowShown { quiet: row.quiet, told: row.told });
         Self { name: whole.name, rows: rows.collect(), is_deleted: change.does == shown::Does::Deletes }
     }
