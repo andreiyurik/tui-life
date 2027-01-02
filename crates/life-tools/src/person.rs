@@ -9,6 +9,7 @@ pub enum Answer {
     Saved(Vec<String>),
     Refused(String),
     Failed(String),
+    Waits,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

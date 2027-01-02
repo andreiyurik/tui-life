@@ -1,0 +1,377 @@
+use super::{
+    Agreed, Answered, Asked, CardState, Carried, Decision, Hold, KEPT_FOR, MOST_IN_ONE_TALK, MOST_NAMED,
+    Stage, Standing, Told, is_an_id, is_too_long, new_id,
+};
+use jiff::{Timestamp, Zoned};
+use life_core::location::{locked, private_folder, read_private, remove_if_there, write_private};
+use life_core::{Error, Result};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::fs::{self, File};
+use std::io::ErrorKind;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+const LOCK: &str = ".lock";
+const STANDING: &str = ".standing";
+const ENDING: &str = ".json";
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Kept {
+    pub asked: Asked,
+    #[serde(default)]
+    pub may_be_with: Option<String>,
+    #[serde(default)]
+    pub last: Option<Answered>,
+    #[serde(default)]
+    pub decisions: BTreeMap<String, bool>,
+    #[serde(default)]
+    pub agreed: Option<String>,
+    #[serde(default)]
+    pub is_stopping: bool,
+    #[serde(default)]
+    pub is_thrown_away: bool,
+    #[serde(default)]
+    pub is_lost: bool,
+    #[serde(default)]
+    is_becoming_a_task: bool,
+}
+
+#[derive(Serialize, Deserialize)]
+struct StandingOf {
+    laptop: String,
+    standing: Standing,
+}
+
+#[derive(Clone, Debug)]
+pub struct Pocket {
+    folder: PathBuf,
+    changes: Arc<AtomicU64>,
+}
+
+impl Kept {
+    fn new(asked: Asked) -> Self {
+        Self {
+            asked,
+            may_be_with: None,
+            last: None,
+            decisions: BTreeMap::new(),
+            agreed: None,
+            is_stopping: false,
+            is_thrown_away: false,
+            is_lost: false,
+            is_becoming_a_task: false,
+        }
+    }
+
+    pub fn stage(&self) -> Option<Stage> {
+        self.last.as_ref().map(|last| last.stage)
+    }
+
+    pub fn waits_for_a_yes(&self) -> bool {
+        self.last.as_ref().is_some_and(|last| {
+            let mut open = last.cards.iter().filter(|card| card.state == CardState::Open);
+            open.any(|card| !self.decisions.contains_key(&card.fingerprint))
+        })
+    }
+
+    pub fn is_over(&self) -> bool {
+        self.last.as_ref().is_some_and(|last| last.stage.is_over() && !last.asks())
+    }
+
+    pub fn is_too_old(&self, now: Timestamp) -> bool {
+        !self.is_over() && self.has_lasted(now)
+    }
+
+    fn has_lasted(&self, now: Timestamp) -> bool {
+        now.duration_since(self.asked.said_at.timestamp()) > KEPT_FOR
+    }
+
+    pub fn is_left_with_another(&self, laptop: Option<&str>) -> bool {
+        self.may_be_with.is_some() && self.may_be_with.as_deref() != laptop && !self.is_over()
+    }
+
+    fn was_refused_at_the_door(&self) -> bool {
+        self.last.as_ref().is_some_and(|last| last.revision == 0)
+    }
+
+    pub fn is_undelivered(&self) -> bool {
+        self.may_be_with.is_none()
+    }
+
+    fn refuse_what_is_open(&mut self) {
+        let cards = self.last.iter().flat_map(|last| &last.cards);
+        for card in cards.filter(|card| card.state == CardState::Open) {
+            self.decisions.entry(card.fingerprint.clone()).or_insert(false);
+        }
+    }
+
+    fn is_out_of_reach(&self, laptop: Option<&str>, now: Timestamp) -> bool {
+        self.is_lost || self.is_too_old(now) || self.is_left_with_another(laptop)
+    }
+
+    pub fn may_be_kept_as_a_task(&self, laptop: Option<&str>, now: Timestamp) -> bool {
+        self.is_undelivered() || self.is_over() || self.is_out_of_reach(laptop, now)
+    }
+
+    pub fn may_be_asked_again(&self, laptop: Option<&str>, now: Timestamp) -> bool {
+        let has_failed = self.is_over() && self.stage() != Some(Stage::Done);
+        !self.has_lasted(now) && (has_failed || self.is_out_of_reach(laptop, now))
+    }
+
+    fn hear(&mut self, answered: Answered) {
+        if answered.hold != Some(Hold::GoesElsewhere) {
+            self.agreed = None;
+        }
+        self.decisions.retain(|fingerprint, _| {
+            let mut open = answered.cards.iter().filter(|card| card.state == CardState::Open);
+            open.any(|card| card.fingerprint == *fingerprint)
+        });
+        self.is_stopping &= !answered.stage.is_over();
+        self.last = Some(answered);
+    }
+}
+
+impl Pocket {
+    pub fn in_folder(folder: impl Into<PathBuf>) -> Self {
+        Self { folder: folder.into(), changes: Arc::default() }
+    }
+
+    fn lock(&self) -> Result<File> {
+        private_folder(&self.folder)?;
+        locked(&self.folder.join(LOCK))
+    }
+
+    pub fn changes(&self) -> u64 {
+        self.changes.load(Ordering::SeqCst)
+    }
+
+    pub fn end_a_wait(&self) {
+        self.has_news_for_the_laptop();
+    }
+
+    fn has_news_for_the_laptop(&self) {
+        self.changes.fetch_add(1, Ordering::SeqCst);
+    }
+
+    fn write(&self, kept: &Kept) -> Result<()> {
+        write_private(&self.folder, &format!("{}{ENDING}", kept.asked.id), kept)
+    }
+
+    fn remove(&self, id: &str) -> Result<()> {
+        remove_if_there(&self.folder.join(format!("{id}{ENDING}")))
+    }
+
+    pub fn all(&self) -> Result<Vec<Kept>> {
+        let entries = match fs::read_dir(&self.folder) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(source) => return Err(Error::Io { path: self.folder.clone(), source }),
+        };
+        let names = entries.filter_map(|entry| entry.ok()?.file_name().into_string().ok());
+        let ids = names.filter_map(|name| name.strip_suffix(ENDING).map(str::to_owned));
+        let mut all: Vec<Kept> = ids.filter_map(|id| self.find(&id).ok().flatten()).collect();
+        all.sort_by(|one, other| {
+            let by = |kept: &Kept| (kept.asked.said_at.timestamp(), kept.asked.id.clone());
+            by(one).cmp(&by(other))
+        });
+        Ok(all)
+    }
+
+    pub fn find(&self, id: &str) -> Result<Option<Kept>> {
+        if !is_an_id(id) {
+            return Ok(None);
+        }
+        read_private(&self.folder.join(format!("{id}{ENDING}")))
+    }
+
+    pub fn ask(&self, words: &str, goes: &str, said_at: Zoned) -> Result<String> {
+        let words = words.trim();
+        if words.is_empty() {
+            return Err(Error::invalid("Say or write what to do"));
+        }
+        if is_too_long(words) {
+            return Err(Error::invalid("Too long for one request. Say it in parts"));
+        }
+        let _lock = self.lock()?;
+        let asked = Asked { id: new_id(), words: words.to_owned(), said_at, goes: goes.to_owned() };
+        self.write(&Kept::new(asked.clone()))?;
+        self.has_news_for_the_laptop();
+        Ok(asked.id)
+    }
+
+    fn change(&self, id: &str, change: impl FnOnce(&mut Kept)) -> Result<Option<Kept>> {
+        let _lock = self.lock()?;
+        let Some(mut kept) = self.find(id)? else { return Ok(None) };
+        let before = kept.clone();
+        change(&mut kept);
+        if kept != before {
+            self.write(&kept)?;
+            self.has_news_for_the_laptop();
+        }
+        Ok(Some(kept))
+    }
+
+    pub fn decide(&self, id: &str, card: &str, is_yes: bool, saw_whole: bool) -> Result<bool> {
+        if is_yes && !saw_whole {
+            return Ok(false);
+        }
+        let mut is_taken = false;
+        self.change(id, |kept| {
+            let cards = kept.last.iter().flat_map(|last| &last.cards);
+            let mut open = cards.filter(|known| known.state == CardState::Open);
+            if open.any(|known| known.fingerprint == card) && !kept.decisions.contains_key(card) {
+                kept.decisions.insert(card.to_owned(), is_yes);
+                is_taken = true;
+            }
+        })?;
+        Ok(is_taken)
+    }
+
+    pub fn agree_to_go(&self, id: &str, goes: &str) -> Result<()> {
+        self.change(id, |kept| {
+            let is_asked = |last: &Answered| last.hold == Some(Hold::GoesElsewhere) && last.goes == goes;
+            if kept.last.as_ref().is_some_and(is_asked) {
+                kept.agreed = Some(goes.to_owned());
+                goes.clone_into(&mut kept.asked.goes);
+            }
+        })?;
+        Ok(())
+    }
+
+    pub fn ask_again(&self, id: &str, goes: &str) -> Result<Option<String>> {
+        let Some(kept) = self.find(id)? else { return Ok(None) };
+        let again = self.ask(&kept.asked.words, goes, kept.asked.said_at)?;
+        self.remove(id)?;
+        Ok(Some(again))
+    }
+
+    pub fn begin_to_keep_as_a_task(
+        &self,
+        id: &str,
+        laptop: Option<&str>,
+        now: Timestamp,
+    ) -> Result<Option<String>> {
+        let kept = self.change(id, |kept| {
+            kept.is_becoming_a_task |= kept.may_be_kept_as_a_task(laptop, now);
+        })?;
+        Ok(kept.filter(|kept| kept.is_becoming_a_task).map(|kept| kept.asked.words))
+    }
+
+    pub fn take_out(&self, id: &str) -> Result<()> {
+        let _lock = self.lock()?;
+        match is_an_id(id) {
+            true => self.remove(id),
+            false => Ok(()),
+        }
+    }
+
+    pub fn take_back(&self, id: &str) -> Result<()> {
+        self.leave(id, false)
+    }
+
+    pub fn throw_away(&self, id: &str) -> Result<()> {
+        self.leave(id, true)
+    }
+
+    fn leave(&self, id: &str, is_thrown_away: bool) -> Result<()> {
+        let _lock = self.lock()?;
+        let Some(mut kept) = self.find(id)? else { return Ok(()) };
+        if kept.is_undelivered() || (is_thrown_away && (kept.is_over() || kept.is_lost)) {
+            return self.remove(id);
+        }
+        kept.is_stopping = !kept.stage().is_some_and(Stage::is_over);
+        kept.is_thrown_away = is_thrown_away;
+        if is_thrown_away {
+            kept.refuse_what_is_open();
+        }
+        self.has_news_for_the_laptop();
+        self.write(&kept)
+    }
+
+    pub fn carry(&self, laptop: &str, now: Timestamp, waits: bool) -> Result<Carried> {
+        let _lock = self.lock()?;
+        let mut carried = Carried { standing: self.standing(laptop), waits, ..Carried::default() };
+        let all = self.all()?;
+        let first_named = all.len().saturating_sub(MOST_NAMED);
+        for (place, mut kept) in all.into_iter().enumerate() {
+            let id = kept.asked.id.clone();
+            let is_elsewhere = kept.may_be_with.as_deref().is_some_and(|known| known != laptop);
+            if is_elsewhere || kept.is_lost || kept.is_becoming_a_task || kept.has_lasted(now) {
+                continue;
+            }
+            if place < first_named && kept.is_over() {
+                continue;
+            }
+            if kept.is_stopping && carried.stop.len() < MOST_IN_ONE_TALK {
+                carried.stop.push(id.clone());
+            }
+            if kept.was_refused_at_the_door() {
+                continue;
+            }
+            if let Some(last) = &kept.last {
+                carried.seen.insert(id.clone(), last.revision);
+            } else if !kept.is_stopping && carried.asked.len() < MOST_IN_ONE_TALK {
+                carried.asked.push(kept.asked.clone());
+                if kept.may_be_with.is_none() {
+                    kept.may_be_with = Some(laptop.to_owned());
+                    self.write(&kept)?;
+                }
+            }
+            let decided = kept.decisions.iter();
+            carried.decisions.extend(decided.map(|(card, is_yes)| Decision {
+                id: id.clone(),
+                card: card.clone(),
+                is_yes: *is_yes,
+                saw_whole: true,
+            }));
+            if carried.agreed.len() < MOST_IN_ONE_TALK {
+                carried.agreed.extend(kept.agreed.clone().map(|goes| Agreed { id, goes }));
+            }
+        }
+        Ok(carried)
+    }
+
+    pub fn hear(&self, laptop: &str, told: Told) -> Result<()> {
+        let _lock = self.lock()?;
+        write_private(
+            &self.folder,
+            STANDING,
+            &StandingOf { laptop: laptop.to_owned(), standing: told.standing },
+        )?;
+        let is_from = |kept: &Kept| kept.may_be_with.as_deref() == Some(laptop);
+        for answered in told.answers {
+            let Some(mut kept) = self.find(&answered.id)?.filter(is_from) else { continue };
+            kept.hear(answered);
+            if kept.is_thrown_away && kept.stage().is_some_and(Stage::is_over) {
+                self.remove(&kept.asked.id)?;
+            } else {
+                self.write(&kept)?;
+            }
+        }
+        for id in told.unknown {
+            let Some(mut kept) = self.find(&id)?.filter(is_from) else { continue };
+            if !kept.is_over() {
+                kept.is_lost = true;
+                self.write(&kept)?;
+            }
+        }
+        Ok(())
+    }
+
+    pub fn standing(&self, laptop: &str) -> Option<Standing> {
+        let known: Option<StandingOf> = read_private(&self.folder.join(STANDING)).ok().flatten();
+        known.filter(|known| known.laptop == laptop).map(|known| known.standing)
+    }
+
+    pub fn tidy(&self, now: Timestamp) -> Result<()> {
+        let _lock = self.lock()?;
+        for kept in self.all()?.iter().filter(|kept| kept.has_lasted(now)) {
+            if kept.is_over() || kept.is_thrown_away {
+                self.remove(&kept.asked.id)?;
+            }
+        }
+        Ok(())
+    }
+}

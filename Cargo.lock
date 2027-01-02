@@ -2066,9 +2066,11 @@ dependencies = [
  "jni 0.21.1",
  "life-core",
  "life-sync",
+ "life-tools",
  "rust_decimal",
  "serde_json",
  "tempfile",
+ "tokio",
  "uniffi",
 ]
 
@@ -2079,6 +2081,7 @@ dependencies = [
  "iroh",
  "jiff",
  "life-core",
+ "life-tools",
  "qrcode",
  "serde",
  "serde_json",

@@ -92,11 +92,15 @@ fn a_forbidden_part_is_seen_however_it_is_imported() {
     assert!(what_is_not_for_the_tools("use std::{collections::BTreeMap, sync::Arc};").is_empty());
 }
 
+fn sources_in(folder: &Path) -> Vec<PathBuf> {
+    let paths = folder.read_dir().unwrap().map(|entry| entry.unwrap().path());
+    paths.flat_map(|path| if path.is_dir() { sources_in(&path) } else { vec![path] }).collect()
+}
+
 #[test]
 fn the_tools_open_no_socket_start_no_program_and_read_no_environment() {
-    let sources: Vec<PathBuf> =
-        folder().join("src").read_dir().unwrap().map(|entry| entry.unwrap().path()).collect();
-    assert!(sources.iter().any(|path| path.ends_with("tools.rs")), "{sources:?}");
+    let sources = sources_in(&folder().join("src"));
+    assert!(sources.iter().any(|path| path.ends_with("errands/shelf.rs")), "{sources:?}");
     for path in sources {
         let found = what_is_not_for_the_tools(&std::fs::read_to_string(&path).unwrap());
         assert!(found.is_empty(), "{} has {found:?}", path.display());
