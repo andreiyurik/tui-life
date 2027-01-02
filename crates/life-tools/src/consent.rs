@@ -9,7 +9,6 @@ const MOST_SAVED_AT_ONCE: usize = 12;
 const FREE_TO_CREATE: &[&str] = &[
     "entry",
     "list",
-    "attachment",
     "project",
     "filter",
     "item",
@@ -382,6 +381,17 @@ mod tests {
         assert!(needs_consent(&mixed, &home.store, 0));
         assert!(needs_consent(&vec![task.clone(); MOST_SAVED_AT_ONCE + 1], &home.store, 0));
         assert!(!needs_consent(&vec![task; MOST_SAVED_AT_ONCE], &home.store, 0));
+    }
+
+    #[test]
+    fn a_file_or_a_folder_attached_by_an_assistant_waits_for_a_yes() {
+        let mut home = home();
+        let attached = life_core::project::attach("home", "~/Downloads/plan.pdf");
+        assert!(needs_consent(std::slice::from_ref(&attached), &home.store, 0));
+        let told = crate::describe::describe(&attached, &home.store);
+        assert!(told.contains("~/Downloads/plan.pdf"), "{told}");
+        home.store.commit(Author::Me, vec![attached.clone()]).unwrap();
+        assert!(needs_consent(&[attached], &home.store, 0));
     }
 
     #[test]
