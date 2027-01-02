@@ -25,7 +25,9 @@ struct Pair {
 
 fn ask_in(pocket: &Pocket, words: &str, said_at: Zoned) -> String {
     let id = new_id();
-    pocket.ask(&id, words, "", said_at).unwrap();
+    let asked =
+        Asked { id: id.clone(), words: words.to_owned(), said_at, goes: String::new(), planned: None };
+    pocket.ask(asked).unwrap();
     id
 }
 

@@ -1,8 +1,8 @@
 use super::{
     Agreed, Answered, Asked, CardState, Carried, Decision, Hold, KEPT_FOR, MOST_IN_ONE_TALK, MOST_NAMED,
-    Stage, Standing, Told, is_an_id, is_too_long, new_id,
+    Stage, Standing, Told, id_of_other_words, is_an_id, is_too_long, new_id,
 };
-use jiff::{SignedDuration, Timestamp, Zoned};
+use jiff::{SignedDuration, Timestamp};
 use life_core::location::{locked, private_folder, read_private, remove_if_there, write_private};
 use life_core::{Error, Result};
 use serde::{Deserialize, Serialize};
@@ -72,6 +72,10 @@ impl Kept {
     }
 
     pub fn waits_for_a_yes(&self) -> bool {
+        !self.is_becoming_a_task && self.has_an_open_card()
+    }
+
+    fn has_an_open_card(&self) -> bool {
         self.last.as_ref().is_some_and(|last| {
             let mut open = last.cards.iter().filter(|card| card.state == CardState::Open);
             open.any(|card| !self.decisions.contains_key(&card.fingerprint))
@@ -214,27 +218,36 @@ impl Pocket {
         read_private(&self.folder.join(format!("{id}{ENDING}")))
     }
 
-    pub fn ask(&self, id: &str, words: &str, goes: &str, said_at: Zoned) -> Result<()> {
-        let words = words.trim();
-        if !is_an_id(id) {
+    pub fn ask(&self, mut asked: Asked) -> Result<()> {
+        asked.words = asked.words.trim().to_owned();
+        if !is_an_id(&asked.id) {
             return Err(Error::invalid("A request needs an id"));
         }
-        if words.is_empty() {
+        if asked.words.is_empty() {
             return Err(Error::invalid("Say or write what to do"));
         }
-        if is_too_long(words) {
+        if is_too_long(&asked.words) {
             return Err(Error::invalid("Too long for one request. Say it in parts"));
         }
         let _lock = self.lock()?;
-        if self.find(id)?.is_some() {
+        asked.id = self.id_for(&asked.id, &asked.words)?;
+        if self.find(&asked.id)?.is_some() {
             return Ok(());
         }
-        self.write_anew(id, words, goes, said_at)
+        self.write_anew(asked)
     }
 
-    fn write_anew(&self, id: &str, words: &str, goes: &str, said_at: Zoned) -> Result<()> {
-        let (id, words, goes) = (id.to_owned(), words.to_owned(), goes.to_owned());
-        self.write(&Kept::new(Asked { id, words, said_at, goes }))?;
+    pub fn has_asked(&self, id: &str, words: &str) -> Result<bool> {
+        Ok(self.find(&self.id_for(id, words.trim())?)?.is_some())
+    }
+
+    fn id_for(&self, id: &str, words: &str) -> Result<String> {
+        let has_other_words = self.find(id)?.is_some_and(|kept| kept.asked.words != words);
+        Ok(if has_other_words { id_of_other_words(id, words) } else { id.to_owned() })
+    }
+
+    fn write_anew(&self, asked: Asked) -> Result<()> {
+        self.write(&Kept::new(asked))?;
         self.has_news_for_the_laptop();
         Ok(())
     }
@@ -258,7 +271,7 @@ impl Pocket {
         let mut is_taken = false;
         self.change(id, |kept| {
             let cards = kept.last.iter().flat_map(|last| &last.cards);
-            let mut open = cards.filter(|known| known.state == CardState::Open);
+            let mut open = cards.filter(|known| known.state == CardState::Open && !kept.is_becoming_a_task);
             if open.any(|known| known.fingerprint == card) && !kept.decisions.contains_key(card) {
                 kept.decisions.insert(card.to_owned(), is_yes);
                 is_taken = true;
@@ -282,7 +295,7 @@ impl Pocket {
         let _lock = self.lock()?;
         let Some(kept) = self.find(id)? else { return Ok(None) };
         let again = new_id();
-        self.write_anew(&again, &kept.asked.words, goes, kept.asked.said_at)?;
+        self.write_anew(Asked { id: again.clone(), goes: goes.to_owned(), ..kept.asked })?;
         self.remove(id)?;
         Ok(Some(again))
     }
@@ -292,13 +305,13 @@ impl Pocket {
         id: &str,
         laptop: Option<&str>,
         now: Timestamp,
-    ) -> Result<Option<String>> {
+    ) -> Result<Option<Asked>> {
         let kept = self.change(id, |kept| {
             let may = kept.may_be_kept_as_a_task(laptop, now) || kept.may_become_a_task_once_taken_back();
             kept.is_becoming_a_task |= !kept.is_thrown_away && may;
         })?;
         let is_free = |kept: &Kept| kept.is_becoming_a_task && kept.may_be_kept_as_a_task(laptop, now);
-        Ok(kept.filter(is_free).map(|kept| kept.asked.words))
+        Ok(kept.filter(is_free).map(|kept| kept.asked))
     }
 
     pub fn lose_what_was_never_answered(&self) -> Result<()> {
@@ -314,9 +327,8 @@ impl Pocket {
         self.leave(id, false)
     }
 
-    pub fn hide(&self, id: &str, is_hidden: bool) -> Result<()> {
-        self.change(id, |kept| kept.is_thrown_away = is_hidden)?;
-        Ok(())
+    pub fn hide(&self, id: &str, is_hidden: bool) -> Result<bool> {
+        Ok(self.change(id, |kept| kept.is_thrown_away = is_hidden)?.is_some())
     }
 
     pub fn throw_away(&self, id: &str) -> Result<()> {
@@ -394,8 +406,9 @@ impl Pocket {
         let is_from = |kept: &Kept| kept.may_be_with.as_deref() == Some(laptop);
         for answered in told.answers {
             let Some(mut kept) = self.find(&answered.id)?.filter(is_from) else { continue };
+            let was_left = kept.is_stopping;
             kept.hear(answered);
-            if kept.is_thrown_away && kept.is_over() {
+            if was_left && kept.is_thrown_away && kept.is_over() {
                 self.remove(&kept.asked.id)?;
             } else {
                 self.write(&kept)?;
@@ -419,7 +432,9 @@ impl Pocket {
 
     pub fn tidy(&self, now: Timestamp) -> Result<()> {
         let _lock = self.lock()?;
-        for kept in self.all()?.iter().filter(|kept| kept.has_lasted(now)) {
+        for kept in
+            self.all()?.iter().filter(|kept| kept.has_lasted(now) && !kept.is_on_the_way_to_be_a_task())
+        {
             if kept.is_over() || (kept.is_thrown_away && kept.age(now) > A_STOP_IS_KEPT_FOR) {
                 let _ = self.remove(&kept.asked.id);
             }

@@ -1,5 +1,7 @@
 use jiff::civil::{Date, date};
-use life_mobile::{Assistant, DayPage, EntryLine, Life, Link, Moment, NowPage, Panel, Reading, Said};
+use life_mobile::{
+    Assistant, CameFrom, DayPage, EntryLine, Life, Link, Moment, NowPage, Panel, Reading, Said,
+};
 use life_sync::Reach;
 use std::sync::Arc;
 
@@ -39,7 +41,7 @@ impl Phone {
 
     pub fn read(&self, line: &str) -> Reading {
         let assistant = Assistant::of(self.life.clone(), self.link());
-        assistant.understand(line.to_owned(), false, TODAY, TODAY).unwrap()
+        assistant.understand(line.to_owned(), CameFrom::Speak, TODAY, TODAY).unwrap()
     }
 
     pub fn add(&self, text: &str) -> String {

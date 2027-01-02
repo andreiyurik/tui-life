@@ -58,12 +58,12 @@ With the Claude API, Life uses Claude Opus 5.6 unless you choose another model. 
 
 ### From the phone
 
-On the phone **Write** or **Speak** and then **Send** takes your words, and the assistant you chose on the laptop answers them. The phone holds no key and no model of its own. The laptop needs two things at the same time:
+On the phone **Speak** and then **Send**, or "Ask the assistant instead" in **Write**, takes your words, and the assistant you chose on the laptop answers them. The phone holds no key and no model of its own. The laptop needs two things at the same time:
 
 1. `life sync` runs, so that the phone reaches the laptop. [How to keep it running](devices-and-sync.md).
 2. Life is open. Only an open Life asks the assistant, never a service in the background.
 
-The phone says which of the two is missing and what to do. Until then your words wait, and you can take them back or keep them as a task. What already waits on the laptop becomes a task as soon as the laptop has let it go, so it is never done twice.
+The phone says which of the two is missing and what to do. Until then your words wait, and you can take them back or keep them as a task. What already waits on the laptop becomes a task as soon as the laptop has let it go or is forgotten, so it is never done twice.
 
 - Before you send, the phone says who will answer and where your words go. If the laptop has changed to another place by the time they arrive, or the phone did not know it yet, nothing goes on until you tap "Send it on".
 - The rules are the same as in the window: small things are saved at once, and money, goals, deletions and the other big changes come back as a question. "Save" stands there only after the whole question was on the screen. "Do not" refuses, and "Correct" lets you say it better. What the same request said and saved already stands below the question with its own "Undo", whatever you answer. When two questions wait, the older one is answered first.

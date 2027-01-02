@@ -56,6 +56,7 @@ import app.life.panel.ui.parts.PageBody
 import app.life.panel.ui.parts.PageHead
 import app.life.panel.ui.parts.Picture
 import app.life.panel.ui.parts.SeenSoFar
+import app.life.panel.ui.parts.inFull
 import app.life.panel.ui.parts.inOneLine
 import app.life.panel.ui.parts.missing
 import app.life.panel.ui.parts.next
@@ -308,6 +309,7 @@ private fun StateOf(line: AskedLine, today: LocalDate) {
             val time = saidAt.toLocalTime().toString()
             val day = saidAt.toLocalDate()
             Text(if (day == today) time else "${day.told(today)}, $time", style = Type.note, color = palette.muted)
+            line.planned?.let { Text("for ${it.inFull(today)}", style = Type.note, color = palette.muted) }
         }
     }
 }

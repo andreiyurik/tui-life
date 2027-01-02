@@ -44,6 +44,7 @@ class AskedWordsTest {
         id = "one",
         words = "Move the dentist",
         saidAt = "2026-12-27T14:20",
+        planned = null,
         state = RequestState.WaitsForLifeToOpen,
         answer = "",
         looked = 0,

@@ -94,7 +94,8 @@ impl Errand {
 
     fn stopped_before_it_came(from: &str, id: &str, now: Timestamp) -> Self {
         let said_at = now.to_zoned(jiff::tz::TimeZone::UTC);
-        let asked = Asked { id: id.to_owned(), words: String::new(), said_at, goes: String::new() };
+        let asked =
+            Asked { id: id.to_owned(), words: String::new(), said_at, goes: String::new(), planned: None };
         Self { stage: Stage::Stopped, ..Self::new(from, asked, now) }
     }
 

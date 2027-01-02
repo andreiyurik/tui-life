@@ -29,6 +29,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.life.core.AssistantInterface
+import app.life.core.CameFrom
 import app.life.core.LifeException
 import app.life.core.Reading
 import app.life.core.Said
@@ -61,12 +62,13 @@ import java.time.LocalDate
 
 private const val MORE_THAN_A_TASK = "More than a task needs the assistant on your laptop: join it in the menu."
 private const val ONE_SUM_PER_LINE = "Or write one sum per line: Life understands that by itself."
+private const val HOW_TO_ASK = "To ask an assistant, join your laptop in the menu."
 private const val NOT_WITH_SAMPLES = "The assistant does not work with sample data."
 
 data class YourLine(
     val draft: Draft,
     val planned: LocalDate,
-    val isSpoken: Boolean = false,
+    val cameFrom: CameFrom,
     val corrects: Correction? = null,
 ) {
     val words get() = draft.words
@@ -83,7 +85,6 @@ private fun iconOf(kind: String): ImageVector = when (kind) {
     "goal", "big goal" -> Icons.Goals
     else -> Icons.Check
 }
-
 
 @Composable
 fun LineSheet(
@@ -108,13 +109,14 @@ fun LineSheet(
     LaunchedEffect(line) {
         refused = null
         val reading = try {
-            desk.askTheAssistant { it, moment -> it.understand(words, line.isSpoken, line.planned, moment.day) }
+            desk.askTheAssistant { it, moment -> it.understand(words, line.cameFrom, line.planned, moment.day) }
         } catch (_: LifeException.Refused) {
             null
         }
         read = line to reading
     }
-    val reading = read?.second?.takeIf { words.isNotBlank() }
+    val look = read?.takeIf { words.isNotBlank() && it.first.words.isNotBlank() }
+    val reading = look?.second
     val canGoOn = words.isNotBlank() && reading?.isUnfinished != true
     val isReady = canGoOn && read?.first == line
     val alone = reading?.understood.takeIf { laptop == null || !asksInstead }
@@ -130,14 +132,15 @@ fun LineSheet(
         desk.letTheAssistant(YourLine::class, onDone, refuse) { it, moment -> work(it, moment.day) }
     }
     fun send() {
-        val isOfAnotherDay = line.planned != today
-        val asked = if (isOfAnotherDay) line.draft.copy(words = "$words (${line.planned.told(today)})") else line.draft
-        desk.send(asked, line.corrects, { onWrite(""); actions.route.go(Stop.Asked) }, refuse)
+        val anotherDay = line.planned.takeIf { it != today }
+        desk.send(line.draft, anotherDay, line.corrects, { onWrite(""); actions.route.go(Stop.Asked) }, refuse)
     }
+    val isReadyToBeWritten = line.cameFrom == CameFrom.WRITE && (look == null || !canGoOn)
     val keep = { letLife { it, _ -> it.saveAsATask(words, line.planned) } }
     val main = when {
         alone != null ->
-            Way("Save", Icons.Check) { letLife { it, now -> it.saveAsUnderstood(words, line.isSpoken, line.planned, alone, now) } }
+            Way("Save", Icons.Check) { letLife { it, now -> it.saveAsUnderstood(words, line.cameFrom, line.planned, alone, now) } }
+        isReadyToBeWritten -> Way("Save", Icons.Check) {}
         laptop != null -> Way("Send", Icons.Laptop, ::send)
         else -> Way("Keep as a task", Icons.Check, keep)
     }
@@ -162,12 +165,18 @@ fun LineSheet(
         Problem(refused ?: problem)
         when {
             words.isBlank() -> if (speak == null) Chips(LinesToStartWith, { it }, onWrite)
+            alone != null && reading?.isAPlainTask == true ->
+                PreviewCard(Icons.Check, alone.single().name, "A task, ${line.planned.told(today)}")
             alone != null -> alone.forEach { change ->
                 PreviewCard(iconOf(reading?.kind.orEmpty()), change.name, change.rows.joinToString(", ") { it.inOneLine })
             }
-            !canGoOn -> Unit
+            look == null || !canGoOn -> Unit
             laptop != null -> Receiver(conversation, laptop)
             reading != null -> KeptAsATask(line.planned.told(today), desk.visit.isInSamples, reading.hasSeveralSums)
+        }
+        if (reading?.isAPlainTask == true && laptop == null) {
+            val why = if (desk.visit.isInSamples) NOT_WITH_SAMPLES else HOW_TO_ASK
+            Text(why, style = Type.note, color = LifeTheme.palette.muted)
         }
         reading?.hint?.let { Text(it, style = Type.note, color = LifeTheme.palette.text) }
         if (!reading?.suggestions.isNullOrEmpty()) Chips(reading.suggestions, Suggested::shown) { onWrite(it.line) }

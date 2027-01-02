@@ -3,13 +3,14 @@ pub mod pocket;
 pub mod shelf;
 
 use crate::before_and_after::BeforeAndAfter;
+use jiff::civil::Date;
 use jiff::fmt::temporal::Pieces;
 use jiff::tz::{Offset, TimeZone};
 use jiff::{SignedDuration, Timestamp, Zoned};
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::BTreeMap;
-use std::hash::{BuildHasher, RandomState};
+use std::hash::{BuildHasher, DefaultHasher, Hash, Hasher, RandomState};
 
 pub const MOST_LETTERS: usize = 4_000;
 pub const MOST_IN_ONE_TALK: usize = 20;
@@ -28,6 +29,8 @@ pub struct Asked {
     pub said_at: Zoned,
     #[serde(default)]
     pub goes: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub planned: Option<Date>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -189,6 +192,15 @@ pub fn is_too_long(words: &str) -> bool {
 pub fn new_id() -> String {
     let random = |salt: u8| RandomState::new().hash_one((salt, std::time::SystemTime::now()));
     format!("{:016x}{:016x}", random(1), random(2))
+}
+
+pub fn id_of_other_words(id: &str, words: &str) -> String {
+    let half = |salt: u8| {
+        let mut hasher = DefaultHasher::new();
+        (salt, id, words).hash(&mut hasher);
+        hasher.finish()
+    };
+    format!("{:016x}{:016x}", half(1), half(2))
 }
 
 pub fn is_an_id(text: &str) -> bool {

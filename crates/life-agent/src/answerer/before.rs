@@ -1,4 +1,5 @@
 use crate::talk::memory::{Exchange, Memory};
+use jiff::civil::Date;
 use jiff::{SignedDuration, Timestamp, Zoned};
 use life_tools::before_and_after::BeforeAndAfter;
 use life_tools::errands::shelf::Errand;
@@ -48,7 +49,7 @@ pub(super) fn what_was_said(all: &[Errand], now: &Errand, with: &str) -> Option<
     memory.told_before(&now.asked.id, with)
 }
 
-pub(super) fn whereabouts(said_at: &Zoned, now: Timestamp) -> String {
+pub(super) fn whereabouts(said_at: &Zoned, planned: Option<Date>, now: Timestamp) -> String {
     let when = |at: &Zoned| at.strftime("%A %Y-%m-%d, %H:%M").to_string();
     let zone = said_at.time_zone().iana_name().unwrap_or("their time");
     let later = match now.duration_since(said_at.timestamp()).abs() > A_WHILE {
@@ -58,8 +59,13 @@ pub(super) fn whereabouts(said_at: &Zoned, now: Timestamp) -> String {
         }
         false => String::new(),
     };
+    let page = planned.map(|day| {
+        let day = day.strftime("%A %Y-%m-%d");
+        format!(" They wrote it on the page of {day}: that is the day they mean when they name none.")
+    });
+    let page = page.unwrap_or_default();
     format!(
-        "[The person says this on their phone, {} ({zone}). Today, tomorrow and now mean that moment, in your tools too.{later} No page is open for them: tell what matters in a few words.]",
+        "[The person says this on their phone, {} ({zone}). Today, tomorrow and now mean that moment, in your tools too.{later}{page} No page is open for them: tell what matters in a few words.]",
         when(said_at)
     )
 }

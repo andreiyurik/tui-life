@@ -36,7 +36,7 @@ mod spent;
 mod spoken;
 mod task;
 
-pub use alone::{understood_alone, understood_where_all_is_shown, without_the_last_dot};
+pub use alone::{task_as_written, understood_alone, understood_where_all_is_shown, without_the_last_dot};
 pub use countdown::day_of_countdown;
 pub use focus::KnownThing;
 pub(crate) use focus::time_and_length_at_start;

@@ -3,6 +3,7 @@ use super::{
     Capture, CaptureKind, Known, SYMBOLS, Target, is_known_currency, parse_for, parse_into, recipe_for,
 };
 use crate::event::Change;
+use crate::fields;
 use jiff::civil::Date;
 
 const ASKING: &[&str] = &[
@@ -403,6 +404,12 @@ const MOST_WORDS: usize = 12;
 pub fn without_the_last_dot(text: &str) -> &str {
     let text = text.trim_end();
     text.strip_suffix('.').filter(|rest| !rest.ends_with('.')).unwrap_or(text)
+}
+
+pub fn task_as_written(words: &str, day: Date) -> Capture {
+    let change =
+        Change::create("entry", fields! { "type": "task", "text": words, "state": "open", "day": day });
+    Capture::one(CaptureKind::Task, words.to_owned(), Some(day), change)
 }
 
 pub fn understood_alone(text: &str, today: Date, known: &Known) -> Option<Capture> {

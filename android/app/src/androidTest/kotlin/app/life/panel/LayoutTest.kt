@@ -1,6 +1,6 @@
 package app.life.panel
 
-import android.content.pm.ActivityInfo
+import android.app.UiAutomation
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
@@ -12,6 +12,7 @@ import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performTouchInput
@@ -21,6 +22,7 @@ import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.test.platform.app.InstrumentationRegistry
 import app.life.panel.ui.pages.SCENE_OF_A_NEW_GOAL
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -87,7 +89,7 @@ class LayoutTest {
         phone.see("Nothing planned today")
         phone.tap("Write one thing")
         phone.type("Call Anna")
-        phone.tap("Keep as a task")
+        phone.tap("Save")
         phone.see("What is the one thing now?")
     }
 
@@ -144,18 +146,18 @@ class LayoutTest {
         phone.launch()
         phone.tap("Write")
         phone.type("Buy milk")
-        phone.see("A task as you wrote it, Today")
+        phone.see("task, Today")
         phone.compose.onAllNodes(hasSetTextAction()).onFirst().performKeyInput { pressKey(Key.Enter) }
-        phone.see("Kept as a task")
+        phone.see("Added task: Buy milk, today")
         val offers = phone.app.vault.real().panel(phone.today).home.offers
         assertEquals(listOf("Buy milk"), offers.map { it.text })
     }
 
     private fun seeTheMainButtonOverTheKeyboard() {
-        phone.see("A task as you wrote it")
+        phone.see("A task, Today")
         phone.wait("the keyboard") { topOfTheKeyboard() != null }
         phone.wait("the button over the keyboard") {
-            val button = nodes(hasText("Keep as a task")).singleOrNull()
+            val button = nodes(hasText("Save")).singleOrNull()
             button != null && button.size.height > 0 && button.positionOnScreen.y + button.size.height <= topOfTheKeyboard()!!
         }
         val field = node(hasSetTextAction())
@@ -163,15 +165,27 @@ class LayoutTest {
         assertTrue("only $inSight of the field is in sight", inSight >= 40.dp)
     }
 
-    @Test
-    fun theMainButtonOfALineStaysOverTheKeyboardAlsoWhenThePhoneLies() {
+    private fun writeALongLine() {
         phone.launch()
         phone.tap("Write")
         phone.type("Ask Anna and Marta about the flat, the keys and the small garden behind the house")
         seeTheMainButtonOverTheKeyboard()
-        phone.scenario.onActivity { it.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE }
-        phone.compose.waitForIdle()
-        seeTheMainButtonOverTheKeyboard()
+    }
+
+    @Test
+    fun theMainButtonOfALineStaysOverTheKeyboard() = writeALongLine()
+
+    @Test
+    fun theMainButtonOfALineStaysOverTheKeyboardWhenThePhoneLies() {
+        val hand = InstrumentationRegistry.getInstrumentation().uiAutomation
+        hand.setRotation(UiAutomation.ROTATION_FREEZE_90)
+        try {
+            writeALongLine()
+            assertTrue("the phone stands", nodes(isRoot()).first().size.run { width > height })
+        } finally {
+            hand.setRotation(UiAutomation.ROTATION_FREEZE_0)
+            hand.setRotation(UiAutomation.ROTATION_UNFREEZE)
+        }
     }
 
     @Test
