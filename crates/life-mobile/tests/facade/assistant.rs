@@ -265,6 +265,58 @@ fn a_request_nobody_answered_is_not_sent_by_itself_after_pairing_anew() {
 }
 
 #[test]
+fn an_answered_request_the_laptop_lost_does_not_keep_the_two_talking_without_a_pause() {
+    let laptop = Laptop::stays();
+    let hand = Hand::joined_to(&laptop);
+    let id = hand.ask("Move the dentist");
+    hand.talk();
+    laptop.change(&id, |errand| errand.stage = Stage::Done);
+    hand.talk();
+    std::fs::remove_dir_all(laptop.folder.path().join("requests")).unwrap();
+    hand.link.forget().unwrap();
+    hand.join(&laptop);
+    hand.talk();
+    let waiting = {
+        let assistant = hand.assistant.clone();
+        thread::spawn(move || assistant.talk(true))
+    };
+    thread::sleep(Duration::from_secs(1));
+    assert!(!waiting.is_finished());
+    hand.assistant.leave();
+    assert_eq!(waiting.join().unwrap(), Ok(true));
+    assert_eq!(hand.line(&id).state, RequestState::Done);
+}
+
+#[test]
+fn an_answer_that_only_names_facts_has_nothing_to_undo_and_waits_for_nothing() {
+    let laptop = Laptop::stays();
+    let hand = Hand::joined_to(&laptop);
+    let id = hand.ask("Take back what you just added");
+    hand.talk();
+    laptop.change(&id, |errand| {
+        errand.note("Taken back: Call Anna".to_owned());
+        errand.stage = Stage::Done;
+    });
+    hand.talk();
+    let line = hand.line(&id);
+    assert_eq!((line.undo, line.may_keep_as_task, line.may_take_back), (UndoState::Nothing, false, false));
+}
+
+#[test]
+fn a_second_weight_of_a_day_shows_the_one_it_replaces() {
+    let hand = Hand::new();
+    let weigh = |words: &str| {
+        let seen = hand.assistant.understand(words.to_owned(), false, moment()).unwrap().unwrap();
+        hand.assistant.save_as_understood(words.to_owned(), false, seen.clone(), moment()).unwrap();
+        seen
+    };
+    weigh("weight 81.4");
+    let seen = weigh("weight 80.9");
+    let shown = format!("{:?}", seen[0].rows);
+    assert!(shown.contains("81.4") && shown.contains("80.9"), "{shown}");
+}
+
+#[test]
 fn a_phone_that_left_its_laptop_between_two_talks_can_pair_at_once() {
     let laptop = Laptop::stays();
     let hand = Hand::joined_to(&laptop);

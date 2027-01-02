@@ -218,16 +218,15 @@ impl Assistant {
     fn line(&self, kept: Kept, store: &Store, laptop: Option<&str>, now: Timestamp) -> AskedLine {
         let state = self.state_of(&kept, laptop, now);
         let told = kept.last.clone().unwrap_or_else(|| Told { id: kept.asked.id.clone(), ..Told::default() });
-        let has_saved = !told.saved.is_empty()
-            || !told.facts.is_empty()
-            || told.cards.iter().any(|card| card.state == errands::CardState::Saved);
+        let has_saved =
+            !told.saved.is_empty() || told.cards.iter().any(|card| card.state == errands::CardState::Saved);
         let undo = match () {
             () if store.has_saved_for(&told.id) => UndoState::Undo,
             () if store.has_taken_back_for(&told.id) => UndoState::Redo,
             () if has_saved => UndoState::StillComing,
             () => UndoState::Nothing,
         };
-        let is_untouched = undo == UndoState::Nothing;
+        let is_untouched = undo == UndoState::Nothing && told.facts.is_empty();
         AskedLine {
             said_at: kept.asked.said_at.strftime("%Y-%m-%dT%H:%M").to_string(),
             state,
