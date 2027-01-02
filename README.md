@@ -137,15 +137,15 @@ They find each other through [iroh](https://www.iroh.computer) and the public re
 
 ![A big goal reached on the phone: the last steps up the mountain, the flag, fireworks and how long the way took](docs/media/phone-goal-reached.webp)
 
-The Android app shows what matters now and takes one line at a time. It works alone and offline, or joins your laptop. So far it is tested in an emulator with Android 17, not yet on a real phone, and you build it yourself. [How to build it](docs/android.md).
+The Android app shows what matters now and takes one line at a time. It works alone and offline, or joins your laptop and passes what you say or write to the assistant there. For that the laptop needs `life sync` and an open Life. So far it is tested in an emulator with Android 17, not yet on a real phone, and you build it yourself. [How to build it](docs/android.md).
 
 ## Where it stands
 
 Life is young, version 0.1.0. It is built and tested on Linux x86-64.
 
-- **Works:** every page above, undo, search, reminders, the assistant in Life and over MCP, sync, the Android app in an emulator.
-- **Not yet:** ready-made downloads, macOS and Windows, asking the assistant from the phone.
-- **Next:** requests and voice on the phone.
+- **Works:** every page above, undo, search, reminders, the assistant in Life and over MCP, sync, the Android app in an emulator, with requests to the assistant of the laptop.
+- **Not yet:** ready-made downloads, macOS and Windows.
+- **Next:** the phone app and its speech on a real phone.
 
 Life is not a doctor and not a bank: it counts what you tell it.
 

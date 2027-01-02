@@ -32,6 +32,8 @@ systemctl --user enable --now life-sync.service
 
 The phone syncs when you open the app, a moment after each change and about once an hour in the background, and only while `life sync` runs on the laptop. While the laptop is away, the phone shows how many changes wait. A long first sync goes in small parts and goes on where it was cut. If one of the two has an older Life, it keeps the lines it cannot read yet and says so; a Life so old that it cannot keep them is told as another version, and the changes go on waiting.
 
+The phone can also [ask the assistant of the laptop](assistant.md#from-the-phone). That needs an open Life besides `life sync`: the one carries the words, the other answers them. Only devices you joined can ask, and a forgotten one cannot any more.
+
 Both devices have to be on at the same time. They find each other on the home network or over the internet through [iroh](https://www.iroh.computer). The connection is encrypted from device to device, so the public relays that help when there is no direct way cannot read it. They do see the internet addresses of your devices, when they talk and how much. The name service sees the public key of each device and which relay it uses. Both belong to n0, the makers of iroh. The question for a key goes through the name server of your network, or a public one such as Cloudflare when that one fails, so these see the public key too. Life does not ask your router to open a port.
 
 The key of this device and the list of the others are in `~/.local/state/life/sync`, readable only by you, and are never sent to the other devices. They belong to one data folder: with another `LIFE_DIR`, Life refuses to sync, so sample data cannot get into your real data.

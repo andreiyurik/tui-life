@@ -1,6 +1,6 @@
 # Assistant
 
-Which assistants work, what they see, what waits for your yes, MCP. [All guides](README.md)
+Which assistants work, what they see, what waits for your yes, asking from the phone, MCP. [All guides](README.md)
 
 The first time you open the window with `c`, it asks who should answer: what is found on this computer stands first, and each choice says where what you type, and what it reads to answer, goes and whether it can cost money. "Stays on this computer" stands there only when Life knows it: the server is here and its model is not a cloud one. Until then it says "stays here, unless a cloud model". Nothing is started or sent before you choose. When you had pressed `Enter` on a request already, the button reads, for example, `choose Claude Code and ask`: it chooses and sends that request in one step. So that nothing goes unread, it acts only after the choice has stood there for a moment, never from a held key and never while you speak. Plain lines such as `coffee 4.50 #food` work without a choice. Later `s` opens the same choice in Settings:
 
@@ -55,6 +55,22 @@ What the assistant reads to answer you, including health and money, goes where t
 So that the assistant still knows tomorrow what you talked about, Life keeps the last 40 requests with their answers in `~/.local/state/life/assistant`, in files only you can read. They are not synced and not in a backup. A new conversation begins with the last 6 of them, shortened, and only with those that went to the same place: for OpenCode to the same model, for a local model or another API to the same address and model. So what you told a local model is not told to a service later. If Life does not know which model answers, it tells nothing. `/new` deletes them, and other open windows of Life do not tell them any more either. The last 200 lines you typed and the half-typed one are kept beside them, for `Up`, and stay after `/new`; `--demo` keeps nothing.
 
 With the Claude API, Life uses Claude Opus 5.6 unless you choose another model. When Claude declines a question for safety reasons, the API may answer it with another Claude model.
+
+### From the phone
+
+On the phone **Speak** or "Ask the assistant instead" takes your words, and the assistant you chose on the laptop answers them. The phone holds no key and no model of its own. The laptop needs two things at the same time:
+
+1. `life sync` runs, so that the phone reaches the laptop. [How to keep it running](devices-and-sync.md).
+2. Life is open. Only an open Life asks the assistant, never a service in the background.
+
+The phone says which of the two is missing and what to do. Until then your words wait on the phone, and you can take them back or keep them as a task.
+
+- Before you send, the phone says who will answer and where your words go. If the laptop has changed to another place by the time they arrive, or the phone did not know it yet, nothing goes on until you tap "Send it on".
+- The rules are the same as in the window: small things are saved at once, and money, goals, deletions and the other big changes come back as a question. "Save" stands there only after the whole question was on the screen. "Do not" refuses, and "Correct" lets you say it better.
+- "Undo" under a request takes back all that it changed, on the phone as well as with `Ctrl+Z` on the laptop.
+- The laptop takes 20 requests a day from the phone, so that a paid service brings no surprise. Claude Code and OpenCode count too, a model on the laptop does not. `s` and then "Requests from your phone" changes it to 5, 10, 20, 50 or 100.
+- Nothing is asked twice by itself. When the laptop was cut off in the middle, the phone says so, and only your tap asks again.
+- A request without an answer for a week is given up: the phone says so and offers it as a task. The laptop deletes the words of the phone after 7 days.
 
 ### Assistants outside Life
 
