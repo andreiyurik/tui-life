@@ -277,6 +277,19 @@ async fn too_much_is_refused_before_it_is_kept() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_long_message_that_hides_what_it_is_is_refused_before_it_is_read() {
+    let laptop = Device::new("laptop");
+    let (_desk, _news) = laptop.stay().await;
+    let phone = stranger_let_in(&laptop).await;
+    let many = format!("[{}\"\"]", "\"\",".repeat(600_000));
+    let hidden = format!(r#"{{"carried":{{"stop":{many}}},"say":"talk"}}"#);
+    let mut talk = phone.talk().await;
+    let length = u32::try_from(hidden.len()).unwrap().to_be_bytes();
+    let _ = talk.send(&[&length[..], hidden.as_bytes()].concat()).await;
+    assert_eq!(talk.hear().await, None);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn old_words_are_erased_by_the_sync_program_while_no_window_is_open() {
     let (laptop, phone) = (Device::new("laptop"), Device::new("phone"));
     let hand = phone.post().await;
