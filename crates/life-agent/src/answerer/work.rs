@@ -1,5 +1,5 @@
 use super::before::{what_was_said, whereabouts};
-use super::{AtTheShelf, News};
+use super::{AtTheShelf, DONE_ONCE_BEFORE, News};
 use crate::agent::{Agent, Seat, ToolServer};
 use crate::desk::{Desk, Note, Reply};
 use crate::destination::Destination;
@@ -44,6 +44,9 @@ impl AtTheShelf {
         let (from, id, words) = (&errand.from, &errand.asked.id, &errand.asked.words);
         if !self.setting.shelf.begin(from, id).unwrap_or_default() {
             return;
+        }
+        if self.store().is_some_and(|store| store.has_saved_for(id)) {
+            return self.close(from, id, Stage::CutOff, DONE_ONCE_BEFORE);
         }
         (self.tell)(News::Began { id: id.clone(), words: words.clone() });
         self.number += 1;

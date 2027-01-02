@@ -27,6 +27,7 @@ const GLANCE: Duration = Duration::from_millis(250);
 const BETWEEN_TWO_LOOKS: Duration = Duration::from_secs(2);
 const LONGEST_GOODBYE: Duration = Duration::from_secs(2);
 const CUT_OFF: &str = "Life was closed on the laptop before this was finished";
+const DONE_ONCE_BEFORE: &str = "The laptop did this once before, but its answer was lost";
 const SOME_OF_IT_WAS_SAVED: &str = "Something of it was saved";
 
 pub type Connects = Arc<dyn Fn(Agent, &ToolServer) -> Result<(Link, Value), String> + Send + Sync>;
