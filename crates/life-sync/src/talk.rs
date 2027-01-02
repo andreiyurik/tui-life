@@ -7,9 +7,10 @@ use iroh::endpoint::{Connection, RecvStream, SendStream};
 use life_tools::errands::Carried;
 use life_tools::errands::pocket::Pocket;
 use std::time::Duration;
-use tokio::time::{Instant, sleep};
+use tokio::time::{Instant, sleep, timeout};
 
 const LONGEST_WAIT_FOR_NEWS: Duration = Duration::from_secs(20);
+const PATIENCE_WHEN_LEAVING: Duration = Duration::from_secs(5);
 
 impl Post {
     pub async fn talk(&self, device: &Device, pocket: &Pocket, waits: bool) -> Result<()> {
@@ -58,7 +59,7 @@ impl Post {
             heard = &mut hearing => heard,
             () = has_more_to_say => {
                 let _ = send.finish();
-                hearing.await
+                timeout(PATIENCE_WHEN_LEAVING, hearing).await.map_err(Error::broken)?
             }
         };
         match heard? {
