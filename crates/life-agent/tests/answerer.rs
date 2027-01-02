@@ -480,3 +480,17 @@ fn a_request_taken_back_after_the_yes_saves_nothing_when_life_opens() {
     laptop.wait(&id, "the refusal", |errand| errand.cards[0].state == CardState::Refused);
     assert_eq!(laptop.store().records("transaction").count(), 0);
 }
+
+#[test]
+fn the_window_hears_the_end_of_work_whose_phone_was_forgotten() {
+    let laptop = Laptop::new(never_ends);
+    let _open = laptop.open();
+    let id = laptop.ask("Two things");
+    laptop.wait(&id, "the first half", |errand| errand.saved.len() == 1);
+    laptop.shelf().forget(PHONE).unwrap();
+    let began = Instant::now();
+    while !laptop.news.lock().unwrap().iter().any(|news| matches!(news, News::Ended { .. })) {
+        assert!(began.elapsed() < PATIENCE, "the end was never told");
+        sleep(Duration::from_millis(20));
+    }
+}
