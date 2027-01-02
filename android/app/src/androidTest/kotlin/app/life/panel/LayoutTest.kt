@@ -158,6 +158,9 @@ class LayoutTest {
             val button = nodes(hasText("Keep as a task")).singleOrNull()
             button != null && button.size.height > 0 && button.positionOnScreen.y + button.size.height <= topOfTheKeyboard()!!
         }
+        val field = node(hasSetTextAction())
+        val inSight = with(field.layoutInfo.density) { field.boundsInRoot.height.toDp() }
+        assertTrue("only $inSight of the field is in sight", inSight >= 40.dp)
     }
 
     @Test

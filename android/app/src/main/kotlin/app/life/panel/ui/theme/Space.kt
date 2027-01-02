@@ -24,6 +24,7 @@ object Space {
     val line = 1.dp
     val border = 2.dp
     val smallWindow = 380.dp
+    val lowWindow = 480.dp
     val widest = 600.dp
 }
 
