@@ -82,6 +82,15 @@ impl Ui {
         self.show_hints();
     }
 
+    pub(in crate::ui) fn agree_with_enter(&self) {
+        let card = &self.0.talk.window.card;
+        if card.may_be_saved() && self.is_enter_held() {
+            card.begin_to_read_again();
+        } else {
+            self.agree();
+        }
+    }
+
     pub(in crate::ui) fn agree(&self) {
         let talk = &self.0.talk;
         if !talk.window.card.may_be_saved() {

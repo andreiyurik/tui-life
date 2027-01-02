@@ -47,6 +47,7 @@ use tempfile::TempDir;
 
 const TODAY: Date = date(2026, 12, 27);
 const PATIENCE: Duration = Duration::from_secs(5);
+const BETWEEN_KEYS: Duration = Duration::from_millis(900);
 
 thread_local! {
     static VOXTYPE: RefCell<Option<Voxtype>> = const { RefCell::new(None) };
@@ -265,7 +266,17 @@ impl Stage {
     }
 
     fn settle(&self) {
-        self.app.idle(Duration::from_millis(700));
+        self.app.idle(BETWEEN_KEYS);
+    }
+
+    fn hold_enter(&self, until_it_repeats: u64, repeats: usize) {
+        self.app.press("enter");
+        self.app.idle(Duration::from_millis(until_it_repeats));
+        for _ in 0..repeats {
+            self.app.press("enter");
+            self.app.wait_until(Duration::from_millis(3), || false);
+            self.app.idle(Duration::from_millis(33));
+        }
     }
 
     fn press(&self, keys: &[&str]) {
@@ -438,6 +449,39 @@ fn money_waits_for_enter_and_is_saved_as_the_agents() {
     assert!(!stage.shows("Enter  save"));
     assert_eq!(stage.count("transaction"), before + 1);
     assert_eq!(stage.store().next_undo().unwrap().0, Author::Llm);
+}
+
+fn spend_again_and_again(_: &str, voice: &mut Voice) {
+    for _ in 0..4 {
+        voice.add("coffee 4 usd");
+    }
+}
+
+#[test]
+fn a_held_enter_never_saves_a_second_card() {
+    for (until_it_repeats, answer) in [(250, ""), (600, ""), (650, "yes")] {
+        let stage = Stage::new(150, 44, spend_again_and_again);
+        let before = stage.count("transaction");
+        stage.press(&["c"]);
+        stage.ask("Four coffees");
+        stage.wait_for_a_proposal();
+        for letter in answer.chars() {
+            stage.app.press(&letter.to_string());
+            stage.app.idle(Duration::from_millis(200));
+        }
+        stage.hold_enter(until_it_repeats, 90);
+        assert_eq!(stage.count("transaction"), before + 1, "{until_it_repeats}");
+        stage.wait_for_a_proposal();
+        stage.press(&["enter"]);
+        assert_eq!(stage.count("transaction"), before + 2);
+        stage.wait_for_a_proposal();
+        stage.hold_enter(until_it_repeats, 60);
+        assert_eq!(stage.count("transaction"), before + 3);
+        assert!(stage.ui.proposal().is_some());
+        stage.app.idle(Duration::from_millis(650));
+        stage.click_on("Enter  save");
+        assert_eq!(stage.count("transaction"), before + 4, "a click is never a held key");
+    }
 }
 
 #[test]

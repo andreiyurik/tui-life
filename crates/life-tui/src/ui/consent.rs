@@ -58,6 +58,12 @@ impl Ui {
         }
     }
 
+    pub(super) fn is_enter_held(&self) -> bool {
+        let questions = &self.0.questions;
+        let since = questions.entered_at.get().map(|entered| self.0.app.now().duration_since(entered));
+        questions.is_enter_held.get() && since.is_some_and(|since| since < PAUSE_BEFORE_ENTER)
+    }
+
     fn read_questions(&self) -> bool {
         let open = Waiting::beside(&self.0.store.borrow()).open(self.moment());
         let waits = open.first().map(|first| Waits {
@@ -164,7 +170,7 @@ impl Ui {
             _ if key.matches("escape") => self.consent(Consent::Later),
             _ if key.matches("ctrl+c") => self.consent(Consent::Later),
             _ if key.matches("ctrl+o") || key.matches("alt+left") => self.turn(Turn::Back),
-            _ if key.matches("return") && self.0.questions.is_enter_held.get() => self.begin_to_read_again(),
+            _ if key.matches("return") && self.is_enter_held() => self.begin_to_read_again(),
             _ if key.matches("return") => self.consent(Consent::Save),
             _ if key.matches("u") => {
                 self.take_back_a_refusal();
