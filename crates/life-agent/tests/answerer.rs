@@ -510,3 +510,27 @@ fn a_request_that_saved_something_once_is_not_done_again_after_pairing_anew() {
     assert!(!errand.facts.is_empty() && laptop.prompts().is_empty());
     assert_eq!(laptop.store().records("entry").count(), 1);
 }
+
+#[test]
+fn a_model_found_to_cost_money_keeps_to_the_limit_from_its_first_request() {
+    let laptop = Laptop::with_nobody(|_, voice| voice.say("Hello"));
+    laptop.prefer(Agent::Local);
+    laptop.limit_to_five();
+    let open = laptop.open();
+    let first = laptop.ask_at("Hello", "", Zoned::now());
+    let held = laptop.wait(&first, "the question", |errand| errand.hold == Some(Hold::GoesElsewhere));
+    drop(open);
+    laptop.take(&Carried { stop: vec![first], ..Carried::default() });
+    for _ in 0..5 {
+        let id = laptop.ask_at("Done before", &held.goes, Zoned::now());
+        let begun = |errand: &mut Errand| {
+            errand.stage = Stage::Done;
+            errand.begun_on = Some(Zoned::now().date());
+        };
+        laptop.shelf().change(PHONE, &id, begun).unwrap();
+    }
+    let _open = laptop.open();
+    let id = laptop.ask_at("One more", &held.goes, Zoned::now());
+    laptop.wait(&id, "the limit", |errand| errand.hold == Some(Hold::LimitOfTheDay));
+    assert!(laptop.prompts().is_empty());
+}

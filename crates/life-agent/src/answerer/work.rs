@@ -1,5 +1,5 @@
 use super::before::{what_was_said, whereabouts};
-use super::{AtTheShelf, DONE_ONCE_BEFORE, News};
+use super::{AtTheShelf, DONE_ONCE_BEFORE, News, begun_on};
 use crate::agent::{Agent, Seat, ToolServer};
 use crate::desk::{Desk, Note, Reply};
 use crate::destination::Destination;
@@ -215,10 +215,12 @@ impl AtTheShelf {
         let really = Destination::of(agent, models, &preferences);
         let planned = Destination::of(agent, None, &preferences);
         let is_agreed = really.is_agreed_by(&errand.asked.goes, &planned);
+        let is_over_the_limit =
+            really.may_cost(agent) && begun_on(now.date(), &all) >= preferences.from_the_phone_a_day();
         if really != Destination::StaysHere {
             self.found_to_go = Some((planned, really));
         }
-        if !is_agreed {
+        if !is_agreed || is_over_the_limit {
             return self.put_it_back();
         }
         let with = agent.hears_as(models);
