@@ -58,7 +58,13 @@ impl AtWork {
 #[derive(Debug)]
 struct OpenWindow {
     name: String,
-    _lock: File,
+    lock: File,
+}
+
+impl Drop for OpenWindow {
+    fn drop(&mut self) {
+        let _ = self.lock.unlock();
+    }
 }
 
 impl Exchange {
@@ -127,7 +133,7 @@ impl Memory {
             let name = super::new_request();
             private_folder(folder).ok()?;
             let lock = locked(&lock_of_a_window(folder, &name)).ok()?;
-            self.window = Some(OpenWindow { name, _lock: lock });
+            self.window = Some(OpenWindow { name, lock });
         }
         Some(self.window.as_ref()?.name.clone())
     }
