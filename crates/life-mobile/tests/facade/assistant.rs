@@ -265,6 +265,18 @@ fn a_request_nobody_answered_is_not_sent_by_itself_after_pairing_anew() {
 }
 
 #[test]
+fn a_phone_that_left_its_laptop_between_two_talks_can_pair_at_once() {
+    let laptop = Laptop::stays();
+    let hand = Hand::joined_to(&laptop);
+    hand.talk();
+    assert_eq!(hand.assistant.talk(true), Ok(true));
+    hand.link.forget().unwrap();
+    assert_eq!(hand.assistant.talk(true), Ok(false));
+    let invited = laptop.state().invite().unwrap().unwrap();
+    assert!(hand.link.join(invited.code.to_string()).is_ok());
+}
+
+#[test]
 fn words_of_another_laptop_or_of_last_week_are_offered_and_never_dropped() {
     let laptop = Laptop::stays();
     let hand = Hand::joined_to(&laptop);
