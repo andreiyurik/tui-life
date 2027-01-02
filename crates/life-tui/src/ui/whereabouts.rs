@@ -2,7 +2,10 @@ use super::Ui;
 use crate::page::Page;
 use crate::screen::{RowId, Screen};
 use life_core::filter::Filter;
+use life_core::text::{shortened, without_brackets};
 use life_core::views::TasksView;
+
+const LETTERS_OF_A_TITLE: usize = 120;
 
 impl Ui {
     pub fn whereabouts(&self) -> String {
@@ -21,7 +24,8 @@ impl Ui {
             let shown_by_name = screen.selected().filter(|id| !is_a_file(id));
             let selected =
                 task.as_ref().or(project.as_ref()).or(shown_by_name).map_or_else(String::new, |id| {
-                    format!(" Selected line: {} \"{}\"{}.", noun(id), screen.title_of(id), reference(id))
+                    let title = shortened(&screen.title_of(id), LETTERS_OF_A_TITLE).replace('"', "'");
+                    format!(" Selected line: {} \"{title}\"{}.", noun(id), reference(id))
                 });
             let marked = screen.tasks.marked_in_order().join(", ");
             let marked = if marked.is_empty() { marked } else { format!(" Marked tasks: ref {marked}.") };
@@ -39,7 +43,8 @@ impl Ui {
                 page => page.name().to_owned(),
             };
             let time = screen.now.strftime("%A %Y-%m-%d, %H:%M");
-            format!("[It is {time}. Page: {page}.{selected}{marked}]")
+            let whereabouts = format!("It is {time}. Page: {page}.{selected}{marked}");
+            format!("[{}]", without_brackets(&whereabouts))
         })
     }
 }

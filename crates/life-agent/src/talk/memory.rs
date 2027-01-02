@@ -1,7 +1,7 @@
 use super::queue::Mentioned;
 use jiff::Timestamp;
 use life_core::location::{locked, private_folder, replace_private_file};
-use life_core::text::shortened;
+use life_core::text::{shortened, without_brackets};
 use life_core::{Error, Result};
 use life_tools::before_and_after::BeforeAndAfter;
 use serde::{Deserialize, Serialize};
@@ -78,7 +78,7 @@ impl Exchange {
     }
 
     fn told(&self) -> String {
-        let plain = |text: &str, most: usize| shortened(text, most).replace('[', "(").replace(']', ")");
+        let plain = |text: &str, most: usize| without_brackets(&shortened(text, most));
         let answer = match plain(&self.answer, LETTERS_TOLD_OF_AN_ANSWER) {
             answer if !self.is_finished => format!("{answer} (cut off here)"),
             answer if answer.is_empty() => "(no words)".to_owned(),
