@@ -1,5 +1,5 @@
 use crate::theme::{Palette, Rgb};
-use life_tools::before_and_after::{APART, BeforeAndAfter, Does, Row};
+use life_tools::before_and_after::{APART, BeforeAndAfter, Does, Length, Row};
 use opentui::prelude::*;
 
 const SIGN: u32 = 3;
@@ -55,7 +55,7 @@ pub fn rows_of(
     app: &App,
     palette: Palette,
     (change, stands): (&BeforeAndAfter, Stands),
-    is_whole: bool,
+    length: Length,
     width: i32,
 ) -> View {
     let palette = palette.on_paper(paper_of_a_card(palette));
@@ -67,7 +67,7 @@ pub fn rows_of(
     };
     let told_ink = if change.does == Does::Deletes && !is_gone { palette.warn } else { told_ink };
     let name_ink = if is_gone { palette.muted } else { palette.bright };
-    let told = change.in_two_columns(is_whole);
+    let told = change.in_two_columns(length);
     let sign_of = |text: &str| Text::new(app, text).bold().fg(sign_ink.color()).width(SIGN).shrink(0.0);
     let name = Text::new(app, told.name).fg(name_ink.color());
     let name = if is_gone { name.strikethrough() } else { name.bold() };

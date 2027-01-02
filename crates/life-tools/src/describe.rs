@@ -408,6 +408,7 @@ fn named(store: &Store, kind: &str, reference: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::before_and_after::Length;
     use jiff::civil::date;
     use life_core::{Author, demo};
 
@@ -511,7 +512,7 @@ mod tests {
         };
         let saved = store.commit(Author::Me, vec![Change::create("transaction", tea)]).unwrap();
         let lines = |change: Change| {
-            let told = before_and_after(&[change], &store)[0].in_two_columns(true);
+            let told = before_and_after(&[change], &store)[0].in_two_columns(Length::Whole);
             [told.name, told.rows.into_iter().map(|row| row.quiet + &row.told).collect()]
         };
         let edit = |fields: Fields| lines(Change::set("transaction", saved[0].as_str(), fields));

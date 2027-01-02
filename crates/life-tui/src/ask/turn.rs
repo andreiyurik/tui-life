@@ -3,7 +3,7 @@ use crate::change_rows::{Stands, card, rows_of};
 use crate::key_row::{How, KeyRow, Piece, key, told};
 use crate::theme::{Palette, Rgb};
 use life_core::text::shortened;
-use life_tools::before_and_after::{BeforeAndAfter, told_as_declined, told_as_declined_within};
+use life_tools::before_and_after::{BeforeAndAfter, Length, told_as_declined, told_as_declined_within};
 use opentui::prelude::*;
 use opentui::widget::MarkdownColors;
 use std::cell::RefCell;
@@ -304,8 +304,9 @@ impl Turn {
             let stands = if self.undone == Undone::Wholly { Stands::TakenBack } else { Stands::Saved };
             let tone = if self.undone == Undone::Wholly { palette.muted } else { palette.good };
             let card = card(&self.app, palette).border_color(tone.color()).margin_edge(Edge::Top, 1);
+            let length = if self.shows_steps { Length::Whole } else { Length::Short };
             for change in &self.saved {
-                card.add(&rows_of(&self.app, palette, (change, stands), self.shows_steps, look.width - 1));
+                card.add(&rows_of(&self.app, palette, (change, stands), length, look.width - 1));
             }
             self.view.add(&card);
         }
