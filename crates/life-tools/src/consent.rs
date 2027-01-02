@@ -42,11 +42,13 @@ const FREE_TO_CHANGE: &[(&str, &[&str])] = &[
 ];
 
 const ONLY_THE_WATCH: &str = "values that begin with watch- come only from the watch, nobody writes them. A value of the person has no watch-";
-const NEVER_FREE: &[(&str, &str)] = &[("habit", "remind")];
+const NEVER_FREE: &[(&str, &str)] = &[("habit", "remind"), ("item", "link")];
 const FREE_WHILE_EMPTY: &[(&str, &str)] = &[("entry", "details"), ("focus", "note"), ("project", "purpose")];
 
-pub fn needs_consent(changes: &[Change], store: &Store) -> bool {
-    changes.len() > MOST_SAVED_AT_ONCE || changes.iter().any(|change| !is_small(change, store))
+pub fn needs_consent(changes: &[Change], store: &Store, said: Option<&str>) -> bool {
+    let saved_already = said.map_or(0, |said| store.count_saved_without_a_yes(said));
+    saved_already + changes.len() > MOST_SAVED_AT_ONCE
+        || changes.iter().any(|change| !is_small(change, store))
 }
 
 pub fn may_undo<'a>(kinds: impl IntoIterator<Item = &'a str>) -> bool {
@@ -141,7 +143,7 @@ mod tests {
             Change::set("item", &home.book, fields! { "state": "now" }),
             Change::create("measure", fields! { "name": "waist", "day": "2026-12-27", "value": 90 }),
         ] {
-            assert!(!needs_consent(std::slice::from_ref(&change), &home.store), "{change:?}");
+            assert!(!needs_consent(std::slice::from_ref(&change), &home.store, None), "{change:?}");
         }
     }
 
@@ -149,10 +151,10 @@ mod tests {
     fn a_tie_is_free_and_a_big_goal_waits_for_the_person() {
         let mut home = home();
         let goal = fields! { "title": "Buy a house", "state": "active", "begin": "2026-12-27" };
-        assert!(needs_consent(&[Change::set("big_goal", "house", goal.clone())], &home.store));
+        assert!(needs_consent(&[Change::set("big_goal", "house", goal.clone())], &home.store, None));
         home.store.commit(Author::Me, vec![Change::set("big_goal", "house", goal)]).unwrap();
         let tie = fields! { "list": "home", "big_goal": "house" };
-        assert!(!needs_consent(&[Change::set(TIE, "list/home", tie)], &home.store));
+        assert!(!needs_consent(&[Change::set(TIE, "list/home", tie)], &home.store, None));
         assert!(may_undo([TIE]));
         let milestone = fields! { "big_goal": "house", "title": "Choose the town", "state": "open" };
         let link = fields! { "big_goal": "house", "url": "https://example.com/key" };
@@ -162,7 +164,7 @@ mod tests {
             Change::create("milestone", milestone),
             Change::create("link", link.clone()),
         ] {
-            assert!(needs_consent(std::slice::from_ref(&change), &home.store), "{change:?}");
+            assert!(needs_consent(std::slice::from_ref(&change), &home.store, None), "{change:?}");
         }
         let told = crate::describe::describe(&Change::create("link", link), &home.store);
         assert!(told.contains("https://example.com/key"), "{told}");
@@ -182,14 +184,14 @@ mod tests {
     fn a_new_focus_record_is_free_and_a_corrected_one_is_not() {
         let mut home = home();
         let record = fields! { "day": "2026-12-27", "minutes": 45 };
-        assert!(!needs_consent(&[Change::create("focus", record.clone())], &home.store));
+        assert!(!needs_consent(&[Change::create("focus", record.clone())], &home.store, None));
         home.store.commit(Author::Me, vec![Change::set("focus", "one", record)]).unwrap();
-        let asks = |fields: Fields| needs_consent(&[Change::set("focus", "one", fields)], &home.store);
+        let asks = |fields: Fields| needs_consent(&[Change::set("focus", "one", fields)], &home.store, None);
         assert!(!asks(fields! { "entry": home.task, "note": "The outline" }));
         assert!(asks(fields! { "minutes": 90 }));
-        assert!(needs_consent(&[Change::drop("focus", "one")], &home.store));
+        assert!(needs_consent(&[Change::drop("focus", "one")], &home.store, None));
         let round = fields! { "name": "focus-round", "value": "50m" };
-        assert!(needs_consent(&[Change::create("setting", round)], &home.store));
+        assert!(needs_consent(&[Change::create("setting", round)], &home.store, None));
         assert!(may_undo(["focus"]));
     }
 
@@ -200,13 +202,13 @@ mod tests {
             "title": "Water", "per_week": 7, "since": "2026-12-01", "state": "active",
             "amount": 8, "unit": "glasses",
         };
-        assert!(!needs_consent(&[Change::set("habit", "water", habit.clone())], &home.store));
+        assert!(!needs_consent(&[Change::set("habit", "water", habit.clone())], &home.store, None));
         let mut reminding = habit.clone();
         reminding.extend(fields! { "remind": ["09:00"] });
-        assert!(needs_consent(&[Change::create("habit", reminding)], &home.store));
+        assert!(needs_consent(&[Change::create("habit", reminding)], &home.store, None));
         let glass = fields! { "habit": "water", "day": "2026-12-27", "amount": 1 };
         home.store.commit(Author::Me, vec![Change::set("habit", "water", habit)]).unwrap();
-        assert!(!needs_consent(&[Change::create("portion", glass.clone())], &home.store));
+        assert!(!needs_consent(&[Change::create("portion", glass.clone())], &home.store, None));
         home.store.commit(Author::Me, vec![Change::set("portion", "one", glass)]).unwrap();
         for (change, waits) in [
             (Change::set("habit", "water", fields! { "part_of_day": "morning", "order": "m" }), false),
@@ -225,7 +227,7 @@ mod tests {
                 false,
             ),
         ] {
-            assert_eq!(needs_consent(std::slice::from_ref(&change), &home.store), waits, "{change:?}");
+            assert_eq!(needs_consent(std::slice::from_ref(&change), &home.store, None), waits, "{change:?}");
         }
         assert!(may_undo(["portion", "check"]));
     }
@@ -235,7 +237,7 @@ mod tests {
         let mut home = home();
         let set = |fields: Fields| Change::set("countdown", "anna", fields);
         let new = set(fields! { "title": "Anna", "type": "birthday", "day": "04-03", "state": "active" });
-        assert!(!needs_consent(std::slice::from_ref(&new), &home.store));
+        assert!(!needs_consent(std::slice::from_ref(&new), &home.store, None));
         home.store.commit(Author::Me, vec![new]).unwrap();
         for (change, waits) in [
             (set(fields! { "show": "3 days before", "pinned": true, "remind": ["1d"] }), false),
@@ -244,7 +246,7 @@ mod tests {
             (set(fields! { "state": "archived" }), true),
             (Change::drop("countdown", "anna"), true),
         ] {
-            assert_eq!(needs_consent(std::slice::from_ref(&change), &home.store), waits, "{change:?}");
+            assert_eq!(needs_consent(std::slice::from_ref(&change), &home.store, None), waits, "{change:?}");
         }
         assert!(may_undo(["countdown"]));
     }
@@ -252,7 +254,7 @@ mod tests {
     fn home_with_a_project() -> Home {
         let mut home = home();
         let project = fields! { "list": "home", "state": "active" };
-        assert!(!needs_consent(&[Change::set("project", "home", project.clone())], &home.store));
+        assert!(!needs_consent(&[Change::set("project", "home", project.clone())], &home.store, None));
         home.store.commit(Author::Me, vec![Change::set("project", "home", project)]).unwrap();
         home
     }
@@ -268,11 +270,11 @@ mod tests {
             (fields! { "state": "done" }, true),
         ] {
             let change = Change::set("project", "home", fields);
-            assert_eq!(needs_consent(std::slice::from_ref(&change), &home.store), waits, "{change:?}");
+            assert_eq!(needs_consent(std::slice::from_ref(&change), &home.store, None), waits, "{change:?}");
         }
         let made_done = Change::set("project", "work", fields! { "list": "work", "state": "done" });
-        assert!(needs_consent(&[made_done], &home.store));
-        assert!(needs_consent(&[Change::drop("project", "home")], &home.store));
+        assert!(needs_consent(&[made_done], &home.store, None));
+        assert!(needs_consent(&[Change::drop("project", "home")], &home.store, None));
         assert!(may_undo(["project"]));
     }
 
@@ -280,9 +282,9 @@ mod tests {
     fn an_empty_purpose_is_free_and_a_written_one_is_not() {
         let mut home = home_with_a_project();
         let purpose = |text: &str| Change::set("project", "home", fields! { "purpose": text });
-        assert!(!needs_consent(&[purpose("A calm place to live")], &home.store));
+        assert!(!needs_consent(&[purpose("A calm place to live")], &home.store, None));
         home.store.commit(Author::Me, vec![purpose("A calm place to live")]).unwrap();
-        assert!(needs_consent(&[purpose("Something else")], &home.store));
+        assert!(needs_consent(&[purpose("Something else")], &home.store, None));
     }
 
     #[test]
@@ -290,7 +292,7 @@ mod tests {
         let mut home = home();
         let set = |fields: Fields| Change::set("filter", "soon", fields);
         let new = set(fields! { "title": "Soon", "dates": ["next 3 days"] });
-        assert!(!needs_consent(std::slice::from_ref(&new), &home.store));
+        assert!(!needs_consent(std::slice::from_ref(&new), &home.store, None));
         home.store.commit(Author::Me, vec![new]).unwrap();
         for (change, waits) in [
             (set(fields! { "color": "red", "order": "m" }), false),
@@ -298,7 +300,7 @@ mod tests {
             (set(fields! { "title": "Later" }), true),
             (Change::drop("filter", "soon"), true),
         ] {
-            assert_eq!(needs_consent(std::slice::from_ref(&change), &home.store), waits, "{change:?}");
+            assert_eq!(needs_consent(std::slice::from_ref(&change), &home.store, None), waits, "{change:?}");
         }
         assert!(may_undo(["filter"]));
     }
@@ -309,7 +311,7 @@ mod tests {
         let set = |reference: &str, fields: Fields| Change::set("entry", reference, fields);
         let one_date = format!("{}/2026-12-28", home.task);
         let repeats = set(&home.task, fields! { "repeat": "every day", "remind": ["09:00"] });
-        assert!(!needs_consent(std::slice::from_ref(&repeats), &home.store));
+        assert!(!needs_consent(std::slice::from_ref(&repeats), &home.store, None));
         home.store.commit(Author::Me, vec![repeats]).unwrap();
         for (fields, waits) in [
             (fields! { "time": "10:00", "state": "done" }, false),
@@ -317,7 +319,11 @@ mod tests {
             (fields! { "text": "Something else" }, true),
             (fields! { "state": "dropped" }, true),
         ] {
-            assert_eq!(needs_consent(&[set(&one_date, fields.clone())], &home.store), waits, "{fields:?}");
+            assert_eq!(
+                needs_consent(&[set(&one_date, fields.clone())], &home.store, None),
+                waits,
+                "{fields:?}"
+            );
         }
     }
 
@@ -341,7 +347,7 @@ mod tests {
             Change::drop("list", "home"),
             Change::create("measure", fields! { "name": "weight", "day": "2026-12-27", "value": 70 }),
         ] {
-            assert!(needs_consent(std::slice::from_ref(&change), &home.store), "{change:?}");
+            assert!(needs_consent(std::slice::from_ref(&change), &home.store, None), "{change:?}");
         }
     }
 
@@ -359,7 +365,7 @@ mod tests {
             Change::drop(ABOUT, "one"),
             Change::create("transaction", fields! { "amount": "500" }),
         ] {
-            assert!(needs_consent(std::slice::from_ref(&change), &home.store), "{change:?}");
+            assert!(needs_consent(std::slice::from_ref(&change), &home.store, None), "{change:?}");
         }
         assert!(!may_undo([ABOUT]));
     }
@@ -370,7 +376,7 @@ mod tests {
         let details = |text: &str| Change::set("entry", &home.task, fields! { "details": text });
         let (first, second) = (details("Ask about the price"), details("Something else"));
         home.store.commit(Author::Me, vec![first]).unwrap();
-        assert!(needs_consent(&[second], &home.store));
+        assert!(needs_consent(&[second], &home.store, None));
     }
 
     #[test]
@@ -378,8 +384,20 @@ mod tests {
         let home = home();
         let task = Change::create("entry", fields! { "type": "task", "text": "One" });
         let mixed = [task.clone(), Change::drop("entry", &home.task)];
-        assert!(needs_consent(&mixed, &home.store));
-        assert!(needs_consent(&vec![task.clone(); MOST_SAVED_AT_ONCE + 1], &home.store));
-        assert!(!needs_consent(&vec![task; MOST_SAVED_AT_ONCE], &home.store));
+        assert!(needs_consent(&mixed, &home.store, None));
+        assert!(needs_consent(&vec![task.clone(); MOST_SAVED_AT_ONCE + 1], &home.store, None));
+        assert!(!needs_consent(&vec![task; MOST_SAVED_AT_ONCE], &home.store, None));
+    }
+
+    #[test]
+    fn an_item_with_a_link_waits_for_a_yes_and_one_without_does_not() {
+        let home = home();
+        let item = |more: Fields| {
+            let mut fields = fields! { "type": "book", "title": "Dune", "state": "want" };
+            fields.extend(more);
+            needs_consent(&[Change::create("item", fields)], &home.store, None)
+        };
+        assert!(item(fields! { "link": "https://example.com/dune" }));
+        assert!(!item(fields! { "link": Value::Null }) && !item(Fields::new()));
     }
 }

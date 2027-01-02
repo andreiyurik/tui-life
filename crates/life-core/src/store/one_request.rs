@@ -170,6 +170,15 @@ impl Store {
         changed.collect()
     }
 
+    pub fn count_saved_without_a_yes(&self, said: &str) -> usize {
+        let is_approved = |event: &Event| event.origin.as_ref().is_some_and(|origin| origin.approved);
+        let by_an_assistant = |event: &&Event| {
+            event.is_of(said) && event.by == Author::Llm && !event.is_undo() && !is_approved(event)
+        };
+        let own = self.events.values().filter(by_an_assistant);
+        own.filter(|event| !self.undone.contains(event.undo_key())).count()
+    }
+
     pub fn still_saved_for(&self, said: &str) -> Vec<&Action> {
         let own = self.events.values().filter(|event| event.is_of(said) && !event.is_undo());
         own.filter(|event| !self.undone.contains(event.undo_key())).map(|event| &event.action).collect()
