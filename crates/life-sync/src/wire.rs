@@ -13,7 +13,8 @@ pub(crate) const REVISION: u32 = 1;
 pub(crate) const MOST_FROM_A_FRIEND: usize = 16 * 1024 * 1024;
 const MOST_IN_A_TALK: usize = 1024 * 1024;
 const MOST_TOLD: usize = 4 * 1024 * 1024;
-const A_TALK_BEGINS: &[u8] = br#"{"say":"talk""#;
+const MAY_BE_LONG: [&[u8]; 4] =
+    [br#"{"say":"parcel""#, br#"{"say":"sync""#, br#"{"say":"done""#, br#"{"say":"told""#];
 pub(crate) const MOST_FROM_A_STRANGER: usize = 4 * 1024;
 pub(crate) const PATIENCE: Duration = Duration::from_secs(30);
 pub(crate) const PATIENCE_WITH_A_STRANGER: Duration = Duration::from_secs(10);
@@ -80,6 +81,10 @@ fn too_long() -> Error {
     Error::Broken("a message is too long".to_owned())
 }
 
+fn may_be_as_long(bytes: &[u8]) -> bool {
+    bytes.len() <= MOST_IN_A_TALK || MAY_BE_LONG.iter().any(|beginning| bytes.starts_with(beginning))
+}
+
 pub(crate) async fn hear(recv: &mut RecvStream) -> Result<Message> {
     hear_at_most(recv, MOST_FROM_A_FRIEND, PATIENCE).await
 }
@@ -94,12 +99,10 @@ pub(crate) async fn hear_at_most(recv: &mut RecvStream, most: usize, patience: D
         }
         let mut bytes = vec![0; length];
         recv.read_exact(&mut bytes).await.map_err(Error::broken)?;
-        if length > MOST_IN_A_TALK && bytes.starts_with(A_TALK_BEGINS) {
+        if !may_be_as_long(&bytes) {
             return Err(too_long());
         }
-        let message = serde_json::from_slice(&bytes).map_err(|_| Error::OtherVersion)?;
-        match message {
-            Message::Talk { .. } if length > MOST_IN_A_TALK => Err(too_long()),
+        match serde_json::from_slice(&bytes).map_err(|_| Error::OtherVersion)? {
             Message::Told { .. } if length > MOST_TOLD => Err(too_long()),
             message => Ok(message),
         }
@@ -110,6 +113,28 @@ pub(crate) async fn hear_at_most(recv: &mut RecvStream, most: usize, patience: D
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_long_message_says_first_what_it_is_or_is_not_read_at_all() {
+        let filled = |beginning: &str| format!("{beginning}{}", " ".repeat(MOST_IN_A_TALK + 1)).into_bytes();
+        let parcel = Parcel { device: "phone".to_owned(), month: "2027-01".to_owned(), lines: String::new() };
+        let messages = [
+            Message::Parcel { parcel },
+            Message::Sync {
+                card: Card { name: String::new(), at: Vec::new(), revision: 1 },
+                held: Vec::new(),
+            },
+            Message::Done(Receipt::default()),
+            Message::Told { told: Told::default() },
+        ];
+        for message in messages {
+            assert!(may_be_as_long(&filled(&serde_json::to_string(&message).unwrap())), "{message:?}");
+        }
+        for hidden in [r#"{"say":"talk","#, r#"{"carried":{"stop":["#, r#" {"say":"parcel""#, ""] {
+            assert!(!may_be_as_long(&filled(hidden)), "{hidden}");
+        }
+        assert!(may_be_as_long(br#"{"say":"talk"}"#));
+    }
 
     #[test]
     fn words_of_a_newer_life_are_heard_as_unknown_and_not_as_a_broken_line() {
