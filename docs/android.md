@@ -13,7 +13,7 @@ Days, Money and Health open with one tap from Today. Books and films, the look b
 - Anything else goes to the assistant of your laptop with **Send**, or becomes a task. What it changed, what it asks and what was not saved stands under **Asked** in the menu, and a question for you stands on Today as well. The laptop needs both `life sync` and an open Life for this: [Asking from the phone](assistant.md#from-the-phone).
 - Without a laptop **Keep as a task** is the button.
 
-Life keeps no sound. When the phone can recognise speech by itself, the sound stays on it. When it has only a speech service that may send the sound out, Life says so and asks before the first use. The microphone is asked for at the first tap on **Speak**; without it you write. A line you have not finished stays, also after the app was closed.
+Life keeps no sound. When the phone can recognise speech by itself, the sound stays on it. When it has only a speech service that may send the sound out, Life says so and asks before the first use. Once you allowed it, the menu has the row "Speech service may hear me" to take it back. The microphone is asked for at the first tap on **Speak**; without it you write. A line you have not finished stays, also after the app was closed, and a better version of a question you are correcting is kept apart from it.
 
 Every tap that changes your data can be undone: "Undo" stays for 10 seconds, and later it is in the menu.
 
