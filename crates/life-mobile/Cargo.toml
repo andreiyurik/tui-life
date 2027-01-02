@@ -20,6 +20,7 @@ bindgen = ["uniffi/cli"]
 jiff.workspace = true
 life-core.workspace = true
 life-sync.workspace = true
+life-tools.workspace = true
 rust_decimal.workspace = true
 uniffi = "0.33"
 
@@ -30,6 +31,7 @@ jni = "0.21"
 [dev-dependencies]
 serde_json.workspace = true
 tempfile.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread"] }
 
 [lints.clippy]
 all = { level = "warn", priority = -1 }

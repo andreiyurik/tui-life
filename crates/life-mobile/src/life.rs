@@ -15,7 +15,7 @@ use life_core::money::capitalized;
 use life_core::place::{Cities, NOTHING_FOUND, Place};
 use life_core::store::Reverted;
 use life_core::today::{Entry, EntryState, EntryType, find_entry};
-use life_core::{Author, Change, Snapshot, Store, demo, fields, habit, one_thing};
+use life_core::{Author, Change, Origin, Snapshot, Store, demo, fields, habit, one_thing};
 use std::fmt;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -26,7 +26,7 @@ pub enum LifeError {
 }
 
 impl LifeError {
-    fn new(reason: impl fmt::Display) -> Self {
+    pub(crate) fn new(reason: impl fmt::Display) -> Self {
         Self::Refused { reason: reason.to_string() }
     }
 }
@@ -64,12 +64,12 @@ pub struct Said {
 }
 
 impl Said {
-    fn without_a_change(text: String) -> Self {
+    pub(crate) fn without_a_change(text: String) -> Self {
         Self { text, back: StepBack::Nothing }
     }
 }
 
-type Answered = Result<Said, LifeError>;
+pub(crate) type Answered = Result<Said, LifeError>;
 
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
 pub struct Measured {
@@ -82,8 +82,8 @@ pub struct Reminder {
     pub lines: Vec<String>,
 }
 
-struct Desk {
-    store: Store,
+pub(crate) struct Desk {
+    pub(crate) store: Store,
     today: Date,
     seen: Option<(Date, Snapshot)>,
     state: PathBuf,
@@ -92,7 +92,7 @@ struct Desk {
 }
 
 impl Desk {
-    fn data(&mut self, today: Date) -> Result<&Snapshot, LifeError> {
+    pub(crate) fn data(&mut self, today: Date) -> Result<&Snapshot, LifeError> {
         self.today = today;
         let is_current = !self.store.refresh()? && self.seen.as_ref().is_some_and(|(day, _)| *day == today);
         if !is_current {
@@ -102,11 +102,17 @@ impl Desk {
         Ok(&seen.get_or_insert_with(|| (today, Snapshot::of(store, today, today))).1)
     }
 
-    fn save(&mut self, changes: Vec<Change>, text: String) -> Answered {
+    pub(crate) fn save(&mut self, changes: Vec<Change>, text: String) -> Answered {
+        self.save_for(None, changes, text)
+    }
+
+    pub(crate) fn save_for(&mut self, said: Option<&str>, changes: Vec<Change>, text: String) -> Answered {
         if changes.is_empty() {
             return Ok(Said::without_a_change(text));
         }
-        self.store.commit(Author::Me, changes)?;
+        self.store.commit_from(Author::Me, said.map(|said| Origin::default().said_in(Some(said))), |_| {
+            Ok(changes)
+        })?;
         self.seen = None;
         Ok(Said { text, back: self.undo_of_the_last_change() })
     }
@@ -176,7 +182,7 @@ pub struct Life {
 }
 
 impl Life {
-    fn desk(&self) -> MutexGuard<'_, Desk> {
+    pub(crate) fn desk(&self) -> MutexGuard<'_, Desk> {
         self.desk.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
