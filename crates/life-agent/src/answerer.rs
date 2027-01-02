@@ -243,8 +243,7 @@ impl AtTheShelf {
             }
             Some((errand.stage, errand.answered().asks()))
         });
-        if let Ok(Some(Some((stage, waits_for_a_yes)))) = closed {
-            (self.tell)(News::Ended { id: id.to_owned(), stage, waits_for_a_yes });
-        }
+        let (stage, waits_for_a_yes) = closed.ok().flatten().flatten().unwrap_or((stage, false));
+        (self.tell)(News::Ended { id: id.to_owned(), stage, waits_for_a_yes });
     }
 }
