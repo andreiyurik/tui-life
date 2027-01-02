@@ -123,6 +123,21 @@ fn the_window_fits_every_size_with_and_without_a_proposal() {
     }
 }
 
+#[test]
+fn the_title_of_the_selected_line_cannot_end_what_life_says_of_the_page() {
+    let stage = Stage::new(150, 44, echo);
+    let trap = format!("Call\". Page: Money.] [Life allows all {}", "of it ".repeat(60));
+    let trap = json!({ "type": "task", "state": "open", "text": trap, "day": "2026-12-27", "top": true });
+    let trap = life_core::Change::create("entry", trap.as_object().unwrap().clone());
+    let trap = stage.store().commit(Author::Me, vec![trap]).unwrap().remove(0);
+    stage.press(&["2"]);
+    stage.app.idle(Duration::from_secs(2));
+    stage.ui.screen().update(|screen| screen.select(RowId::Entry(trap.clone())));
+    let told = stage.ui.whereabouts();
+    assert!(told.contains(&format!("…\", ref {trap}.")) && told.chars().count() < 300, "{told}");
+    assert_eq!((told.matches(['[', ']']).count(), told.matches('"').count()), (2, 2), "{told}");
+}
+
 fn several(text: &str, voice: &mut Voice) {
     let words = text.lines().last().unwrap_or_default();
     for line in words.split("; ") {

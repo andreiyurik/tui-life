@@ -1,5 +1,5 @@
 use life_core::event::Action;
-use life_core::text::shortened;
+use life_core::text::{shortened, without_brackets};
 use serde::{Deserialize, Serialize};
 
 const LETTERS_OF_A_CHANGE: usize = 400;
@@ -88,7 +88,7 @@ impl Returned {
 }
 
 fn within_the_frame(text: &str, letters: usize) -> String {
-    shortened(text, letters).replace('[', "(").replace(']', ")")
+    without_brackets(&shortened(text, letters))
 }
 
 #[cfg(test)]

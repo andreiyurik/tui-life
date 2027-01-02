@@ -65,39 +65,70 @@ pub fn merged(before: &str, mine: &str, theirs: &str) -> String {
     std::iter::once(mine.trim_end()).chain(added).collect::<Vec<_>>().join("\n")
 }
 
-const MARKS_OF_DIRECTION: [RangeInclusive<char>; 4] =
-    ['\u{200e}'..='\u{200f}', '\u{202a}'..='\u{202e}', '\u{2066}'..='\u{2069}', '\u{61c}'..='\u{61c}'];
+const INVISIBLE: [RangeInclusive<char>; 9] = [
+    '\u{ad}'..='\u{ad}',
+    '\u{61c}'..='\u{61c}',
+    '\u{200b}'..='\u{200b}',
+    '\u{200e}'..='\u{200f}',
+    '\u{202a}'..='\u{202e}',
+    '\u{2060}'..='\u{2064}',
+    '\u{2066}'..='\u{2069}',
+    '\u{feff}'..='\u{feff}',
+    '\u{e0000}'..='\u{e007f}',
+];
+const FLAGS_WRITTEN_WITH_TAGS: [&str; 3] = [
+    "\u{1f3f4}\u{e0067}\u{e0062}\u{e0065}\u{e006e}\u{e0067}\u{e007f}",
+    "\u{1f3f4}\u{e0067}\u{e0062}\u{e0073}\u{e0063}\u{e0074}\u{e007f}",
+    "\u{1f3f4}\u{e0067}\u{e0062}\u{e0077}\u{e006c}\u{e0073}\u{e007f}",
+];
 const OTHER_LINE_ENDS: [char; 3] = ['\u{2028}', '\u{2029}', '\u{85}'];
 
 pub(crate) fn is_unprintable(letter: char) -> bool {
     letter.is_control()
         || OTHER_LINE_ENDS.contains(&letter)
-        || MARKS_OF_DIRECTION.iter().any(|marks| marks.contains(&letter))
+        || INVISIBLE.iter().any(|marks| marks.contains(&letter))
 }
 
 pub fn with_plain_ends(text: &str) -> String {
     text.replace("\r\n", "\n").replace(['\r', '\u{2028}', '\u{2029}', '\u{85}'], "\n")
 }
 
+fn told_with(text: &str, mut replace: impl FnMut(&mut String, char)) -> String {
+    let mut told = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(letter) = rest.chars().next() {
+        let flag = FLAGS_WRITTEN_WITH_TAGS.into_iter().find(|flag| rest.starts_with(flag));
+        match flag {
+            Some(flag) => told.push_str(flag),
+            None if is_unprintable(letter) => replace(&mut told, letter),
+            None => told.push(letter),
+        }
+        rest = &rest[flag.map_or(letter.len_utf8(), str::len)..];
+    }
+    told
+}
+
 pub fn without_controls(text: &str) -> String {
-    let is_kept = |letter: char| matches!(letter, '\n' | '\t') || !is_unprintable(letter);
-    let is_a_gap = |letter: char| letter == '\r' || OTHER_LINE_ENDS.contains(&letter);
-    text.chars()
-        .filter_map(|letter| match letter {
-            letter if is_a_gap(letter) => Some(' '),
-            letter => is_kept(letter).then_some(letter),
-        })
-        .collect()
+    told_with(text, |told, letter| match letter {
+        '\n' | '\t' => told.push(letter),
+        '\r' => told.push(' '),
+        letter if OTHER_LINE_ENDS.contains(&letter) => told.push(' '),
+        _ => {}
+    })
+}
+
+pub fn without_brackets(text: &str) -> String {
+    text.replace('[', "(").replace(']', ")")
 }
 
 pub fn with_escaped_controls(json: &str) -> String {
-    json.chars().fold(String::with_capacity(json.len()), |mut text, letter| {
-        if letter != '\n' && is_unprintable(letter) {
-            let _ = write!(text, "\\u{:04x}", u32::from(letter));
-        } else {
-            text.push(letter);
+    told_with(json, |told, letter| match letter {
+        '\n' => told.push(letter),
+        _ => {
+            for unit in letter.encode_utf16(&mut [0; 2]) {
+                let _ = write!(told, "\\u{unit:04x}");
+            }
         }
-        text
     })
 }
 
@@ -127,6 +158,45 @@ pub fn with_facts(words: &str, facts: Vec<String>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn invisible_letters_are_taken_out_and_emoji_and_scripts_stay() {
+        for hidden in [
+            '\u{200b}',
+            '\u{2060}',
+            '\u{2064}',
+            '\u{feff}',
+            '\u{ad}',
+            '\u{e0001}',
+            '\u{e0041}',
+            '\u{e007f}',
+            '\u{202e}',
+            '\u{200f}',
+        ] {
+            assert_eq!(one_line(&format!("Call{hidden} An{hidden}na")), "Call Anna", "{hidden:?}");
+            let told = with_escaped_controls(&format!("\"An{hidden}na\""));
+            assert!(!told.contains(hidden), "{told}");
+            assert_eq!(serde_json::from_str::<String>(&told).unwrap(), format!("An{hidden}na"));
+        }
+        let england = "\u{1f3f4}\u{e0067}\u{e0062}\u{e0065}\u{e006e}\u{e0067}\u{e007f}";
+        for kept in [
+            "\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}",
+            "\u{2764}\u{fe0f}",
+            "\u{1f44d}\u{1f3fd}",
+            "\u{1f1fa}\u{1f1e6}",
+            england,
+            "\u{1f3f4}\u{200d}\u{2620}\u{fe0f}",
+            "می\u{200c}خواهم",
+            "क्\u{200d}ष",
+            "שלום",
+            "Ёлка, naïve, 東京",
+        ] {
+            assert_eq!(one_line(kept), kept);
+            assert_eq!(with_escaped_controls(kept), kept);
+        }
+        let smuggled = format!("{england}\u{e0070}\u{e0061}\u{e0079} \u{1f3f4}\u{e0067}\u{e0070}");
+        assert_eq!(one_line(&smuggled), format!("{england} \u{1f3f4}"));
+    }
 
     #[test]
     fn two_people_who_write_at_once_both_keep_their_lines() {
