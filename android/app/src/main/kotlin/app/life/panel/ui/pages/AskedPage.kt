@@ -56,6 +56,7 @@ import app.life.panel.ui.parts.PageBody
 import app.life.panel.ui.parts.PageHead
 import app.life.panel.ui.parts.Picture
 import app.life.panel.ui.parts.SeenSoFar
+import app.life.panel.ui.parts.inOneLine
 import app.life.panel.ui.parts.missing
 import app.life.panel.ui.parts.next
 import app.life.panel.ui.parts.noting
@@ -91,6 +92,10 @@ fun ColumnScope.AskedPage(today: LocalDate, actions: LifeActions) {
         question?.let { line ->
             val open = line.cards.filter { it.state == CardState.OPEN }
             key(open.first().card) { QuestionCard(line, open.first(), open.size - 1, actions) }
+            Column(
+                Modifier.fillMaxWidth().padding(horizontal = Space.side, vertical = Space.gap),
+                verticalArrangement = Arrangement.spacedBy(Space.tiny),
+            ) { WhatCameOfIt(line.copy(cards = line.cards - open.toSet()), actions) }
         }
         LinesOf(others) { line -> AskedRow(line, today, actions) }
         if (conversation.lines.isEmpty()) NothingAsked(partner.laptop?.name, actions)
@@ -235,11 +240,17 @@ private fun AskedRow(line: AskedLine, today: LocalDate, actions: LifeActions) {
         Text("\u201C${line.words}\u201D", style = Type.strong, color = palette.bright)
         StateOf(line, today)
         line.state.next?.let { Text(it, style = Type.note, color = palette.text) }
-        if (line.problem.isNotBlank()) Text(line.problem, style = Type.note, color = palette.warn)
-        if (line.answer.isNotBlank()) Text(line.answer.trim(), style = Type.body, color = palette.text)
-        Outcomes(line)
-        WhatToDo(line, actions)
+        WhatCameOfIt(line, actions)
     }
+}
+
+@Composable
+private fun WhatCameOfIt(line: AskedLine, actions: LifeActions) {
+    val palette = LifeTheme.palette
+    if (line.problem.isNotBlank()) Text(line.problem, style = Type.note, color = palette.warn)
+    if (line.answer.isNotBlank()) Text(line.answer.trim(), style = Type.body, color = palette.text)
+    Outcomes(line)
+    WhatToDo(line, actions)
 }
 
 @Composable
@@ -300,8 +311,8 @@ private fun Outcomes(line: AskedLine) {
 }
 
 private val ChangeShown.inOneLine: String
-    get() = (listOf(name) + rows.map { listOf(it.quiet, it.told).filter(String::isNotBlank).joinToString(" ") })
-        .joinToString(", ") + if (isDeleted) ", deleted" else ""
+    get() = (listOf(name) + rows.map { it.inOneLine }).joinToString(", ") +
+        if (isDeleted) ", deleted" else ""
 
 private fun outcomeOf(card: CardToAnswer, palette: Palette): Outcome? = when (card.state) {
     CardState.REFUSED -> Outcome(Icons.Close, palette.muted, card.declined)

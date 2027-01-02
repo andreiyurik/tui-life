@@ -59,14 +59,16 @@ class StandIn(http.server.BaseHTTPRequestHandler):
         if "messages" not in asked:
             return self.send_error(404)
         messages = asked["messages"]
-        if any(message["role"] == "tool" for message in messages):
+        said = max(place for place, message in enumerate(messages) if message["role"] == "user")
+        words = json.dumps(messages[said]["content"])[-200:].lower().split(" then ")
+        done = sum(message["role"] == "tool" for message in messages[said:])
+        if done >= len(words):
             delta, why = {"content": "That is all I did."}, "stop"
         else:
-            StandIn.requests += 1
-            words = json.dumps(messages[-1]["content"])[-200:].lower()
-            lines = [line for word, lines in self.lines.items() if word in words for line in lines]
+            StandIn.requests += done == 0
+            lines = [line for word, lines in self.lines.items() if word in words[done] for line in lines]
             call = {"name": "add", "arguments": json.dumps({"lines": lines or ["Think about it"]})}
-            delta, why = {"tool_calls": [{"index": 0, "id": "one", "function": call}]}, "tool_calls"
+            delta, why = {"tool_calls": [{"index": 0, "id": f"call-{done}", "function": call}]}, "tool_calls"
         parts = [(delta, None), ({}, why)]
         told = [{"choices": [{"index": 0, "delta": part, "finish_reason": end}]} for part, end in parts]
         lines = [f"data: {json.dumps(one)}\n\n" for one in told] + ["data: [DONE]\n\n"]
