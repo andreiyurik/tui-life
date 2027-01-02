@@ -190,6 +190,61 @@ class AskedTest {
     }
 
     @Test
+    fun aCorrectionLeavesTheUnfinishedLineAloneAndIsNotLostItself() {
+        openLife()
+        send("A coffee, I think")
+        seeLong("Save this?")
+        phone.app.desk.draft = "Buy a boat"
+        phone.tapExactly("Correct")
+        phone.type("coffee 5.50 usd")
+        phone.see("5.50 USD")
+        phone.closeSheet()
+        assertEquals("Buy a boat", phone.app.desk.draft)
+        phone.tapExactly("Correct")
+        phone.see("coffee 5.50 usd")
+        phone.see("5.50 USD")
+        phone.tapExactly("Save")
+        seeLong("Not saved: coffee")
+        phone.tap("Write")
+        phone.see("Buy a boat")
+    }
+
+    @Test
+    fun aCardThatCameUnderASheetIsAnsweredOnceTheSheetIsClosed() {
+        openLife()
+        SampleLaptop.ask("close")
+        waitLong("a closed Life") { phone.app.desk.asked.conversation.value.destination?.isOpen == false }
+        send("A coffee, I think")
+        phone.tap("Speak")
+        phone.wait("the microphone") { speech.isListening }
+        SampleLaptop.ask("open")
+        waitLong("the card") { phone.app.desk.asked.conversation.value.question != null }
+        phone.compose.waitForIdle()
+        Thread.sleep(1_000)
+        phone.closeSheet()
+        phone.see("Save this?")
+        phone.wait("Save") { phone.shows(hasText("Save")) }
+        assertFalse(phone.shows(hasText("Show the rest")))
+        answer("Save")
+        waitLong("the payment") { SampleLaptop.has("4.50") }
+    }
+
+    @Test
+    fun whatIsDoneAlreadyStaysInSightWhileAQuestionWaits() {
+        openLife()
+        send("I have to see the dentist then a coffee")
+        seeLong("Save this?")
+        seeLong("That is all I did.")
+        phone.see("Call the dentist, new task")
+        phone.see("Take back")
+        waitLong("Undo") { phone.shows(hasText("Undo")) }
+        assertFalse(phone.shows(hasText("Not answered", substring = true)))
+        phone.tapExactly("Undo")
+        phone.see("Redo")
+        phone.see("Save this?")
+    }
+
+    @Test
     fun aQuestionIsToldOnTodayAndOneTapAway() {
         openLife()
         send("A coffee, I think")
