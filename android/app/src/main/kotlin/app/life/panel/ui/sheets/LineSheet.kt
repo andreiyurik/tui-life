@@ -45,7 +45,7 @@ import app.life.panel.ui.parts.LinesToStartWith
 import app.life.panel.ui.parts.LinkButton
 import app.life.panel.ui.parts.Picture
 import app.life.panel.ui.parts.Problem
-import app.life.panel.ui.parts.SheetBodyOver
+import app.life.panel.ui.parts.SheetBodyBy
 import app.life.panel.ui.parts.SheetTitle
 import app.life.panel.ui.parts.inOneLine
 import app.life.panel.ui.parts.missing
@@ -56,6 +56,7 @@ import app.life.panel.ui.theme.Shape
 import app.life.panel.ui.theme.Space
 import app.life.panel.ui.theme.Type
 import app.life.panel.ui.theme.isTextLarge
+import app.life.panel.ui.theme.isWindowLow
 import java.time.LocalDate
 
 private const val MORE_THAN_A_TASK = "More than a task needs the assistant on your laptop: join it in the menu."
@@ -141,20 +142,21 @@ fun LineSheet(
         else -> Way("Keep as a task", Icons.Check, keep)
     }
     val goOn = { if (isReady) main.go() }
+    val isCramped = isTextLarge() || isWindowLow()
 
-    SheetBodyOver(
+    SheetBodyBy(
         footer = { hasMoreBelow ->
             if (hasMoreBelow && isReady && alone == null && laptop != null) {
                 val who = whoAnswers(conversation.destination, laptop)
                 Text(who.title, Modifier.padding(bottom = Space.tight), style = Type.note, color = LifeTheme.palette.text)
             }
             Buttons { each ->
-                if (!isTextLarge()) speak?.invoke(each)
+                if (!isCramped) speak?.invoke(each)
                 LifeButton(main.name, goOn, each, icon = main.icon, isEnabled = canGoOn)
             }
         },
     ) {
-        SheetTitle(title)
+        if (!isWindowLow()) SheetTitle(title)
         note?.let { Text(it, style = Type.note, color = LifeTheme.palette.text) }
         field(goOn)
         Problem(refused ?: problem)
@@ -169,7 +171,7 @@ fun LineSheet(
         }
         reading?.hint?.let { Text(it, style = Type.note, color = LifeTheme.palette.text) }
         if (!reading?.suggestions.isNullOrEmpty()) Chips(reading.suggestions, Suggested::shown) { onWrite(it.line) }
-        if (isTextLarge()) speak?.invoke(Modifier.fillMaxWidth())
+        if (isCramped) speak?.invoke(Modifier.fillMaxWidth())
         if (isReady && laptop != null) {
             val (name, turn) = when {
                 alone != null -> "Ask the assistant instead" to { asksInstead = true }

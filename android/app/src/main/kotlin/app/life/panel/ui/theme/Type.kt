@@ -3,6 +3,7 @@ package app.life.panel.ui.theme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.ExperimentalTextApi
 import androidx.compose.ui.text.TextStyle
@@ -12,6 +13,7 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import app.life.panel.R
@@ -65,6 +67,10 @@ fun TextNoLargerThan(scale: Float, content: @Composable () -> Unit) {
 }
 
 private const val LARGE_FROM = 1.2f
+
+@Composable
+@ReadOnlyComposable
+fun isWindowLow(): Boolean = LocalConfiguration.current.screenHeightDp.dp < Space.lowWindow
 
 @Composable
 @ReadOnlyComposable
