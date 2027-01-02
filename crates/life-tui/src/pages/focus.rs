@@ -32,11 +32,11 @@ const MOST_ASIDE_LINES: usize = 4;
 const SOON: i64 = 180;
 const SECONDS_A_TURN: i64 = 3600;
 const NAME: &str = "Monk mode";
-const WHAT_IT_IS: [&str; 3] = [
-    "One task and a timer. It does not silence your phone or laptop.",
-    "It does not silence your phone or laptop.",
-    "It silences nothing.",
-];
+const WHAT_IT_IS: &str = "One task and a timer. It does not silence your phone or laptop.";
+const WHAT_IT_IS_IN_SHORT: &str = "Monk mode silences nothing.";
+const UNDER_THE_NAME: i32 = 2;
+const WIDTHS_OF_WHAT_IT_IS: [i32; 4] = [64, 50, 34, 22];
+const CLEAR_OF_THE_SUN: i32 = 3;
 const NO_TASK: &str = "No task";
 const STAR: &str = "★ ";
 const STEP: &str = "◦ ";
@@ -255,6 +255,10 @@ pub fn paint(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
             let height = (room - rows - 1).min(MOST_WORDS_BELOW + chips - 1);
             let y = TOP + (room - rows - 1 - height) / 2;
             paint_sun(canvas, (area.width / 2 - rows, y), rows, &sun, screen);
+            let is_clear = |row: i32, width: i32| {
+                page.x + width + CLEAR_OF_THE_SUN <= area.width / 2 - half_of_sun(rows, row - y)
+            };
+            tell_what_it_is(canvas, page, screen, is_clear);
             let below = Area::new(page.x, y + rows + 1, page.width, height);
             words.paint(canvas, below, screen, &fitting(&words.blocks(0), below.height));
         }
@@ -268,6 +272,9 @@ pub fn paint(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
             let down = ((rows - COLUMN_HEIGHT) / 2).max(0);
             let height = (area.bottom() - y - down).min(COLUMN_HEIGHT + 1);
             let column = Area::new(x + 2 * rows + BESIDE, y + down, beside, height);
+            let over_the_words = Area::new(column.x, 0, beside, area.height);
+            let is_clear = |row: i32, width: i32| width <= beside && row + 1 < column.y;
+            tell_what_it_is(canvas, over_the_words, screen, is_clear);
             let mut words = Words::within(canvas, screen, beside, false);
             words.chip_step = if height >= HEIGHT_FOR_AIRY_CHIPS { 2 } else { 1 };
             words.paint(canvas, column, screen, &fitting(&words.blocks(0), column.height));
@@ -278,11 +285,37 @@ pub fn paint(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
                 && bigtext::width(&time).is_some_and(|width| width as i32 <= page.width);
             let time = if has_big_digits { bigtext::ROWS as i32 } else { 1 };
             let top = if area.height < LEAST_HEIGHT_FOR_BIG_DIGITS { 2 } else { TOP };
+            tell_what_it_is(canvas, page, screen, |row, width| row < top && width <= page.width);
             let blocks = fitting(&words.blocks(time), area.bottom() - top);
             let height = height_of(&blocks);
             let y = top + (area.bottom() - top - height) / 2;
             words.paint(canvas, Area::new(page.x, y, page.width, area.bottom() - y), screen, &blocks);
         }
+    }
+}
+
+fn half_of_sun(rows: i32, row: i32) -> i32 {
+    let radius = rows as f32;
+    let from_the_middle = (row.clamp(0, rows - 1) as f32 + 0.5) * 2.0 - radius;
+    (radius * radius - from_the_middle * from_the_middle).sqrt().ceil() as i32
+}
+
+fn tell_what_it_is(
+    canvas: &mut Canvas<'_, '_>,
+    place: Area,
+    screen: &Screen,
+    is_clear: impl Fn(i32, i32) -> bool,
+) {
+    if screen.focus.stage() != Stage::Rest {
+        return;
+    }
+    let in_full = WIDTHS_OF_WHAT_IT_IS.map(|width| wrapped(canvas, WHAT_IT_IS, width));
+    let told = in_full
+        .into_iter()
+        .chain([vec![WHAT_IT_IS_IN_SHORT.to_owned()]])
+        .find(|lines| (UNDER_THE_NAME..).zip(lines).all(|(row, line)| is_clear(row, canvas.width_of(line))));
+    for (row, line) in (UNDER_THE_NAME..).zip(told.iter().flatten()) {
+        canvas.text(place.x, row, line, Ink::new(canvas.palette.muted));
     }
 }
 
@@ -341,12 +374,6 @@ fn paint_top(canvas: &mut Canvas<'_, '_>, page: Area, screen: &Screen) {
     }
     if page.x + canvas.width_of(NAME) > end {
         return;
-    }
-    if screen.focus.stage() == Stage::Rest
-        && page.height >= LEAST_HEIGHT_FOR_BIG_DIGITS
-        && let Some(told) = WHAT_IT_IS.iter().find(|told| canvas.width_of(told) <= page.width)
-    {
-        canvas.text(page.x, 2, told, Ink::new(palette.muted));
     }
     let start = canvas.text(page.x, 1, NAME, Ink::new(palette.bright).bold()) + 3;
     let formats = ["%A, %-d %B %Y", "%A, %-d %B", "%a %-d %b"];

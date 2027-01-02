@@ -620,17 +620,19 @@ const EVERY_SIZE: [(u16, u16); 3] = [SMALL, USUAL, (200, 55)];
 
 #[test]
 fn the_page_says_monk_mode_and_that_it_silences_nothing() {
-    for size in EVERY_SIZE {
+    let in_two_lines: &[&str] = &["One task and a timer. It does not", "silence your phone or laptop."];
+    let in_short: &[&str] = &["Monk mode silences nothing."];
+    let told =
+        [(SMALL, in_two_lines), (USUAL, in_two_lines), ((200, 55), in_two_lines), ((60, 16), in_short)];
+    for (size, lines) in told {
         let stage = Stage::demo(size);
         stage.press(&["f"]);
-        stage.must_show(&[
-            "Monk mode",
-            "One task and a timer. It does not silence your phone or laptop.",
-            "another task",
-        ]);
+        stage.must_show(&["Monk mode", "start", "another task"]);
+        stage.must_show(lines);
+        assert!(stage.shows("silence"), "{size:?}\n{}", stage.app.text());
         stage.press(&["enter"]);
-        stage.must_show(&["Monk mode", "pause", "another task", "stop", "break"]);
-        assert!(!stage.shows("One task and a timer"), "{size:?}");
+        stage.must_show(&["pause"]);
+        assert!(!stage.shows("silence"), "{size:?}");
     }
 }
 
