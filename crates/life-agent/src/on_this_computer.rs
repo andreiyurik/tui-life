@@ -1,12 +1,19 @@
 use crate::desk::PersonAtTheDesk;
 use crate::preferences::Preferences;
+use jiff::Zoned;
 use life_core::location::{Location, state_folder};
+use life_tools::errands::shelf::Shelf;
 use life_tools::tools::Tools;
 use std::env;
 use std::path::PathBuf;
 
 pub const DESK_VARIABLE: &str = "LIFE_DESK";
+pub const SAID_AT_VARIABLE: &str = "LIFE_SAID_AT";
 pub const CAUTION_VARIABLE: &str = "LIFE_ASK_ALWAYS";
+
+pub fn requests_of_phones() -> Shelf {
+    Shelf::in_folder(state_folder().join("assistant").join("requests"))
+}
 
 pub trait OnThisComputer: Sized {
     fn from_environment() -> life_core::Result<Self>;
@@ -23,6 +30,7 @@ impl OnThisComputer for Tools {
             tools,
             env::var_os(DESK_VARIABLE).map(PathBuf::from),
             env::var_os(CAUTION_VARIABLE).is_some(),
+            env::var(SAID_AT_VARIABLE).ok().as_deref(),
         ))
     }
 
@@ -33,7 +41,12 @@ impl OnThisComputer for Tools {
             _ => Location::from_environment().map_err(|error| error.to_string())?,
         };
         let desk = find(DESK_VARIABLE).map(PathBuf::from);
-        Ok(opened(Self::at(location), desk, find(CAUTION_VARIABLE).is_some()))
+        Ok(opened(
+            Self::at(location),
+            desk,
+            find(CAUTION_VARIABLE).is_some(),
+            find(SAID_AT_VARIABLE).map(String::as_str),
+        ))
     }
 
     fn for_apps() -> Self {
@@ -51,9 +64,13 @@ impl OnThisComputer for Tools {
     }
 }
 
-fn opened(tools: Tools, desk: Option<PathBuf>, asks_always: bool) -> Tools {
+fn opened(tools: Tools, desk: Option<PathBuf>, asks_always: bool, said_at: Option<&str>) -> Tools {
     let tools = match desk {
         Some(socket) => tools.with_desk(socket),
+        None => tools,
+    };
+    let tools = match said_at.and_then(|said_at| said_at.parse::<Zoned>().ok()) {
+        Some(said_at) => tools.with_clock(move || said_at.clone()),
         None => tools,
     };
     if asks_always { tools.asking_always() } else { tools }

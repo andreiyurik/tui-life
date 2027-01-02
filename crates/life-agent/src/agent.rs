@@ -1,7 +1,9 @@
 use crate::keys::Keys;
+use crate::on_this_computer::{CAUTION_VARIABLE, DESK_VARIABLE, SAID_AT_VARIABLE};
 use crate::preferences::Preferences;
 use crate::provider::{self, Access};
 use crate::session::{Link, Models, Process};
+use jiff::Zoned;
 use life_core::guide;
 use life_core::location::own_folder;
 use serde_json::{Value, json};
@@ -12,6 +14,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Arc;
 
+const TOOLS_ARGUMENT: &str = "tools";
 const CLAUDE_ADAPTER: &str = "claude-agent-acp";
 const CLAUDE_PACKAGE: &str = "@agentclientprotocol/claude-agent-acp";
 const VARIABLES_OF_AN_OUTER_AGENT: &[&str] = &["CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT"];
@@ -31,6 +34,30 @@ pub struct ToolServer {
     pub program: PathBuf,
     pub arguments: Vec<String>,
     pub environment: Vec<(String, String)>,
+}
+
+pub struct Seat<'a> {
+    pub root: &'a Path,
+    pub device: &'a str,
+    pub desk: &'a Path,
+    pub asks_always: bool,
+    pub said_at: Option<&'a Zoned>,
+}
+
+impl ToolServer {
+    pub fn of(program: &Path, seat: &Seat<'_>) -> Result<Self, String> {
+        let root = std::path::absolute(seat.root).map_err(|error| error.to_string())?;
+        let mut environment = vec![
+            ("LIFE_DIR".to_owned(), root.display().to_string()),
+            ("LIFE_DEVICE".to_owned(), seat.device.to_owned()),
+            (DESK_VARIABLE.to_owned(), seat.desk.display().to_string()),
+        ];
+        if seat.asks_always {
+            environment.push((CAUTION_VARIABLE.to_owned(), "1".to_owned()));
+        }
+        environment.extend(seat.said_at.map(|said_at| (SAID_AT_VARIABLE.to_owned(), said_at.to_string())));
+        Ok(Self { program: program.to_owned(), arguments: vec![TOOLS_ARGUMENT.to_owned()], environment })
+    }
 }
 
 pub struct Connector {
