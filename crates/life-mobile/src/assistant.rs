@@ -388,7 +388,10 @@ impl Assistant {
     }
 
     pub fn talk(&self, waits: bool) -> Result<bool, LinkError> {
-        let Some(device) = self.link.device()? else { return Ok(false) };
+        let Some(device) = self.link.device()? else {
+            self.leave();
+            return Ok(false);
+        };
         let held = self.held.lock().unwrap_or_else(PoisonError::into_inner).clone();
         let times_left = self.times_left.load(Ordering::SeqCst);
         let post = held.map_or_else(|| self.link.post(), Ok)?;
