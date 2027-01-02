@@ -86,6 +86,20 @@ fn asking_before_every_change_counts_for_commands_too() {
 }
 
 #[test]
+fn many_small_commands_with_llm_wait_after_twelve_and_those_of_the_person_never() {
+    let folder = tempfile::tempdir().unwrap();
+    for number in 0..14 {
+        said(folder.path(), &["add", &format!("Own task {number}")]);
+    }
+    for number in 0..12 {
+        let told = said(folder.path(), &["add", "--llm", &format!("Task {number}")]);
+        assert!(!told.contains("Waits for the person"), "{told}");
+    }
+    assert!(said(folder.path(), &["add", "--llm", "Task 12"]).contains("Waits for the person"));
+    assert!(!said(folder.path(), &["add", "Own task 14"]).contains("Waits"));
+}
+
+#[test]
 fn undo_with_llm_never_takes_back_what_the_person_did() {
     let folder = TempDir::new().unwrap();
     let folder = folder.path();

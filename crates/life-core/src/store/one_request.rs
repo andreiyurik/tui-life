@@ -6,6 +6,7 @@ use crate::event::{Action, Author, Change, Event, Fields, Origin, Value};
 use crate::occurrence::{origin, series_and_day};
 use crate::schema::{self, FieldType};
 use crate::text::shortened;
+use jiff::SignedDuration;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Bound::{Excluded, Unbounded};
 
@@ -171,12 +172,19 @@ impl Store {
     }
 
     pub fn count_saved_without_a_yes(&self, said: &str) -> usize {
-        let is_approved = |event: &Event| event.origin.as_ref().is_some_and(|origin| origin.approved);
-        let by_an_assistant = |event: &&Event| {
-            event.is_of(said) && event.by == Author::Llm && !event.is_undo() && !is_approved(event)
-        };
-        let own = self.events.values().filter(by_an_assistant);
-        own.filter(|event| !self.undone.contains(event.undo_key())).count()
+        self.events.values().filter(|event| event.is_of(said) && self.stands_without_a_yes(event)).count()
+    }
+
+    pub fn count_saved_lately_without_a_yes(&self, from: &str, within: SignedDuration) -> usize {
+        let since = ((self.clock)() - within).as_millisecond();
+        let is_from = |event: &Event| event.origin.as_ref().is_some_and(|origin| origin.from == from);
+        let lately = self.events.values().rev().take_while(|event| event.id.millis >= since);
+        lately.filter(|event| is_from(event) && self.stands_without_a_yes(event)).count()
+    }
+
+    fn stands_without_a_yes(&self, event: &Event) -> bool {
+        let is_approved = event.origin.as_ref().is_some_and(|origin| origin.approved);
+        event.by == Author::Llm && !event.is_undo() && !is_approved && !self.undone.contains(event.undo_key())
     }
 
     pub fn still_saved_for(&self, said: &str) -> Vec<&Action> {

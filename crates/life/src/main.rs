@@ -28,7 +28,7 @@ use life_core::remind::notify_desktop;
 use life_core::short::record;
 use life_core::store::SetAside;
 use life_core::waiting::{ON_THE_COMMAND_LINE, Waiting, in_one_line};
-use life_core::{Author, Change, Origin, Snapshot, Store, schema, short};
+use life_core::{Author, Change, Snapshot, Store, schema, short};
 use life_tools::outside::{
     self, ANSWER_IN_LIFE, Client, all_that_waits, told_of_waiting, told_that_it_waits,
 };
@@ -56,23 +56,28 @@ fn with_topic(problem: &str, author: Author, topic: Option<&str>) -> String {
 }
 
 fn save(store: &mut Store, author: Author, changes: Vec<Change>, day: Date) -> Result<Saved, Box<dyn Error>> {
-    if author == Author::Llm {
-        let topic = topic_of(&changes);
-        store.validate(&changes).map_err(|error| with_topic(&error.to_string(), author, topic))?;
-        let asks_always = Preferences::load(&state_folder()).asks_always;
-        let now = Timestamp::now();
-        let client = Client::named(ON_THE_COMMAND_LINE);
-        let waits = outside::waits_instead(store, &changes, client, asks_always, now)?;
+    let asked = changes.len();
+    if author == Author::Me {
+        let changes = one_star_a_day(store, changes, day);
+        let taken_stars = changes.len() - asked;
+        let mut references = store.commit(author, changes)?;
+        return Ok(Saved::Now(references.split_off(taken_stars)));
+    }
+    let topic = topic_of(&changes);
+    store.validate(&changes).map_err(|error| with_topic(&error.to_string(), author, topic))?;
+    let asks_always = Preferences::load(&state_folder()).asks_always;
+    let client = Client::named(ON_THE_COMMAND_LINE);
+    loop {
+        store.refresh()?;
+        let waits = outside::waits_instead(store, &changes, client, asks_always, Timestamp::now())?;
         if let Some(taken) = waits {
             return Ok(Saved::Waits(told_that_it_waits(&taken, Caller::Command)));
         }
+        let all = one_star_a_day(store, changes.clone(), day);
+        if let Some(mut references) = outside::save_while_small(store, &all, client, || Ok(()))? {
+            return Ok(Saved::Now(references.split_off(all.len() - asked)));
+        }
     }
-    let asked = changes.len();
-    let changes = one_star_a_day(store, changes, day);
-    let taken_stars = changes.len() - asked;
-    let origin = (author == Author::Llm).then(|| Origin::of(ON_THE_COMMAND_LINE));
-    let mut references = store.commit_from(author, origin, |_| Ok(changes))?;
-    Ok(Saved::Now(references.split_off(taken_stars)))
 }
 
 fn say_how_to_undo(store: &Store, author: Author) {

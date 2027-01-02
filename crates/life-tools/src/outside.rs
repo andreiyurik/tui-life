@@ -1,7 +1,7 @@
 use crate::consent::{may_undo, needs_consent, never_from_an_assistant};
 use crate::describe::describe;
-use jiff::Timestamp;
 use jiff::civil::Date;
+use jiff::{SignedDuration, Timestamp};
 use life_core::action::one_star_a_day;
 use life_core::caller::Caller;
 use life_core::need::counted;
@@ -19,6 +19,8 @@ const WORD_IS_MISSING: &str =
 const OF_ANOTHER: &str = "Another assistant made that change, or an older Life that did not write down which one. The person can press u to undo it.";
 const GONE: &str = "This is not there any more and cannot be changed";
 pub const IN_THE_CHAT: &str = "the assistant in Life";
+const ONE_SITTING: SignedDuration = SignedDuration::from_mins(10);
+const ROOM_IS_TAKEN: &str = "other changes took the room for small ones";
 const LETTERS_OF_A_LINE: usize = 300;
 const MOST_LINES_OF_ONE: usize = 12;
 const MOST_LINES_OF_EACH: usize = 2;
@@ -75,6 +77,13 @@ impl<'a> Client<'a> {
         Self { name, ..Self::default() }
     }
 
+    pub fn saved_without_a_yes(&self, store: &Store) -> usize {
+        match self.said {
+            Some(said) => store.count_saved_without_a_yes(said),
+            None => store.count_saved_lately_without_a_yes(self.name, ONE_SITTING),
+        }
+    }
+
     pub fn origin(&self) -> Origin {
         Origin::of(self.name).said_in(self.said)
     }
@@ -101,12 +110,27 @@ pub fn waits_instead(
     never_from_an_assistant(changes)?;
     let today = now.to_zoned(jiff::tz::TimeZone::system()).date();
     let all = one_star_a_day(store, changes.to_vec(), today);
-    if !asks_always && !needs_consent(&all, store, client.said) {
+    if !asks_always && !needs_consent(&all, store, client.saved_without_a_yes(store)) {
         return Ok(None);
     }
     let Client { name: by, call, .. } = client;
     let asked = Asked { by, call, told: told(&all, store), changes: changes.to_vec(), now };
     Waiting::beside(store).ask(store, asked).map(Some)
+}
+
+pub fn save_while_small(
+    store: &mut Store,
+    changes: &[Change],
+    client: Client<'_>,
+    is_wanted: impl FnOnce() -> life_core::Result<()>,
+) -> life_core::Result<Option<Vec<String>>> {
+    let mut is_too_late = false;
+    let saved = store.commit_from(Author::Llm, Some(client.origin()), |store| {
+        is_wanted()?;
+        is_too_late = needs_consent(changes, store, client.saved_without_a_yes(store));
+        if is_too_late { Err(Error::invalid(ROOM_IS_TAKEN)) } else { Ok(changes.to_vec()) }
+    });
+    if is_too_late { Ok(None) } else { saved.map(Some) }
 }
 
 pub fn told_that_it_waits(taken: &Taken, caller: Caller) -> String {

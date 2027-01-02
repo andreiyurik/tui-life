@@ -6,7 +6,7 @@ use life_core::caller::Caller;
 use life_core::location::Location;
 use life_core::{Author, Change, Snapshot, Store, demo, fields, short};
 use life_tools::before_and_after::BeforeAndAfter;
-use life_tools::outside::Client;
+use life_tools::outside::{Client, save_while_small};
 use life_tools::person::Answer;
 use life_tools::tools::{TOOLS, Tools};
 use serde_json::{Value, json};
@@ -116,6 +116,50 @@ fn small_additions_are_saved_as_the_agents_and_can_be_taken_back() {
     let word = told.lines().last().unwrap().strip_prefix("Undo: ").unwrap();
     home.tools.call("undo", &json!({ "change": word })).unwrap();
     assert_eq!(home.count("entry"), before);
+}
+
+#[test]
+fn many_small_changes_of_one_app_wait_for_a_yes_within_ten_minutes() {
+    let home = home();
+    let add = |by: &str, call: usize, count: usize| {
+        let lines: Vec<String> =
+            (0..count).map(|number| format!("Call number {call} task {number}")).collect();
+        home.tools.call_by(Client::named(by), "add", &json!({ "lines": lines })).unwrap()
+    };
+    let before = home.count("entry");
+    for call in 0..3 {
+        assert!(add("one app", call, 4).starts_with("Saved"));
+    }
+    assert!(add("one app", 3, 1).starts_with("Waits for the person"));
+    assert!(add("another app", 4, 12).starts_with("Saved"));
+    assert_eq!(home.count("entry"), before + 24);
+    home.tools
+        .call_by(Client::named("another app"), "undo", &json!({ "change": home.store().undo_word() }))
+        .unwrap();
+    assert!(add("another app", 5, 12).starts_with("Saved"));
+}
+
+#[test]
+fn what_an_app_saved_more_than_ten_minutes_ago_leaves_room_again() {
+    let folder = tempfile::tempdir().unwrap();
+    let store = || Store::open(folder.path(), "desktop").unwrap();
+    let notes = |count: usize| -> Vec<Change> {
+        let note = |number| fields! { "type": "note", "state": "open", "text": format!("Note {number}") };
+        (0..count).map(|number| Change::create("entry", note(number))).collect()
+    };
+    let client = Client::named("one app");
+    let save_at = |clock: fn() -> jiff::Timestamp| {
+        let mut store = store().with_clock(clock);
+        store.commit_from(Author::Llm, Some(client.origin()), |_| Ok(notes(12))).unwrap();
+    };
+    save_at(|| jiff::Timestamp::now() - jiff::SignedDuration::from_mins(11));
+    assert_eq!(client.saved_without_a_yes(&store()), 0);
+    let saves =
+        |count: usize| save_while_small(&mut store(), &notes(count), client, || Ok(())).unwrap().is_some();
+    assert!(!saves(13));
+    save_at(|| jiff::Timestamp::now() - jiff::SignedDuration::from_mins(9));
+    assert_eq!(client.saved_without_a_yes(&store()), 12);
+    assert!(!saves(1));
 }
 
 #[test]
