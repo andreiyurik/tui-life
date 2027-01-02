@@ -140,6 +140,26 @@ fn many_small_changes_of_one_app_wait_for_a_yes_within_ten_minutes() {
 }
 
 #[test]
+fn a_change_at_midnight_is_counted_by_one_day_and_is_answered() {
+    let folder = tempfile::tempdir().unwrap();
+    let (ends, begins) = (jiff::civil::date(2026, 12, 27), jiff::civil::date(2026, 12, 28));
+    let star = |text: String, day: jiff::civil::Date, is_top: bool| {
+        fields! { "type": "task", "state": "open", "text": text, "day": day, "top": is_top }
+    };
+    let mut store = Store::open(folder.path(), "desktop").unwrap();
+    store.commit(Author::Me, vec![Change::create("entry", star("Before".to_owned(), ends, true))]).unwrap();
+    let location = Location { root: folder.path().to_owned(), device: "desktop".to_owned() };
+    let just_after_midnight = move || begins.at(0, 30, 0, 0).in_tz("Pacific/Kiritimati").unwrap();
+    let tools = Tools::at(location).with_clock(just_after_midnight);
+    let new = |at: usize| json!({ "do": "set", "kind": "entry", "fields": star(format!("Task {at}"), begins, at == 0) });
+    let given = json!({ "changes": (0..12).map(new).collect::<Vec<_>>() });
+    let (answers, answered) = mpsc::channel();
+    std::thread::spawn(move || answers.send(tools.call("change", &given)));
+    let told = answered.recv_timeout(std::time::Duration::from_secs(20)).expect("no answer").unwrap();
+    assert!(told.starts_with("Waits for the person"), "{told}");
+}
+
+#[test]
 fn what_an_app_saved_more_than_ten_minutes_ago_leaves_room_again() {
     let folder = tempfile::tempdir().unwrap();
     let store = || Store::open(folder.path(), "desktop").unwrap();

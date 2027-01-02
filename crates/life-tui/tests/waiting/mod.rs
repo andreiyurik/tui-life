@@ -1,7 +1,7 @@
 use super::voice::Daemon;
 use super::*;
 use life_core::waiting::{Answer as Became, Question, Waiting};
-use life_tools::outside::{Client, waits_instead};
+use life_tools::outside::{Client, Judged, judged};
 use life_tui::consent::Consent;
 
 const APP: &str = "claude-desktop";
@@ -30,7 +30,9 @@ impl Stage {
 
     fn ask(&self, by: &str, changes: &[Change]) -> Question {
         let client = Client::named(by);
-        waits_instead(&self.store(), changes, client, true, self.moment()).unwrap().unwrap().question
+        let waits = judged(&self.store(), changes, client, true, (self.moment(), TODAY)).unwrap();
+        let Judged::Waits(taken) = waits else { panic!("it does not wait") };
+        taken.question
     }
 
     fn ask_and_wait(&self, by: &str, changes: &[Change]) -> Question {

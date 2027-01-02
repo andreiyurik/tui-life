@@ -99,23 +99,27 @@ pub fn told_exactly(
     says_the_same.then(|| as_it_would_be_saved(question, store, today))
 }
 
-pub fn waits_instead(
+pub enum Judged {
+    Waits(Box<Taken>),
+    Small(Vec<Change>),
+}
+
+pub fn judged(
     store: &Store,
     changes: &[Change],
     client: Client<'_>,
     asks_always: bool,
-    now: Timestamp,
-) -> life_core::Result<Option<Taken>> {
+    (now, today): (Timestamp, Date),
+) -> life_core::Result<Judged> {
     store.validate(changes)?;
     never_from_an_assistant(changes)?;
-    let today = now.to_zoned(jiff::tz::TimeZone::system()).date();
     let all = one_star_a_day(store, changes.to_vec(), today);
     if !asks_always && !needs_consent(&all, store, client.saved_without_a_yes(store)) {
-        return Ok(None);
+        return Ok(Judged::Small(all));
     }
     let Client { name: by, call, .. } = client;
     let asked = Asked { by, call, told: told(&all, store), changes: changes.to_vec(), now };
-    Waiting::beside(store).ask(store, asked).map(Some)
+    Waiting::beside(store).ask(store, asked).map(|taken| Judged::Waits(Box::new(taken)))
 }
 
 pub fn save_while_small(
