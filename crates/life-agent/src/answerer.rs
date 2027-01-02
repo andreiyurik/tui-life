@@ -6,14 +6,14 @@ use crate::destination::Destination;
 use crate::preferences::Preferences;
 use crate::session::Link;
 use jiff::Zoned;
+use jiff::civil::Date;
 use life_core::about::About;
 use life_core::location::Location;
-use life_core::{Author, Origin, Store};
+use life_core::{Author, Store};
 use life_tools::before_and_after::BeforeAndAfter;
-use life_tools::errands::card::{Card, NotSaved};
+use life_tools::errands::card::Card;
 use life_tools::errands::shelf::{Errand, Shelf};
 use life_tools::errands::{CardState, Hold, Stage, Standing};
-use life_tools::outside::IN_THE_CHAT;
 use serde_json::Value;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -25,10 +25,8 @@ use work::{Heard, Work};
 
 const GLANCE: Duration = Duration::from_millis(250);
 const BETWEEN_TWO_LOOKS: Duration = Duration::from_secs(2);
-const BETWEEN_TWO_TIDIES: Duration = Duration::from_secs(3600);
 const LONGEST_GOODBYE: Duration = Duration::from_secs(2);
 const CUT_OFF: &str = "Life was closed on the laptop before this was finished";
-const CHANGED_TOO_OFTEN: &str = "It changed too often meanwhile. Ask again";
 const SOME_OF_IT_WAS_SAVED: &str = "Something of it was saved";
 
 pub type Connects = Arc<dyn Fn(Agent, &ToolServer) -> Result<(Link, Value), String> + Send + Sync>;
@@ -86,6 +84,11 @@ impl Answerer {
     }
 }
 
+fn begun_on(day: Date, errands: &[Errand]) -> u32 {
+    let begun = errands.iter().filter(|errand| errand.begun_on == Some(day)).count();
+    u32::try_from(begun).unwrap_or(u32::MAX)
+}
+
 struct AtTheShelf {
     setting: Answerer,
     tell: Box<dyn Fn(News) + Send>,
@@ -102,7 +105,6 @@ impl AtTheShelf {
         let mut seat = None;
         let mut seen = None;
         let mut looked: Option<Instant> = None;
-        let mut tidied: Option<Instant> = None;
         let is_due = |last: Option<Instant>, after: Duration| last.is_none_or(|last| last.elapsed() >= after);
         while !is_closed.load(Ordering::Relaxed) {
             if !self.setting.shelf.belongs_to(&self.setting.location.root) {
@@ -116,10 +118,6 @@ impl AtTheShelf {
                     continue;
                 }
                 self.cut_off_what_was_at_work();
-            }
-            if is_due(tidied, BETWEEN_TWO_TIDIES) {
-                tidied = Some(Instant::now());
-                let _ = self.setting.shelf.tidy();
             }
             let version = Some(self.setting.shelf.version());
             if version != seen || is_due(looked, BETWEEN_TWO_LOOKS) {
@@ -155,7 +153,7 @@ impl AtTheShelf {
     }
 
     fn look(&mut self) {
-        let Ok(errands) = self.setting.shelf.all() else { return };
+        let Ok(errands) = self.setting.shelf.tidy() else { return };
         let preferences = self.preferences();
         let agent = preferences.agent();
         let planned = Destination::of(agent, None, &preferences);
@@ -167,8 +165,7 @@ impl AtTheShelf {
         let is_exact = is_found || !planned.is_told_roughly(agent);
         let really = goes.clone();
         let today = (self.setting.clock)().date();
-        let used = errands.iter().filter(|errand| errand.begun_on == Some(today)).count();
-        let used = u32::try_from(used).unwrap_or(u32::MAX);
+        let used = begun_on(today, &errands);
         let most = goes.may_cost(agent).then(|| preferences.from_the_phone_a_day());
         let has_note = self.store().is_some_and(|store| !About::of(store).is_empty());
         let is_chosen = preferences.is_chosen();
@@ -207,36 +204,10 @@ impl AtTheShelf {
     }
 
     fn carry_out(&mut self, errand: &Errand) {
-        let (from, id) = (&errand.from, &errand.asked.id);
-        for card in errand.cards.iter().filter(|card| card.waits_to_be_carried_out()) {
-            let saved = match card.decision {
-                Some(true) => {
-                    let Some(store) = self.store() else { return };
-                    Some(card.save(store, Origin::of(IN_THE_CHAT).said_in(Some(id))))
-                }
-                _ => None,
-            };
-            let is_saved = matches!(saved, Some(Ok(())));
-            let _ = self.setting.shelf.change(from, id, |errand| {
-                let place = errand.cards.iter().position(|known| known.fingerprint == card.fingerprint);
-                let Some(place) = place else { return };
-                let (state, problem) = match saved {
-                    None => (CardState::Refused, String::new()),
-                    Some(Ok(())) => (CardState::Saved, String::new()),
-                    Some(Err(NotSaved::LooksDifferent(shown))) => {
-                        match errand.ask(card.changes.clone(), shown) {
-                            true => (CardState::Replaced, String::new()),
-                            false => (CardState::Failed, CHANGED_TOO_OFTEN.to_owned()),
-                        }
-                    }
-                    Some(Err(NotSaved::Problem(error))) => (CardState::Failed, error.to_string()),
-                };
-                (errand.cards[place].state, errand.cards[place].problem) = (state, problem);
-            });
-            if is_saved {
-                let (id, words) = (id.clone(), errand.asked.words.clone());
-                (self.tell)(News::Saved { id, words, shown: card.shown.clone() });
-            }
+        let (shelf, from, id) = (self.setting.shelf.clone(), &errand.from, &errand.asked.id);
+        let Some(store) = self.store() else { return };
+        for shown in shelf.carry_out(from, id, store).unwrap_or_default() {
+            (self.tell)(News::Saved { id: id.clone(), words: errand.asked.words.clone(), shown });
         }
     }
 

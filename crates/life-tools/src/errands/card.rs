@@ -48,7 +48,13 @@ impl Card {
     }
 
     pub fn waits_to_be_carried_out(&self) -> bool {
-        self.state == CardState::Open && self.decision.is_some()
+        self.state == CardState::Open && self.decision == Some(true)
+    }
+
+    pub fn refuse(&mut self) {
+        if self.state == CardState::Open {
+            (self.state, self.decision) = (CardState::Refused, Some(false));
+        }
     }
 
     pub fn save(&self, store: &mut Store, origin: Origin) -> Result<(), NotSaved> {

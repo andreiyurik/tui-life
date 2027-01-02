@@ -1,14 +1,16 @@
+use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp, Zoned};
 use life_core::{Change, Origin, Store, fields};
 use life_tools::before_and_after::BeforeAndAfter;
 use life_tools::describe::before_and_after;
 use life_tools::errands::card::{Card, NotSaved};
 use life_tools::errands::pocket::{Kept, Pocket};
-use life_tools::errands::shelf::Shelf;
+use life_tools::errands::shelf::{Errand, Shelf};
 use life_tools::errands::{
-    Asked, CardState, Carried, Decision, Hold, MOST_LETTERS, MOST_LINES, MOST_NAMED, MOST_WAITING, Stage,
-    Standing, is_an_id, new_id,
+    Answered, Asked, CardState, Carried, Decision, Hold, KEPT_FOR, MOST_LETTERS, MOST_LINES, MOST_NAMED,
+    MOST_WAITING, Stage, Standing, is_an_id, new_id,
 };
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicI64, Ordering};
 use tempfile::TempDir;
@@ -250,6 +252,87 @@ fn taking_back_a_request_that_waits_for_a_yes_refuses_its_cards() {
 }
 
 #[test]
+fn a_yes_that_did_not_leave_the_phone_is_taken_back_with_its_request() {
+    let pair = Pair::new();
+    let id = pair.ask("Pay the rent");
+    pair.talk();
+    pair.put_a_card(&id, 900);
+    pair.talk();
+    assert!(pair.pocket.decide(&id, &pair.card(&id), true, true).unwrap());
+    pair.pocket.take_back(&id).unwrap();
+    let carried = pair.pocket.carry(LAPTOP, Timestamp::now(), false).unwrap();
+    assert!(carried.decisions.iter().all(|decision| !decision.is_yes));
+    pair.talk();
+    assert_eq!(pair.decisions(&id), [Some(false)]);
+}
+
+#[test]
+fn taking_back_refuses_a_yes_the_laptop_has_and_a_card_the_phone_has_not_seen() {
+    let pair = Pair::new();
+    let (known, unseen) = (pair.ask("Pay the rent"), pair.ask("Pay for the phone"));
+    pair.talk();
+    pair.put_a_card(&known, 900);
+    pair.talk();
+    assert!(pair.pocket.decide(&known, &pair.card(&known), true, true).unwrap());
+    pair.talk();
+    assert_eq!(pair.decisions(&known), [Some(true)]);
+    pair.put_a_card(&unseen, 20);
+    for id in [&known, &unseen] {
+        pair.pocket.take_back(id).unwrap();
+    }
+    pair.talk();
+    for id in [&known, &unseen] {
+        assert_eq!(pair.decisions(id), [Some(false)]);
+        assert!(pair.kept(id).is_over() && !pair.kept(id).is_stopping);
+    }
+}
+
+#[test]
+fn a_request_thrown_away_too_late_comes_back_with_what_it_saved() {
+    let pair = Pair::new();
+    let id = pair.ask("Pay the rent");
+    pair.talk();
+    pair.put_a_card(&id, 900);
+    pair.talk();
+    pair.pocket.decide(&id, &pair.card(&id), true, true).unwrap();
+    pair.talk();
+    pair.shelf.change(PHONE, &id, |errand| errand.cards[0].state = CardState::Saved).unwrap();
+    pair.pocket.throw_away(&id).unwrap();
+    pair.talk();
+    assert!(!pair.kept(&id).is_thrown_away);
+}
+
+#[test]
+fn the_laptop_hears_that_a_request_it_has_is_too_old_or_became_a_task() {
+    let pair = Pair::new();
+    let id = pair.ask("Move the dentist");
+    pair.talk();
+    let in_a_week = Timestamp::now() + SignedDuration::from_hours(7 * 24 + 1);
+    let carried = pair.pocket.carry(LAPTOP, in_a_week, false).unwrap();
+    assert_eq!((carried.stop, carried.seen.len()), (vec![id.clone()], 1));
+    assert!(pair.pocket.begin_to_keep_as_a_task(&id, Some(LAPTOP), in_a_week).unwrap().is_some());
+    pair.pocket.throw_away(&id).unwrap();
+    assert!(pair.pocket.begin_to_keep_as_a_task(&id, Some(LAPTOP), in_a_week).unwrap().is_none());
+    pair.talk();
+    assert_eq!(pair.shelf.all().unwrap()[0].stage, Stage::Stopped);
+    assert!(pair.pocket.all().unwrap().is_empty());
+}
+
+#[test]
+fn two_taps_at_once_ask_again_only_once() {
+    for _ in 0..20 {
+        let pair = Pair::new();
+        let id = pair.ask("Move the dentist");
+        let taps: usize = std::thread::scope(|scope| {
+            let tap = || usize::from(pair.pocket.ask_again(&id, "").unwrap().is_some());
+            let taps: Vec<_> = (0..4).map(|_| scope.spawn(tap)).collect();
+            taps.into_iter().map(|tap| tap.join().unwrap()).sum()
+        });
+        assert_eq!((taps, pair.pocket.all().unwrap().len()), (1, 1));
+    }
+}
+
+#[test]
 fn a_request_given_to_one_laptop_is_not_given_to_another() {
     let pair = Pair::new();
     let id = pair.ask("Move the dentist");
@@ -286,7 +369,7 @@ fn words_kept_as_a_task_do_not_also_go_to_the_laptop() {
     assert_eq!(words.as_deref(), Some("Move the dentist"));
     pair.talk();
     assert!(pair.shelf.all().unwrap().is_empty());
-    pair.pocket.take_out(&id).unwrap();
+    pair.pocket.throw_away(&id).unwrap();
     assert!(pair.pocket.all().unwrap().is_empty());
 }
 
@@ -330,7 +413,7 @@ fn words_are_erased_after_a_week_and_the_phone_still_offers_its_own() {
     let shelf = pair.shelf.clone().with_clock(later);
     let id = pair.ask("Move the dentist");
     let unsent = pair.pocket.ask("Said without a laptop", "", Zoned::now()).unwrap();
-    pair.pocket.take_out(&unsent).unwrap();
+    pair.pocket.throw_away(&unsent).unwrap();
     pair.talk();
     DAYS_LATER.store(8, Ordering::SeqCst);
     shelf.tidy().unwrap();
@@ -386,79 +469,143 @@ impl Random {
     }
 }
 
+thread_local! {
+    static HOURS_LATER: Cell<i64> = const { Cell::new(0) };
+}
+
+fn in_the_world() -> Timestamp {
+    Timestamp::now() + SignedDuration::from_hours(HOURS_LATER.get())
+}
+
 struct World {
     pair: Pair,
     begun: BTreeMap<String, u32>,
     asked: Vec<String>,
     never_sent: BTreeSet<String>,
     yes: BTreeSet<String>,
-    saved: BTreeMap<String, u32>,
+    left_the_phone: BTreeSet<String>,
+    forbidden: BTreeSet<String>,
+    stopped_on_the_laptop: BTreeSet<String>,
+    kept_as_a_task: BTreeSet<String>,
+    saved: BTreeMap<String, String>,
+    seen_as_saved: BTreeSet<String>,
+    cut_while_saving: BTreeSet<String>,
     on_the_way: Vec<Carried>,
 }
 
 impl World {
-    fn work_on_the_laptop(&mut self, random: &mut Random) {
-        let Some(errand) = random.one_of(&self.pair.shelf.all().unwrap()) else { return };
-        let id = errand.asked.id.clone();
-        for card in errand.cards.iter().filter(|card| card.waits_to_be_carried_out()) {
-            let is_yes = card.decision == Some(true);
-            if is_yes {
-                let mut store = self.pair.store();
-                card.save(&mut store, Origin::of("test").said_in(Some(&id))).unwrap();
-                let times = store.changed_for(&id).len();
-                self.saved.insert(card.fingerprint.clone(), 1);
-                assert!(times <= errand.cards.len());
-                assert!(self.yes.contains(&card.fingerprint), "nobody said yes");
-            }
-            if random.below(3) == 0 {
-                return;
-            }
-            self.pair
-                .shelf
-                .change(PHONE, &id, |errand| {
-                    let known = errand.cards.iter_mut().find(|known| known.fingerprint == card.fingerprint);
-                    known.unwrap().state = if is_yes { CardState::Saved } else { CardState::Refused };
-                })
-                .unwrap();
+    fn new() -> Self {
+        HOURS_LATER.set(0);
+        let mut pair = Pair::new();
+        pair.shelf = pair.shelf.with_clock(in_the_world);
+        Self {
+            pair,
+            begun: BTreeMap::new(),
+            asked: Vec::new(),
+            never_sent: BTreeSet::new(),
+            yes: BTreeSet::new(),
+            left_the_phone: BTreeSet::new(),
+            forbidden: BTreeSet::new(),
+            stopped_on_the_laptop: BTreeSet::new(),
+            kept_as_a_task: BTreeSet::new(),
+            saved: BTreeMap::new(),
+            seen_as_saved: BTreeSet::new(),
+            cut_while_saving: BTreeSet::new(),
+            on_the_way: Vec::new(),
         }
+    }
+
+    fn may_still_be_done(&self, id: &str) -> bool {
+        let is_too_old =
+            self.pair.pocket.find(id).unwrap().is_some_and(|kept| kept.is_too_old(in_the_world()));
+        !is_too_old && !self.kept_as_a_task.contains(id) && !self.stopped_on_the_laptop.contains(id)
+    }
+
+    fn carry_out(&mut self, id: &str, is_cut_before_it_is_written: bool) {
+        let mut store = self.pair.store();
+        let before = store.changed_for(id).len();
+        let errand = self.pair.shelf.all().unwrap().into_iter().find(|errand| errand.asked.id == id).unwrap();
+        let waiting = errand.cards.iter().filter(|card| card.waits_to_be_carried_out());
+        let waiting: Vec<Card> = waiting.cloned().collect();
+        if is_cut_before_it_is_written {
+            for card in &waiting {
+                card.save(&mut store, Origin::of("test").said_in(Some(id))).unwrap();
+                self.cut_while_saving.insert(card.fingerprint.clone());
+            }
+        } else {
+            self.pair.shelf.carry_out(PHONE, id, &mut store).unwrap();
+        }
+        if store.changed_for(id).len() > before {
+            assert!(self.may_still_be_done(id), "saved for a request that was given up");
+        }
+        for card in waiting.iter().filter(|card| !store.answers_to(&card.fingerprint).is_empty()) {
+            assert!(self.yes.contains(&card.fingerprint), "nobody said yes");
+            assert!(!self.forbidden.contains(&card.fingerprint), "the yes never left the phone");
+            self.saved.insert(card.fingerprint.clone(), id.to_owned());
+        }
+    }
+
+    fn work_on_the_laptop(&mut self, random: &mut Random, may_be_cut: bool) {
+        let Some(errand) = random.one_of(&self.pair.shelf.tidy().unwrap()) else { return };
+        let id = errand.asked.id.clone();
+        self.carry_out(&id, may_be_cut && random.below(3) == 0);
+        let change = |change: fn(&mut Errand)| {
+            self.pair.shelf.change(PHONE, &id, change).unwrap().unwrap();
+        };
         match errand.stage {
             Stage::Waiting => {
-                *self.begun.entry(id.clone()).or_default() += 1;
-                self.pair.shelf.change(PHONE, &id, |errand| errand.stage = Stage::Working).unwrap();
+                if self.pair.shelf.begin(PHONE, &id).unwrap() {
+                    assert!(self.may_still_be_done(&id), "begun for a request that was given up");
+                    *self.begun.entry(id.clone()).or_default() += 1;
+                }
             }
-            Stage::Working if errand.is_stop_wanted => {
-                self.pair.shelf.change(PHONE, &id, |errand| errand.stage = Stage::Stopped).unwrap();
-            }
-            Stage::Working => match random.below(4) {
-                0 => self.pair.put_a_card(&id, random.below(1000) as u32 + 1),
-                1 => drop(self.pair.shelf.change(PHONE, &id, |errand| errand.stage = Stage::Done).unwrap()),
-                2 => drop(self.pair.shelf.change(PHONE, &id, |errand| errand.stage = Stage::CutOff).unwrap()),
-                _ => drop(self.pair.shelf.change(PHONE, &id, |errand| errand.text.push('a')).unwrap()),
+            Stage::Working if errand.is_stop_wanted => change(|errand| errand.stage = Stage::Stopped),
+            Stage::Working => match random.below(6) {
+                0..=2 => self.pair.put_a_card(&id, random.below(1000) as u32 + 1),
+                3 => change(|errand| errand.stage = Stage::Done),
+                4 => change(|errand| errand.stage = Stage::CutOff),
+                _ => change(|errand| errand.text.push('a')),
             },
             _ => {}
         }
     }
 
+    fn leave(&mut self, id: &str, kept: &Kept) {
+        if kept.is_undelivered() {
+            self.never_sent.insert(id.to_owned());
+        }
+        let on_the_phone =
+            kept.decisions.iter().filter(|(card, is_yes)| **is_yes && !self.left_the_phone.contains(*card));
+        self.forbidden.extend(on_the_phone.map(|(card, _)| card.clone()));
+    }
+
     fn act_on_the_phone(&mut self, random: &mut Random) {
         let Some(id) = random.one_of(&self.asked) else { return };
         let Some(kept) = self.pair.pocket.find(&id).unwrap() else { return };
-        match random.below(4) {
-            0 => {
-                if kept.is_undelivered() {
-                    self.never_sent.insert(id.clone());
-                }
+        match random.below(16) {
+            0 | 1 => {
+                self.leave(&id, &kept);
                 self.pair.pocket.take_back(&id).unwrap();
             }
-            1 if random.below(4) == 0 => {
-                if kept.is_undelivered() {
-                    self.never_sent.insert(id.clone());
-                }
+            2 if random.below(2) == 0 => {
+                self.leave(&id, &kept);
                 self.pair.pocket.throw_away(&id).unwrap();
+            }
+            3 => {
+                let words =
+                    self.pair.pocket.begin_to_keep_as_a_task(&id, Some(LAPTOP), in_the_world()).unwrap();
+                if words.is_some() {
+                    self.leave(&id, &kept);
+                    self.kept_as_a_task.insert(id.clone());
+                }
+                if words.is_some() && random.below(3) > 0 {
+                    self.pair.pocket.throw_away(&id).unwrap();
+                }
             }
             _ => {
                 let cards = kept.last.map(|last| last.cards).unwrap_or_default();
                 let Some(card) = random.one_of(&cards) else { return };
-                let (is_yes, saw_whole) = (random.below(2) == 0, random.below(4) > 0);
+                let (is_yes, saw_whole) = (random.below(3) > 0, random.below(4) > 0);
                 let is_taken = self.pair.pocket.decide(&id, &card.fingerprint, is_yes, saw_whole).unwrap();
                 if is_taken && is_yes {
                     assert!(saw_whole);
@@ -468,74 +615,107 @@ impl World {
         }
     }
 
+    fn carry(&mut self) -> Carried {
+        let carried = self.pair.pocket.carry(LAPTOP, in_the_world(), false).unwrap();
+        let yes = carried.decisions.iter().filter(|decision| decision.is_yes);
+        self.left_the_phone.extend(yes.map(|decision| decision.card.clone()));
+        carried
+    }
+
+    fn reach_the_laptop(&mut self, carried: &Carried) -> Vec<Answered> {
+        let refusals = self.pair.shelf.take(PHONE, carried).unwrap();
+        self.stopped_on_the_laptop.extend(carried.stop.iter().cloned());
+        refusals
+    }
+
+    fn reach_the_phone(&mut self, carried: &Carried, refusals: &[Answered]) {
+        let told = self.pair.shelf.told(PHONE, carried, refusals).unwrap();
+        self.pair.pocket.hear(LAPTOP, told).unwrap();
+        for kept in self.pair.pocket.all().unwrap().iter().filter(|kept| !kept.is_thrown_away) {
+            let cards = kept.last.iter().flat_map(|last| &last.cards);
+            let saved = cards.filter(|card| card.state == CardState::Saved);
+            self.seen_as_saved.extend(saved.map(|card| card.fingerprint.clone()));
+        }
+    }
+
     fn exchange(&mut self, random: &mut Random) {
-        let carried = self.pair.pocket.carry(LAPTOP, Timestamp::now(), false).unwrap();
+        let carried = self.carry();
         if random.below(3) == 0 {
             self.on_the_way.push(carried);
             return;
         }
-        let refusals = self.pair.shelf.take(PHONE, &carried).unwrap();
-        if random.below(3) == 0 {
-            return;
+        let refusals = self.reach_the_laptop(&carried);
+        if random.below(3) > 0 {
+            self.reach_the_phone(&carried, &refusals);
         }
-        let told = self.pair.shelf.told(PHONE, &carried, &refusals).unwrap();
-        self.pair.pocket.hear(LAPTOP, told).unwrap();
     }
 
-    fn deliver_late_or_twice(&mut self, random: &mut Random) {
-        if let Some(carried) = random.one_of(&self.on_the_way) {
-            self.pair.shelf.take(PHONE, &carried).unwrap();
+    fn settle(&mut self, random: &mut Random) {
+        for _ in 0..200 {
+            let carried = self.carry();
+            let refusals = self.reach_the_laptop(&carried);
+            self.reach_the_phone(&carried, &refusals);
+            self.work_on_the_laptop(random, false);
         }
+        let carried = self.carry();
+        let refusals = self.reach_the_laptop(&carried);
+        self.reach_the_phone(&carried, &refusals);
     }
 }
 
 #[test]
-fn both_sides_agree_after_any_order_of_losses_doubles_and_presses() {
-    for seed in 0..40 {
+fn both_sides_agree_after_any_order_of_losses_doubles_presses_and_days() {
+    let (mut saves, mut tasks, mut old) = (0, 0, 0);
+    for seed in 0..50 {
         let mut random = Random(seed * 7919 + 1);
-        let mut world = World {
-            pair: Pair::new(),
-            begun: BTreeMap::new(),
-            asked: Vec::new(),
-            never_sent: BTreeSet::new(),
-            yes: BTreeSet::new(),
-            saved: BTreeMap::new(),
-            on_the_way: Vec::new(),
-        };
-        for step in 0..150 {
-            match random.below(8) {
-                0 if world.asked.len() < 8 => {
-                    let id = world.pair.ask(&format!("Request {step}"));
-                    world.asked.push(id);
+        let mut world = World::new();
+        let days_pass = seed % 2 == 0;
+        for step in 0..200 {
+            match random.below(9) {
+                0 if world.asked.len() < 10 => {
+                    let words = format!("Request {step}");
+                    let said_at = in_the_world().to_zoned(TimeZone::UTC);
+                    world.asked.push(world.pair.pocket.ask(&words, "", said_at).unwrap());
                 }
                 0..=2 => world.exchange(&mut random),
-                3 => world.deliver_late_or_twice(&mut random),
+                3 => {
+                    if let Some(carried) = random.one_of(&world.on_the_way) {
+                        world.reach_the_laptop(&carried);
+                    }
+                }
                 4 | 5 => world.act_on_the_phone(&mut random),
-                _ => world.work_on_the_laptop(&mut random),
+                6 if days_pass => HOURS_LATER.set(HOURS_LATER.get() + random.below(24) as i64),
+                _ => world.work_on_the_laptop(&mut random, true),
             }
         }
-        for _ in 0..200 {
-            world.pair.talk();
-            world.work_on_the_laptop(&mut random);
-        }
-        world.pair.talk();
+        world.settle(&mut random);
+        let now = in_the_world();
         assert!(world.begun.values().all(|times| *times == 1), "seed {seed}: {:?}", world.begun);
         assert!(world.never_sent.iter().all(|id| !world.begun.contains_key(id)), "seed {seed}");
-        let shelf: BTreeMap<String, _> = world
-            .pair
-            .shelf
-            .all()
-            .unwrap()
-            .into_iter()
-            .map(|errand| (errand.asked.id.clone(), errand.answered()))
-            .collect();
+        let errands = world.pair.shelf.all().unwrap().into_iter();
+        let shelf: BTreeMap<String, _> =
+            errands.map(|errand| (errand.asked.id.clone(), errand.answered())).collect();
         for kept in world.pair.pocket.all().unwrap() {
             assert!(!kept.is_lost, "seed {seed}");
-            let last = kept.last.unwrap_or_else(|| panic!("seed {seed}: nothing was heard"));
-            assert_eq!(Some(&last), shelf.get(&kept.asked.id), "seed {seed}");
+            let is_old = now.duration_since(kept.asked.said_at.timestamp()) > KEPT_FOR;
+            old += u32::from(is_old);
+            if kept.is_undelivered() {
+                assert!(is_old || world.kept_as_a_task.contains(&kept.asked.id), "seed {seed}: {kept:?}");
+            } else if is_old {
+                assert!(kept.is_over(), "seed {seed}: {kept:?}");
+            } else {
+                assert_eq!(kept.last.as_ref(), shelf.get(&kept.asked.id), "seed {seed}");
+            }
         }
         let store = world.pair.store();
-        let saved: usize = shelf.keys().map(|id| store.changed_for(id).len()).sum();
+        let saved: usize = world.asked.iter().map(|id| store.changed_for(id).len()).sum();
         assert_eq!(saved, world.saved.len(), "seed {seed}: a card was saved twice");
+        if !days_pass {
+            let told = world.seen_as_saved.union(&world.cut_while_saving).cloned().collect::<BTreeSet<_>>();
+            let unseen = world.saved.keys().filter(|card| !told.contains(*card));
+            assert_eq!(unseen.count(), 0, "seed {seed}: something was saved and never told");
+        }
+        (saves, tasks) = (saves + saved, tasks + world.kept_as_a_task.len());
     }
+    assert!(saves > 15 && tasks > 15 && old > 15, "{saves} {tasks} {old}");
 }

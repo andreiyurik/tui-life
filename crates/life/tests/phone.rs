@@ -183,8 +183,7 @@ fn assert_same_data(desk: &Desk, phone: &Phone) {
 fn a_request_lies_beside_the_state_of_the_laptop_until_the_phone_is_forgotten() {
     let (desk, phone) = (Desk::new(), Phone::named("phone-one"));
     let _staying = joined(&desk, &phone);
-    let state = phone.folder.path().join("state").to_str().unwrap().to_owned();
-    let assistant = Assistant::of(phone.life.clone(), phone.link.clone(), state);
+    let assistant = Assistant::of(phone.life.clone(), phone.link.clone());
     let moment =
         Moment { day: *TODAY, minute: 600, zone: "Europe/London".to_owned(), minutes_from_greenwich: 0 };
     assistant.ask("Move the dentist to Friday".to_owned(), String::new(), moment).unwrap();

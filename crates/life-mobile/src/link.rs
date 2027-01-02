@@ -2,6 +2,7 @@ use crate::life::THIS;
 use crate::panel::count;
 use jiff::Timestamp;
 use life_sync::{Code, Company, Device, Error, Home, OpenPost, Post, Reach, Refusal, State, ago};
+use life_tools::errands::pocket::Pocket;
 use std::collections::BTreeSet;
 use std::fmt;
 use std::path::PathBuf;
@@ -114,15 +115,17 @@ impl Met {
 pub struct Link {
     home: Home,
     reach: Reach,
+    pub(crate) pocket: Pocket,
     one_at_a_time: Mutex<()>,
     shared: Mutex<Weak<OpenPost>>,
 }
 
 impl Link {
     pub fn reaching(reach: Reach, folder: String, device: String, state: String) -> Arc<Self> {
-        let state = State::in_folder(PathBuf::from(state).join("sync"));
-        let home = Home::new(folder, &device, state);
-        Arc::new(Self { home, reach, one_at_a_time: Mutex::default(), shared: Mutex::default() })
+        let state = PathBuf::from(state);
+        let pocket = Pocket::in_folder(state.join("errands"));
+        let home = Home::new(folder, &device, State::in_folder(state.join("sync")));
+        Arc::new(Self { home, reach, pocket, one_at_a_time: Mutex::default(), shared: Mutex::default() })
     }
 
     pub(crate) fn device(&self) -> Result<Option<Device>, LinkError> {
