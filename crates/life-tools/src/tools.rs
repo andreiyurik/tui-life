@@ -31,6 +31,7 @@ const WINDOW_IS_GONE: &str =
 const NOT_WANTED_ANY_MORE: &str =
     "The person stopped this request or it is over. Nothing was saved, and nothing more will be.";
 
+const WAITS_ON_THE_PHONE: &str = "Nothing is saved yet. The person sees this on their phone and answers there, maybe later. Do not wait, do not send it again and do not say it is saved";
 const MOST_CALLS_KEPT: usize = 200;
 const SENT_BEFORE: &str = "This request was sent before and is saved once. Its receipt:";
 
@@ -38,12 +39,13 @@ pub struct Tools {
     location: Result<Location, String>,
     person: Option<Box<dyn Person>>,
     asks_always: Condition,
-    clock: fn() -> Zoned,
+    clock: Clock,
     store: Mutex<Option<Store>>,
     makes_no_folder: bool,
     saved_calls: Mutex<VecDeque<(String, SavedCall)>>,
 }
 
+type Clock = Box<dyn Fn() -> Zoned + Send + Sync>;
 type Condition = Box<dyn Fn() -> bool + Send + Sync>;
 type SavedCall = Arc<Mutex<Option<String>>>;
 
@@ -223,7 +225,7 @@ impl Tools {
             location,
             person: None,
             asks_always: Box::new(|| false),
-            clock: Zoned::now,
+            clock: Box::new(Zoned::now),
             store: Mutex::default(),
             makes_no_folder: false,
             saved_calls: Mutex::default(),
@@ -238,8 +240,8 @@ impl Tools {
         Self { person: Some(Box::new(person)), ..self }
     }
 
-    pub fn with_clock(self, clock: fn() -> Zoned) -> Self {
-        Self { clock, ..self }
+    pub fn with_clock(self, clock: impl Fn() -> Zoned + Send + Sync + 'static) -> Self {
+        Self { clock: Box::new(clock), ..self }
     }
 
     pub fn only_in_a_folder_that_exists(self) -> Self {
@@ -450,6 +452,7 @@ impl Tools {
         match person.opens(&said, view).map_err(window_is_gone)? {
             Answer::Saved(_) => Ok(format!("The person sees {page} now.")),
             Answer::Refused(why) | Answer::Failed(why) => Err(format!("Not opened. {why}")),
+            Answer::Waits => Err("Not opened.".to_owned()),
         }
     }
 
@@ -536,6 +539,7 @@ impl Tools {
             }
             Answer::Refused(said) => Err(format!("The person refused, nothing was saved. They say: {said}")),
             Answer::Failed(problem) => Err(format!("Nothing was saved: {problem}")),
+            Answer::Waits => Ok(format!("{WAITS_ON_THE_PHONE}:\n- {}", told.join("\n- "))),
         }
     }
 
