@@ -43,6 +43,7 @@ pub struct Tools {
     store: Mutex<Option<Store>>,
     makes_no_folder: bool,
     saved_calls: Mutex<VecDeque<(String, SavedCall)>>,
+    saving: Mutex<()>,
 }
 
 type Clock = Box<dyn Fn() -> Zoned + Send + Sync>;
@@ -229,6 +230,7 @@ impl Tools {
             store: Mutex::default(),
             makes_no_folder: false,
             saved_calls: Mutex::default(),
+            saving: Mutex::default(),
         }
     }
 
@@ -526,8 +528,12 @@ impl Tools {
         };
         self.must_be_wanted(client).map_err(|error| error.to_string())?;
         let changes = one_star_a_day(store, changes, day);
-        if !(self.asks_always)() && !needs_consent(&changes, store) {
-            return self.commit(store, client, changes);
+        {
+            let _one_by_one = self.saving.lock().unwrap_or_else(PoisonError::into_inner);
+            store.refresh().map_err(|error| error.to_string())?;
+            if !(self.asks_always)() && !needs_consent(&changes, store, client.said) {
+                return self.commit(store, client, changes);
+            }
         }
         let shown = before_and_after(&changes, store);
         let told: Vec<String> = shown.iter().map(BeforeAndAfter::for_an_assistant).collect();

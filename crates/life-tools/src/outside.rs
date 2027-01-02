@@ -101,7 +101,7 @@ pub fn waits_instead(
     never_from_an_assistant(changes)?;
     let today = now.to_zoned(jiff::tz::TimeZone::system()).date();
     let all = one_star_a_day(store, changes.to_vec(), today);
-    if !asks_always && !needs_consent(&all, store) {
+    if !asks_always && !needs_consent(&all, store, client.said) {
         return Ok(None);
     }
     let Client { name: by, call, .. } = client;

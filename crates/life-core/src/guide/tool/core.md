@@ -25,7 +25,7 @@ Life holds one person's day, goals, habits, health, money, library and weekly re
   `coffee 4.50 usd #food`
 - `change` edits records by ref: `day` moves a task, `state` `done` finishes it, `null` clears a field. `schema` names the fields of a kind.
 - Put everything that belongs together into one call, so the person confirms once.
-- Do what was asked right away, without asking for permission in words. Small changes are saved at once. Money, goals, deletions, rewritten text and more than 12 changes wait until the person says yes in Life. The answer tells you which of both happened.
+- Do what was asked right away, without asking for permission in words. Small changes are saved at once. Money, goals, deletions, rewritten text, a library item with a link and more than 12 changes of one request wait until the person says yes in Life. The answer tells you which of both happened.
 - "Waits for the person" means nothing is saved yet: say so, and do not send it again.
 - If the person refused, read what they said and offer a better version. Never send the same change again.
 - `undo` takes back a change of your own while it is the last one, or your request that still waits. Never one of the person.

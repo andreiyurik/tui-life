@@ -1,7 +1,7 @@
 use life_agent::desk::{Desk, Note};
 use life_agent::on_this_computer::OnThisComputer;
 use life_core::location::{Location, locked};
-use life_core::{Author, Change, Store, fields};
+use life_core::{Author, Change, Origin, Store, fields};
 use life_tools::person::Answer;
 use life_tools::tools::Tools;
 use serde_json::{Value, json};
@@ -195,4 +195,61 @@ fn a_window_that_closed_saves_nothing_more() {
     let problem = tools.call("add", &add("Buy milk")).unwrap_err();
     assert!(problem.contains("is gone, and without it nothing is saved"), "{problem}");
     assert_eq!(open(folder.path()).records("entry").count(), 0);
+}
+
+fn tasks(call: usize, count: usize) -> Value {
+    let lines: Vec<String> = (0..count).map(|number| format!("Call number {call} task {number}")).collect();
+    json!({ "lines": lines })
+}
+
+#[test]
+fn many_small_changes_wait_for_a_yes_however_they_are_split_into_calls() {
+    let folder = TempDir::new().unwrap();
+    let (desk, _notes) = desk();
+    let in_two_sessions = [tools(folder.path(), &desk), tools(folder.path(), &desk)];
+    desk.work_for(Some("one"));
+    let count = || open(folder.path()).records("entry").count();
+    in_two_sessions[0].call("add", &tasks(1, 6)).unwrap();
+    in_two_sessions[1].call("add", &tasks(2, 6)).unwrap();
+    assert!(in_two_sessions[0].call("add", &tasks(3, 1)).unwrap_err().contains("refused"));
+    assert!(in_two_sessions[1].call("add", &tasks(4, 1)).unwrap_err().contains("refused"));
+    assert_eq!(count(), 12);
+    desk.work_for(Some("two"));
+    in_two_sessions[0].call("add", &tasks(5, 12)).unwrap();
+    assert_eq!(count(), 24);
+}
+
+#[test]
+fn what_the_person_agreed_to_or_was_taken_back_leaves_room_for_small_changes() {
+    let folder = TempDir::new().unwrap();
+    let (desk, _notes) = desk();
+    let tools = tools(folder.path(), &desk);
+    desk.work_for(Some("one"));
+    let create =
+        |text: String| Change::create("entry", fields! { "type": "task", "state": "open", "text": text });
+    let approved = Origin::of("the assistant in Life").approved().said_in(Some("one"));
+    let notes = (0..20).map(|number| create(format!("Note {number}"))).collect();
+    open(folder.path()).commit_from(Author::Llm, Some(approved), |_| Ok(notes)).unwrap();
+    let by_hand = Origin::default().said_in(Some("one"));
+    let notes = (0..20).map(|number| create(format!("Own note {number}"))).collect();
+    open(folder.path()).commit_from(Author::Me, Some(by_hand), |_| Ok(notes)).unwrap();
+    tools.call("add", &tasks(1, 12)).unwrap();
+    tools.call("undo", &json!({})).unwrap();
+    tools.call("add", &tasks(2, 12)).unwrap();
+    tools.call("add", &tasks(3, 1)).unwrap_err();
+}
+
+#[test]
+fn calls_at_the_same_moment_share_one_count() {
+    let folder = TempDir::new().unwrap();
+    let (desk, _notes) = desk();
+    let tools = tools(folder.path(), &desk);
+    desk.work_for(Some("one"));
+    thread::scope(|scope| {
+        for call in 0..8 {
+            let tools = &tools;
+            scope.spawn(move || tools.call("add", &tasks(call, 5)));
+        }
+    });
+    assert_eq!(open(folder.path()).records("entry").count(), 10);
 }
