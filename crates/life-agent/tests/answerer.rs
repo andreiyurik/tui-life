@@ -1,11 +1,12 @@
-use jiff::{SignedDuration, Zoned};
+use jiff::{SignedDuration, Timestamp, Zoned};
 use life_agent::agent::{Agent, ToolServer};
-use life_agent::answerer::{Answerer, News, Staying};
+use life_agent::answerer::{Answerer, Connects, News, Staying};
 use life_agent::on_this_computer::OnThisComputer;
 use life_agent::preferences::Preferences;
 use life_agent::session::Link;
-use life_core::Store;
 use life_core::location::Location;
+use life_core::{Change, Store, fields};
+use life_tools::describe::before_and_after;
 use life_tools::errands::shelf::{Errand, Shelf};
 use life_tools::errands::{Agreed, Asked, CardState, Carried, Decision, Hold, Stage, new_id};
 use life_tools::tools::Tools;
@@ -140,11 +141,16 @@ impl Laptop {
     }
 
     fn open(&self) -> Staying {
-        let (script, heard, news) = (self.script, self.heard.clone(), self.news.clone());
+        let (script, heard) = (self.script, self.heard.clone());
+        self.open_with(Arc::new(move |_, server| {
+            Ok((stand_in(server, script, heard.clone()), json!({ "cwd": "/" })))
+        }))
+    }
+
+    fn open_with(&self, connect: Connects) -> Staying {
+        let news = self.news.clone();
         let answerer = Answerer {
-            connect: Arc::new(move |_, server| {
-                Ok((stand_in(server, script, heard.clone()), json!({ "cwd": "/" })))
-            }),
+            connect,
             shelf: self.shelf(),
             folder: self.state(),
             location: Location { root: self.root(), device: "laptop".to_owned() },
@@ -192,6 +198,42 @@ impl Laptop {
     fn decide(&self, id: &str, card: &str, is_yes: bool) {
         let decision = Decision { id: id.to_owned(), card: card.to_owned(), is_yes, saw_whole: true };
         self.take(&Carried { decisions: vec![decision], ..Carried::default() });
+    }
+
+    fn ask_days_ago(&self, said: i64, came: fn() -> Timestamp) -> String {
+        let asked = Asked {
+            id: new_id(),
+            words: "Pay for coffee".to_owned(),
+            said_at: Zoned::now().checked_sub(SignedDuration::from_hours(24 * said)).unwrap(),
+            goes: GOES.to_owned(),
+        };
+        let id = asked.id.clone();
+        let carried = Carried { asked: vec![asked], ..Carried::default() };
+        assert!(self.shelf().with_clock(came).take(PHONE, &carried).unwrap().is_empty());
+        id
+    }
+
+    fn put_a_card(&self, id: &str) -> String {
+        let payment = fields! {
+            "type": "expense", "text": "Coffee", "amount": "4.50", "currency": "USD", "category": "food",
+            "day": "2027-01-02"
+        };
+        let changes = vec![Change::create("transaction", payment)];
+        let shown = before_and_after(&changes, &self.store());
+        let put = self.shelf().change(PHONE, id, |errand| {
+            assert!(errand.ask(changes, shown));
+            errand.stage = Stage::Done;
+            errand.cards[0].fingerprint.clone()
+        });
+        put.unwrap().unwrap()
+    }
+
+    fn limit_to_five(&self) {
+        let mut preferences = Preferences::load(&self.state());
+        while preferences.from_the_phone_a_day() != 5 {
+            preferences.take_the_next_limit_a_day();
+        }
+        preferences.save(&self.state()).unwrap();
     }
 
     fn prompts(&self) -> Vec<String> {
@@ -302,10 +344,8 @@ fn the_limit_of_the_day_holds_the_rest_until_it_is_raised() {
     let laptop = Laptop::new(|_, voice| voice.say("Hello"));
     let mut preferences = Preferences::load(&laptop.state());
     assert_eq!(preferences.from_the_phone_a_day(), 20);
-    while preferences.from_the_phone_a_day() != 5 {
-        preferences.take_the_next_limit_a_day();
-    }
-    preferences.save(&laptop.state()).unwrap();
+    laptop.limit_to_five();
+    preferences = Preferences::load(&laptop.state());
     let _open = laptop.open();
     let ids: Vec<String> = (0..6).map(|place| laptop.ask(&format!("Request {place}"))).collect();
     let held = ids.iter().filter(|id| {
@@ -401,4 +441,42 @@ fn the_window_hears_what_is_done_for_the_phone() {
     sleep(Duration::from_millis(100));
     let news = laptop.news.lock().unwrap();
     assert!(matches!(&news[..], [News::Began { .. }, News::Saved { .. }, News::Ended { .. }]), "{news:?}");
+}
+
+fn three_days_ago() -> Timestamp {
+    Timestamp::now() - SignedDuration::from_hours(72)
+}
+
+#[test]
+fn words_older_than_a_week_are_not_done_even_when_they_came_later() {
+    let laptop = Laptop::new(adds_a_task);
+    let id = laptop.ask_days_ago(8, three_days_ago);
+    let _open = laptop.open();
+    laptop.wait_for(&id, Stage::Gone);
+    assert!(laptop.prompts().is_empty() && laptop.store().records("entry").count() == 0);
+}
+
+#[test]
+fn a_yes_that_waited_longer_than_a_week_saves_nothing_and_says_so() {
+    let laptop = Laptop::new(pays);
+    let id = laptop.ask_days_ago(8, three_days_ago);
+    let card = laptop.put_a_card(&id);
+    laptop.shelf().change(PHONE, &id, |errand| errand.cards[0].decision = Some(true)).unwrap();
+    laptop.decide(&id, &card, true);
+    let _open = laptop.open();
+    let errand = laptop.wait_for(&id, Stage::Gone);
+    assert!(errand.problem.contains("yes"), "{errand:?}");
+    assert_eq!(laptop.store().records("transaction").count(), 0);
+}
+
+#[test]
+fn a_request_taken_back_after_the_yes_saves_nothing_when_life_opens() {
+    let laptop = Laptop::new(pays);
+    let id = laptop.ask("Coffee");
+    let card = laptop.put_a_card(&id);
+    laptop.decide(&id, &card, true);
+    laptop.take(&Carried { stop: vec![id.clone()], ..Carried::default() });
+    let _open = laptop.open();
+    laptop.wait(&id, "the refusal", |errand| errand.cards[0].state == CardState::Refused);
+    assert_eq!(laptop.store().records("transaction").count(), 0);
 }

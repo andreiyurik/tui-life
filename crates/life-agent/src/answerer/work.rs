@@ -42,14 +42,7 @@ pub(super) struct Work {
 impl AtTheShelf {
     pub(super) fn begin(&mut self, errand: &Errand, agent: Agent, preferences: &Preferences) {
         let (from, id, words) = (&errand.from, &errand.asked.id, &errand.asked.words);
-        let is_begun = self.setting.shelf.change(from, id, |errand| {
-            let may_begin = errand.stage == Stage::Waiting;
-            if may_begin {
-                errand.stage = Stage::Working;
-            }
-            may_begin
-        });
-        if !matches!(is_begun, Ok(Some(true))) {
+        if !self.setting.shelf.begin(from, id).unwrap_or_default() {
             return;
         }
         (self.tell)(News::Began { id: id.clone(), words: words.clone() });
@@ -223,7 +216,7 @@ impl AtTheShelf {
             self.found_to_go = Some((planned, really));
         }
         if !is_agreed {
-            return self.wait_for_the_person_to_agree();
+            return self.put_it_back();
         }
         let with = agent.hears_as(models);
         let before = with.as_deref().and_then(|with| what_was_said(&all, errand, with));
@@ -241,7 +234,7 @@ impl AtTheShelf {
         }
     }
 
-    fn wait_for_the_person_to_agree(&mut self) {
+    fn put_it_back(&mut self) {
         let Some(Work { from, id, .. }) = self.work.take() else { return };
         self.number += 1;
         let _ = self.setting.shelf.change(&from, &id, |errand| errand.stage = Stage::Waiting);

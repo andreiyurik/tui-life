@@ -2,7 +2,7 @@ use super::{
     Agreed, Answered, Asked, CardState, Carried, Decision, Hold, KEPT_FOR, MOST_IN_ONE_TALK, MOST_NAMED,
     Stage, Standing, Told, is_an_id, is_too_long, new_id,
 };
-use jiff::{Timestamp, Zoned};
+use jiff::{SignedDuration, Timestamp, Zoned};
 use life_core::location::{locked, private_folder, read_private, remove_if_there, write_private};
 use life_core::{Error, Result};
 use serde::{Deserialize, Serialize};
@@ -13,6 +13,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+const A_STOP_IS_KEPT_FOR: SignedDuration = SignedDuration::from_hours(8 * 24);
 const LOCK: &str = ".lock";
 const STANDING: &str = ".standing";
 const ENDING: &str = ".json";
@@ -84,8 +85,23 @@ impl Kept {
         !self.is_over() && self.has_lasted(now)
     }
 
+    fn age(&self, now: Timestamp) -> SignedDuration {
+        now.duration_since(self.asked.said_at.timestamp())
+    }
+
     fn has_lasted(&self, now: Timestamp) -> bool {
-        now.duration_since(self.asked.said_at.timestamp()) > KEPT_FOR
+        self.age(now) > KEPT_FOR
+    }
+
+    fn is_given_up(&self, now: Timestamp) -> bool {
+        self.is_stopping || self.is_becoming_a_task || self.has_lasted(now)
+    }
+
+    fn saved(&self) -> usize {
+        self.last.as_ref().map_or(0, |last| {
+            let cards = last.cards.iter().filter(|card| card.state == CardState::Saved);
+            last.saved.len() + last.facts.len() + cards.count()
+        })
     }
 
     pub fn is_left_with_another(&self, laptop: Option<&str>) -> bool {
@@ -103,7 +119,7 @@ impl Kept {
     fn refuse_what_is_open(&mut self) {
         let cards = self.last.iter().flat_map(|last| &last.cards);
         for card in cards.filter(|card| card.state == CardState::Open) {
-            self.decisions.entry(card.fingerprint.clone()).or_insert(false);
+            self.decisions.insert(card.fingerprint.clone(), false);
         }
     }
 
@@ -128,8 +144,10 @@ impl Kept {
             let mut open = answered.cards.iter().filter(|card| card.state == CardState::Open);
             open.any(|card| card.fingerprint == *fingerprint)
         });
-        self.is_stopping &= !answered.stage.is_over();
+        let saved_before = self.saved();
         self.last = Some(answered);
+        self.is_stopping &= !self.is_over();
+        self.is_thrown_away &= self.saved() <= saved_before;
     }
 }
 
@@ -195,6 +213,10 @@ impl Pocket {
             return Err(Error::invalid("Too long for one request. Say it in parts"));
         }
         let _lock = self.lock()?;
+        self.write_anew(words, goes, said_at)
+    }
+
+    fn write_anew(&self, words: &str, goes: &str, said_at: Zoned) -> Result<String> {
         let asked = Asked { id: new_id(), words: words.to_owned(), said_at, goes: goes.to_owned() };
         self.write(&Kept::new(asked.clone()))?;
         self.has_news_for_the_laptop();
@@ -241,8 +263,9 @@ impl Pocket {
     }
 
     pub fn ask_again(&self, id: &str, goes: &str) -> Result<Option<String>> {
+        let _lock = self.lock()?;
         let Some(kept) = self.find(id)? else { return Ok(None) };
-        let again = self.ask(&kept.asked.words, goes, kept.asked.said_at)?;
+        let again = self.write_anew(&kept.asked.words, goes, kept.asked.said_at)?;
         self.remove(id)?;
         Ok(Some(again))
     }
@@ -254,17 +277,18 @@ impl Pocket {
         now: Timestamp,
     ) -> Result<Option<String>> {
         let kept = self.change(id, |kept| {
-            kept.is_becoming_a_task |= kept.may_be_kept_as_a_task(laptop, now);
+            kept.is_becoming_a_task |= !kept.is_thrown_away && kept.may_be_kept_as_a_task(laptop, now);
         })?;
         Ok(kept.filter(|kept| kept.is_becoming_a_task).map(|kept| kept.asked.words))
     }
 
-    pub fn take_out(&self, id: &str) -> Result<()> {
+    pub fn lose_what_was_never_answered(&self) -> Result<()> {
         let _lock = self.lock()?;
-        match is_an_id(id) {
-            true => self.remove(id),
-            false => Ok(()),
+        for mut kept in self.all()?.into_iter().filter(|kept| !kept.is_undelivered() && kept.last.is_none()) {
+            kept.is_lost = true;
+            self.write(&kept)?;
         }
+        Ok(())
     }
 
     pub fn take_back(&self, id: &str) -> Result<()> {
@@ -281,8 +305,9 @@ impl Pocket {
         if kept.is_undelivered() || (is_thrown_away && (kept.is_over() || kept.is_lost)) {
             return self.remove(id);
         }
-        kept.is_stopping = !kept.stage().is_some_and(Stage::is_over);
+        kept.is_stopping = !kept.is_over();
         kept.is_thrown_away = is_thrown_away;
+        kept.is_becoming_a_task = false;
         kept.refuse_what_is_open();
         self.has_news_for_the_laptop();
         self.write(&kept)
@@ -296,13 +321,14 @@ impl Pocket {
         for (place, mut kept) in all.into_iter().enumerate() {
             let id = kept.asked.id.clone();
             let is_elsewhere = kept.may_be_with.as_deref().is_some_and(|known| known != laptop);
-            if is_elsewhere || kept.is_lost || kept.is_becoming_a_task || kept.has_lasted(now) {
+            let is_given_up = kept.is_given_up(now);
+            if is_elsewhere || kept.is_lost || (is_given_up && kept.is_undelivered()) {
                 continue;
             }
-            if place < first_named && kept.is_over() {
+            if kept.is_over() && (place < first_named || kept.has_lasted(now)) {
                 continue;
             }
-            if kept.is_stopping && carried.stop.len() < MOST_IN_ONE_TALK {
+            if is_given_up && !kept.is_over() && carried.stop.len() < MOST_IN_ONE_TALK {
                 carried.stop.push(id.clone());
             }
             if kept.was_refused_at_the_door() {
@@ -310,12 +336,15 @@ impl Pocket {
             }
             if let Some(last) = &kept.last {
                 carried.seen.insert(id.clone(), last.revision);
-            } else if !kept.is_stopping && carried.asked.len() < MOST_IN_ONE_TALK {
+            } else if !is_given_up && carried.asked.len() < MOST_IN_ONE_TALK {
                 carried.asked.push(kept.asked.clone());
                 if kept.may_be_with.is_none() {
                     kept.may_be_with = Some(laptop.to_owned());
                     self.write(&kept)?;
                 }
+            }
+            if is_given_up {
+                continue;
             }
             let decided = kept.decisions.iter();
             carried.decisions.extend(decided.map(|(card, is_yes)| Decision {
@@ -342,7 +371,7 @@ impl Pocket {
         for answered in told.answers {
             let Some(mut kept) = self.find(&answered.id)?.filter(is_from) else { continue };
             kept.hear(answered);
-            if kept.is_thrown_away && kept.stage().is_some_and(Stage::is_over) {
+            if kept.is_thrown_away && kept.is_over() {
                 self.remove(&kept.asked.id)?;
             } else {
                 self.write(&kept)?;
@@ -366,7 +395,7 @@ impl Pocket {
     pub fn tidy(&self, now: Timestamp) -> Result<()> {
         let _lock = self.lock()?;
         for kept in self.all()?.iter().filter(|kept| kept.has_lasted(now)) {
-            if kept.is_over() || kept.is_thrown_away {
+            if kept.is_over() || (kept.is_thrown_away && kept.age(now) > A_STOP_IS_KEPT_FOR) {
                 self.remove(&kept.asked.id)?;
             }
         }

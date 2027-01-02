@@ -73,8 +73,8 @@ impl Hand {
         let phone = Phone::new();
         let state = phone.state().to_str().unwrap().to_owned();
         let folder = phone.folder.path().to_str().unwrap().to_owned();
-        let link = Link::reaching(Reach::Nearby, folder, DEVICE.to_owned(), state.clone());
-        let assistant = Assistant::of(phone.life.clone(), link.clone(), state);
+        let link = Link::reaching(Reach::Nearby, folder, DEVICE.to_owned(), state);
+        let assistant = Assistant::of(phone.life.clone(), link.clone());
         Self { phone, link, assistant }
     }
 
@@ -83,6 +83,14 @@ impl Hand {
         let invited = laptop.state().invite().unwrap().unwrap();
         assert_eq!(hand.link.join(invited.code.to_string()).unwrap().unwrap().trouble, None);
         hand
+    }
+
+    fn join(&self, laptop: &Laptop) {
+        let invited = laptop.state().invite().unwrap().unwrap();
+        let began = Instant::now();
+        while let Err(problem) = self.link.join(invited.code.to_string()) {
+            assert!(matches!(problem, LinkError::Broken { .. }) && began.elapsed() < Duration::from_secs(10));
+        }
     }
 
     fn ask(&self, words: &str) -> String {
@@ -251,11 +259,7 @@ fn words_of_another_laptop_or_of_last_week_are_offered_and_never_dropped() {
     assert_eq!(line.state, RequestState::LeftWithAnotherLaptop);
     assert!(line.may_ask_again && line.may_keep_as_task);
     let other = Laptop::stays();
-    let invited = other.state().invite().unwrap().unwrap();
-    let began = Instant::now();
-    while let Err(problem) = hand.link.join(invited.code.to_string()) {
-        assert!(matches!(problem, LinkError::Broken { .. }) && began.elapsed() < Duration::from_secs(10));
-    }
+    hand.join(&other);
     hand.talk();
     assert!(other.shelf().all().unwrap().is_empty());
     let again = hand.assistant.ask_again(id).unwrap();

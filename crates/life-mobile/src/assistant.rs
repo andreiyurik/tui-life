@@ -11,7 +11,6 @@ use life_tools::before_and_after::{self as shown, BeforeAndAfter, answers_to, qu
 use life_tools::describe::before_and_after;
 use life_tools::errands::pocket::{Kept, Pocket};
 use life_tools::errands::{self, Answered as Told, Hold, Stage};
-use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -184,9 +183,9 @@ impl Assistant {
         let standing = laptop.and_then(|laptop| self.pocket.standing(laptop)).unwrap_or_default();
         let last = kept.last.as_ref();
         match kept.stage() {
-            _ if kept.is_lost => RequestState::Lost,
             _ if kept.is_too_old(now) => RequestState::TooOld,
             _ if kept.is_left_with_another(laptop) => RequestState::LeftWithAnotherLaptop,
+            _ if kept.is_lost => RequestState::Lost,
             _ if kept.waits_for_a_yes() => RequestState::WaitsForYourYes,
             _ if kept.is_stopping => RequestState::Stopping,
             None => RequestState::WaitsForTheLaptop,
@@ -273,8 +272,8 @@ impl Assistant {
 #[uniffi::export]
 impl Assistant {
     #[uniffi::constructor]
-    pub fn of(life: Arc<Life>, link: Arc<Link>, state: String) -> Arc<Self> {
-        let pocket = Pocket::in_folder(PathBuf::from(state).join("errands"));
+    pub fn of(life: Arc<Life>, link: Arc<Link>) -> Arc<Self> {
+        let pocket = link.pocket.clone();
         Arc::new(Self { life, link, pocket, held: Mutex::default(), times_left: AtomicU64::new(0) })
     }
 
@@ -376,7 +375,7 @@ impl Assistant {
         let task =
             |line: &str| Change::create("entry", fields! { "type": "task", "text": line, "state": "open" });
         let said = desk.save_for(Some(&id), lines.map(task).collect(), KEPT_AS_A_TASK.to_owned())?;
-        self.pocket.take_out(&id)?;
+        self.pocket.throw_away(&id)?;
         Ok(said)
     }
 
