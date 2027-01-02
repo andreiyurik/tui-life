@@ -27,6 +27,7 @@ const GLANCE: Duration = Duration::from_millis(250);
 const BETWEEN_TWO_LOOKS: Duration = Duration::from_secs(2);
 const LONGEST_GOODBYE: Duration = Duration::from_secs(2);
 const CUT_OFF: &str = "Life was closed on the laptop before this was finished";
+const LETTERS_OF_A_PROBLEM: usize = 1_000;
 const DONE_ONCE_BEFORE: &str = "The laptop did this once before, but its answer was lost";
 const SOME_OF_IT_WAS_SAVED: &str = "Something of it was saved";
 
@@ -234,7 +235,7 @@ impl AtTheShelf {
             };
             match errand.stage {
                 Stage::Stopped => errand.refuse_what_is_open(),
-                _ => problem.clone_into(&mut errand.problem),
+                _ => errand.problem = problem.chars().take(LETTERS_OF_A_PROBLEM).collect(),
             }
             let is_shown = !errand.saved.is_empty()
                 || !errand.facts.is_empty()

@@ -534,3 +534,12 @@ fn a_model_found_to_cost_money_keeps_to_the_limit_from_its_first_request() {
     laptop.wait(&id, "the limit", |errand| errand.hold == Some(Hold::LimitOfTheDay));
     assert!(laptop.prompts().is_empty());
 }
+
+#[test]
+fn a_very_long_problem_is_shortened() {
+    let laptop = Laptop::new(adds_a_task);
+    let _open = laptop.open_with(Arc::new(|_, _| Err("no ".repeat(100_000))));
+    let id = laptop.ask("Call Anna");
+    let errand = laptop.wait_for(&id, Stage::Failed);
+    assert!(errand.problem.starts_with("no no") && errand.problem.len() < 5_000);
+}
