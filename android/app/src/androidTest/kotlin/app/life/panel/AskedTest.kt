@@ -15,6 +15,7 @@ import app.life.panel.data.Draft
 import app.life.panel.data.SECOND_TAP
 import app.life.panel.speech.Heard
 import java.io.File
+import java.time.LocalDate
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -71,7 +72,9 @@ class AskedTest {
 
     private fun openLife() {
         SampleLaptop.ask("open")
-        waitLong("an open Life") { phone.app.desk.asked.conversation.value.destination?.isOpen == true }
+        waitLong("an open Life that says where words go") {
+            phone.app.desk.asked.conversation.value.destination?.run { isOpen && goes.isNotBlank() } == true
+        }
     }
 
     private fun say(words: String) {
@@ -309,6 +312,23 @@ class AskedTest {
         seeLong("Not saved: coffee")
         waitLong("the better one") { SampleLaptop.has("5.50") }
         assertFalse(SampleLaptop.has("4.50"))
+    }
+
+    @Test
+    fun aBetterVersionOfALineOfAnotherDayStaysOnThatDay() {
+        openLife()
+        phone.go("Days")
+        phone.tapNamed("Wednesday, 30 December")
+        phone.tap("Add on this day")
+        phone.type("A coffee for the 2 of us, I think")
+        phone.tapExactly("Send")
+        seeLong("Save this?")
+        phone.tapExactly("Correct")
+        phone.type("A coffee for the 3 of us, I think")
+        phone.tapExactly("Send")
+        val better = { lines().singleOrNull { it.words == "A coffee for the 3 of us, I think" } }
+        waitLong("the better one") { better() != null }
+        assertEquals(LocalDate.of(2026, 12, 30), better()?.planned)
     }
 
     @Test

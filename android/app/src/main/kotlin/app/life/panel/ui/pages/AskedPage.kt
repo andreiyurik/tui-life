@@ -218,8 +218,8 @@ private fun QuestionCard(line: AskedLine, card: CardToAnswer, more: Int, actions
             Buttons { each ->
                 val no = card.no.replaceFirstChar(Char::uppercase)
                 LifeButton(no, { answer(false) }, each, ButtonLook.Line)
-                val correct = { actions.route.open(Sheet.Speak(line.words, Correction(line.id, card.card))) }
-                LifeButton("Correct", correct, each, ButtonLook.Line, Icons.Pen)
+                val better = Sheet.Speak(line.words, line.planned, Correction(line.id, card.card))
+                LifeButton("Correct", { actions.route.open(better) }, each, ButtonLook.Line, Icons.Pen)
             }
         }
         if (more > 0) {

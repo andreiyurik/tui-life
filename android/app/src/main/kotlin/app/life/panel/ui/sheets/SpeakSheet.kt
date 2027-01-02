@@ -204,7 +204,12 @@ fun SpeakSheet(sheet: Sheet.Speak, today: LocalDate, actions: LifeActions) {
         Step.Consent -> SheetBody { AboutTheService(hearing, begin) }
         Step.Words -> LineSheet(
             if (corrected != null) "Say it better" else if (isSpoken) "You said" else "Ask",
-            YourLine(Draft(id, typed), today, if (isSpoken) CameFrom.VOICE else CameFrom.SPEAK, sheet.corrects),
+            YourLine(
+                Draft(id, typed),
+                sheet.day ?: today,
+                if (isSpoken) CameFrom.VOICE else CameFrom.SPEAK,
+                sheet.corrects,
+            ),
             today,
             actions,
             ::write,
