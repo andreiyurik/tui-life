@@ -168,7 +168,7 @@ impl Page<'_> {
                     (done as f64 / total as f64, format!("{done} of {total} parts"))
                 }
                 (None, _) if time.done > 0 => {
-                    let told = format!("{} of focus so far", short_length(time.done));
+                    let told = format!("{} of Monk mode so far", short_length(time.done));
                     canvas.text(self.area.x, self.y, &told, Ink::new(palette.muted));
                     self.y += 1;
                     return;
@@ -333,7 +333,7 @@ fn paint_main(canvas: &mut Canvas<'_, '_>, page: &mut Page<'_>, entry: &Entry) {
             page.gap();
         }
         page.progress(canvas, entry);
-        chips.push(chip(key("f"), "focus", Hit::OnCockpit(OnCockpit::Focus)).first());
+        chips.push(chip(key("f"), "Monk mode", Hit::OnCockpit(OnCockpit::Focus)).first());
         chips.push(chip(key("Space"), "done", Hit::OnCockpit(OnCockpit::Done)));
     }
     if page.y + 2 <= page.area.bottom() {

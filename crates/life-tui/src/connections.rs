@@ -809,8 +809,8 @@ impl Connections {
             }));
             rows.push(Row::Item(Item {
                 index: FOCUS_TIMER,
-                name: "Focus timer".to_owned(),
-                note: "lengths of rounds and breaks, also s in Focus".to_owned(),
+                name: "Monk mode timer".to_owned(),
+                note: "lengths of rounds and breaks, also s in Monk mode".to_owned(),
                 is_active: self.at == FOCUS_TIMER,
                 ..Item::default()
             }));

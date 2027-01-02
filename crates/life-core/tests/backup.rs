@@ -598,7 +598,7 @@ fn a_preview_names_things_by_the_words_of_the_person() {
     let expected = [
         "\"Read\" (habit done, 2026-12-30)",
         "\"weight\" (measure, 2026-12-30)",
-        "\"Read\" (focus time, 2026-12-30)",
+        "\"Read\" (time in Monk mode, 2026-12-30)",
     ];
     assert_eq!(outlook.differences.go_away, expected);
 }

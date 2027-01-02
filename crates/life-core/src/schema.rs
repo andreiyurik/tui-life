@@ -223,7 +223,7 @@ pub const KINDS: &[Kind] = &[
     },
     Kind {
         name: "tie",
-        about: "What leads to a big goal: a list, as a project or not, or a small goal. Everything in it, with its focus time, then counts for that big goal. Its ref is list/ and the ref of the list, like list/house, or goal/ and the ref of the goal, so each leads to one big goal at most",
+        about: "What leads to a big goal: a list, as a project or not, or a small goal. Everything in it, with its time in Monk mode, then counts for that big goal. Its ref is list/ and the ref of the list, like list/house, or goal/ and the ref of the goal, so each leads to one big goal at most",
         fields: &[
             must("big_goal", FieldType::RefTo("big_goal")),
             may("list", FieldType::RefTo("list")),
@@ -242,7 +242,7 @@ pub const KINDS: &[Kind] = &[
     },
     Kind {
         name: "habit",
-        about: "Something to repeat a number of times a week, tied to a cue. per_week is on how many days. With an amount it also has a measure for one day, such as amount 8 and unit glasses: the day is done when its portions add up to it, and portion is what one press adds. When the unit is min or h, focus time spent on the habit counts by itself. paused waits for later, archived is over and keeps its history. remind is only for people who asked to be reminded",
+        about: "Something to repeat a number of times a week, tied to a cue. per_week is on how many days. With an amount it also has a measure for one day, such as amount 8 and unit glasses: the day is done when its portions add up to it, and portion is what one press adds. When the unit is min or h, time in Monk mode spent on the habit counts by itself. paused waits for later, archived is over and keeps its history. remind is only for people who asked to be reminded",
         fields: &[
             must("title", FieldType::Text),
             must("per_week", FieldType::Range(1.0, 7.0)),
@@ -414,12 +414,12 @@ pub const KINDS: &[Kind] = &[
     },
     Kind {
         name: "setting",
-        about: "currency is the main one, such as USD; sex is male or female and is used for body fat; the focus timer uses focus-round, focus-break and focus-long-break, which are lengths like 25m, focus-rounds, the rounds before the long break, and focus-next, by-hand or by-itself, for how the next round or break starts; born is the birth date and life-years how many years to plan for, and life-sleep, life-work and life-chores are lengths like 8h of an average day: they count the days left and the free ones among them",
+        about: "currency is the main one, such as USD; sex is male or female and is used for body fat; the timer of Monk mode uses focus-round, focus-break and focus-long-break, which are lengths like 25m, focus-rounds, the rounds before the long break, and focus-next, by-hand or by-itself, for how the next round or break starts; born is the birth date and life-years how many years to plan for, and life-sleep, life-work and life-chores are lengths like 8h of an average day: they count the days left and the free ones among them",
         fields: &[must("name", FieldType::OneOf(SETTINGS)), must("value", FieldType::Text)],
     },
     Kind {
         name: "focus",
-        about: "Finished time of focused work: the day and time it began and how many minutes it took. entry or habit is what it was for; for one date of a repeating task it is the ref with the day, like water/2026-12-27. round is true when a whole round of the focus timer ended with it; note says in a few words what it was about, mostly when there is no task",
+        about: "Finished time of focused work, shown to the person as Monk mode: the day and time it began and how many minutes it took. entry or habit is what it was for; for one date of a repeating task it is the ref with the day, like water/2026-12-27. round is true when a whole round of the timer ended with it; note says in a few words what it was about, mostly when there is no task",
         fields: &[
             must("day", FieldType::Day),
             must("minutes", FieldType::Minutes),
@@ -628,7 +628,10 @@ fn rule_problems(kind: &str, fields: &Fields) -> Vec<String> {
             }
             Some(name) if name.starts_with("focus-") => {
                 let length = text("value").and_then(minutes_from_text);
-                require(length.is_some(), "a length of the focus timer must be like 25m or 1h30m");
+                require(
+                    length.is_some(),
+                    "a length of Monk mode, such as focus-round, must be like 25m or 1h30m",
+                );
             }
             _ => {}
         },

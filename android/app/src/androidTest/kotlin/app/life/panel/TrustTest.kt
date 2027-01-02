@@ -47,11 +47,11 @@ class TrustTest {
     }
 
     @Test
-    fun aHabitFilledByFocusTimeOffersNoUndo() {
+    fun aHabitFilledInMonkModeOffersNoUndo() {
         phone.has("habit Stretch 10 min", "focus 10m Stretch")
         phone.launch()
         phone.tapNamed("Stretch")
-        phone.see("Done with focus time: Stretch")
+        phone.see("Done in Monk mode: Stretch")
         assertFalse(phone.shows(hasText("Undo")))
     }
 

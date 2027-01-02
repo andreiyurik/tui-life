@@ -206,7 +206,7 @@ impl Store {
             "entry" => return name,
             "attachment" => "path of a project",
             "check" => "habit done",
-            "focus" => "focus time",
+            "focus" => "time in Monk mode",
             "portion" => "part of a habit",
             "review" => "review of the week",
             "tie" => "step to a big goal",

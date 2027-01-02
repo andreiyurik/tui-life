@@ -157,7 +157,7 @@ pub(super) fn focus(question: &Question<'_>) -> Option<Page> {
     let (period, day) = period(question)?;
     let snapshot = question.snapshot;
     let seen: FocusSeen = snapshot.focus.statistics(period, day, question.today().to_datetime(Time::MAX));
-    let mut page = question.page(&format!("Focused time, {} to {}", seen.first, seen.last));
+    let mut page = question.page(&format!("Time in Monk mode, {} to {}", seen.first, seen.last));
     let busiest = seen
         .busiest_hours()
         .map(|(from, to)| format!(", busiest from {from:02}:00 to {to:02}:00"))
@@ -212,7 +212,7 @@ pub(super) fn statistics(question: &Question<'_>) -> Option<Page> {
     }
     let focus = &seen.focus;
     lines.push(format!(
-        "Focused time: {}, {}",
+        "Time in Monk mode: {}, {}",
         length_text(focus.total.minutes),
         compared(focus.before.minutes)
     ));
@@ -309,7 +309,7 @@ pub(super) fn review(question: &Question<'_>) -> Option<Page> {
             told(review.effort.total_rest())
         ),
         format!(
-            "Focused time: {}, {}",
+            "Time in Monk mode: {}, {}",
             length_text(review.focus.minutes),
             compared(review.focus_before.minutes)
         ),

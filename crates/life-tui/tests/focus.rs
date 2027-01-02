@@ -352,7 +352,7 @@ fn finishing_the_task_saves_its_time_and_one_undo_takes_back_both() {
     stage.press(&["space"]);
     assert_eq!((stage.state_of(REPORT), stage.told().len()), (EntryState::Done, 1));
     assert_eq!(stage.moment(), Moment::Waiting);
-    stage.must_show(&["Done, what is next?", "Answer the letter", "12 min of focus saved"]);
+    stage.must_show(&["Done, what is next?", "Answer the letter", "12 min of Monk mode saved"]);
     stage.press(&["enter"]);
     stage.pass(13);
     assert_eq!(stage.moment(), Moment::RoundOver);
@@ -364,7 +364,7 @@ fn finishing_the_task_saves_its_time_and_one_undo_takes_back_both() {
     stage.press(&["escape", "1"]);
     stage.select(REPORT);
     stage.press(&["space"]);
-    stage.must_show(&["12 min of focus saved"]);
+    stage.must_show(&["12 min of Monk mode saved"]);
     assert_eq!((stage.state_of(REPORT), stage.told().len()), (EntryState::Done, 1));
     stage.press(&["u"]);
     assert_eq!((stage.state_of(REPORT), stage.told().len()), (EntryState::Open, 0));
@@ -523,7 +523,7 @@ fn two_windows_share_one_timer_and_save_a_round_once() {
 fn the_lengths_are_changed_from_focus_and_from_the_settings() {
     let stage = Stage::new();
     stage.press(&["f", "s"]);
-    stage.must_show(&["Focus timer", "A round", "25 min", "Rounds before the long break"]);
+    stage.must_show(&["Monk mode timer", "A round", "25 min", "Rounds before the long break"]);
     stage.press(&["enter"]);
     stage.enter("50m");
     stage.must_show(&["A round", "50 min"]);
@@ -532,7 +532,7 @@ fn the_lengths_are_changed_from_focus_and_from_the_settings() {
     stage.press(&["u"]);
     assert_eq!(stage.time(), "25:00");
     stage.press(&["escape", "escape", "s", "k", "k", "k", "k", "k", "enter"]);
-    stage.must_show(&["Focus timer", "The next one starts by itself"]);
+    stage.must_show(&["Monk mode timer", "The next one starts by itself"]);
     stage.press(&["5"]);
     assert!(stage.saved().focus.rhythm.goes_on);
 }
@@ -594,7 +594,7 @@ fn an_empty_page_of_statistics_says_how_to_begin() {
     assert_eq!(stage.told().len(), 1);
     stage.must_show(&["These records have no time of day"]);
     stage.press(&["h"]);
-    stage.must_show(&["No focus time in this week. Press a to add some, h for the week before"]);
+    stage.must_show(&["No time in Monk mode in this week. Press a to add some, h for the week before"]);
 }
 
 #[test]
@@ -616,6 +616,89 @@ fn a_record_is_added_corrected_and_dropped() {
     assert_eq!(stage.sessions(), [corrected]);
 }
 
+const EVERY_SIZE: [(u16, u16); 3] = [SMALL, USUAL, (200, 55)];
+
+#[test]
+fn the_page_says_monk_mode_and_that_it_silences_nothing() {
+    for size in EVERY_SIZE {
+        let stage = Stage::demo(size);
+        stage.press(&["f"]);
+        stage.must_show(&[
+            "Monk mode",
+            "One task and a timer. It does not silence your phone or laptop.",
+            "another task",
+        ]);
+        stage.press(&["enter"]);
+        stage.must_show(&["Monk mode", "pause", "another task", "stop", "break"]);
+        assert!(!stage.shows("One task and a timer"), "{size:?}");
+    }
+}
+
+#[test]
+fn no_screen_shows_the_old_name_of_the_mode() {
+    for size in EVERY_SIZE {
+        let stage = Stage::demo(size);
+        let is_clean = |place: &str| {
+            let shown = stage.app.text().to_lowercase();
+            assert!(!shown.contains("focus"), "{size:?} {place}\n{}", stage.app.text());
+        };
+        for page in ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"] {
+            stage.press(&[page]);
+            is_clean(page);
+            stage.press(&["v"]);
+            is_clean(&format!("the next view of {page}"));
+            stage.press(&["s"]);
+            is_clean("settings");
+            stage.press(&["escape", "escape"]);
+        }
+        stage.press(&["f"]);
+        is_clean("before a round");
+        for key in ["?", "escape", "s", "escape", "enter", "enter", "0", "tab", "tab", "tab"] {
+            stage.press(&[key]);
+            if key != "?" || size != USUAL && size != (200, 55) {
+                is_clean(key);
+            }
+        }
+        stage.press(&["escape", "escape", "3", "shift+s"]);
+        is_clean("what the calendar shows");
+    }
+}
+
+#[test]
+fn the_old_word_finds_monk_mode_and_old_lines_still_save_a_focus_record() {
+    let stage = Stage::new();
+    stage.press(&["/"]);
+    stage.app.type_text("focus");
+    stage.settle();
+    stage.must_show(&["Monk mode, with a timer", "New Monk mode record"]);
+    stage.press(&["escape", "a"]);
+    stage.enter("focus 45m Write the report");
+    assert_eq!(stage.told().len(), 1);
+    assert_eq!(stage.saved().focus.sessions[0].minutes, 45);
+    stage.press(&["/"]);
+    stage.enter("focus");
+    assert!(stage.is_focused(), "{}", stage.app.text());
+}
+
+#[test]
+fn a_click_on_u_after_a_saved_round_still_undoes_it() {
+    let stage = Stage::new();
+    stage.work(REPORT);
+    stage.pass(12);
+    stage.press(&["escape", "1"]);
+    stage.select(REPORT);
+    stage.press(&["space"]);
+    let (y, line) = (0..)
+        .zip(stage.app.text().lines().map(str::to_owned).collect::<Vec<_>>())
+        .find(|(_, line)| line.contains("u to undo"))
+        .expect("nothing to click");
+    let x = line[..line.find("u to undo").unwrap()].chars().count();
+    assert!(line.contains("12 min of Monk mode saved"), "{line}");
+    stage.app.click(x as u16, y);
+    stage.settle();
+    assert_eq!((stage.state_of(REPORT), stage.told().len()), (EntryState::Open, 0));
+}
+
 #[test]
 fn a_task_tells_how_much_was_planned_and_done() {
     let stage = Stage::demo(USUAL);
@@ -629,7 +712,7 @@ fn a_task_tells_how_much_was_planned_and_done() {
     stage.press(&["escape", "2"]);
     stage.ui.screen().update(|screen| screen.select(RowId::Entry("pricing-page".to_owned())));
     stage.settle();
-    assert!(stage.line_with("Focus  ").contains("1 h of 1 h 30 min"));
+    assert!(stage.line_with("Monk mode ").contains("1 h of 1 h 30 min"));
     stage.must_show(&["2 rounds to go"]);
 }
 
@@ -637,12 +720,12 @@ fn a_task_tells_how_much_was_planned_and_done() {
 fn the_calendar_and_the_review_know_the_time_in_focus() {
     let stage = Stage::demo(USUAL);
     stage.press(&["9"]);
-    assert!(stage.line_with("Focus ").contains("rounds"));
+    assert!(stage.line_with("Monk mode ").contains("rounds"));
     stage.press(&["3", "["]);
     assert!(!stage.shows("┃"));
     stage.press(&["shift+s"]);
-    stage.must_show(&["Focus time"]);
-    stage.enter("focus");
+    stage.must_show(&["Monk mode"]);
+    stage.enter("monk");
     stage.press(&["escape"]);
     assert!(stage.shows("┃"), "{}", stage.app.text());
 }

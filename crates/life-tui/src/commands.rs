@@ -242,6 +242,8 @@ pub fn works_here(screen: &Screen, act: Act, history: History) -> bool {
     }
 }
 
+const OLD_NAME: &str = "focus";
+
 fn from_keys(screen: &Screen, history: History) -> Vec<Command> {
     let marked = screen.tasks.marked.len();
     let chosen = match screen.selected() {
@@ -258,6 +260,7 @@ fn from_keys(screen: &Screen, history: History) -> Vec<Command> {
         }
         let does = screen.does(shortcut.act).unwrap_or(shortcut.does);
         let command = Command::new(capitalized(does), doing).with_key(shortcut.shown);
+        let command = if shortcut.act == Act::Focus { command.also_found_by(OLD_NAME) } else { command };
         let is_about_the_chosen = is_about_the_chosen(shortcut.act);
         commands.push(command.about(if is_about_the_chosen { chosen.as_str() } else { "" }));
     }
@@ -297,7 +300,8 @@ fn new_things() -> Vec<Command> {
         let word = if recipe.makes == "note" { "-" } else { recipe.word };
         let doing = Doing::New { word, form: recipe.form };
         let text = format!("New {}", recipe.makes);
-        commands.push(Command::new(text, doing).about(recipe.example).also_found_by("add").with_key("a"));
+        let command = Command::new(text, doing).about(recipe.example);
+        commands.push(command.also_found_by(&format!("add {}", recipe.word)).with_key("a"));
     }
     commands
 }
@@ -362,7 +366,7 @@ pub fn commands(screen: &Screen, history: History) -> Vec<Command> {
     let calm = calm.also_found_by("animation still calm motion");
     let statistics = (!screen.is_on_statistics()).then(|| {
         Command::new("Statistics", Doing::Statistics)
-            .about("tasks, habits and focus time")
+            .about("tasks, habits and Monk mode")
             .also_found_by("focus time finished kept")
     });
     let list = Command::new("New list", Doing::Act(Act::AddList)).also_found_by("add").with_key("o");

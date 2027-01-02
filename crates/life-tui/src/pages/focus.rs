@@ -31,6 +31,12 @@ const MOST_TITLE_LINES: usize = 3;
 const MOST_ASIDE_LINES: usize = 4;
 const SOON: i64 = 180;
 const SECONDS_A_TURN: i64 = 3600;
+const NAME: &str = "Monk mode";
+const WHAT_IT_IS: [&str; 3] = [
+    "One task and a timer. It does not silence your phone or laptop.",
+    "It does not silence your phone or laptop.",
+    "It silences nothing.",
+];
 const NO_TASK: &str = "No task";
 const STAR: &str = "★ ";
 const STEP: &str = "◦ ";
@@ -333,10 +339,20 @@ fn paint_top(canvas: &mut Canvas<'_, '_>, page: Area, screen: &Screen) {
         screen.mark(Area::new(start, 1, end - start, 1), Hit::Act(act));
         end = start - 3;
     }
+    if page.x + canvas.width_of(NAME) > end {
+        return;
+    }
+    if screen.focus.stage() == Stage::Rest
+        && page.height >= LEAST_HEIGHT_FOR_BIG_DIGITS
+        && let Some(told) = WHAT_IT_IS.iter().find(|told| canvas.width_of(told) <= page.width)
+    {
+        canvas.text(page.x, 2, told, Ink::new(palette.muted));
+    }
+    let start = canvas.text(page.x, 1, NAME, Ink::new(palette.bright).bold()) + 3;
     let formats = ["%A, %-d %B %Y", "%A, %-d %B", "%a %-d %b"];
     let dates = formats.map(|format| screen.data.today.day.strftime(format).to_string());
-    if let Some(date) = dates.iter().find(|date| page.x + canvas.width_of(date) <= end) {
-        canvas.text(page.x, 1, date, Ink::new(palette.muted));
+    if let Some(date) = dates.iter().find(|date| start + canvas.width_of(date) <= end) {
+        canvas.text(start, 1, date, Ink::new(palette.muted));
     }
 }
 

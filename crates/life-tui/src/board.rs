@@ -356,7 +356,7 @@ impl Screen {
         if stage == Stage::Waiting {
             hints.push(("m", "day to ask"));
         }
-        hints.extend([("w", "carry"), ("e", "edit"), ("f", "focus"), ("u", "undo")]);
+        hints.extend([("w", "carry"), ("e", "edit"), ("f", "Monk mode"), ("u", "undo")]);
         hints
     }
 }

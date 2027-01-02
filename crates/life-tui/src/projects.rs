@@ -630,7 +630,7 @@ impl Screen {
                 return hints;
             }
             Some(RowId::Entry(_)) => {
-                hints.extend([("Space", "done"), (">", "tomorrow"), ("f", "focus"), ("Esc", "folders")]);
+                hints.extend([("Space", "done"), (">", "tomorrow"), ("f", "Monk mode"), ("Esc", "folders")]);
                 return hints;
             }
             Some(RowId::File(path)) => {

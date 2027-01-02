@@ -232,7 +232,7 @@ pub fn rows(screen: &Screen, entry: &Entry, room: Room<'_>, measure: Measure<'_>
     rows.extend(typed(Detail::Time, "Time", time_of(entry), Tone::Planned));
     rows.extend(typed(Detail::Length, "Length", entry.minutes.map(length_text), Tone::Plain));
     for (index, value) in progress_lines(screen.progress_on(entry), screen.rhythm()).into_iter().enumerate() {
-        let label = if index == 0 { "Focus" } else { "" };
+        let label = if index == 0 { "Monk mode" } else { "" };
         rows.push(DetailRow::still(Look::Field { label, value, tone: Tone::Plain }));
     }
     rows.extend(typed(Detail::Repeat, "Repeats", entry.repeat.as_ref().map(|rule| rule.told()), Tone::Plain));

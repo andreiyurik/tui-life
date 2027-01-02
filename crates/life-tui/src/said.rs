@@ -51,7 +51,7 @@ pub fn before_keys(message: &str) -> usize {
     }
     let is_program = |rest: &str| {
         rest.is_empty()
-            || rest.ends_with(" of focus saved")
+            || rest.ends_with(" of Monk mode saved")
             || AFTER_DONE.iter().any(|after| rest.starts_with(after))
     };
     let done = message.rfind(DONE).filter(|at| is_program(&message[at + DONE.len()..]));

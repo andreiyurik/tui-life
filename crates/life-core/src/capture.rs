@@ -99,7 +99,7 @@ impl CaptureKind {
             Self::Bill => "bill",
             Self::Rate => "exchange rate",
             Self::Setting => "setting",
-            Self::Focus => "focus record",
+            Self::Focus => "Monk mode record",
         }
     }
 }
@@ -222,7 +222,7 @@ pub const RECIPES: &[Recipe] = &[
     recipe("book", "book Dune by Frank Herbert", "book", None),
     recipe("film", "film Stalker by Tarkovsky", "film", None),
     recipe("article", "article https://…", "article", None),
-    recipe("focus", "focus 45m Write the report", "focus record", Some("focus")),
+    recipe("focus", "focus 45m Write the report", "Monk mode record", Some("focus")),
 ];
 
 pub const GOAL_WANTED: &str =
@@ -2391,10 +2391,10 @@ mod tests {
             assert_eq!(captured_with(input, &known).0, CaptureKind::Task, "{input}");
         }
         let said = |input: &str| parse(input, SUNDAY, &known).unwrap().told(SUNDAY);
-        assert_eq!(said("focus 45m Read"), "focus record: 45 min for your habit Read, today");
+        assert_eq!(said("focus 45m Read"), "Monk mode record: 45 min for your habit Read, today");
         assert_eq!(
             said("focus 45m Call Anna"),
-            "focus record: 45 min, Call Anna (no open task has this name), today"
+            "Monk mode record: 45 min, Call Anna (no open task has this name), today"
         );
     }
 

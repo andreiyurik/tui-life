@@ -1465,7 +1465,7 @@ impl Ui {
                 self.select(new.filter(|id| self.shows(id)));
                 let saved = if is_only_this_one { "Saved only this one" } else { "Saved the" };
                 let name = if form.kind() == "focus" {
-                    "focus record".to_owned()
+                    "Monk mode record".to_owned()
                 } else {
                     form.kind().replace('_', " ")
                 };
