@@ -8,6 +8,8 @@ import app.life.core.LinkException
 import app.life.core.Moment
 import app.life.core.RequestState
 import app.life.core.UndoState
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeSource
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -25,6 +27,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 private const val SHORTEST_PAUSE = 2_000L
 private const val LONGEST_PAUSE = 60_000L
+private val A_TALK_WITHOUT_NEWS_TAKES = 1.seconds
 
 data class Conversation(
     val lines: List<AskedLine> = emptyList(),
@@ -33,8 +36,6 @@ data class Conversation(
     val hasTalked: Boolean = false,
 ) {
     val question: AskedLine? get() = lines.firstOrNull { it.state == RequestState.WaitsForYourYes }
-    val isWaitingForTheLaptop: Boolean
-        get() = lines.any { it.state == RequestState.WaitsForTheLaptop || it.state == RequestState.WaitsForLifeToOpen }
 }
 
 class AssistantDesk(
@@ -110,7 +111,12 @@ class AssistantDesk(
         var pause = SHORTEST_PAUSE
         conversationNow.update { it.copy(trouble = null, hasTalked = false) }
         while (true) {
-            if (talk(waits = true)) {
+            val began = TimeSource.Monotonic.markNow()
+            val before = conversationNow.value
+            val hasReached = talk(waits = true)
+            val now = conversationNow.value
+            val hasNews = now.lines != before.lines || now.destination != before.destination
+            if (hasReached && (hasNews || began.elapsedNow() >= A_TALK_WITHOUT_NEWS_TAKES)) {
                 pause = SHORTEST_PAUSE
             } else {
                 withTimeoutOrNull(pause) { wakeUp.receive() }
