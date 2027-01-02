@@ -35,6 +35,7 @@ import app.life.panel.ui.parts.Icons
 import app.life.panel.ui.parts.LifeButton
 import app.life.panel.ui.parts.LinesOf
 import app.life.panel.ui.parts.LinkButton
+import app.life.panel.ui.parts.OPEN_LIFE
 import app.life.panel.ui.parts.PageBody
 import app.life.panel.ui.parts.PageHead
 import app.life.panel.ui.parts.SHOW_A_CODE
@@ -209,6 +210,8 @@ fun ColumnScope.JoinedPage(actions: LifeActions) {
             )
             Words("To stay in sync, keep this running on the laptop:")
             Command(STAY_IN_SYNC)
+            Words("For its assistant to answer what you ask here, keep Life open there too:")
+            Command(OPEN_LIFE)
         }
     }
 }
