@@ -6,6 +6,8 @@ use jiff::civil::Date;
 use jiff::{SignedDuration, Timestamp, Zoned};
 use life_core::{Author, Change, Store, Today, fields};
 use life_sync::{Code, Home, Invitation, News, Post, Reach, State};
+use life_tools::errands::pocket::Pocket;
+use life_tools::errands::shelf::Shelf;
 use serde_json::{Value, json};
 use std::path::PathBuf;
 use std::sync::{Arc, LazyLock};
@@ -50,7 +52,15 @@ impl Device {
     }
 
     pub fn home(&self) -> Home {
-        Home::new(self.root(), self.name, self.state())
+        Home::new(self.root(), self.name, self.state()).with_shelf(self.shelf())
+    }
+
+    pub fn shelf(&self) -> Shelf {
+        Shelf::in_folder(self.folder.path().join("requests"))
+    }
+
+    pub fn pocket(&self) -> Pocket {
+        Pocket::in_folder(self.folder.path().join("errands"))
     }
 
     pub fn store(&self) -> Store {
@@ -83,6 +93,18 @@ impl Device {
         Arc::new(Post::open(self.home(), Reach::Nearby).await.unwrap())
     }
 
+    pub async fn post_after_another(&self) -> Arc<Post> {
+        let opening = async {
+            loop {
+                match Post::open(self.home(), Reach::Nearby).await {
+                    Ok(post) => return Arc::new(post),
+                    Err(_) => sleep(Duration::from_millis(100)).await,
+                }
+            }
+        };
+        timeout(PATIENCE, opening).await.unwrap()
+    }
+
     pub async fn stay(&self) -> (Arc<Post>, UnboundedReceiver<News>) {
         let post = self.post().await;
         let (sender, news) = unbounded_channel();
@@ -109,7 +131,8 @@ fn part_of(code: &Code, index: usize) -> String {
 pub struct Stranger {
     pub name: &'static str,
     connection: Connection,
-    _endpoint: Endpoint,
+    laptop: EndpointAddr,
+    endpoint: Endpoint,
 }
 
 impl Stranger {
@@ -141,8 +164,12 @@ impl Stranger {
     }
 
     async fn reaching(endpoint: Endpoint, laptop: EndpointAddr) -> Option<Self> {
-        let connection = endpoint.connect(laptop, LANGUAGE).await.ok()?;
-        Some(Self { name: "phone", connection, _endpoint: endpoint })
+        let connection = endpoint.connect(laptop.clone(), LANGUAGE).await.ok()?;
+        Some(Self { name: "phone", connection, laptop, endpoint })
+    }
+
+    pub async fn back(&self) -> Self {
+        Self::reaching(self.endpoint.clone(), self.laptop.clone()).await.unwrap()
     }
 
     pub fn ways(&self) -> Vec<TransportAddr> {
@@ -248,9 +275,11 @@ impl OldLaptop {
         let code = format!("LIFE:{}/{}/127.0.0.1:{port}", endpoint.id().to_z32(), "0".repeat(32));
         let staying = endpoint.clone();
         tokio::spawn(async move {
-            let Ok(connection) = staying.accept().await.unwrap().await else { return };
-            while let Ok((send, recv)) = connection.accept_bi().await {
-                answer_as_before(Talk { send, recv }, is_answering).await;
+            while let Some(incoming) = staying.accept().await {
+                let Ok(connection) = incoming.await else { return };
+                while let Ok((send, recv)) = connection.accept_bi().await {
+                    answer_as_before(Talk { send, recv }, is_answering).await;
+                }
             }
         });
         Self { code: code.parse().unwrap(), _endpoint: endpoint }
@@ -259,8 +288,10 @@ impl OldLaptop {
 
 async fn answer_as_before(mut talk: Talk, is_answering: bool) {
     let card = json!({ "name": "laptop", "at": [] });
-    if talk.hear().await.unwrap()["say"] == "pair" {
-        return talk.say(&json!({ "say": "welcome", "card": card })).await;
+    match talk.hear().await.unwrap()["say"].as_str().unwrap() {
+        "pair" => return talk.say(&json!({ "say": "welcome", "card": card })).await,
+        "talk" => return talk.say(&json!({ "say": "refused", "why": "unknown" })).await,
+        _ => {}
     }
     if !is_answering {
         return sleep(PATIENCE).await;

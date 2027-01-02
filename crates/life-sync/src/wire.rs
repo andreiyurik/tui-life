@@ -2,6 +2,7 @@ use crate::error::{Error, Refusal, Result};
 use iroh::endpoint::{RecvStream, SendStream};
 use life_core::clock::Stamp;
 use life_core::parcel::{Held, LeftOut, Parcel};
+use life_tools::errands::{Carried, Told};
 use serde::{Deserialize, Serialize};
 use std::net::SocketAddr;
 use std::time::Duration;
@@ -10,6 +11,9 @@ use tokio::time::timeout;
 pub(crate) const LANGUAGE: &[u8] = b"life/sync/1";
 pub(crate) const REVISION: u32 = 1;
 pub(crate) const MOST_FROM_A_FRIEND: usize = 16 * 1024 * 1024;
+const MOST_IN_A_TALK: usize = 1024 * 1024;
+const MOST_TOLD: usize = 4 * 1024 * 1024;
+const A_TALK_BEGINS: &[u8] = br#"{"say":"talk""#;
 pub(crate) const MOST_FROM_A_STRANGER: usize = 4 * 1024;
 pub(crate) const PATIENCE: Duration = Duration::from_secs(30);
 pub(crate) const PATIENCE_WITH_A_STRANGER: Duration = Duration::from_secs(10);
@@ -49,6 +53,12 @@ pub(crate) enum Message {
         parcel: Parcel,
     },
     Done(Receipt),
+    Talk {
+        carried: Carried,
+    },
+    Told {
+        told: Told,
+    },
     Refused {
         why: Refusal,
     },
@@ -66,6 +76,10 @@ pub(crate) async fn say(send: &mut SendStream, message: &Message) -> Result<()> 
     timeout(PATIENCE, sending).await.map_err(Error::broken)?.map_err(Error::broken)
 }
 
+fn too_long() -> Error {
+    Error::Broken("a message is too long".to_owned())
+}
+
 pub(crate) async fn hear(recv: &mut RecvStream) -> Result<Message> {
     hear_at_most(recv, MOST_FROM_A_FRIEND, PATIENCE).await
 }
@@ -76,11 +90,19 @@ pub(crate) async fn hear_at_most(recv: &mut RecvStream, most: usize, patience: D
         recv.read_exact(&mut length).await.map_err(Error::broken)?;
         let length = usize::try_from(u32::from_be_bytes(length)).map_err(Error::broken)?;
         if length > most {
-            return Err(Error::Broken("a message is too long".to_owned()));
+            return Err(too_long());
         }
         let mut bytes = vec![0; length];
         recv.read_exact(&mut bytes).await.map_err(Error::broken)?;
-        serde_json::from_slice(&bytes).map_err(|_| Error::OtherVersion)
+        if length > MOST_IN_A_TALK && bytes.starts_with(A_TALK_BEGINS) {
+            return Err(too_long());
+        }
+        let message = serde_json::from_slice(&bytes).map_err(|_| Error::OtherVersion)?;
+        match message {
+            Message::Talk { .. } if length > MOST_IN_A_TALK => Err(too_long()),
+            Message::Told { .. } if length > MOST_TOLD => Err(too_long()),
+            message => Ok(message),
+        }
     };
     timeout(patience, hearing).await.map_err(Error::broken)?
 }

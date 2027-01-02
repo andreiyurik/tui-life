@@ -15,6 +15,7 @@ use life_core::Store;
 use life_core::clock::is_device_name;
 use life_core::parcel::{Held, LeftOut, Parcel, Taken, bytes_held, held, latest_of, parcels_for, take_in};
 use life_core::store::{BroughtBack, confirm};
+use life_tools::errands::shelf::Shelf;
 use std::collections::BTreeMap;
 use std::fs::File;
 use std::net::{Ipv4Addr, SocketAddr};
@@ -33,12 +34,12 @@ const TRIES_TO_RUN_ALONE: u32 = 5;
 const SAYING_GOODBYE: Duration = Duration::from_secs(5);
 const ROUND: Duration = Duration::from_secs(5);
 const LONGEST_PAUSE: Duration = Duration::from_secs(15 * 60);
-const GLANCE: Duration = Duration::from_millis(200);
+pub(crate) const GLANCE: Duration = Duration::from_millis(200);
 const MOST_STRANGERS: usize = 8;
 const NO_COMMON_LANGUAGE: u8 = 120;
 const THE_OTHER: &str = "the other device";
 const DONE: VarInt = VarInt::from_u32(0);
-const FORGOTTEN: VarInt = VarInt::from_u32(1);
+pub(crate) const FORGOTTEN: VarInt = VarInt::from_u32(1);
 const TOO_MANY: VarInt = VarInt::from_u32(2);
 
 #[derive(Clone, Debug)]
@@ -46,16 +47,29 @@ pub struct Home {
     pub root: PathBuf,
     pub name: String,
     pub state: State,
-    clock: fn() -> Timestamp,
+    pub(crate) shelf: Option<Shelf>,
+    pub(crate) clock: fn() -> Timestamp,
 }
 
 impl Home {
     pub fn new(root: impl Into<PathBuf>, name: &str, state: State) -> Self {
-        Self { root: root.into(), name: name.to_owned(), state, clock: Timestamp::now }
+        Self { root: root.into(), name: name.to_owned(), state, shelf: None, clock: Timestamp::now }
     }
 
     pub fn with_clock(self, clock: fn() -> Timestamp) -> Self {
         Self { clock, ..self }
+    }
+
+    pub fn with_shelf(self, shelf: Shelf) -> Self {
+        Self { shelf: Some(shelf), ..self }
+    }
+
+    pub fn forget(&self, name: &str) -> Result<bool> {
+        let forgotten = self.state.forget_by_name(name)?;
+        if let (Some(id), Some(shelf)) = (forgotten, &self.shelf) {
+            shelf.forget(&id.to_string())?;
+        }
+        Ok(forgotten.is_some())
     }
 
     fn store(&self) -> Result<Store> {
@@ -126,8 +140,9 @@ impl Drop for Talking<'_> {
 }
 
 pub struct Post {
-    home: Home,
-    endpoint: Endpoint,
+    pub(crate) home: Home,
+    pub(crate) endpoint: Endpoint,
+    pub(crate) line: tokio::sync::Mutex<Option<Connection>>,
     rounds: Mutex<BTreeMap<EndpointId, Round>>,
     strangers: Semaphore,
     talks: AtomicUsize,
@@ -138,6 +153,9 @@ impl Post {
     pub async fn open(home: Home, reach: Reach) -> Result<Self> {
         let running = run_alone(&home.state).await?;
         home.state.keep_to(&home.root)?;
+        if let Some(shelf) = &home.shelf {
+            shelf.keep_to(&home.root)?;
+        }
         let key = home.state.key()?;
         let port = home.state.place()?.map_or(0, |place| place.port);
         let endpoint = match bind(&key, reach, port).await {
@@ -147,6 +165,7 @@ impl Post {
         let post = Self {
             home,
             endpoint,
+            line: tokio::sync::Mutex::default(),
             rounds: Mutex::default(),
             strangers: Semaphore::new(MOST_STRANGERS),
             talks: AtomicUsize::new(0),
@@ -218,6 +237,7 @@ impl Post {
 
     async fn pass_on_once(&self, news: &UnboundedSender<News>) -> Result<()> {
         self.settle()?;
+        self.keep_only_requests_of_known_devices()?;
         for device in self.home.state.devices()? {
             if !self.is_due(device.id)? || !self.home.state.is_known(device.id)? {
                 continue;
@@ -265,18 +285,18 @@ impl Post {
         self.talks.load(Ordering::SeqCst) > 0
     }
 
-    fn still_knows(&self, id: EndpointId, name: &str) -> Result<()> {
+    pub(crate) fn still_knows(&self, id: EndpointId, name: &str) -> Result<()> {
         let is_known = self.home.state.is_known(id)?;
         is_known.then_some(()).ok_or_else(|| Error::Forgotten(name.to_owned()))
     }
 
-    async fn forgotten(&self, id: EndpointId) {
+    pub(crate) async fn forgotten(&self, id: EndpointId) {
         while self.home.state.is_known(id).unwrap_or(true) {
             sleep(GLANCE).await;
         }
     }
 
-    async fn connect(&self, name: &str, id: EndpointId, at: &[SocketAddr]) -> Result<Connection> {
+    pub(crate) async fn connect(&self, name: &str, id: EndpointId, at: &[SocketAddr]) -> Result<Connection> {
         match timeout(CONNECTING, self.endpoint.connect(address(id, at), LANGUAGE)).await {
             Ok(Ok(connection)) => Ok(connection),
             Ok(Err(error)) if speaks_another_language(&error) => Err(Error::OtherVersion),
@@ -297,10 +317,7 @@ impl Post {
             met = meeting => met,
             () = self.forgotten(id) => Err(Error::Forgotten(name.to_owned())),
         };
-        let is_forgotten_there = matches!(
-            connection.close_reason(),
-            Some(ConnectionError::ApplicationClosed(closed)) if closed.error_code == FORGOTTEN
-        );
+        let is_forgotten_there = is_forgotten_by_the_other(connection);
         let is_forgotten_here = matches!(met, Err(Error::Forgotten(_)));
         connection.close(if is_forgotten_here { FORGOTTEN } else { DONE }, b"");
         match met {
@@ -427,6 +444,12 @@ impl Post {
                         let _ = news.send(News::Synced(met?));
                     }
                 }
+                Message::Talk { carried } if is_known => {
+                    match self.answer_talk(&mut send, &mut recv, id, carried).await {
+                        Err(Error::Broken(_)) | Ok(()) => {}
+                        Err(error) => return Err(error),
+                    }
+                }
                 _ if is_known => refuse(&mut send, Refusal::Unknown).await?,
                 _ => refuse(&mut send, Refusal::Stranger).await?,
             }
@@ -518,6 +541,13 @@ impl Post {
     }
 }
 
+pub(crate) fn is_forgotten_by_the_other(connection: &Connection) -> bool {
+    matches!(
+        connection.close_reason(),
+        Some(ConnectionError::ApplicationClosed(closed)) if closed.error_code == FORGOTTEN
+    )
+}
+
 async fn run_alone(state: &State) -> Result<File> {
     for _ in 0..TRIES_TO_RUN_ALONE {
         if let Some(running) = state.run()? {
@@ -548,7 +578,7 @@ fn speaks_another_language(error: &ConnectError) -> bool {
     closed.error_code == TransportErrorCode::crypto(NO_COMMON_LANGUAGE)
 }
 
-async fn refuse(send: &mut SendStream, why: Refusal) -> Result<()> {
+pub(crate) async fn refuse(send: &mut SendStream, why: Refusal) -> Result<()> {
     say(send, &Message::Refused { why }).await
 }
 
@@ -556,7 +586,7 @@ fn check(card: &Card) -> Result<()> {
     is_device_name(&card.name).then_some(()).ok_or(Error::OtherVersion)
 }
 
-fn refusal(message: Message, by: &str) -> Error {
+pub(crate) fn refusal(message: Message, by: &str) -> Error {
     match message {
         Message::Refused { why } => Error::Refused { by: by.to_owned(), why },
         _ => Error::OtherVersion,

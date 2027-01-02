@@ -213,15 +213,19 @@ impl State {
     }
 
     pub fn forget(&self, name: &str) -> Result<bool> {
+        Ok(self.forget_by_name(name)?.is_some())
+    }
+
+    pub(crate) fn forget_by_name(&self, name: &str) -> Result<Option<EndpointId>> {
         let _lock = self.changing()?;
         let mut devices = self.devices()?;
         let joined = devices.iter().position(|device| device.joined_as() == name);
         let Some(place) = joined.or_else(|| devices.iter().position(|device| device.name == name)) else {
-            return Ok(false);
+            return Ok(None);
         };
-        devices.remove(place);
+        let forgotten = devices.remove(place);
         self.write(DEVICES, &devices)?;
-        Ok(true)
+        Ok(Some(forgotten.id))
     }
 
     pub fn invite(&self) -> Result<Option<Invitation>> {
