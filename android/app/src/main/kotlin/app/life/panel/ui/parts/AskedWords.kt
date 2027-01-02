@@ -3,6 +3,7 @@ package app.life.panel.ui.parts
 import app.life.core.Destination
 import app.life.core.LinkException
 import app.life.core.RequestState
+import app.life.core.RowShown
 import app.life.panel.data.Conversation
 import app.life.panel.speech.WhyNothing
 
@@ -85,6 +86,9 @@ fun whoAnswers(destination: Destination?, laptop: String): Told {
 
 private val Destination.whereWordsGo: String
     get() = "What you ask $goes" + if (hasNote) ", with your note about you." else "."
+
+val RowShown.inOneLine: String
+    get() = listOf(quiet.trim(), told).filter(String::isNotBlank).joinToString(" ")
 
 val Destination.requestsToday: String?
     get() = mostADay?.let { "$usedToday of $it requests from this phone today" }

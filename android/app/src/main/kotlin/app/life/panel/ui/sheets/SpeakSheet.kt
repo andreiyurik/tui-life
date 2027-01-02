@@ -56,6 +56,7 @@ import app.life.panel.ui.parts.LinkButton
 import app.life.panel.ui.parts.Picture
 import app.life.panel.ui.parts.Problem
 import app.life.panel.ui.parts.SheetTitle
+import app.life.panel.ui.parts.inOneLine
 import app.life.panel.ui.parts.missing
 import app.life.panel.ui.parts.told
 import app.life.panel.ui.parts.whoAnswers
@@ -167,12 +168,19 @@ fun SpeakSheet(sheet: Sheet.Speak, today: LocalDate, actions: LifeActions) {
     val desk = actions.desk
     val app = LocalContext.current.applicationContext as LifeApp
     val hearing = remember { Hearing(app.speech, desk.settings) }
-    var typed by rememberSaveable { mutableStateOf(sheet.words.ifEmpty { desk.draft }) }
+    val corrected = sheet.corrects?.card
+    val isTheDraft = rememberSaveable {
+        corrected == null && (sheet.words.isEmpty() || desk.draft.isBlank() || desk.draft == sheet.words)
+    }
+    var typed by rememberSaveable {
+        mutableStateOf(corrected?.let(desk::correctionOf) ?: sheet.words.ifEmpty { desk.draft })
+    }
     var isSpoken by rememberSaveable { mutableStateOf(false) }
     var hasBegun by rememberSaveable { mutableStateOf(typed.isNotBlank()) }
     fun write(text: String) {
         typed = text
-        desk.draft = text
+        if (isTheDraft) desk.draft = text
+        corrected?.let { desk.keepCorrection(it, text) }
     }
     val land = { heard: String ->
         write(listOf(typed.trim(), heard).filter(String::isNotBlank).joinToString(" "))
@@ -322,7 +330,7 @@ private fun YourWords(
     if (typed.isNotBlank()) {
         when {
             alone != null -> alone.forEach { change ->
-                PreviewCard(Icons.Check, change.name, change.rows.joinToString(", ") { it.told })
+                PreviewCard(Icons.Check, change.name, change.rows.joinToString(", ") { it.inOneLine })
             }
             laptop != null -> Receiver(conversation, laptop)
             else -> PreviewCard(Icons.Check, "A task for today", whyATask(desk.visit.isInSamples))
