@@ -1,5 +1,6 @@
 use jiff::civil::Date;
 use jiff::{SignedDuration, Timestamp, Zoned};
+use life_core::event::Origin;
 use life_core::parcel::{Parcel, bytes_held, held, latest_of, parcels_for, take_in};
 use life_core::store::{BroughtBack, confirm, device_of_the_watch};
 use life_core::{Author, Change, Store, Today, fields};
@@ -209,6 +210,28 @@ fn a_redo_of_a_known_undo_waits_as_the_change_itself() {
     assert_eq!(waiting(&store), [("Call".to_owned(), false)]);
     store.undo(Author::Me).unwrap();
     assert_eq!(waiting(&store), [("Call".to_owned(), true)]);
+}
+
+#[test]
+fn an_undo_of_what_another_device_saved_waits_to_be_told_to_it() {
+    let root = TempDir::new().unwrap();
+    add(root.path(), "phone", "Known");
+    let known = latest_of(root.path(), "phone").unwrap();
+    let of_a_request = Origin::default().said_in(Some("one"));
+    let call = Change::create("entry", fields! { "type": "task", "text": "Call", "state": "open" });
+    let mut desktop = Store::open(root.path(), "desktop").unwrap();
+    desktop.commit_from(Author::Llm, Some(of_a_request), |_| Ok(vec![call])).unwrap();
+    let mut store = Store::open(root.path(), "phone").unwrap();
+    store.undo_said("one").unwrap();
+    let told = latest_of(root.path(), "phone").unwrap();
+    assert!(store.has_a_step_back_after("one", known.as_ref()));
+    assert!(!store.has_a_step_back_after("one", told.as_ref()));
+    assert!(!store.has_a_step_back_after("another", known.as_ref()));
+    for known in [None, known.as_ref()] {
+        let waits =
+            store.changes_after(known).into_iter().any(|one| one.change.text == "Call" && one.is_undo);
+        assert!(waits, "{known:?}");
+    }
 }
 
 fn two_years_ahead() -> Timestamp {
