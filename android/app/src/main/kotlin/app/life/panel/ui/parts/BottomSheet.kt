@@ -45,14 +45,30 @@ fun BottomSheet(onClose: () -> Unit, content: @Composable ColumnScope.() -> Unit
                 .size(width = 32.dp, height = 4.dp)
                 .background(palette.faint, Shape.round),
         )
+        content()
+    }
+}
+
+@Composable
+fun SheetBody(content: @Composable ColumnScope.() -> Unit) = Column(
+    Modifier
+        .verticalScroll(rememberScrollState())
+        .imePadding()
+        .padding(start = Space.side, end = Space.side, bottom = Space.wide),
+    verticalArrangement = Arrangement.spacedBy(Space.gap),
+    content = content,
+)
+
+@Composable
+fun SheetBodyOver(footer: @Composable ColumnScope.(hasMoreBelow: Boolean) -> Unit, body: @Composable ColumnScope.() -> Unit) {
+    val scroll = rememberScrollState()
+    Column(Modifier.imePadding().padding(start = Space.side, end = Space.side, bottom = Space.wide)) {
         Column(
-            Modifier
-                .verticalScroll(rememberScrollState())
-                .imePadding()
-                .padding(start = Space.side, end = Space.side, bottom = Space.wide),
+            Modifier.weight(1f, fill = false).verticalScroll(scroll).padding(bottom = Space.gap),
             verticalArrangement = Arrangement.spacedBy(Space.gap),
-            content = content,
+            content = body,
         )
+        footer(scroll.canScrollForward)
     }
 }
 

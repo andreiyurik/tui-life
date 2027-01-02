@@ -32,11 +32,9 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleStartEffect
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import app.life.core.ChangeShown
-import app.life.core.LifeException
+import app.life.core.newIdOfARequest
 import app.life.panel.LifeApp
-import app.life.panel.data.Conversation
+import app.life.panel.data.Draft
 import app.life.panel.data.Settings
 import app.life.panel.speech.Heard
 import app.life.panel.speech.Listening
@@ -48,18 +46,14 @@ import app.life.panel.ui.LifeActions
 import app.life.panel.ui.Sheet
 import app.life.panel.ui.Stop
 import app.life.panel.ui.parts.ButtonLook
-import app.life.panel.ui.parts.Buttons
 import app.life.panel.ui.parts.Icons
 import app.life.panel.ui.parts.LifeButton
 import app.life.panel.ui.parts.LifeField
 import app.life.panel.ui.parts.LinkButton
 import app.life.panel.ui.parts.Picture
-import app.life.panel.ui.parts.Problem
+import app.life.panel.ui.parts.SheetBody
 import app.life.panel.ui.parts.SheetTitle
-import app.life.panel.ui.parts.inOneLine
-import app.life.panel.ui.parts.missing
 import app.life.panel.ui.parts.told
-import app.life.panel.ui.parts.whoAnswers
 import app.life.panel.ui.rememberMicrophoneQuestion
 import app.life.panel.ui.theme.LifeTheme
 import app.life.panel.ui.theme.Shape
@@ -69,6 +63,9 @@ import java.time.LocalDate
 private const val BARS = 33
 private const val LOWEST_BAR = 0.12f
 private const val NO_SPEECH = "This phone has no speech recognition. Write here."
+
+private fun aboutAnUnfinishedLine(canHear: Boolean) =
+    "You did not finish this line. " + if (canHear) "Say more adds your voice to it." else NO_SPEECH
 
 private enum class Step { Listening, Consent, Words }
 
@@ -169,18 +166,18 @@ fun SpeakSheet(sheet: Sheet.Speak, today: LocalDate, actions: LifeActions) {
     val app = LocalContext.current.applicationContext as LifeApp
     val hearing = remember { Hearing(app.speech, desk.settings) }
     val corrected = sheet.corrects?.card
-    val isTheDraft = rememberSaveable {
-        corrected == null && (sheet.words.isEmpty() || desk.draft.isBlank() || desk.draft == sheet.words)
+    val kept = remember {
+        if (corrected == null) desk.draft else desk.correctionOf(corrected) ?: Draft(newIdOfARequest(), sheet.words)
     }
-    var typed by rememberSaveable {
-        mutableStateOf(corrected?.let(desk::correctionOf) ?: sheet.words.ifEmpty { desk.draft })
-    }
+    val id = rememberSaveable { kept.id }
+    var typed by rememberSaveable { mutableStateOf(kept.words) }
+    val isUnfinished = rememberSaveable { corrected == null && typed.isNotBlank() }
     var isSpoken by rememberSaveable { mutableStateOf(false) }
     var hasBegun by rememberSaveable { mutableStateOf(typed.isNotBlank()) }
     fun write(text: String) {
         typed = text
-        if (isTheDraft) desk.draft = text
-        corrected?.let { desk.keepCorrection(it, text) }
+        val draft = Draft(id, text)
+        if (corrected == null) desk.keep(draft) else desk.keepCorrection(corrected, draft)
     }
     val land = { heard: String ->
         write(listOf(typed.trim(), heard).filter(String::isNotBlank).joinToString(" "))
@@ -202,9 +199,31 @@ fun SpeakSheet(sheet: Sheet.Speak, today: LocalDate, actions: LifeActions) {
         onStopOrDispose { if (hearing.step == Step.Listening) hearing.end(land) }
     }
     when (hearing.step) {
-        Step.Listening -> ListeningNow(hearing, typed, begin)
-        Step.Consent -> AboutTheService(hearing, begin)
-        Step.Words -> YourWords(sheet, typed, isSpoken, hearing, today, actions, ::write, begin)
+        Step.Listening -> SheetBody { ListeningNow(hearing, typed, begin) }
+        Step.Consent -> SheetBody { AboutTheService(hearing, begin) }
+        Step.Words -> LineSheet(
+            if (corrected != null) "Say it better" else if (isSpoken) "You said" else "Ask",
+            YourLine(Draft(id, typed), today, isSpoken, sheet.corrects),
+            today,
+            actions,
+            ::write,
+            hearing.problem,
+            if (isUnfinished && !isSpoken) aboutAnUnfinishedLine(hearing.canHear) else null,
+            speak = { each ->
+                if (hearing.canHear) {
+                    LifeButton(if (typed.isBlank()) "Speak" else "Say more", begin, each, ButtonLook.Line, Icons.Mic)
+                }
+            },
+        ) {
+            LifeField(
+                typed,
+                { hearing.problem = null; write(it) },
+                label = "Your words",
+                placeholder = "Move the dentist to Friday",
+                minHeight = 96.dp,
+                opensKeyboard = !isSpoken,
+            )
+        }
     }
 }
 
@@ -272,104 +291,4 @@ private fun AboutTheService(hearing: Hearing, begin: () -> Unit) {
     )
     LifeButton("Use the speech service", { hearing.allowTheService(begin) }, Modifier.fillMaxWidth(), icon = Icons.Mic)
     LifeButton("Write instead", { hearing.step = Step.Words }, Modifier.fillMaxWidth(), ButtonLook.Line, Icons.Pen)
-}
-
-private data class Read(val words: String, val alone: List<ChangeShown>?)
-
-@Composable
-private fun YourWords(
-    sheet: Sheet.Speak,
-    typed: String,
-    isSpoken: Boolean,
-    hearing: Hearing,
-    today: LocalDate,
-    actions: LifeActions,
-    onWrite: (String) -> Unit,
-    onSpeak: () -> Unit,
-) {
-    val desk = actions.desk
-    val conversation by desk.asked.conversation.collectAsStateWithLifecycle()
-    val partner by desk.laptops.partner.collectAsStateWithLifecycle()
-    val laptop = partner.laptop?.name?.takeIf { !desk.visit.isInSamples }
-    var read by remember { mutableStateOf(Read("", null)) }
-    LaunchedEffect(typed, isSpoken) {
-        val alone = try {
-            if (typed.isBlank()) null else desk.askTheAssistant { it, moment -> it.understand(typed, isSpoken, moment) }
-        } catch (_: LifeException.Refused) {
-            null
-        }
-        read = Read(typed, alone)
-    }
-    val refuse = { reason: String -> hearing.problem = reason }
-    fun leaveTheWords() {
-        onWrite("")
-        sheet.corrects?.let { old ->
-            desk.asked.act(old) { answerCard(old.request, old.card, isYes = false, sawWhole = true) }
-        }
-    }
-    fun save(seen: List<ChangeShown>) = desk.letTheAssistant(
-        Sheet.Speak::class,
-        { leaveTheWords(); actions.route.close() },
-        refuse,
-    ) { it, moment -> it.saveAsUnderstood(typed, isSpoken, seen, moment) }
-    fun send() = desk.asked.send(typed, { leaveTheWords(); actions.route.go(Stop.Asked) }, refuse)
-    fun keep() = actions.add(typed.lines().joinToString(" ") { it.trim() }.trim(), today, ::leaveTheWords, refuse)
-
-    val alone = read.alone
-    val isReady = typed.isNotBlank() && read.words == typed
-    SheetTitle(if (sheet.corrects != null) "Say it better" else if (isSpoken) "You said" else "Ask")
-    LifeField(
-        typed,
-        { hearing.problem = null; onWrite(it) },
-        label = "Your words",
-        placeholder = "Move the dentist to Friday",
-        minHeight = 96.dp,
-        opensKeyboard = !isSpoken,
-    )
-    Problem(hearing.problem)
-    if (typed.isNotBlank()) {
-        when {
-            alone != null -> alone.forEach { change ->
-                PreviewCard(Icons.Check, change.name, change.rows.joinToString(", ") { it.inOneLine })
-            }
-            laptop != null -> Receiver(conversation, laptop)
-            else -> PreviewCard(Icons.Check, "A task for today", whyATask(desk.visit.isInSamples))
-        }
-    }
-    Buttons { each ->
-        if (hearing.canHear) {
-            val verb = if (typed.isBlank()) "Speak" else "Say more"
-            LifeButton(verb, onSpeak, each, ButtonLook.Line, Icons.Mic)
-        }
-        val (name, icon) = when {
-            alone != null -> "Save" to Icons.Check
-            laptop != null -> "Send" to Icons.Laptop
-            else -> "Keep as a task" to Icons.Check
-        }
-        val goOn: () -> Unit = {
-            when {
-                !isReady -> Unit
-                alone != null -> save(alone)
-                laptop != null -> send()
-                else -> keep()
-            }
-        }
-        LifeButton(name, goOn, each, icon = icon, isEnabled = typed.isNotBlank())
-    }
-    if (laptop != null && alone == null && typed.isNotBlank() && sheet.corrects == null) {
-        LinkButton("Keep as a task instead", { if (isReady) keep() }, Modifier.fillMaxWidth())
-    }
-}
-
-private fun whyATask(isInSamples: Boolean) =
-    if (isInSamples) "The assistant does not work with sample data" else "To ask an assistant, join your laptop in the menu"
-
-@Composable
-private fun Receiver(conversation: Conversation, laptop: String) {
-    val who = whoAnswers(conversation.destination, laptop)
-    PreviewCard(Icons.Laptop, who.title, who.next)
-    conversation.missing(laptop)?.let { missing ->
-        val next = missing.command?.let { "Your words wait. Run \u201C$it\u201D there." } ?: missing.next
-        Text("${missing.title}. $next", style = Type.note, color = LifeTheme.palette.warn)
-    }
 }

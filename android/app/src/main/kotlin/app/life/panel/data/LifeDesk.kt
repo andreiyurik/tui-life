@@ -2,6 +2,8 @@ package app.life.panel.data
 
 import app.life.core.AskedLine
 import app.life.core.AssistantInterface
+import app.life.core.CardState
+import app.life.core.CardToAnswer
 import app.life.core.Life
 import app.life.core.LifeException
 import app.life.core.Moment
@@ -9,6 +11,7 @@ import app.life.core.NowPage
 import app.life.core.Panel
 import app.life.core.Said
 import app.life.core.StepBack
+import app.life.core.newIdOfARequest
 import app.life.panel.reminder.Reminders
 import app.life.panel.sync.Rounds
 import java.time.LocalDate
@@ -39,7 +42,7 @@ data class Shown(
     val failure: String? = null,
 )
 
-class Notice(val text: String, val back: StepBack = StepBack.Nothing)
+class Notice(val text: String, val back: StepBack = StepBack.Nothing, val bringBack: (() -> Boolean)? = null)
 
 class Visit(val number: Int, val isInSamples: Boolean)
 
@@ -66,21 +69,44 @@ class LifeDesk(
     private var stillLeaving = 0
     private var passingOn: Job? = null
 
-    private var sampleDraft = ""
+    private var sampleDraft = Draft("", "")
     private var isInFront = false
 
     val laptops = LaptopDesk(scope, rounds, vault::link, vault::real, ::load, ::tell)
     val asked = AssistantDesk(scope, laptops, vault::assistant, { clock().toMoment() }, ::once, ::tell)
 
-    var draft: String
-        get() = if (visit.isInSamples) sampleDraft else settings.draft
-        set(value) = if (visit.isInSamples) sampleDraft = value else settings.draft = value
+    val draft: Draft
+        get() {
+            if (visit.isInSamples) return sampleDraft
+            val kept = settings.draft ?: return Draft(newIdOfARequest(), "")
+            if (!hasAsked(kept)) return kept
+            settings.draft = null
+            return Draft(newIdOfARequest(), "")
+        }
 
-    fun correctionOf(card: String): String? =
-        settings.correction?.let { (corrected, words) -> words.takeIf { corrected == card && it.isNotBlank() } }
+    fun keep(draft: Draft) {
+        if (visit.isInSamples) sampleDraft = draft else settings.draft = draft.takeIf { it.words.isNotBlank() }
+    }
 
-    fun keepCorrection(card: String, words: String) {
-        settings.correction = (card to words).takeIf { words.isNotBlank() }
+    fun correctionOf(card: String): Draft? = settings.corrections[card]
+
+    fun keepCorrection(card: String, draft: Draft) {
+        val cards = asked.conversation.value.lines.flatMap(AskedLine::cards)
+        val open = cards.filter { it.state == CardState.OPEN }.map(CardToAnswer::card)
+        val known = settings.corrections.filterKeys { card !in open || it in open }
+        settings.corrections = if (draft.words.isBlank()) known - card else known + (card to draft)
+    }
+
+    fun send(draft: Draft, corrects: Correction?, onSent: () -> Unit, onRefused: (String) -> Unit): Boolean {
+        if (corrects == null) keep(draft) else keepCorrection(corrects.card, draft)
+        settings.putOnTheDisk()
+        return asked.send(draft, corrects, onSent, onRefused)
+    }
+
+    private fun hasAsked(draft: Draft): Boolean = try {
+        vault.assistant().hasAsked(draft.id)
+    } catch (_: LifeException.Refused) {
+        false
     }
 
     var visit = Visit(0, settings.showsSamples)
@@ -138,8 +164,9 @@ class LifeDesk(
         what: Any,
         onDone: () -> Unit = {},
         onRefused: (String) -> Unit = ::tell,
+        goesAfter: Long = AFTER_A_SAVE,
         work: (Life, LocalDate) -> Said,
-    ) = carryOut(what, work, onRefused) { said ->
+    ) = carryOutWith(what, { ask { life, moment -> work(life, moment.day) } }, onRefused, goesAfter) { said ->
         noticeNow.value = Notice(said.text, said.back)
         onDone()
     }
@@ -149,7 +176,7 @@ class LifeDesk(
         onDone: () -> Unit = {},
         onRefused: (String) -> Unit = ::tell,
         work: (AssistantInterface, Moment) -> Said,
-    ) = carryOutWith(what, { askTheAssistant(work) }, onRefused) { said ->
+    ) = carryOutWith(what, { askTheAssistant(work) }, onRefused, goesAfter = 0) { said ->
         noticeNow.value = Notice(said.text, said.back)
         onDone()
     }
@@ -180,12 +207,13 @@ class LifeDesk(
         work: (Life, LocalDate) -> Answer,
         onRefused: (String) -> Unit,
         onDone: (Answer) -> Unit,
-    ): Boolean = carryOutWith(what, { ask { life, moment -> work(life, moment.day) } }, onRefused, onDone)
+    ): Boolean = carryOutWith(what, { ask { life, moment -> work(life, moment.day) } }, onRefused, onDone = onDone)
 
     private fun <Answer> carryOutWith(
         what: Any,
         work: suspend () -> Answer,
         onRefused: (String) -> Unit,
+        goesAfter: Long = AFTER_A_SAVE,
         onDone: (Answer) -> Unit,
     ): Boolean {
         val here = visit
@@ -197,22 +225,31 @@ class LifeDesk(
                 { onRefused(error.reason) }
             }
             load()
-            passOn()
+            passOn(goesAfter)
             if (here === visit) then()
         }
     }
 
-    fun undo(change: String? = null, onDone: () -> Unit = {}) =
-        act(StepBack::class, onDone) { life, _ -> life.undo(change) }
+    fun undo(change: String? = null, onDone: () -> Unit = {}) = stepThrough(onDone) { it.undo(change) }
 
     fun step(back: StepBack) = when (back) {
         is StepBack.Undo -> undo(back.change)
-        is StepBack.Redo -> act(StepBack::class) { life, _ -> life.redo(back.change) }
+        is StepBack.Redo -> stepThrough { it.redo(back.change) }
         StepBack.Nothing -> true
     }
 
+    private fun stepThrough(onDone: () -> Unit = {}, step: (Life) -> Said) =
+        act(StepBack::class, onDone, goesAfter = 0) { life, _ -> step(life) }
+
     fun tell(text: String) {
         noticeNow.value = Notice(text)
+    }
+
+    fun hide(line: AskedLine) {
+        fun turn(isHidden: Boolean, onDone: () -> Unit = {}) = asked.act(line.id, onDone) { hide(line.id, isHidden) }
+        turn(isHidden = true) {
+            noticeNow.value = Notice("Hidden. Nothing in your data changed", bringBack = { turn(isHidden = false) })
+        }
     }
 
     fun forget(notice: Notice?) {
@@ -222,7 +259,7 @@ class LifeDesk(
     fun showSamples(isShown: Boolean) {
         visit = Visit(visit.number + 1, isShown)
         settings.showsSamples = isShown
-        sampleDraft = ""
+        sampleDraft = Draft("", "")
         if (isShown) asked.leave() else if (isInFront) asked.stayInTouch()
         noticeNow.value = null
         leavingNow.value = emptySet()
@@ -242,11 +279,11 @@ class LifeDesk(
     private fun lifeOf(visit: Visit): Life =
         if (visit.isInSamples) vault.sample(clock().toLocalDate()) else vault.real()
 
-    private fun passOn() {
+    private fun passOn(after: Long = AFTER_A_SAVE) {
         if (visit.isInSamples || !laptops.partner.value.hasWaiting) return
         passingOn?.cancel()
         passingOn = scope.launch {
-            delay(AFTER_A_SAVE)
+            delay(after)
             laptops.meet()
         }
     }

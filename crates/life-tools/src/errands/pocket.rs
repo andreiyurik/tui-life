@@ -128,6 +128,14 @@ impl Kept {
         self.is_lost || self.is_too_old(now) || self.is_left_with_another(laptop)
     }
 
+    pub fn may_become_a_task_once_taken_back(&self) -> bool {
+        matches!(self.stage(), None | Some(Stage::Waiting)) && !self.is_stopping && !self.is_thrown_away
+    }
+
+    pub fn is_on_the_way_to_be_a_task(&self) -> bool {
+        self.is_becoming_a_task && !self.is_thrown_away
+    }
+
     pub fn may_be_kept_as_a_task(&self, laptop: Option<&str>, now: Timestamp) -> bool {
         self.is_undelivered() || self.is_over() || self.is_out_of_reach(laptop, now)
     }
@@ -148,6 +156,7 @@ impl Kept {
         let saved_before = self.saved();
         self.last = Some(answered);
         self.is_stopping &= !self.is_over();
+        self.is_becoming_a_task &= self.saved() == 0 && self.stage() != Some(Stage::Done);
         self.is_thrown_away &= self.saved() <= saved_before;
     }
 }
@@ -205,8 +214,11 @@ impl Pocket {
         read_private(&self.folder.join(format!("{id}{ENDING}")))
     }
 
-    pub fn ask(&self, words: &str, goes: &str, said_at: Zoned) -> Result<String> {
+    pub fn ask(&self, id: &str, words: &str, goes: &str, said_at: Zoned) -> Result<()> {
         let words = words.trim();
+        if !is_an_id(id) {
+            return Err(Error::invalid("A request needs an id"));
+        }
         if words.is_empty() {
             return Err(Error::invalid("Say or write what to do"));
         }
@@ -214,14 +226,17 @@ impl Pocket {
             return Err(Error::invalid("Too long for one request. Say it in parts"));
         }
         let _lock = self.lock()?;
-        self.write_anew(words, goes, said_at)
+        if self.find(id)?.is_some() {
+            return Ok(());
+        }
+        self.write_anew(id, words, goes, said_at)
     }
 
-    fn write_anew(&self, words: &str, goes: &str, said_at: Zoned) -> Result<String> {
-        let asked = Asked { id: new_id(), words: words.to_owned(), said_at, goes: goes.to_owned() };
-        self.write(&Kept::new(asked.clone()))?;
+    fn write_anew(&self, id: &str, words: &str, goes: &str, said_at: Zoned) -> Result<()> {
+        let (id, words, goes) = (id.to_owned(), words.to_owned(), goes.to_owned());
+        self.write(&Kept::new(Asked { id, words, said_at, goes }))?;
         self.has_news_for_the_laptop();
-        Ok(asked.id)
+        Ok(())
     }
 
     fn change(&self, id: &str, change: impl FnOnce(&mut Kept)) -> Result<Option<Kept>> {
@@ -266,7 +281,8 @@ impl Pocket {
     pub fn ask_again(&self, id: &str, goes: &str) -> Result<Option<String>> {
         let _lock = self.lock()?;
         let Some(kept) = self.find(id)? else { return Ok(None) };
-        let again = self.write_anew(&kept.asked.words, goes, kept.asked.said_at)?;
+        let again = new_id();
+        self.write_anew(&again, &kept.asked.words, goes, kept.asked.said_at)?;
         self.remove(id)?;
         Ok(Some(again))
     }
@@ -278,9 +294,11 @@ impl Pocket {
         now: Timestamp,
     ) -> Result<Option<String>> {
         let kept = self.change(id, |kept| {
-            kept.is_becoming_a_task |= !kept.is_thrown_away && kept.may_be_kept_as_a_task(laptop, now);
+            let may = kept.may_be_kept_as_a_task(laptop, now) || kept.may_become_a_task_once_taken_back();
+            kept.is_becoming_a_task |= !kept.is_thrown_away && may;
         })?;
-        Ok(kept.filter(|kept| kept.is_becoming_a_task).map(|kept| kept.asked.words))
+        let is_free = |kept: &Kept| kept.is_becoming_a_task && kept.may_be_kept_as_a_task(laptop, now);
+        Ok(kept.filter(is_free).map(|kept| kept.asked.words))
     }
 
     pub fn lose_what_was_never_answered(&self) -> Result<()> {
@@ -294,6 +312,11 @@ impl Pocket {
 
     pub fn take_back(&self, id: &str) -> Result<()> {
         self.leave(id, false)
+    }
+
+    pub fn hide(&self, id: &str, is_hidden: bool) -> Result<()> {
+        self.change(id, |kept| kept.is_thrown_away = is_hidden)?;
+        Ok(())
     }
 
     pub fn throw_away(&self, id: &str) -> Result<()> {

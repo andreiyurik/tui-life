@@ -1,5 +1,6 @@
 package app.life.panel
 
+import android.content.pm.ActivityInfo
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
@@ -86,7 +87,7 @@ class LayoutTest {
         phone.see("Nothing planned today")
         phone.tap("Write one thing")
         phone.type("Call Anna")
-        phone.tap("Save")
+        phone.tap("Keep as a task")
         phone.see("What is the one thing now?")
     }
 
@@ -143,11 +144,31 @@ class LayoutTest {
         phone.launch()
         phone.tap("Write")
         phone.type("Buy milk")
-        phone.see("task, Today")
+        phone.see("A task as you wrote it, Today")
         phone.compose.onAllNodes(hasSetTextAction()).onFirst().performKeyInput { pressKey(Key.Enter) }
-        phone.see("Added task: Buy milk, today")
+        phone.see("Kept as a task")
         val offers = phone.app.vault.real().panel(phone.today).home.offers
         assertEquals(listOf("Buy milk"), offers.map { it.text })
+    }
+
+    private fun seeTheMainButtonOverTheKeyboard() {
+        phone.see("A task as you wrote it")
+        phone.wait("the keyboard") { topOfTheKeyboard() != null }
+        phone.wait("the button over the keyboard") {
+            val button = nodes(hasText("Keep as a task")).singleOrNull()
+            button != null && button.size.height > 0 && button.positionOnScreen.y + button.size.height <= topOfTheKeyboard()!!
+        }
+    }
+
+    @Test
+    fun theMainButtonOfALineStaysOverTheKeyboardAlsoWhenThePhoneLies() {
+        phone.launch()
+        phone.tap("Write")
+        phone.type("Ask Anna and Marta about the flat, the keys and the small garden behind the house")
+        seeTheMainButtonOverTheKeyboard()
+        phone.scenario.onActivity { it.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE }
+        phone.compose.waitForIdle()
+        seeTheMainButtonOverTheKeyboard()
     }
 
     @Test

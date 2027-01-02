@@ -1,13 +1,17 @@
 package app.life.panel
 
+import app.life.core.AskedLine
 import app.life.core.Destination
 import app.life.core.LinkException
+import app.life.core.RequestState
+import app.life.core.UndoState
 import app.life.panel.data.Conversation
 import app.life.panel.ui.parts.OPEN_LIFE
 import app.life.panel.ui.parts.STAY_IN_SYNC
 import app.life.panel.ui.parts.missing
 import app.life.panel.ui.parts.whoAnswers
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -26,6 +30,35 @@ class AskedWordsTest {
         val old = Conversation(trouble = LinkException.OtherVersion(), hasTalked = true).missing("desktop")!!
         assertEquals("Another version of Life", old.title)
     }
+
+    @Test
+    fun theWordsAreSaidToWaitOnlyWhileSomeDo() {
+        val closed = Conversation(destination = open.copy(isOpen = false), hasTalked = true)
+        fun next(lines: List<AskedLine>) = closed.copy(lines = lines).missing("desktop")!!.next
+        assertFalse(next(emptyList()).contains("Your words wait"))
+        assertFalse(next(listOf(line(mayTakeBack = false))).contains("Your words wait"))
+        assertTrue(next(listOf(line(mayTakeBack = true))).contains("Your words wait"))
+    }
+
+    private fun line(mayTakeBack: Boolean) = AskedLine(
+        id = "one",
+        words = "Move the dentist",
+        saidAt = "2026-12-27T14:20",
+        state = RequestState.WaitsForLifeToOpen,
+        answer = "",
+        looked = 0,
+        saved = emptyList(),
+        facts = emptyList(),
+        cards = emptyList(),
+        problem = "",
+        undo = UndoState.NOTHING,
+        isUndoOnItsWay = false,
+        becomesATask = false,
+        mayHide = false,
+        mayTakeBack = mayTakeBack,
+        mayAskAgain = false,
+        mayKeepAsTask = false,
+    )
 
     @Test
     fun whoAnswersAndWhereTheWordsGoIsSaidBeforeTheyGo() {

@@ -2,12 +2,12 @@ use crate::birth::{ASKED, Birth, BirthQuestion, Born};
 use crate::link::Laptop;
 use crate::moment::{Moment, NowPage, PlaceFound, Sky};
 use crate::panel::{DataHealth, DayPage, EntryLine, Panel, Shelf};
-use crate::typing::{Understanding, is_unfinished_command, understand, whole};
+use crate::typing::{is_unfinished_command, whole};
 use jiff::Zoned;
 use jiff::civil::Date;
 use life_core::action;
 use life_core::big_goal::{BIG_GOAL, BigGoal, Draft, Question, State, finish_milestone, put_in_state};
-use life_core::capture::{CaptureKind, Target, parse_for, parse_into, refusal};
+use life_core::capture::{Capture, CaptureKind, Target, parse_for, parse_into, refusal};
 use life_core::event::Value;
 use life_core::health::Alarm;
 use life_core::journal::Journal;
@@ -202,6 +202,12 @@ fn already(is_done: bool, what: &str) -> String {
 
 fn one_line(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+pub(crate) fn told_as_added(capture: &Capture, today: Date) -> String {
+    let told = Capture { summary: whole(&capture.summary).to_owned(), ..capture.clone() }.told(today);
+    let more = capture.notes.iter().cloned().chain(capture.alarm.map(Alarm::told));
+    more.fold(format!("Added {told}"), |said, more| format!("{said}. {more}"))
 }
 
 #[uniffi::export]
@@ -400,24 +406,16 @@ impl Life {
         Ok(Born { goal, change: desk.store.undo_word() })
     }
 
-    pub fn understand(&self, text: String, planned: Date, today: Date) -> Result<Understanding, LifeError> {
-        let mut desk = self.desk();
-        Ok(understand(&text, planned, today, &desk.data(today)?.known))
-    }
-
     pub fn add(&self, text: String, planned: Date, today: Date) -> Answered {
         let mut desk = self.desk();
         let known = &desk.data(today)?.known;
-        let mut capture = parse_for(&text, planned, today, known)
+        let capture = parse_for(&text, planned, today, known)
             .filter(|_| !is_unfinished_command(&text))
             .ok_or_else(|| {
-            let reason = refusal(&text, today, known).filter(|_| !is_unfinished_command(&text));
-            LifeError::new(reason.unwrap_or_else(|| "Type what to add".to_owned()))
-        })?;
-        capture.summary = whole(&capture.summary).to_owned();
-        let more = capture.notes.iter().cloned().chain(capture.alarm.map(Alarm::told));
-        let said =
-            more.fold(format!("Added {}", capture.told(today)), |said, more| format!("{said}. {more}"));
+                let reason = refusal(&text, today, known).filter(|_| !is_unfinished_command(&text));
+                LifeError::new(reason.unwrap_or_else(|| "Type what to add".to_owned()))
+            })?;
+        let said = told_as_added(&capture, today);
         desk.save(capture.changes, said)
     }
 

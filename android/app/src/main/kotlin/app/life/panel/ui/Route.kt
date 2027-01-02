@@ -7,6 +7,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import app.life.panel.data.Correction
 import java.io.Serializable
 import java.time.LocalDate
 
@@ -36,8 +37,6 @@ val Stop.isWholeScreen: Boolean
         Stop.Laptop, Stop.Scan, is Stop.TypeCode, Stop.Joined -> true
         else -> false
     }
-
-data class Correction(val request: String, val card: String) : Serializable
 
 sealed interface Sheet : Serializable {
     data class Write(val words: String = "", val day: LocalDate? = null, val goal: String? = null) : Sheet

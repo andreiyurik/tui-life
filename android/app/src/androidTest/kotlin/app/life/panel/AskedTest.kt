@@ -6,6 +6,13 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeUp
+import app.life.core.CardState
+import app.life.core.RequestState
+import app.life.core.UndoState
+import app.life.core.newIdOfARequest
+import app.life.panel.data.Correction
+import app.life.panel.data.Draft
+import app.life.panel.data.SECOND_TAP
 import app.life.panel.speech.Heard
 import java.io.File
 import org.junit.After
@@ -15,6 +22,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
+
+private const val AN_UNDO_TAKES = 8_000L
 
 class AskedTest {
     private val phone = Phone()
@@ -43,8 +52,8 @@ class AskedTest {
         if (SampleLaptop.isThere()) SampleLaptop.ask("away")
     }
 
-    private fun waitLong(what: String, isReady: () -> Boolean) =
-        phone.compose.waitUntil(conditionDescription = what, timeoutMillis = ANSWERS_WITHIN, condition = isReady)
+    private fun waitLong(what: String, within: Long = ANSWERS_WITHIN, isReady: () -> Boolean) =
+        phone.compose.waitUntil(conditionDescription = what, timeoutMillis = within, condition = isReady)
 
     private fun seeLong(text: String) = waitLong("see $text") { phone.shows(hasText(text, substring = true)) }
 
@@ -78,6 +87,17 @@ class AskedTest {
         phone.see("Asked")
     }
 
+    private fun lines() = phone.app.desk.asked.conversation.value.lines
+
+    private fun openCards() = lines().flatMap { it.cards }.filter { it.state == CardState.OPEN }
+
+    private fun sendInTheBackground(words: String) = phone.scenario.onActivity {
+        phone.app.desk.asked.send(Draft(newIdOfARequest(), words), null, {}, {})
+    }.also { Thread.sleep(2 * SECOND_TAP) }
+
+    private fun isInSight(text: String) =
+        phone.compose.onAllNodes(hasText(text)).fetchSemanticsNodes().any { it.boundsInRoot.height > 0 }
+
     private fun hasHere(text: String) = File(phone.app.filesDir, "life/events").walk()
         .any { it.extension == "jsonl" && text in it.readText() }
 
@@ -97,6 +117,8 @@ class AskedTest {
         waitLong("the payment here") { SampleLaptop.has("4.50") && hasHere("4.50") }
         phone.tapExactly("Undo")
         phone.see("Taken back")
+        waitLong("the undo on the laptop", AN_UNDO_TAKES) { "nothing found" in SampleLaptop.ask("run", "find", "dentist") }
+        phone.seeNo("The laptop has not got it yet")
         phone.tapExactly("Redo")
         seeLong("Undo")
         assertEquals("1", SampleLaptop.ask("heard"))
@@ -108,8 +130,11 @@ class AskedTest {
         send("A coffee, I think")
         seeLong("Save this?")
         phone.checkActions("A card")
+        assertFalse(phone.shows(hasText("Take back")))
         answer("Do not")
         phone.see("Not saved: coffee")
+        phone.see("That is all I did.")
+        assertTrue(phone.shows(hasText("Not saved")))
         phone.checkActions("Asked")
         phone.restart()
         phone.go("Asked")
@@ -122,6 +147,7 @@ class AskedTest {
         openLife()
         send("All my shopping")
         seeLong("Save these 12 changes?")
+        phone.see("In all 84 USD")
         assertFalse(phone.shows(hasText("Save")))
         phone.see("Show the rest")
         lookFurtherUntil("Save")
@@ -172,6 +198,78 @@ class AskedTest {
     }
 
     @Test
+    fun wordsThatWaitForAnOpenLifeBecomeATaskInOneTap() {
+        seeClosedLife()
+        phone.tapExactly("Keep as a task")
+        seeLong("Nothing asked yet")
+        waitLong("the task on the laptop") { "1 found" in SampleLaptop.ask("run", "find", "dentist") || SampleLaptop.has("see the dentist") }
+        openLife()
+        Thread.sleep(3_000)
+        assertEquals("0", SampleLaptop.ask("heard"))
+    }
+
+    @Test
+    fun aSecondQuestionPointsToTheFirstAndIsShort() {
+        openLife()
+        send("A coffee, I think")
+        seeLong("Save this?")
+        sendInTheBackground("All my shopping")
+        seeLong("Answer the question above first")
+        phone.see("Not answered: 12 changes")
+        phone.tap("Answer the question above first")
+        phone.wait("the first question in sight") { isInSight("Save this?") }
+        answer("Do not")
+        seeLong("Save these 12 changes?")
+    }
+
+    @Test
+    fun aNewQuestionOpensAtItsBeginningAlsoWhenThePageWasScrolled() {
+        openLife()
+        repeat(3) { sendInTheBackground("All my dentists, number $it") }
+        waitLong("the answers") { lines().count { it.undo == UndoState.UNDO } == 3 }
+        phone.go("Asked")
+        sendInTheBackground("All my shopping")
+        seeLong("Save these 12 changes?")
+        lookFurtherUntil("Save")
+        sendInTheBackground("A coffee, I think")
+        waitLong("both questions") { lines().count { it.state == RequestState.WaitsForYourYes } == 2 }
+        answer("Save")
+        seeLong("Save this?")
+        phone.wait("the beginning of the next question") { isInSight("Save this?") }
+    }
+
+    @Test
+    fun aHiddenRequestComesBackAndKeepsItsUndo() {
+        openLife()
+        send("I have to see the dentist")
+        waitLong("Undo") { phone.shows(hasText("Undo")) }
+        phone.tapExactly("Hide")
+        phone.see("Nothing asked yet")
+        phone.see("Hidden. Nothing in your data changed")
+        phone.tapExactly("Undo")
+        phone.see("I have to see the dentist")
+        assertTrue(SampleLaptop.has("Call the dentist"))
+    }
+
+    @Test
+    fun aCorrectionThatIsSentLeavesAnUnfinishedOneOfAnotherCardAlone() {
+        openLife()
+        send("All my shopping then a coffee")
+        waitLong("both cards") { openCards().size == 2 }
+        Thread.sleep(2 * SECOND_TAP)
+        val (first, second) = openCards()
+        val desk = phone.app.desk
+        val unfinished = Draft(newIdOfARequest(), "only the bread")
+        phone.scenario.onActivity {
+            desk.keepCorrection(first.card, unfinished)
+            desk.send(Draft(newIdOfARequest(), "A dentist"), Correction(lines().first().id, second.card), {}, {})
+            desk.keepCorrection(second.card, Draft(newIdOfARequest(), ""))
+        }
+        waitLong("the refused card") { openCards().map { it.card } == listOf(first.card) }
+        assertEquals(unfinished, desk.correctionOf(first.card))
+    }
+
+    @Test
     fun aBetterVersionRefusesTheOldCardOnlyWhenItIsSent() {
         openLife()
         send("A coffee, I think")
@@ -194,12 +292,12 @@ class AskedTest {
         openLife()
         send("A coffee, I think")
         seeLong("Save this?")
-        phone.app.desk.draft = "Buy a boat"
+        phone.app.desk.run { keep(draft.copy(words = "Buy a boat")) }
         phone.tapExactly("Correct")
         phone.type("coffee 5.50 usd")
         phone.see("5.50 USD")
         phone.closeSheet()
-        assertEquals("Buy a boat", phone.app.desk.draft)
+        assertEquals("Buy a boat", phone.app.desk.draft.words)
         phone.tapExactly("Correct")
         phone.see("coffee 5.50 usd")
         phone.see("5.50 USD")
@@ -236,7 +334,7 @@ class AskedTest {
         seeLong("Save this?")
         seeLong("That is all I did.")
         phone.see("Call the dentist, new task")
-        phone.see("Take back")
+        assertFalse(phone.shows(hasText("Take back")))
         waitLong("Undo") { phone.shows(hasText("Undo")) }
         assertFalse(phone.shows(hasText("Not answered", substring = true)))
         phone.tapExactly("Undo")
