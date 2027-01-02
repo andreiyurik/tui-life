@@ -214,7 +214,7 @@ fn a_cancelled_request_gets_no_answer() {
 }
 
 #[test]
-fn two_servers_write_at_once_and_nothing_is_lost() {
+fn two_servers_write_at_once_share_one_count_and_nothing_is_lost() {
     let folder = home();
     let before = Store::open(folder.path(), "desktop").unwrap().records("entry").count();
     let servers: Vec<_> = (0..2)
@@ -234,7 +234,8 @@ fn two_servers_write_at_once_and_nothing_is_lost() {
         assert!(answers.iter().all(|answer| answer["result"]["isError"] == false), "{answers:?}");
     }
     let store = Store::open(folder.path(), "desktop").unwrap();
-    assert_eq!((store.records("entry").count(), store.issues().len()), (before + 30, 0));
+    assert_eq!((store.records("entry").count(), store.issues().len()), (before + 12, 0));
+    assert_eq!(Waiting::beside(&store).open(jiff::Timestamp::now()).len(), 18);
 }
 
 fn word_of(receipt: &str) -> String {

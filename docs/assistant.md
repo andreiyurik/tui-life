@@ -82,7 +82,7 @@ life mcp --setup
 
 prints what to copy into each app and changes nothing itself. The app gets the same tools as the assistant in Life, and nothing else of your computer from Life. An assistant that runs commands can use `life` itself: tell it to begin with `life context` and `life guide`, and to put `--llm` into every command that changes something.
 
-- Small things are saved at once, as in Life.
+- Small things are saved at once, as in Life, up to 12 changes of one app within 10 minutes. What comes on top waits for you. What you approved or took back does not count. Life tells apps apart only by the name they give, and all commands with `--llm` count as one app.
 - Money, goals, deletions, the note about you and the other big changes wait for you. The Cockpit says so first under "Needs you", every page shows `1 change waits ga` in the last line, and `life due` tells it too. Life never opens the question by itself.
 - `ga` opens it: what would change, in plain words and made from your data of this moment. Text of the change stands behind a bar `│`; what stands outside the bar is said by Life. The name of the app is what the app calls itself.
 

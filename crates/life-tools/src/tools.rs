@@ -15,7 +15,7 @@ use life_core::need::counted;
 use life_core::store::Record;
 use life_core::text::with_escaped_controls;
 use life_core::waiting::{Waiting, in_one_line};
-use life_core::{Author, Change, Error, Snapshot, Store, capture, exchange, schema, short};
+use life_core::{Change, Error, Snapshot, Store, capture, exchange, schema, short};
 use serde_json::json;
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -520,19 +520,28 @@ impl Tools {
         never_from_an_assistant(&changes).map_err(|error| error.to_string())?;
         let Some(person) = &self.person else {
             let now = (self.clock)().timestamp();
-            let waits = outside::waits_instead(store, &changes, client, (self.asks_always)(), now);
-            return match waits.map_err(|error| error.to_string())? {
-                Some(question) => Ok(outside::told_that_it_waits(&question, Caller::Tool)),
-                None => self.commit(store, client, one_star_a_day(store, changes, day)),
-            };
+            loop {
+                store.refresh().map_err(|error| error.to_string())?;
+                let waits = outside::waits_instead(store, &changes, client, (self.asks_always)(), now);
+                if let Some(question) = waits.map_err(|error| error.to_string())? {
+                    return Ok(outside::told_that_it_waits(&question, Caller::Tool));
+                }
+                let all = one_star_a_day(store, changes.clone(), day);
+                if let Some(told) = self.commit(store, client, &all)? {
+                    return Ok(told);
+                }
+            }
         };
         self.must_be_wanted(client).map_err(|error| error.to_string())?;
         let changes = one_star_a_day(store, changes, day);
         {
             let _one_by_one = self.saving.lock().unwrap_or_else(PoisonError::into_inner);
             store.refresh().map_err(|error| error.to_string())?;
-            if !(self.asks_always)() && !needs_consent(&changes, store, client.said) {
-                return self.commit(store, client, changes);
+            if !(self.asks_always)()
+                && !needs_consent(&changes, store, client.saved_without_a_yes(store))
+                && let Some(told) = self.commit(store, client, &changes)?
+            {
+                return Ok(told);
             }
         }
         let shown = before_and_after(&changes, store);
@@ -549,19 +558,21 @@ impl Tools {
         }
     }
 
-    fn commit(&self, store: &mut Store, client: Client<'_>, changes: Vec<Change>) -> Result<String, String> {
-        let shown = before_and_after(&changes, store);
+    fn commit(
+        &self,
+        store: &mut Store,
+        client: Client<'_>,
+        changes: &[Change],
+    ) -> Result<Option<String>, String> {
+        let shown = before_and_after(changes, store);
         let told: Vec<String> = shown.iter().map(BeforeAndAfter::for_an_assistant).collect();
-        let references = store
-            .commit_from(Author::Llm, Some(client.origin()), |_| {
-                self.must_be_wanted(client).map(|()| changes)
-            })
-            .map_err(|error| error.to_string())?;
+        let saved = outside::save_while_small(store, changes, client, || self.must_be_wanted(client));
+        let Some(references) = saved.map_err(|error| error.to_string())? else { return Ok(None) };
         if let Some(person) = &self.person {
             person.saved(client.said.unwrap_or_default(), &shown);
         }
         let undo = store.undo_word().unwrap_or_default();
-        Ok(format!("{}\nUndo: {undo}", receipt("Saved", &told, &references)))
+        Ok(Some(format!("{}\nUndo: {undo}", receipt("Saved", &told, &references))))
     }
 
     fn undo(&self, store: &mut Store, client: Client<'_>, given: &Value) -> Result<String, String> {
