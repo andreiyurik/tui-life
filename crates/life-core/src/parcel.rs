@@ -216,7 +216,7 @@ fn lines_by_stamp(bytes: &[u8], device: &str) -> BTreeMap<Stamp, Value> {
     String::from_utf8_lossy(bytes).lines().filter_map(|line| stamped(line, device)).collect()
 }
 
-fn print_of(bytes: &[u8]) -> String {
+pub fn print_of(bytes: &[u8]) -> String {
     in_hex(&Sha256::digest(bytes))
 }
 

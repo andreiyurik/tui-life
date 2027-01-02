@@ -179,6 +179,10 @@ impl Store {
         !self.steps_of(said, false).is_empty()
     }
 
+    pub fn has_taken_back_for(&self, said: &str) -> bool {
+        !self.steps_of(said, true).is_empty()
+    }
+
     pub fn undo_said(&mut self, said: &str) -> Result<TakenBack> {
         self.step_through(said, false)
     }

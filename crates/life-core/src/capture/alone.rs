@@ -396,6 +396,11 @@ const TELLING_BEGINS: &[&str] = &[
 const JOINS: &[char] = &['?', ';', '+', '@', '&', '|', '=', '(', ')', '[', ']', '{', '}', '"', '«', '»', '…'];
 const MOST_WORDS: usize = 12;
 
+pub fn without_the_last_dot(text: &str) -> &str {
+    let text = text.trim_end();
+    text.strip_suffix('.').filter(|rest| !rest.ends_with('.')).unwrap_or(text)
+}
+
 pub fn understood_alone(text: &str, today: Date, known: &Known) -> Option<Capture> {
     let text = text.trim();
     let words: Vec<String> = text.split_whitespace().map(bare).collect();
