@@ -5,6 +5,8 @@ import app.life.panel.data.LifeDesk
 import app.life.panel.data.Settings
 import app.life.panel.data.Vault
 import app.life.panel.reminder.Reminders
+import app.life.panel.speech.PhoneSpeech
+import app.life.panel.speech.Speech
 import app.life.panel.sync.Rounds
 import app.life.panel.ui.draw.Pictures
 import app.life.panel.ui.parts.LinesToStartWith
@@ -16,6 +18,7 @@ class LifeApp : Application() {
     lateinit var vault: Vault
     lateinit var settings: Settings
     lateinit var desk: LifeDesk
+    var speech: Speech = PhoneSpeech(this)
     var now: () -> ZonedDateTime = ZonedDateTime::now
 
     override fun onCreate() {
