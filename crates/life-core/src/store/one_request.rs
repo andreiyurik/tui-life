@@ -183,6 +183,13 @@ impl Store {
         !self.steps_of(said, true).is_empty()
     }
 
+    pub fn has_a_step_back_after(&self, said: &str, known: Option<&Stamp>) -> bool {
+        let is_of_it =
+            |event: &Event| event.origin.as_ref().and_then(|origin| origin.said.as_deref()) == Some(said);
+        let is_new = |event: &Event| known.is_none_or(|known| event.id > *known);
+        self.own_events().any(|event| event.is_undo() && is_of_it(event) && is_new(event))
+    }
+
     pub fn undo_said(&mut self, said: &str) -> Result<TakenBack> {
         self.step_through(said, false)
     }

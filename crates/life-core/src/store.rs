@@ -534,7 +534,8 @@ impl Store {
             self.own_events().filter(|event| is_new(&event.id) && !self.undone.contains(event.undo_key()))
         {
             let subject = self.first_changed_by(event);
-            if event.is_undo() && is_new(subject) {
+            let is_known_to_nobody_else = subject.device == self.device && is_new(subject);
+            if event.is_undo() && is_known_to_nobody_else {
                 continue;
             }
             if told.insert(subject) {
