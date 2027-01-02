@@ -109,6 +109,38 @@ class SpeakTest {
     }
 
     @Test
+    fun theYesForASpeechServiceIsTakenBackInTheMenu() {
+        phone.app.settings.allowsASpeechService = false
+        val speech = hearing(SpokenAloud(listOf(Way.ThroughAService)))
+        phone.tap("Write instead")
+        phone.closeSheet()
+        phone.tapNamed("More")
+        phone.see("Sun times for")
+        phone.seeNo("Speech service")
+        phone.closeSheet()
+        phone.tap("Speak")
+        phone.tap("Use the speech service")
+        phone.wait("the microphone") { speech.isListening }
+        phone.closeSheet()
+        phone.tapNamed("More")
+        phone.tap("Speech service")
+        phone.closeSheet()
+        phone.tap("Speak")
+        phone.see("Your voice may leave this phone")
+    }
+
+    @Test
+    fun aSecondWeightOfADayShowsTheOneItReplaces() {
+        val speech = hearing()
+        speech.saying("weight 81.4")
+        phone.tapExactly("Save")
+        phone.tap("Speak")
+        speech.saying("weight 80.9")
+        phone.see("81.4 kg →")
+        phone.see("80.9")
+    }
+
+    @Test
     fun aLanguageThePhoneDoesNotHaveIsNotSentToTheServiceBeforeAYes() {
         val speech = hearing(SpokenAloud(listOf(Way.OnThisPhone, Way.ThroughAService), listOf("en-GB", "ru-RU")))
         phone.tapNamed("Language: English. Change")

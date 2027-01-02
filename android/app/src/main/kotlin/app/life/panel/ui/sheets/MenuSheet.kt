@@ -30,6 +30,7 @@ import app.life.core.PlaceLine
 import app.life.panel.data.Conversation
 import app.life.panel.data.Partner
 import app.life.panel.data.ReminderChoice
+import app.life.panel.data.Settings
 import app.life.panel.data.Shown
 import app.life.panel.ui.LifeActions
 import app.life.panel.ui.Sheet
@@ -77,6 +78,7 @@ fun MenuSheet(shown: Shown, actions: LifeActions) {
             "Remind me at 9:00",
             Modifier.toggleable(isReminded, role = Role.Switch, onValueChange = actions.remind),
         ) { Switch(checked = isReminded, onCheckedChange = null) }
+        if (remember { desk.settings.allowsASpeechService }) SpeechServiceRow(desk.settings)
         if (!shown.showsSamples) {
             MenuRowFrame(
                 Icons.Laptop,
@@ -117,6 +119,20 @@ private val Partner.inAWord: String
         trouble is LinkException.NotReachable -> "not reachable"
         else -> "needs you"
     }
+
+@Composable
+private fun SpeechServiceRow(settings: Settings) {
+    var isAllowed by remember { mutableStateOf(settings.allowsASpeechService) }
+    val allow = { yes: Boolean ->
+        settings.allowsASpeechService = yes
+        isAllowed = yes
+    }
+    MenuRowFrame(
+        Icons.Mic,
+        "Speech service may hear me",
+        Modifier.toggleable(isAllowed, role = Role.Switch, onValueChange = allow),
+    ) { Switch(checked = isAllowed, onCheckedChange = null) }
+}
 
 @Composable
 private fun MenuRow(icon: ImageVector, title: String, onOpen: () -> Unit) =
