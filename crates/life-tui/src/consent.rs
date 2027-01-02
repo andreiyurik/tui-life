@@ -12,6 +12,9 @@ const BAR: &str = "│ ";
 const BAR_WIDTH: i32 = 2;
 const CHANGED_SINCE: &str = "▲ you changed this after it was asked";
 const CHANGED_IN_THE_WINDOW: &str = "▲ the request itself has changed, read it again";
+const SAVE: &str = "save";
+const GO_DOWN: &str = "down";
+const GO_TO_THE_UNREAD: &str = "to the unread";
 const TOO_SMALL: &str = "Make the window bigger to read it";
 pub const MOST_LINES_WITHOUT_A_SUM: usize = 12;
 
@@ -46,6 +49,34 @@ impl Waits {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Seen {
+    width: i32,
+    rows: usize,
+    of: usize,
+    on_the_screen: usize,
+}
+
+impl Seen {
+    fn at_width(self, width: i32, of: usize) -> Self {
+        if self.width == width { Self { of, ..self } } else { Self { width, of, ..Self::default() } }
+    }
+
+    fn with(self, from: usize, on_the_screen: usize) -> Self {
+        let end = (from + on_the_screen).min(self.of);
+        let rows = if from <= self.rows { self.rows.max(end) } else { self.rows };
+        Self { rows, on_the_screen, ..self }
+    }
+
+    pub fn is_all(self) -> bool {
+        self.of > 0 && self.rows >= self.of
+    }
+
+    pub fn goes_on_from(self) -> usize {
+        self.rows.saturating_sub(usize::from(self.on_the_screen > 1))
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Asking {
     pub question: Question,
@@ -59,6 +90,7 @@ pub struct Asking {
     pub count: usize,
     pub from: Cell<usize>,
     pub is_readable: Cell<bool>,
+    pub seen: Cell<Seen>,
 }
 
 impl Asking {
@@ -66,10 +98,18 @@ impl Asking {
         self.question == other.question && self.lines == other.lines
     }
 
-    fn answers(&self) -> Vec<Chip> {
+    fn enter_does(&self) -> &'static str {
+        match self.seen.get() {
+            seen if seen.is_all() => SAVE,
+            seen if self.from.get() <= seen.rows => GO_DOWN,
+            _ => GO_TO_THE_UNREAD,
+        }
+    }
+
+    fn answers(&self, enter_does: &str) -> Vec<Chip> {
         let answer = |key: &str, name: &str, answer: Consent| chip(key, name, Hit::Consent(answer));
         vec![
-            answer("Enter", "save", Consent::Save).quiet_unless(self.is_readable.get()),
+            answer("Enter", enter_does, Consent::Save).quiet_unless(self.is_readable.get()),
             answer("r", "refuse", Consent::Refuse),
             answer("Esc", "later", Consent::Later),
             answer("l", "next", Consent::Next).absent_unless(self.count > 1),
@@ -140,7 +180,7 @@ pub fn paint(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
     let width = WIDTH.min(area.width);
     let room = width - 2 * SIDE;
     let rows = rows_of(canvas, asking, room);
-    let chips_height = placed(canvas, asking.answers(), room).len() as i32;
+    let chips_height = placed(canvas, asking.answers(GO_TO_THE_UNREAD), room).len() as i32;
     let around = 6 + chips_height + i32::from(asking.has_changed);
     let is_long = asking.changes > MOST_LINES_WITHOUT_A_SUM;
     let has_a_sum = is_long || around + rows.len() as i32 > area.height;
@@ -183,6 +223,7 @@ pub fn paint(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
         let last = rows.len().saturating_sub(shown as usize);
         let from = asking.from.get().min(last);
         asking.from.set(from);
+        asking.seen.set(asking.seen.get().at_width(room, rows.len()).with(from, shown as usize));
         for row in rows.iter().skip(from).take(shown as usize) {
             match row {
                 Row::Told(text) => {
@@ -210,7 +251,7 @@ pub fn paint(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen) {
     }
     canvas.legible_on(before);
     y += 1;
-    for row in placed(canvas, asking.answers(), room) {
+    for row in placed(canvas, asking.answers(asking.enter_does()), room) {
         if y < window.bottom() && width_of(canvas, &row) <= room {
             for (across, chip) in row {
                 chip.paint(canvas, x + across, y, screen);

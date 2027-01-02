@@ -88,7 +88,7 @@ prints what to copy into each app and changes nothing itself. The app gets the s
 
 | Key | What it does |
 | --- | --- |
-| `Enter` | Saves exactly what the window shows, and one `u` takes it back. It works once the question has been open for a moment, and a held key answers one question only |
+| `Enter` | Saves exactly what the window shows, and one `u` takes it back. While rows are left that were not on the screen, it goes down to them instead, and so does a click on it; another width of the terminal begins anew. It works once the rows have stood there for a moment, and a held key answers one question only |
 | `r` | Refuses. A line opens for a reason such as `it was 13.50`; `Enter` refuses with or without words, `Esc` goes back. `u` right after it takes the refusal back |
 | `l` | Goes to the next question |
 | `Esc` | Later: the window closes and all keep waiting. A click beside the window and the back button do the same |
