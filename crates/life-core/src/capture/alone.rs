@@ -1,5 +1,7 @@
 use super::spoken::is_a_currency_in_words;
-use super::{Capture, CaptureKind, Known, SYMBOLS, Target, is_known_currency, parse_into};
+use super::{
+    Capture, CaptureKind, Known, SYMBOLS, Target, is_known_currency, parse_for, parse_into, recipe_for,
+};
 use crate::event::Change;
 use jiff::civil::Date;
 
@@ -393,6 +395,8 @@ const TELLING_BEGINS: &[&str] = &[
     "присла",
     "пришл",
 ];
+const EVERY: &[&str] = &["every", "each", "каждый", "каждую", "каждое", "каждые"];
+const REMIND: &[&str] = &["remind", "напомни", "напомнить"];
 const JOINS: &[char] = &['?', ';', '+', '@', '&', '|', '=', '(', ')', '[', ']', '{', '}', '"', '«', '»', '…'];
 const MOST_WORDS: usize = 12;
 
@@ -403,16 +407,76 @@ pub fn without_the_last_dot(text: &str) -> &str {
 
 pub fn understood_alone(text: &str, today: Date, known: &Known) -> Option<Capture> {
     let text = text.trim();
-    let words: Vec<String> = text.split_whitespace().map(bare).collect();
-    if words.is_empty()
-        || words.len() > MOST_WORDS
-        || holds_several(text)
-        || words.iter().any(|word| tells(word))
-    {
+    let words = words_of(text);
+    if !is_one_plain_line(&words, text) {
         return None;
     }
     let capture = parse_into(text, &Target::default(), today, known)?;
-    is_sure(&capture, &words, text).then_some(capture)
+    let is_simple = capture.alarm.is_none() && !capture.repeats;
+    (is_simple && is_sure(&capture, &words, text, capture.when.is_some())).then_some(capture)
+}
+
+pub fn understood_where_all_is_shown(
+    text: &str,
+    planned: Date,
+    today: Date,
+    known: &Known,
+) -> Option<Capture> {
+    let text = text.trim();
+    if let Some(capture) = understood_alone(text, today, known).filter(|_| planned == today) {
+        return Some(capture);
+    }
+    let capture = parse_for(text, planned, today, known)?;
+    if is_made_by_its_own_word(&capture, text) {
+        return Some(capture);
+    }
+    let without_days: Vec<&str> = text.split(' ').filter(|word| !word.starts_with('@')).collect();
+    let words = words_of(text);
+    let is_read = |word: &String| is_a_part_of(&capture, word);
+    let unread: Vec<String> = words.iter().filter(|word| !is_read(word)).cloned().collect();
+    let has_a_day =
+        || parse_into(text, &Target::default(), today, known).is_some_and(|said| said.when.is_some());
+    let is_understood = is_one_plain_line(&unread, &without_days.join(" "))
+        && !capture.changes.iter().filter_map(name_of).any(|name| name.contains('@'))
+        && is_sure(&capture, &words, text, planned != today || has_a_day());
+    is_understood.then_some(capture)
+}
+
+fn words_of(text: &str) -> Vec<String> {
+    text.split_whitespace().map(bare).collect()
+}
+
+fn is_one_plain_line(words: &[String], text: &str) -> bool {
+    !words.is_empty()
+        && words.len() <= MOST_WORDS
+        && !holds_several(text)
+        && !words.iter().any(|word| tells(word))
+}
+
+fn is_a_part_of(capture: &Capture, word: &str) -> bool {
+    let reminds = || {
+        capture.changes.iter().any(|change| match change {
+            Change::Set { fields, .. } => fields.get("remind").is_some_and(|remind| !remind.is_null()),
+            _ => false,
+        })
+    };
+    (EVERY.contains(&word) && capture.repeats) || (REMIND.contains(&word) && reminds())
+}
+
+fn is_made_by_its_own_word(capture: &Capture, text: &str) -> bool {
+    let is_asked = text.contains('?');
+    match capture.kind {
+        CaptureKind::Note => !is_asked,
+        CaptureKind::Article => text.contains("://"),
+        CaptureKind::Task
+        | CaptureKind::Event
+        | CaptureKind::Expense
+        | CaptureKind::Income
+        | CaptureKind::Measure
+        | CaptureKind::Book
+        | CaptureKind::Film => false,
+        _ => !is_asked && text.split_whitespace().count() > 1 && recipe_for(text).is_some(),
+    }
 }
 
 fn bare(word: &str) -> String {
@@ -438,14 +502,14 @@ fn tells(word: &str) -> bool {
     is_listed || is_drawn_together || TELLING_BEGINS.iter().any(|told| word.starts_with(told))
 }
 
-fn is_sure(capture: &Capture, words: &[String], text: &str) -> bool {
+fn is_sure(capture: &Capture, words: &[String], text: &str, has_a_day: bool) -> bool {
     let follows = |known: &[&str]| words.get(1).is_some_and(|word| known.contains(&word.as_str()));
-    if capture.alarm.is_some() || capture.repeats || capture.changes.is_empty() {
+    if capture.changes.is_empty() {
         return false;
     }
     match capture.kind {
         CaptureKind::Task | CaptureKind::Event => {
-            is_one_entry(&capture.changes) && has_signs(capture, text) && !names_money(text)
+            is_one_entry(&capture.changes) && (has_a_day || has_signs(capture, text)) && !names_money(text)
         }
         CaptureKind::Expense | CaptureKind::Income => {
             capture.changes.len() == 1 && capture.changes.iter().all(is_named_without_a_number)
@@ -459,9 +523,12 @@ fn is_sure(capture: &Capture, words: &[String], text: &str) -> bool {
 }
 
 fn is_named_without_a_number(change: &Change) -> bool {
-    let Change::Set { fields, .. } = change else { return false };
-    let name = fields.get("text").and_then(|text| text.as_str()).unwrap_or_default();
-    !name.is_empty() && !name.contains(|letter: char| letter.is_numeric())
+    name_of(change).is_some_and(|name| !name.is_empty() && !name.contains(|letter: char| letter.is_numeric()))
+}
+
+fn name_of(change: &Change) -> Option<&str> {
+    let Change::Set { fields, .. } = change else { return None };
+    fields.get("text").and_then(|text| text.as_str())
 }
 
 fn names_money(text: &str) -> bool {
@@ -494,7 +561,7 @@ fn has_signs(capture: &Capture, text: &str) -> bool {
         Change::Set { fields, .. } => fields.get("time").is_some_and(|time| !time.is_null()),
         _ => false,
     });
-    is_marked || capture.when.is_some() || has_hour
+    is_marked || has_hour
 }
 
 #[cfg(test)]
@@ -603,5 +670,38 @@ mod tests {
             wrong.extend(read(text).map(|kind| (text, kind)));
         }
         assert!(wrong.is_empty(), "{wrong:?}");
+    }
+
+    #[test]
+    fn where_all_is_shown_the_lines_of_life_itself_are_understood_too_and_two_things_never_are() {
+        let today = date(2026, 12, 27);
+        let known = Known { categories: [("food".to_owned(), 3)].into(), ..Known::default() };
+        let read = |text: &str, planned| {
+            understood_where_all_is_shown(text, planned, today, &known).map(|capture| capture.kind)
+        };
+        let of_known_things = ["did", "decision:", "fact:", "transfer"];
+        let mut wrong: Vec<(&str, Option<CaptureKind>)> = Vec::new();
+        for recipe in super::super::RECIPES {
+            let is_of_known_things = of_known_things.contains(&recipe.word);
+            let kind = read(recipe.example, today);
+            wrong.extend((kind.is_none() && !is_of_known_things).then_some((recipe.example, kind)));
+        }
+        for text in [
+            "spent 20 on lunch and 5 on the bus",
+            "lunch 20 usd and bus 5 usd",
+            "lunch 20 usd bus 5 usd",
+            "did not buy the coffee 4.50",
+            "how much did I spend this week?",
+            "move my dentist to Friday and remind me to pay rent",
+            "remind me to pay rent tomorrow",
+            "every man for himself tomorrow",
+            "goal for today?",
+            "Call Anna tomorrow\nBuy milk tomorrow",
+            "Buy milk",
+        ] {
+            wrong.extend(read(text, today).map(|kind| (text, Some(kind))));
+        }
+        assert!(wrong.is_empty(), "{wrong:?}");
+        assert_eq!(read("Buy milk", date(2026, 12, 29)), Some(CaptureKind::Task));
     }
 }
