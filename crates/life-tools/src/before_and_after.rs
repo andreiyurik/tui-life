@@ -1,8 +1,10 @@
 use life_core::link;
-use life_core::money::capitalized;
+use life_core::money::{capitalized, exact_text, parse_amount};
 use life_core::need::counted;
 use life_core::text::{one_line, shortened};
+use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 const LETTERS_BEFORE_AN_AMOUNT: usize = 60;
 const FEWEST_LETTERS_OF_A_REFUSED_ONE: usize = 4;
@@ -10,6 +12,7 @@ const LETTERS_OF_A_REFUSED_ONE: usize = 80;
 const MOST_REFUSED_NAMED: usize = 3;
 const WORDS_AROUND_A_DIFFERENCE: usize = 2;
 pub const APART: &str = "   ";
+const ONE_BY_ONE: [&str; 2] = ["expense", "income"];
 const LOOKS_THE_SAME: &str = "looks the same, but something in it changes";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -262,6 +265,27 @@ pub fn question_about(changes: &[BeforeAndAfter]) -> String {
     }
 }
 
+pub fn sums_together(changes: &[BeforeAndAfter]) -> Option<String> {
+    let mut sums: BTreeMap<(&str, &str), (Decimal, usize)> = BTreeMap::new();
+    for change in changes.iter().filter(|change| change.does == Does::Adds) {
+        let amount =
+            change.parts.iter().find(|part| part.is_money).filter(|_| ONE_BY_ONE.contains(&&*change.noun));
+        let (sum, currency) = match amount.and_then(|part| part.becomes.rsplit_once(' ')) {
+            Some((sum, currency)) => (parse_amount(sum)?, currency),
+            None => continue,
+        };
+        let together = sums.entry((&change.noun, currency)).or_default();
+        *together = (together.0 + sum, together.1 + 1);
+    }
+    let has_several = sums.values().any(|(_, count)| *count > 1);
+    let has_both = ONE_BY_ONE.iter().all(|noun| sums.keys().any(|(known, _)| known == noun));
+    let told = sums.iter().map(|((noun, currency), (sum, _))| {
+        let noun = if has_both { format!(" {noun}") } else { String::new() };
+        format!("{} {currency}{noun}", exact_text(*sum))
+    });
+    has_several.then(|| told.collect::<Vec<_>>().join(", "))
+}
+
 pub fn answers_to(changes: &[BeforeAndAfter]) -> (&'static str, &'static str) {
     match !changes.is_empty() && changes.iter().all(|change| change.does == Does::Deletes) {
         true => ("delete", "keep"),
@@ -467,5 +491,24 @@ mod tests {
             let text = lines.concat() + &change.in_one_line() + &change.for_an_assistant();
             assert!(!text.chars().any(|letter| letter.is_control() || letter == '\u{202e}'), "{text:?}");
         }
+    }
+
+    #[test]
+    fn several_sums_of_one_card_are_told_together_by_their_currency() {
+        let sum = |noun: &str, sum: &str| {
+            let part = Part { is_money: true, ..Part::is(sum) };
+            BeforeAndAfter { noun: noun.to_owned(), ..change(Does::Adds, "Tea", vec![part]) }
+        };
+        let (tea, bus) = (sum("expense", "4.50 USD"), sum("expense", "1 200 USD"));
+        assert_eq!(sums_together(std::slice::from_ref(&tea)), None);
+        let task = change(Does::Adds, "Call", Vec::new());
+        let told = |changes: &[&BeforeAndAfter]| {
+            sums_together(&changes.iter().map(|change| (*change).clone()).collect::<Vec<_>>())
+        };
+        assert_eq!(told(&[&tea, &task, &bus]).as_deref(), Some("1 204.50 USD"));
+        assert_eq!(told(&[&tea, &bus, &sum("expense", "3 EUR")]).as_deref(), Some("3 EUR, 1 204.50 USD"));
+        let both = told(&[&tea, &bus, &sum("income", "9 USD")]);
+        assert_eq!(both.as_deref(), Some("1 204.50 USD expense, 9 USD income"));
+        assert_eq!(told(&[&tea, &sum("budget", "9 USD")]), None);
     }
 }
