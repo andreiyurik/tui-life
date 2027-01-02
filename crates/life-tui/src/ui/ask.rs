@@ -17,7 +17,6 @@ use life_agent::agent::Agent;
 use life_core::find::What;
 use life_core::text::shortened;
 use life_tools::person::{Answer, View};
-use opentui::input::KeyEventKind;
 use opentui::prelude::*;
 use std::rc::Rc;
 
@@ -79,10 +78,7 @@ impl Ui {
         let ui = self.clone();
         window.input.on_key(move |cx, key| {
             let leaves_the_line = key.matches("shift+tab");
-            let holds_enter =
-                key.kind == KeyEventKind::Repeat && key.matches("return") && ui.is_choosing_who_answers();
             if leaves_the_line
-                || holds_enter
                 || ui.speaks_with(key)
                 || key_of_the_window(key).is_some_and(|asked| ui.steer_the_window(asked))
             {
@@ -309,7 +305,7 @@ impl Ui {
         let waits_for_the_voice = !matches!(asked, Asking::Leave | Asking::Stop);
         match asked {
             _ if waits_for_the_voice && self.is_voice_arriving() => {}
-            Asking::Send if is_choosing => self.choose_who_answers(),
+            Asking::Send if is_choosing => self.choose_who_answers_with_enter(),
             Asking::Down if is_choosing => self.step_who_answers(1),
             Asking::Up if is_choosing => self.step_who_answers(-1),
             Asking::Find if text.is_empty() => {
@@ -328,7 +324,7 @@ impl Ui {
             Asking::Send if window.list.with(|list| list.is_chosen() || list.is_run_by_enter()) => {
                 self.do_what_is_highlighted();
             }
-            Asking::Send if talk.is_asking() && is_empty => self.agree(),
+            Asking::Send if talk.is_asking() && is_empty => self.agree_with_enter(),
             Asking::Send => match talk.tip.take().filter(|_| has_tips) {
                 Some(tip) => self.write_in_the_line(tips_on(self.page())[tip]),
                 None => self.submit_in_the_window(),

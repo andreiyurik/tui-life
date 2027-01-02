@@ -71,6 +71,14 @@ impl Ui {
         is_too_soon
     }
 
+    pub(in crate::ui) fn choose_who_answers_with_enter(&self) {
+        if self.is_enter_held() {
+            self.0.talk.choice_shown_at.set(Some(self.0.app.now()));
+        } else {
+            self.choose_who_answers();
+        }
+    }
+
     pub(in crate::ui) fn choose_who_answers(&self) {
         if self.is_voice_arriving() || self.is_too_soon_to_choose() {
             return;

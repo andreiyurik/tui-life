@@ -187,7 +187,7 @@ fn a_service_connected_on_the_way_leads_back_to_the_window() {
     let stage = nobody_chosen(150, 44, &FOUND);
     stage.app.type_text("What is next?");
     stage.press(&["enter", "down"]);
-    stage.app.idle(Duration::from_millis(700));
+    stage.settle();
     stage.press(&["enter"]);
     stage.must_show(&["Address"]);
     stage.press(&["enter"]);
@@ -264,10 +264,25 @@ fn a_second_or_held_enter_does_not_choose_before_the_choice_could_be_read() {
         }
         stage.must_show(&["choose Claude Code and ask"]);
         assert!(chosen(&stage).is_none() && stage.started.borrow().is_empty(), "{is_held}");
-        stage.app.idle(Duration::from_millis(700));
+        stage.settle();
         stage.press(&["enter"]);
         stage.wait_for_the_end();
         assert_eq!(stage.sent("session/prompt").len(), 1);
+    }
+}
+
+#[test]
+fn an_enter_held_since_the_request_never_chooses_who_answers() {
+    for until_it_repeats in [250, 600, 700] {
+        let stage = nobody_chosen(150, 44, &[Agent::Claude]);
+        stage.app.type_text("What is next?");
+        stage.settle();
+        stage.hold_enter(until_it_repeats, 60);
+        assert!(chosen(&stage).is_none() && stage.started.borrow().is_empty(), "{until_it_repeats}");
+        stage.press(&["enter"]);
+        assert!(chosen(&stage).is_none(), "the pause was too short");
+        stage.press(&["enter"]);
+        assert_eq!(chosen(&stage), Some(Agent::Claude));
     }
 }
 
@@ -280,7 +295,7 @@ fn the_button_of_the_choice_acts_by_a_click_but_not_by_the_second_half_of_a_doub
         stage.app.press("enter");
         stage.click_on(how);
         assert!(chosen(&stage).is_none(), "{how}");
-        stage.app.idle(Duration::from_millis(700));
+        stage.settle();
         stage.click_on(how);
         stage.wait_for_the_end();
         assert_eq!((chosen(&stage), stage.sent("session/prompt").len()), (Some(Agent::Claude), 1));

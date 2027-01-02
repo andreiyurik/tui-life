@@ -63,7 +63,7 @@ impl Ui {
         match answer {
             Answered::Yes => {
                 let waited = talk.cards();
-                self.agree();
+                self.agree_with_enter();
                 if talk.cards() < waited {
                     self.write_in_the_line("");
                 } else {
