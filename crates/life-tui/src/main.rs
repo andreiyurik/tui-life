@@ -1,8 +1,9 @@
 use jiff::Zoned;
 use life_agent::agent::Connector;
+use life_agent::answerer::Answerer;
 use life_agent::garmin::Garmin;
 use life_agent::keys::Keys;
-use life_agent::on_this_computer::OnThisComputer;
+use life_agent::on_this_computer::{OnThisComputer, requests_of_phones};
 use life_core::location::{Location, state_folder};
 use life_core::remind::{Told, notify_desktop};
 use life_core::timer::Keeper;
@@ -57,9 +58,26 @@ fn notify_in_background(title: &str, text: &str) {
     thread::spawn(move || notify_desktop(&title, &text));
 }
 
+fn connector(folder: PathBuf) -> Arc<Connector> {
+    Arc::new(Connector { folder, keys: Arc::new(Keys::keyring()) })
+}
+
+fn answer_the_phone(ui: &Ui, location: Location) -> io::Result<()> {
+    let connector = connector(state_folder());
+    ui.answer_the_phone(Answerer {
+        connect: Arc::new(move |agent, tools| connector.connect(agent, tools)),
+        shelf: requests_of_phones(),
+        folder: state_folder(),
+        location,
+        program: env::current_exe()?,
+        clock: Zoned::now,
+    });
+    Ok(())
+}
+
 fn assistant(folder: PathBuf) -> io::Result<Assistant> {
-    let keys = Arc::new(Keys::keyring());
-    let connector = Arc::new(Connector { folder: folder.clone(), keys: keys.clone() });
+    let connector = connector(folder.clone());
+    let keys = connector.keys.clone();
     let asked = connector.clone();
     Ok(Assistant {
         connect: Box::new(move |agent, tools| connector.connect(agent, tools)),
@@ -84,6 +102,7 @@ fn run(arguments: &Arguments) -> Result<(), Box<dyn Error>> {
     let today = Zoned::now().date();
     let demo_folder = arguments.is_demo.then(tempfile::tempdir).transpose()?;
     let mut watch = None;
+    let mut at_home = None;
     let store = match &demo_folder {
         Some(folder) => {
             let mut store = Store::open(folder.path(), "demo")?;
@@ -94,6 +113,7 @@ fn run(arguments: &Arguments) -> Result<(), Box<dyn Error>> {
         None => {
             let location = Location::from_environment()?;
             let (root, device) = (location.root.clone(), location.device.clone());
+            at_home = Some(location.clone());
             watch = Some(Arc::new(Garmin::new(state_folder(), root, device, Arc::new(Keys::keyring()))));
             Store::open(location.root, &location.device)?
         }
@@ -119,8 +139,12 @@ fn run(arguments: &Arguments) -> Result<(), Box<dyn Error>> {
         voxtype: Voxtype::of_this_computer(),
     };
     let ui = Ui::new(&app, store, options);
+    if let Some(location) = at_home {
+        answer_the_phone(&ui, location)?;
+    }
     let end = app.run();
     ui.keep_what_is_typed();
+    ui.stop_answering_the_phone();
     end?;
     Ok(())
 }

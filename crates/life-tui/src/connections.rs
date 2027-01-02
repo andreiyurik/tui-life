@@ -12,7 +12,8 @@ const MODELS_SHOWN: usize = 10;
 const SERVICES: &[(&str, &str)] =
     &[("OpenAI", USUAL_API), ("OpenRouter", "https://openrouter.ai/api/v1"), ("Another", "")];
 const CAUTION: usize = Agent::ALL.len();
-const ABOUT_YOU: usize = CAUTION + 1;
+const FROM_THE_PHONE: usize = CAUTION + 1;
+const ABOUT_YOU: usize = FROM_THE_PHONE + 1;
 const FOCUS_TIMER: usize = ABOUT_YOU + 1;
 const FILE_MANAGER: usize = FOCUS_TIMER + 1;
 const DAYS: usize = FILE_MANAGER + 1;
@@ -547,6 +548,10 @@ impl Connections {
                     self.preferences.asks_always = !self.preferences.asks_always;
                     Wish::RestartTheAssistant
                 }
+                FROM_THE_PHONE => {
+                    self.preferences.take_the_next_limit_a_day();
+                    Wish::Nothing
+                }
                 ABOUT_YOU => Wish::AboutYou,
                 FOCUS_TIMER => Wish::FocusTimer,
                 FILE_MANAGER => Wish::FileManager,
@@ -570,8 +575,7 @@ impl Connections {
 
     fn step(&mut self, by: usize) {
         self.at = (self.at + by) % (LAST + 1);
-        while self.is_part_of_setup && [ABOUT_YOU, FOCUS_TIMER, FILE_MANAGER, DAYS, PLACE].contains(&self.at)
-        {
+        while self.is_part_of_setup && (FROM_THE_PHONE..LAST).contains(&self.at) {
             self.at = (self.at + by) % (LAST + 1);
         }
     }
@@ -788,6 +792,14 @@ impl Connections {
             mark: None,
         }));
         if !self.is_part_of_setup {
+            rows.push(Row::Item(Item {
+                index: FROM_THE_PHONE,
+                name: "Requests from your phone".to_owned(),
+                note: "the most in a day, a model on this computer has no limit".to_owned(),
+                aside: format!("{} a day", self.preferences.from_the_phone_a_day()),
+                is_active: self.at == FROM_THE_PHONE,
+                ..Item::default()
+            }));
             rows.push(Row::Item(Item {
                 index: ABOUT_YOU,
                 name: "About you".to_owned(),

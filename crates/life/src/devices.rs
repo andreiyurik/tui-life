@@ -1,6 +1,7 @@
 use crate::arguments::{Devices, Staying};
 use crate::output::{complain, say, say_as_it_is_laid_out, say_json};
 use jiff::Timestamp;
+use life_agent::on_this_computer::requests_of_phones;
 use life_core::Store;
 use life_core::location::{Location, state_folder};
 use life_sync::{
@@ -23,7 +24,7 @@ fn home(location: Location) -> Result<Home> {
         complain(back.told(THIS));
     }
     let state = State::in_folder(state_folder().join("sync"));
-    Ok(Home::new(location.root, &location.device, state))
+    Ok(Home::new(location.root, &location.device, state).with_shelf(requests_of_phones()))
 }
 
 pub fn names_of_others(root: &Path) -> Vec<String> {
@@ -81,7 +82,7 @@ pub fn run(asked: Devices, location: Location, wants_json: bool) -> Result<()> {
             }
         }
         Devices::Forget(name) => {
-            if home.state.forget(&name)? {
+            if home.forget(&name)? {
                 say(format!("{name} is forgotten and gets nothing new"));
             } else {
                 say(format!("there is no device \"{name}\""));

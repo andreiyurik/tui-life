@@ -201,6 +201,7 @@ impl Ui {
         talk.ended.set(None);
         talk.choice_shown_at.set(None);
         talk.window.card.begin_to_read_again();
+        self.show_what_the_phone_saved();
         talk.window.panel.visible(true);
         self.place_the_window();
         talk.window.show_the_newest();

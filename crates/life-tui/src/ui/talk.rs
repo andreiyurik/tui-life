@@ -1,4 +1,5 @@
 mod approval;
+mod phone;
 mod requests;
 mod session;
 mod signs;
@@ -20,6 +21,7 @@ use life_agent::talk::undoing::Undoing;
 use life_core::Change;
 use life_tools::before_and_after::BeforeAndAfter;
 use opentui::prelude::*;
+use phone::Phone;
 use serde_json::Value;
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
@@ -120,6 +122,7 @@ pub(super) struct Talking {
     pub(super) undoing: RefCell<Undoing>,
     proposals: RefCell<VecDeque<Proposal>>,
     pub(super) preferences: RefCell<Preferences>,
+    phone: Phone,
     heard: Receiver<(u64, Heard)>,
     tell: Sender<(u64, Heard)>,
 }
@@ -164,6 +167,7 @@ impl Talking {
             undoing: RefCell::default(),
             proposals: RefCell::default(),
             preferences: RefCell::new(Preferences::load(folder)),
+            phone: Phone::default(),
             heard,
             tell,
         }
