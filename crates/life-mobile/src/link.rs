@@ -7,6 +7,9 @@ use std::collections::BTreeSet;
 use std::fmt;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError, Weak};
+use std::time::{Duration, Instant};
+
+const UNTIL_THE_ONE_BEFORE_IS_CLOSED: Duration = Duration::from_secs(20);
 
 #[derive(Clone, Debug, PartialEq, uniffi::Error)]
 pub enum LinkError {
@@ -145,9 +148,19 @@ impl Link {
         if let Some(open) = shared.upgrade() {
             return Ok(open);
         }
-        let open = Arc::new(OpenPost::open(self.home.clone(), self.reach)?);
+        let open = Arc::new(self.open_after_the_one_before()?);
         *shared = Arc::downgrade(&open);
         Ok(open)
+    }
+
+    fn open_after_the_one_before(&self) -> life_sync::Result<OpenPost> {
+        let began = Instant::now();
+        loop {
+            match OpenPost::open(self.home.clone(), self.reach) {
+                Err(Error::AlreadyRunning) if began.elapsed() < UNTIL_THE_ONE_BEFORE_IS_CLOSED => {}
+                opened => return opened,
+            }
+        }
     }
 }
 
@@ -199,6 +212,20 @@ mod tests {
 
     fn refused(met: life_sync::Met) -> LinkError {
         Met::of(&met).unwrap_err()
+    }
+
+    #[test]
+    fn a_line_that_is_still_closing_is_waited_for_and_never_told_as_a_trouble() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = |name: &str| folder.path().join(name).to_str().unwrap().to_owned();
+        let link = || Link::reaching(Reach::Nearby, path("life"), "phone".to_owned(), path("state"));
+        let before = link().post().unwrap();
+        let closing = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(1500));
+            drop(before);
+        });
+        assert!(link().post().is_ok());
+        closing.join().unwrap();
     }
 
     #[test]
