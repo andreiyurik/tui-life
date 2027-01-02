@@ -1,5 +1,6 @@
 package app.life.panel.ui.parts
 
+import app.life.core.AskedLine
 import app.life.core.Destination
 import app.life.core.LinkException
 import app.life.core.RequestState
@@ -9,7 +10,7 @@ import app.life.panel.speech.WhyNothing
 
 const val OPEN_LIFE = "life"
 
-private const val WAITS_HERE = "Your words wait on this phone."
+private const val WAITS_HERE = "Your words wait on this phone. "
 private const val CHOOSE_THERE = "Open Life there and press c: it asks who should answer."
 
 val RequestState.told: String
@@ -56,16 +57,17 @@ val RequestState.needsThePerson: Boolean
 
 fun Conversation.missing(laptop: String): Told? {
     val trouble = trouble
+    val waits = if (lines.any(AskedLine::mayTakeBack)) WAITS_HERE else ""
     return when {
         trouble is LinkException.NotReachable -> Told(
             "$laptop is not reachable",
-            "$WAITS_HERE It is off or away, or this is not running on it:",
+            waits + "It is off or away, or this is not running on it:",
             STAY_IN_SYNC,
         )
         trouble != null -> trouble.told(laptop)
         hasTalked && destination?.isOpen == false -> Told(
             "Life is closed on $laptop",
-            "The laptop is connected, but only an open Life answers. $WAITS_HERE Open it there:",
+            "The laptop is connected, but only an open Life answers. ${waits}Open it there:",
             OPEN_LIFE,
         )
         else -> null
@@ -76,7 +78,7 @@ fun whoAnswers(destination: Destination?, laptop: String): Told {
     val who = destination?.who
     return when {
         who != null -> Told("$who on $laptop", destination.whereWordsGo)
-        destination?.isOpen == true -> Told("Nobody is chosen on $laptop yet", "$CHOOSE_THERE $WAITS_HERE")
+        destination?.isOpen == true -> Told("Nobody is chosen on $laptop yet", "$CHOOSE_THERE Until then your words wait on this phone.")
         else -> Told(
             "The assistant on $laptop",
             "Where your words go from there is not known yet. You are asked before they go further.",

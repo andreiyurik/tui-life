@@ -37,7 +37,13 @@ impl Pair {
     }
 
     fn ask(&self, words: &str) -> String {
-        self.pocket.ask(words, "", Zoned::now()).unwrap()
+        self.ask_at(words, Zoned::now())
+    }
+
+    fn ask_at(&self, words: &str, said_at: Zoned) -> String {
+        let id = new_id();
+        self.pocket.ask(&id, words, "", said_at).unwrap();
+        id
     }
 
     fn talk(&self) {
@@ -429,6 +435,32 @@ fn a_request_the_laptop_forgot_is_offered_again_and_not_sent_by_itself() {
 }
 
 #[test]
+fn words_that_wait_on_the_laptop_become_a_task_only_after_it_let_them_go() {
+    let pair = Pair::new();
+    let id = pair.ask("Move the dentist");
+    pair.talk();
+    let keep = || pair.pocket.begin_to_keep_as_a_task(&id, Some(LAPTOP), Timestamp::now()).unwrap();
+    assert!(keep().is_none() && pair.kept(&id).is_on_the_way_to_be_a_task());
+    pair.talk();
+    assert!(pair.kept(&id).is_over() && pair.kept(&id).is_on_the_way_to_be_a_task());
+    assert_eq!(keep().as_deref(), Some("Move the dentist"));
+    assert!(pair.shelf.all().unwrap().iter().all(|held| held.stage.is_over()));
+}
+
+#[test]
+fn a_request_is_written_once_under_its_id_and_a_hidden_one_comes_back() {
+    let pair = Pair::new();
+    let id = pair.ask("Move the dentist");
+    pair.pocket.ask(&id, "Move the dentist", "", Zoned::now()).unwrap();
+    assert_eq!(pair.pocket.all().unwrap().len(), 1);
+    pair.pocket.hide(&id, true).unwrap();
+    assert!(pair.kept(&id).is_thrown_away);
+    pair.pocket.hide(&id, false).unwrap();
+    assert!(!pair.kept(&id).is_thrown_away && !pair.kept(&id).is_stopping);
+    assert!(pair.pocket.ask("no id", "Move the dentist", "", Zoned::now()).is_err());
+}
+
+#[test]
 fn words_kept_as_a_task_do_not_also_go_to_the_laptop() {
     let pair = Pair::new();
     let id = pair.ask("Move the dentist");
@@ -479,7 +511,7 @@ fn words_are_erased_after_a_week_and_the_phone_still_offers_its_own() {
     let pair = Pair::new();
     let shelf = pair.shelf.clone().with_clock(later);
     let id = pair.ask("Move the dentist");
-    let unsent = pair.pocket.ask("Said without a laptop", "", Zoned::now()).unwrap();
+    let unsent = pair.ask("Said without a laptop");
     pair.pocket.throw_away(&unsent).unwrap();
     pair.talk();
     DAYS_LATER.store(8, Ordering::SeqCst);
@@ -738,7 +770,7 @@ fn both_sides_agree_after_any_order_of_losses_doubles_presses_and_days() {
                 0 if world.asked.len() < 10 => {
                     let words = format!("Request {step}");
                     let said_at = in_the_world().to_zoned(TimeZone::UTC);
-                    world.asked.push(world.pair.pocket.ask(&words, "", said_at).unwrap());
+                    world.asked.push(world.pair.ask_at(&words, said_at));
                 }
                 0..=2 => world.exchange(&mut random),
                 3 => {

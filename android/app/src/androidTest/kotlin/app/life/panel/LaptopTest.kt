@@ -98,7 +98,7 @@ class LaptopTest {
         phone.see("Written on the laptop")
         phone.tap("Write")
         phone.type("Written on the phone")
-        phone.tap("Save")
+        phone.tap("Keep as a task instead")
         waitLong("the save to go over") { SampleLaptop.has("Written on the phone") }
         phone.go("Laptop")
         phone.see("In sync")
@@ -150,7 +150,7 @@ class LaptopTest {
         phone.app.desk.refresh()
         waitLong("the arrival") { phone.shows(hasText("Came in between")) }
         phone.see("Not saved yet")
-        phone.tap("Save")
+        phone.tap("Keep as a task instead")
         phone.tap("Undo")
         phone.see("Undone: Not saved yet")
         assertTrue(phone.shows(hasText("Came in between")))

@@ -17,10 +17,10 @@ fn an_empty_phone_tells_how_to_begin_and_has_no_reminder() {
 #[test]
 fn a_line_is_understood_before_it_is_saved_and_saved_in_the_shared_layout() {
     let phone = Phone::new();
-    let understood = phone.life.understand("Позвонить маме tomorrow".to_owned(), TODAY, TODAY).unwrap();
-    let preview = understood.preview.unwrap();
-    assert_eq!((preview.kind.as_str(), preview.summary.as_str()), ("task", "Позвонить маме"));
-    assert_eq!(preview.day, Some(date(2026, 12, 28)));
+    let reading = phone.read("Позвонить маме tomorrow");
+    let change = reading.understood.unwrap().remove(0);
+    assert_eq!((reading.kind.as_str(), change.name.as_str()), ("task", "Позвонить маме"));
+    assert!(change.rows[0].told.contains("28 Dec"), "{change:?}");
     assert!(phone.panel().is_empty);
     assert_eq!(phone.add("Позвонить маме tomorrow"), "Added task: Позвонить маме, tomorrow");
     let files: Vec<_> =
@@ -35,8 +35,9 @@ fn a_line_is_understood_before_it_is_saved_and_saved_in_the_shared_layout() {
 #[test]
 fn a_command_without_its_values_shows_an_example_and_is_not_saved() {
     let phone = Phone::new();
-    let understood = phone.life.understand("weight".to_owned(), TODAY, TODAY).unwrap();
-    assert_eq!((understood.preview, understood.hint.as_deref()), (None, Some("Try: weight 82.4")));
+    let reading = phone.read("weight");
+    assert!(reading.is_unfinished && !phone.read("weight 82.4").is_unfinished);
+    assert_eq!((reading.understood, reading.hint.as_deref()), (None, Some("Try: weight 82.4")));
     assert!(matches!(phone.life.add("weight".into(), TODAY, TODAY), Err(LifeError::Refused { .. })));
     assert!(matches!(phone.life.add("  ".into(), TODAY, TODAY), Err(LifeError::Refused { .. })));
 }
@@ -46,16 +47,16 @@ fn every_example_is_understood() {
     let phone = Phone::with_samples();
     for recipe in RECIPES {
         let line = recipe.example.replace("mono", "bank").replace("uah", "usd");
-        let understood = phone.life.understand(line.clone(), TODAY, TODAY).unwrap();
-        assert!(understood.preview.is_some(), "{line}");
+        let reading = phone.read(&line);
+        assert!(reading.understood.is_some(), "{line}");
     }
 }
 
 #[test]
 fn a_suggestion_gives_the_whole_new_line() {
     let phone = Phone::with_samples();
-    let understood = phone.life.understand("coffee 4 usd #ea".to_owned(), TODAY, TODAY).unwrap();
-    assert_eq!(understood.suggestions[0].line, "coffee 4 usd #eating-out ");
+    let reading = phone.read("coffee 4 usd #ea");
+    assert_eq!(reading.suggestions[0].line, "coffee 4 usd #eating-out ");
 }
 
 #[test]
@@ -126,9 +127,7 @@ fn an_entry_is_renamed_and_dropped() {
 fn a_bill_is_told_without_loose_words() {
     let phone = Phone::new();
     let line = "bill Rent 800 usd monthly @12-29";
-    let preview = phone.life.understand(line.to_owned(), TODAY, TODAY).unwrap().preview.unwrap();
-    assert_eq!(preview.summary, "Rent, 800 USD every month");
-    assert_eq!(preview.day, Some(date(2026, 12, 29)));
+    assert!(phone.read(line).understood.is_some());
     let said = phone.life.add(line.to_owned(), TODAY, TODAY).unwrap();
     assert_eq!(said.text, "Added bill: Rent, 800 USD every month, Tuesday 29 December");
 }

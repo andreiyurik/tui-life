@@ -23,6 +23,12 @@ struct Pair {
     pocket: Pocket,
 }
 
+fn ask_in(pocket: &Pocket, words: &str, said_at: Zoned) -> String {
+    let id = new_id();
+    pocket.ask(&id, words, "", said_at).unwrap();
+    id
+}
+
 impl Pair {
     async fn joined() -> Self {
         let (laptop, phone) = (Device::new("laptop"), Device::new("phone"));
@@ -38,7 +44,7 @@ impl Pair {
     }
 
     fn ask(&self, words: &str) -> String {
-        self.pocket.ask(words, "", Zoned::now()).unwrap()
+        ask_in(&self.pocket, words, Zoned::now())
     }
 
     async fn talk(&self, waits: bool) -> life_sync::Result<()> {
@@ -224,7 +230,7 @@ async fn an_older_laptop_refuses_the_request_and_syncs_as_before() {
     hand.join(&old.code, Company::One).await.unwrap().first.unwrap();
     let known = phone.state().devices().unwrap().remove(0);
     let pocket = phone.pocket();
-    let id = pocket.ask("Move the dentist", "", Zoned::now()).unwrap();
+    let id = ask_in(&pocket, "Move the dentist", Zoned::now());
     let refused = hand.talk(&known, &pocket, false).await;
     assert!(matches!(refused, Err(Error::Refused { why: Refusal::Unknown, .. })), "{refused:?}");
     assert!(pocket.find(&id).unwrap().unwrap().last.is_none());
@@ -249,9 +255,9 @@ async fn a_laptop_that_keeps_no_requests_says_so() {
 #[tokio::test(flavor = "multi_thread")]
 async fn clocks_that_differ_are_told_and_old_words_are_not_done() {
     let pair = Pair::joined().await;
-    let old = pair.pocket.ask("Said a week ago", "", said(days(8))).unwrap();
-    let ahead = pair.pocket.ask("Said in two days", "", said(days(-2))).unwrap();
-    let yesterday = pair.pocket.ask("Said yesterday", "", said(days(1))).unwrap();
+    let old = ask_in(&pair.pocket, "Said a week ago", said(days(8)));
+    let ahead = ask_in(&pair.pocket, "Said in two days", said(days(-2)));
+    let yesterday = ask_in(&pair.pocket, "Said yesterday", said(days(1)));
     pair.talk(false).await.unwrap();
     assert_eq!((pair.stage(&old), pair.stage(&yesterday)), (None, Some(Stage::Waiting)));
     let refused = pair.pocket.find(&ahead).unwrap().unwrap().last.unwrap();

@@ -3,11 +3,13 @@ package app.life.panel
 import android.Manifest
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
+import app.life.core.Moment
 import app.life.panel.speech.Heard
 import app.life.panel.speech.Way
 import app.life.panel.speech.WhyNothing
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -53,16 +55,51 @@ class SpeakTest {
         phone.tapExactly("Save")
         phone.see("Undo")
         assertFalse(panel().isEmpty)
-        assertEquals("", phone.app.desk.draft)
+        assertEquals("", phone.app.desk.draft.words)
     }
 
     @Test
     fun withoutALaptopOtherWordsAreKeptAsATaskAndThePhoneSaysWhy() {
         hearing().saying("Move the dentist to Friday")
-        phone.see("To ask an assistant, join your laptop in the menu")
+        phone.see("More than a task needs the assistant on your laptop")
         assertFalse(phone.shows(hasText("Send")))
         phone.tap("Keep as a task")
-        phone.see("Added task")
+        phone.see("Kept as a task")
+    }
+
+    @Test
+    fun writeAndSpeakOfferTheSameForALineWithTwoSumsAndNeverOneExpense() {
+        val line = "spent 20 on lunch and 5 on the bus"
+        val offers = {
+            phone.see("Or write one sum per line")
+            assertFalse(phone.shows(hasText("Save")) || phone.shows(hasText("Send")))
+            phone.shows(hasText("Keep as a task"))
+        }
+        hearing().saying(line)
+        phone.see("You said")
+        assertTrue(offers())
+        phone.closeSheet()
+        phone.tap("Write")
+        phone.see(line)
+        assertTrue(offers())
+        phone.tap("Keep as a task")
+        phone.see("Kept as a task")
+        assertEquals(listOf(line), panel().home.offers.map { it.text })
+        assertEquals("", phone.app.desk.draft.words)
+    }
+
+    @Test
+    fun aLineThatWasQueuedBeforeLifeWasKilledDoesNotStandReadyToBeSentAgain() {
+        val desk = phone.app.desk
+        val draft = desk.draft.copy(words = "Move the dentist")
+        desk.keep(draft)
+        assertEquals("Move the dentist", phone.app.desk.draft.words)
+        phone.app.vault.assistant().ask(draft.id, draft.words, "", Moment(phone.today, 720, "Europe/London", 0))
+        phone.app.begin()
+        assertEquals("", phone.app.desk.draft.words)
+        assertNotEquals(draft.id, phone.app.desk.draft.id)
+        hearing()
+        phone.see("Listening")
     }
 
     @Test
@@ -77,6 +114,7 @@ class SpeakTest {
         phone.closeSheet()
         phone.tap("Speak")
         phone.see("Move the dentist")
+        phone.see("You did not finish this line")
         assertFalse(speech.isListening)
         phone.tap("Say more")
         speech.saying("to Friday")

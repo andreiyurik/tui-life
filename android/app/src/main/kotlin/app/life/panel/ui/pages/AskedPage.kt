@@ -7,11 +7,11 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -39,8 +39,8 @@ import app.life.core.ChangeShown
 import app.life.core.RequestState
 import app.life.core.UndoState
 import app.life.panel.data.Conversation
+import app.life.panel.data.Correction
 import app.life.panel.data.SECOND_TAP
-import app.life.panel.ui.Correction
 import app.life.panel.ui.LifeActions
 import app.life.panel.ui.Sheet
 import app.life.panel.ui.Stop
@@ -77,6 +77,8 @@ import kotlinx.coroutines.launch
 private const val A_NEW_QUESTION_SETTLES = 2 * SECOND_TAP
 private const val A_LOOK_FURTHER = 300f
 private const val MOST_OUTCOMES = 3
+private const val THE_LAPTOP_LETS_IT_GO = "The laptop lets it go first, then it stands in Today."
+private const val A_STOP_KEEPS = "Stop leaves what is saved already. You can undo it after that."
 private const val YES_IS_ON_ITS_WAY = "Your yes is on its way to the laptop. Nothing is saved yet"
 
 @Composable
@@ -86,8 +88,16 @@ fun ColumnScope.AskedPage(today: LocalDate, actions: LifeActions) {
     val partner by desk.laptops.partner.collectAsStateWithLifecycle()
     val question = conversation.question
     val others = conversation.lines.filter { it != question }.asReversed()
+    val scroll = rememberScrollState()
+    val scope = rememberCoroutineScope()
+    val asks = question?.cards?.first { it.state == CardState.OPEN }?.card
+    var lastShown by rememberSaveable { mutableStateOf<String?>(null) }
+    LaunchedEffect(asks) {
+        if (asks != null && asks != lastShown) scroll.scrollTo(0)
+        lastShown = asks
+    }
     PageHead("Asked", actions::back)
-    PageBody {
+    PageBody(scroll = scroll) {
         partner.laptop?.let { Answering(conversation, it.name, actions) }
         question?.let { line ->
             val open = line.cards.filter { it.state == CardState.OPEN }
@@ -97,7 +107,9 @@ fun ColumnScope.AskedPage(today: LocalDate, actions: LifeActions) {
                 verticalArrangement = Arrangement.spacedBy(Space.tiny),
             ) { WhatCameOfIt(line.copy(cards = line.cards - open.toSet()), actions) }
         }
-        LinesOf(others) { line -> AskedRow(line, today, actions) }
+        LinesOf(others) { line ->
+            AskedRow(line, today, actions, goToTheQuestion = { scope.launch { scroll.animateScrollTo(0) } })
+        }
         if (conversation.lines.isEmpty()) NothingAsked(partner.laptop?.name, actions)
     }
 }
@@ -179,6 +191,7 @@ private fun QuestionCard(line: AskedLine, card: CardToAnswer, more: Int, actions
             color = palette.bright,
         )
         Text("\u201C${line.words}\u201D", style = Type.note, color = palette.muted)
+        card.sumsTogether?.let { Text("In all $it", style = Type.strong, color = palette.bright) }
         if (!seen.isWhole) Text("It is long. The answer is at its end.", style = Type.note, color = palette.muted)
         Column(
             Modifier
@@ -231,7 +244,7 @@ private fun WholeChange(change: ChangeShown) {
 }
 
 @Composable
-private fun AskedRow(line: AskedLine, today: LocalDate, actions: LifeActions) {
+private fun AskedRow(line: AskedLine, today: LocalDate, actions: LifeActions, goToTheQuestion: () -> Unit) {
     val palette = LifeTheme.palette
     Column(
         Modifier.fillMaxWidth().padding(vertical = Space.gap),
@@ -240,7 +253,11 @@ private fun AskedRow(line: AskedLine, today: LocalDate, actions: LifeActions) {
         Text("\u201C${line.words}\u201D", style = Type.strong, color = palette.bright)
         StateOf(line, today)
         line.state.next?.let { Text(it, style = Type.note, color = palette.text) }
+        if (line.becomesATask) Text(THE_LAPTOP_LETS_IT_GO, style = Type.note, color = palette.text)
         WhatCameOfIt(line, actions)
+        if (line.state == RequestState.WaitsForYourYes) {
+            LinkButton("Answer the question above first", goToTheQuestion, Modifier.offset(x = -Space.insideLink))
+        }
     }
 }
 
@@ -277,7 +294,11 @@ private fun StateOf(line: AskedLine, today: LocalDate) {
             horizontalArrangement = Arrangement.spacedBy(Space.small),
             itemVerticalAlignment = Alignment.CenterVertically,
         ) {
+            val hasNothing = !hasChanged && line.facts.isEmpty()
+            val isRefused = hasNothing && line.cards.isNotEmpty() && line.cards.all(CardToAnswer::isRefused)
             val told = when {
+                line.becomesATask -> "Becomes a task"
+                line.state == RequestState.Done && isRefused -> "Not saved"
                 line.state != RequestState.Done || (hasChanged && !isTakenBack) -> line.state.told
                 isTakenBack -> "Taken back"
                 else -> "Answered"
@@ -314,12 +335,18 @@ private val ChangeShown.inOneLine: String
     get() = (listOf(name) + rows.map { it.inOneLine }).joinToString(", ") +
         if (isDeleted) ", deleted" else ""
 
+private val CardToAnswer.isRefused: Boolean
+    get() = state == CardState.REFUSED || state == CardState.NO_IS_ON_ITS_WAY
+
 private fun outcomeOf(card: CardToAnswer, palette: Palette): Outcome? = when (card.state) {
     CardState.REFUSED -> Outcome(Icons.Close, palette.muted, card.declined)
     CardState.FAILED -> Outcome(Icons.Close, palette.warn, "${card.declined}. ${card.problem}")
     CardState.YES_IS_ON_ITS_WAY -> Outcome(Icons.Clock, palette.muted, YES_IS_ON_ITS_WAY)
     CardState.NO_IS_ON_ITS_WAY -> Outcome(Icons.Close, palette.muted, card.declined)
-    CardState.OPEN -> Outcome(Icons.Clock, palette.muted, "Not answered: " + card.changes.joinToString("; ") { it.name })
+    CardState.OPEN -> {
+        val asked = card.changes.singleOrNull()?.name ?: "${card.changes.size} changes"
+        Outcome(Icons.Clock, palette.muted, "Not answered: $asked")
+    }
     CardState.UNKNOWN -> Outcome(Icons.Clock, palette.warn, "Update this app to answer this")
     CardState.REPLACED_BY_A_NEWER_ONE, CardState.SAVED -> null
 }
@@ -344,7 +371,14 @@ private fun WhatToDo(line: AskedLine, actions: LifeActions) {
         desk.letTheAssistant(line.id) { it, _ -> it.redo(line.id) }
     }
     if (line.undo == UndoState.STILL_COMING) {
-        Text("Undo comes with the next sync", Modifier.heightIn(min = Space.tiny), style = Type.note, color = palette.muted)
+        Text("Undo comes with the next sync", style = Type.note, color = palette.muted)
+    }
+    if (line.isUndoOnItsWay) {
+        val done = if (line.undo == UndoState.REDO) "Taken back" else "Done again"
+        Text("$done here. The laptop has not got it yet", style = Type.note, color = palette.muted)
+    }
+    if (line.state == RequestState.Working && (line.undo != UndoState.NOTHING || line.facts.isNotEmpty())) {
+        Text(A_STOP_KEEPS, style = Type.note, color = palette.text)
     }
     FlowRow(Modifier.offset(x = -Space.insideLink)) {
         (line.state as? RequestState.GoesElsewhere)?.let { state ->
@@ -357,14 +391,14 @@ private fun WhatToDo(line: AskedLine, actions: LifeActions) {
         }
         if (line.mayAskAgain) LinkButton("Ask again", { asked.act(line.id) { askAgain(line.id) } })
         if (line.mayKeepAsTask) {
-            LinkButton("Keep as a task", { desk.letTheAssistant(line.id) { it, _ -> it.keepAsTask(line.id) } })
+            LinkButton("Keep as a task", { desk.letTheAssistant(line.id) { it, now -> it.keepAsTask(line.id, now.day) } })
         }
         if (line.mayTakeBack) {
             val verb = if (line.state == RequestState.Working) "Stop" else "Take back"
             LinkButton(verb, { asked.act(line.id) { takeBack(line.id) } }, color = palette.bad)
-        } else if (line.state != RequestState.Stopping) {
-            val remove = { asked.act(line.id) { throwAway(line.id) }; Unit }
-            LinkButton("Remove", remove, spoken = "Remove: ${line.words}", color = palette.muted)
+        }
+        if (line.mayHide) {
+            LinkButton("Hide", { desk.hide(line) }, spoken = "Hide: ${line.words}", color = palette.muted)
         }
     }
 }

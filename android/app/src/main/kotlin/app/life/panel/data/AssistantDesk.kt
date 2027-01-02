@@ -8,6 +8,7 @@ import app.life.core.LinkException
 import app.life.core.Moment
 import app.life.core.RequestState
 import app.life.core.UndoState
+import java.io.Serializable
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
 import kotlinx.coroutines.CoroutineScope
@@ -28,6 +29,8 @@ import kotlinx.coroutines.withTimeoutOrNull
 private const val SHORTEST_PAUSE = 2_000L
 private const val LONGEST_PAUSE = 60_000L
 private val A_TALK_WITHOUT_NEWS_TAKES = 1.seconds
+
+data class Correction(val request: String, val card: String) : Serializable
 
 data class Conversation(
     val lines: List<AskedLine> = emptyList(),
@@ -87,9 +90,11 @@ class AssistantDesk(
         if (conversationNow.value.lines.any { it.isStillOpen }) talk(waits = false)
     }
 
-    fun send(words: String, onSent: () -> Unit, onRefused: (String) -> Unit) = act(AskedLine::class, onSent, onRefused) {
-        ask(words, conversationNow.value.destination?.goes.orEmpty(), moment())
-    }
+    fun send(draft: Draft, corrects: Correction?, onSent: () -> Unit, onRefused: (String) -> Unit) =
+        act(AskedLine::class, onSent, onRefused) {
+            ask(draft.id, draft.words, conversationNow.value.destination?.goes.orEmpty(), moment())
+            corrects?.let { answerCard(it.request, it.card, isYes = false, sawWhole = true) }
+        }
 
     fun act(
         what: Any,
@@ -129,18 +134,24 @@ class AssistantDesk(
         var hasReached = false
         val trouble = withContext(Dispatchers.IO) {
             try {
-                hasReached = assistant().talk(waits)
+                hasReached = assistant().talk(waits, moment().day)
                 null
             } catch (error: LinkException) {
                 error
             }
         }
         conversationNow.update { it.copy(trouble = trouble, hasTalked = true) }
+        val becameTasks = conversationNow.value.lines.filter(AskedLine::becomesATask)
         look()
-        if (conversationNow.value.lines.any { it.undo == UndoState.STILL_COMING }) scope.launch { laptops.meet() }
+        val lines = conversationNow.value.lines
+        val isATaskNow = becameTasks.any { before -> lines.none { it.id == before.id } }
+        if (isATaskNow || lines.any(AskedLine::isStillToBeShared)) scope.launch { laptops.meet() }
         return hasReached
     }
 }
 
+private val AskedLine.isStillToBeShared: Boolean
+    get() = undo == UndoState.STILL_COMING || isUndoOnItsWay
+
 val AskedLine.isStillOpen: Boolean
-    get() = mayTakeBack || state == RequestState.Stopping || undo == UndoState.STILL_COMING
+    get() = mayTakeBack || state == RequestState.Stopping || state == RequestState.WaitsForYourYes || isStillToBeShared

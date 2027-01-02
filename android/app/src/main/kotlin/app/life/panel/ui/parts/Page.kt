@@ -1,5 +1,6 @@
 package app.life.panel.ui.parts
 
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.gestures.ScrollableState
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Column
@@ -15,8 +16,11 @@ import androidx.compose.ui.Modifier
 import app.life.panel.ui.theme.Space
 
 @Composable
-fun ColumnScope.PageBody(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
-    val scroll = rememberScrollState()
+fun ColumnScope.PageBody(
+    modifier: Modifier = Modifier,
+    scroll: ScrollState = rememberScrollState(),
+    content: @Composable ColumnScope.() -> Unit,
+) {
     StayAtTheEnd(scroll) { scroll.viewportSize }
     Column(
         modifier.weight(1f).fillMaxWidth().verticalScroll(scroll).padding(bottom = Space.side),

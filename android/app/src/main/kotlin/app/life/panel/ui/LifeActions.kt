@@ -65,9 +65,6 @@ class LifeActions(
     fun put(item: ItemLine, shelf: Shelf) =
         desk.letGo(item.reference, route::close) { life, today -> life.putItem(item.reference, shelf, today) }
 
-    fun add(text: String, planned: LocalDate, onAdded: () -> Unit = {}, onRefused: (String) -> Unit) =
-        desk.act(Sheet.Write::class, { onAdded(); route.close() }, onRefused) { life, today -> life.add(text, planned, today) }
-
     fun addStep(goal: BigGoalLine, text: String, onRefused: (String) -> Unit) =
         desk.act(Sheet.Write::class, route::close, onRefused) { life, today ->
             life.addStep(goal.reference, text, today)
