@@ -7,7 +7,7 @@ use life_core::capture::{understood_alone, without_the_last_dot};
 use life_core::store::Store;
 use life_core::{Change, fields};
 use life_sync::{Error, OpenPost};
-use life_tools::before_and_after::{self as shown, BeforeAndAfter, answers_to, question_about};
+use life_tools::before_and_after::{self as shown, BeforeAndAfter, answers_to, question_about, told_as_declined};
 use life_tools::describe::before_and_after;
 use life_tools::errands::pocket::{Kept, Pocket};
 use life_tools::errands::{self, Answered as Told, Hold, Stage};
@@ -66,6 +66,7 @@ pub struct CardToAnswer {
     pub changes: Vec<ChangeShown>,
     pub state: CardState,
     pub problem: String,
+    pub declined: String,
 }
 
 #[derive(Clone, Debug, PartialEq, uniffi::Enum)]
@@ -166,6 +167,7 @@ fn card_of(kept: &Kept, card: &errands::CardShown) -> CardToAnswer {
         changes: ChangeShown::all(&card.shown),
         state,
         problem: card.problem.clone(),
+        declined: told_as_declined(&card.shown),
     }
 }
 
