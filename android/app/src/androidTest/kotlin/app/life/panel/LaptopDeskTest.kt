@@ -30,9 +30,9 @@ import org.junit.Test
 
 private const val PATIENCE = 10_000L
 
-private fun laptopCalled(name: String) = Laptop(name, null, null, 0, "phone")
+fun laptopCalled(name: String) = Laptop(name, null, null, 0, "phone")
 
-private class FakeLink : LinkInterface {
+class FakeLink : LinkInterface {
     val meetings = AtomicInteger()
     val firstMeetingEnds = CountDownLatch(1)
     var laptop: Laptop? = null
