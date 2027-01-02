@@ -16,6 +16,7 @@ import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
+import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.performClick
@@ -54,6 +55,7 @@ class Phone : ExternalResource() {
         listOf("sample", "state", "sample-state").forEach { File(app.noBackupFilesDir, it).deleteRecursively() }
         app.getSharedPreferences("settings", 0).edit().clear().commit()
         app.begin()
+        app.speech = SpokenAloud()
         setClock(today, 12)
     }
 
@@ -74,6 +76,10 @@ class Phone : ExternalResource() {
         scenario.close()
         app.begin()
         launch()
+    }
+
+    fun allow(vararg permissions: String) = permissions.forEach {
+        uiAutomation.grantRuntimePermission(app.packageName, it)
     }
 
     fun device(): String = File(app.noBackupFilesDir, "device").readText()
@@ -102,7 +108,7 @@ class Phone : ExternalResource() {
         matcher: SemanticsMatcher,
         act: SemanticsNodeInteraction.() -> Unit = { performClick() },
     ) {
-        val button = matcher.and(hasClickAction())
+        val button = matcher.and(hasClickAction()).and(isEnabled())
         fun reachable() = if (shows(isDialog())) button.and(hasAnyAncestor(isDialog())) else button
         wait("reach ${matcher.description}") { shows(reachable()) }
         val found = reachable()
