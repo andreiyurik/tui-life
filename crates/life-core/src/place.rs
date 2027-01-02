@@ -1,6 +1,6 @@
 use crate::error::{Error, Result};
 use crate::layout::on_us_layout;
-use crate::location::replace_file;
+use crate::location::{private_folder, replace_file};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fmt;
@@ -118,7 +118,7 @@ impl Place {
     }
 
     pub fn keep(folder: &Path, place: Option<&Self>) -> Result<()> {
-        fs::create_dir_all(folder).map_err(Error::io(folder))?;
+        private_folder(folder)?;
         let text = serde_json::to_string_pretty(&place).map_err(Error::Encode)?;
         replace_file(folder, FILE, &text)
     }

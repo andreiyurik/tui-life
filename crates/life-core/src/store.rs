@@ -9,7 +9,7 @@ use crate::clock::{Stamp, is_device_name};
 use crate::error::{Error, Result};
 use crate::event::{Action, Author, Change, Event, Fields, Origin};
 use crate::link::{LINK, MOST_LINKS, TOO_MANY, host_of};
-use crate::location::locked;
+use crate::location::{ONLY_FOR_THIS_PERSON, locked, private_folder, replace_file};
 use crate::matrix::Quarter;
 use crate::occurrence::{Spelled, series_and_day, spelled_out};
 use crate::project::PROJECT;
@@ -23,6 +23,7 @@ use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File, OpenOptions};
 use std::io::{ErrorKind, Read, Seek, SeekFrom, Write};
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
@@ -911,7 +912,7 @@ impl Store {
     fn lock(&self) -> Result<File> {
         self.check_it_is_still_there()?;
         let folder = self.device_folder();
-        fs::create_dir_all(&folder).map_err(Error::io(&folder))?;
+        private_folder(&folder)?;
         locked(&folder.join(".lock"))
     }
 
@@ -942,15 +943,15 @@ pub fn confirm(root: &Path, device: &str, has: &Stamp) -> Result<()> {
         return Ok(());
     }
     let folder = root.join("events").join(device);
-    fs::create_dir_all(&folder).map_err(Error::io(&folder))?;
+    private_folder(&folder)?;
     let _lock = locked(&folder.join(".lock"))?;
-    let (path, fresh) = (folder.join(CONFIRMED), folder.join(".confirmed.new"));
-    fs::write(&fresh, has.to_string()).and_then(|()| fs::rename(&fresh, &path)).map_err(Error::io(&path))
+    replace_file(&folder, CONFIRMED, &has.to_string())
 }
 
 pub(crate) fn append_lines(path: &Path, lines: &[u8]) -> Result<u64> {
-    let mut file =
-        OpenOptions::new().create(true).read(true).append(true).open(path).map_err(Error::io(path))?;
+    let mut options = OpenOptions::new();
+    let options = options.create(true).read(true).append(true).mode(ONLY_FOR_THIS_PERSON);
+    let mut file = options.open(path).map_err(Error::io(path))?;
     let length_before = file.metadata().map_err(Error::io(path))?.len();
     let mut text =
         if ends_mid_line(&mut file).map_err(Error::io(path))? { b"\n".to_vec() } else { Vec::new() };

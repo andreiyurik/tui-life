@@ -2,7 +2,7 @@ use crate::arrange::{Arrangement, GroupKey, Grouping};
 use crate::calendar::{Plan, PlanKind};
 use crate::error::{Error, Result};
 use crate::filter::Filter;
-use crate::location::replace_file;
+use crate::location::{private_folder, replace_file};
 use crate::tasks::Tasks;
 use crate::timeline::Scale;
 use serde::{Deserialize, Serialize};
@@ -289,7 +289,7 @@ impl Views {
     }
 
     pub fn save(&self) -> Result<()> {
-        fs::create_dir_all(&self.folder).map_err(Error::io(&self.folder))?;
+        private_folder(&self.folder)?;
         let text = serde_json::to_string_pretty(&self.saved).map_err(Error::Encode)?;
         replace_file(&self.folder, "views.json", &text)
     }

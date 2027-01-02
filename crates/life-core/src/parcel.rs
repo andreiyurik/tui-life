@@ -1,6 +1,6 @@
 use crate::clock::{Stamp, is_device_name};
 use crate::error::{Error, Result};
-use crate::location::locked;
+use crate::location::{locked, private_folder};
 use crate::store::{LogLine, append_lines, log_paths};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
@@ -125,7 +125,7 @@ pub fn take_in(root: &Path, parcel: &Parcel, now: Timestamp) -> Result<Taken> {
         return Err(Error::invalid(format!("\"{}\" is not a month like 2026-12", parcel.month)));
     }
     let folder = root.join("events").join(&parcel.device);
-    fs::create_dir_all(&folder).map_err(Error::io(&folder))?;
+    private_folder(&folder)?;
     let _lock = locked(&folder.join(".lock"))?;
     let path = folder.join(format!("{}.jsonl", parcel.month));
     let bytes = read(&path)?;

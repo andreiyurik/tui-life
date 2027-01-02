@@ -12,6 +12,8 @@ Every change has a time, a count for changes of the same moment and the name of 
 
 A device writes its own changes only to its own folder, so copying folders between devices never causes a conflict. All devices combine the same events in the same order. When two devices change the same field, the newest change wins and the older one stays in the file.
 
+Life makes a new data folder and the files in it readable only for you. It does not change the rights of a folder that is there already: when others who use the computer can open it, `life check` says so and how to close it.
+
 `life schema` prints every kind and its fields. `life check` finds damaged lines, and `life check --repair` moves them into a file beside the others, such as `2026-12.damaged`, so that the warning goes away. A line that a newer Life wrote is not damaged: it stays in its place, and Life says to update. `LIFE_DIR` changes the data folder and `LIFE_DEVICE` the device name.
 
 Something of several days is one record with `day` and `last_day`. `minutes` says how long something takes on its day; without it nothing is invented in the data.

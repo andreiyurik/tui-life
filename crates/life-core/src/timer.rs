@@ -1,5 +1,5 @@
 use crate::error::{Error, Result};
-use crate::location::{locked, replace_file};
+use crate::location::{locked, private_folder, replace_file};
 use crate::occurrence::occurrence_ref;
 use crate::schema::MOST_MINUTES;
 use crate::today::Entry;
@@ -575,7 +575,7 @@ impl Keeper {
         change: impl FnOnce(&mut Timer) -> std::result::Result<T, String>,
     ) -> std::result::Result<(T, Timer), String> {
         let told = |error: Error| error.to_string();
-        fs::create_dir_all(&self.folder).map_err(Error::io(&self.folder)).map_err(told)?;
+        private_folder(&self.folder).map_err(told)?;
         let _lock = locked(&self.folder.join(".focus.lock")).map_err(told)?;
         let before = self.read();
         let mut timer = before.clone();

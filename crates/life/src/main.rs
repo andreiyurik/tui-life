@@ -21,7 +21,7 @@ use life_core::exchange;
 use life_core::guide;
 use life_core::ledger::hledger_journal;
 use life_core::lifetime;
-use life_core::location::{Location, state_folder};
+use life_core::location::{Location, may_others_look_in, state_folder};
 use life_core::money::Book;
 use life_core::need::counted;
 use life_core::remind::notify_desktop;
@@ -412,6 +412,12 @@ fn run(command: Command, author: Author, wants_json: bool) -> Result<ExitCode, B
                 store.root().display()
             ));
             say(copies::last_backup(store.root(), store.device()));
+            if may_others_look_in(store.root()) {
+                let folder = store.root().display();
+                say(format!(
+                    "Others who use this computer can open {folder}. To keep it to yourself: chmod 700 {folder}"
+                ));
+            }
             if store.damaged_lines() > 0 {
                 say(HOW_TO_REPAIR);
             }
