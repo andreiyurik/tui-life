@@ -27,6 +27,7 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.life.core.BigGoalLine
 import app.life.core.LifeException
 import app.life.core.Suggested
@@ -37,6 +38,7 @@ import app.life.panel.ui.parts.Icons
 import app.life.panel.ui.parts.LifeButton
 import app.life.panel.ui.parts.LifeField
 import app.life.panel.ui.parts.LinesToStartWith
+import app.life.panel.ui.parts.LinkButton
 import app.life.panel.ui.parts.Picture
 import app.life.panel.ui.parts.Problem
 import app.life.panel.ui.parts.SheetTitle
@@ -62,7 +64,15 @@ private fun iconOf(kind: String): ImageVector = when (kind) {
 @Composable
 fun WriteSheet(sheet: Sheet.Write, today: LocalDate, goal: BigGoalLine?, actions: LifeActions) {
     val planned = sheet.day ?: today
-    var typed by rememberSaveable { mutableStateOf(sheet.words) }
+    val desk = actions.desk
+    val isPlain = sheet == Sheet.Write()
+    var typed by rememberSaveable { mutableStateOf(if (isPlain) desk.draft else sheet.words) }
+    val partner by desk.laptops.partner.collectAsStateWithLifecycle()
+    val canAsk = goal == null && typed.isNotBlank() && partner.laptop != null && !desk.visit.isInSamples
+    fun write(text: String) {
+        typed = text
+        if (isPlain) desk.draft = text
+    }
     var understanding by remember { mutableStateOf(NothingYet) }
     var problem by remember { mutableStateOf<String?>(null) }
     val preview = understanding.preview
@@ -70,7 +80,11 @@ fun WriteSheet(sheet: Sheet.Write, today: LocalDate, goal: BigGoalLine?, actions
     fun save() {
         if (!canSave) return
         val refuse = { reason: String -> problem = reason }
-        if (goal == null) actions.add(typed, planned, refuse) else actions.addStep(goal, typed, refuse)
+        if (goal == null) {
+            actions.add(typed, planned, { if (isPlain) desk.draft = "" }, refuse)
+        } else {
+            actions.addStep(goal, typed, refuse)
+        }
     }
     LaunchedEffect(typed, planned) {
         problem = null
@@ -90,7 +104,7 @@ fun WriteSheet(sheet: Sheet.Write, today: LocalDate, goal: BigGoalLine?, actions
     )
     LifeField(
         typed,
-        { typed = it },
+        ::write,
         label = "One line",
         placeholder = if (goal == null) "What is on your mind?" else "The smallest thing you can do",
         onDone = ::save,
@@ -98,21 +112,22 @@ fun WriteSheet(sheet: Sheet.Write, today: LocalDate, goal: BigGoalLine?, actions
     Problem(problem)
     when {
         goal != null -> if (typed.isNotBlank()) PreviewCard(Icons.Check, typed.trim(), goal.title)
-        typed.isBlank() -> Chips(LinesToStartWith, { it }) { typed = it }
+        typed.isBlank() -> Chips(LinesToStartWith, { it }, ::write)
         else -> {
             preview?.let {
                 val about = listOfNotNull(it.kind, it.day?.told(today)).joinToString(", ")
                 PreviewCard(iconOf(it.kind), it.summary, about)
             }
             understanding.hint?.let { Text(it, style = Type.note, color = LifeTheme.palette.text) }
-            Chips(understanding.suggestions, Suggested::shown) { typed = it.line }
+            Chips(understanding.suggestions, Suggested::shown) { write(it.line) }
         }
     }
     LifeButton("Save", ::save, Modifier.fillMaxWidth(), icon = Icons.Check, isEnabled = canSave)
+    if (canAsk) LinkButton("Ask the assistant instead", { actions.route.open(Sheet.Speak(typed)) }, Modifier.fillMaxWidth())
 }
 
 @Composable
-private fun PreviewCard(icon: ImageVector, title: String, about: String) {
+fun PreviewCard(icon: ImageVector, title: String, about: String) {
     val palette = LifeTheme.palette
     Row(
         Modifier

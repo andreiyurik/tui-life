@@ -32,6 +32,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.life.core.EntryLine
@@ -41,6 +42,7 @@ import app.life.core.NeedLine
 import app.life.core.NextEvent
 import app.life.core.NowPage
 import app.life.core.Panel
+import app.life.panel.data.Conversation
 import app.life.panel.data.Partner
 import app.life.panel.data.ReminderChoice
 import app.life.panel.data.Shown
@@ -59,8 +61,8 @@ import app.life.panel.ui.parts.IconButton
 import app.life.panel.ui.parts.Icons
 import app.life.panel.ui.parts.LifeButton
 import app.life.panel.ui.parts.LinesOf
-import app.life.panel.ui.parts.LinkButton
 import app.life.panel.ui.parts.LinesToStartWith
+import app.life.panel.ui.parts.LinkButton
 import app.life.panel.ui.parts.OfferRow
 import app.life.panel.ui.parts.PageBody
 import app.life.panel.ui.parts.Picture
@@ -70,6 +72,7 @@ import app.life.panel.ui.parts.TaskRow
 import app.life.panel.ui.parts.brief
 import app.life.panel.ui.parts.changesWait
 import app.life.panel.ui.parts.fadedWhileLeaving
+import app.life.panel.ui.parts.needsThePerson
 import app.life.panel.ui.parts.struck
 import app.life.panel.ui.parts.told
 import app.life.panel.ui.theme.LifeTheme
@@ -89,6 +92,7 @@ private const val HABITS_IN_A_ROW_OF_LARGE_TEXT = 2
 fun ColumnScope.TodayPage(shown: Shown, panel: Panel, now: NowPage, actions: LifeActions) {
     val route = actions.route
     val partner by actions.desk.laptops.partner.collectAsStateWithLifecycle()
+    val conversation by actions.desk.asked.conversation.collectAsStateWithLifecycle()
     TodayHead(panel, partner.takeIf { it.trouble != null && it.hasWaiting && !shown.showsSamples }, actions)
     PageBody {
         DayArc(now) { TimeLeft(now) }
@@ -100,6 +104,7 @@ fun ColumnScope.TodayPage(shown: Shown, panel: Panel, now: NowPage, actions: Lif
             GoldenHourLine(it, changePlace, Arrangement.Center)
         }
         now.next.forEach { NextEventLine(it) { route.go(Stop.Days) } }
+        if (!shown.showsSamples) AskedLook(conversation) { route.go(Stop.Asked) }
         if (panel.isEmpty) {
             FirstLines(partner.laptop == null && !shown.showsSamples, actions)
         } else {
@@ -194,6 +199,43 @@ private fun NextEventLine(event: NextEvent, onOpen: () -> Unit) {
         Text(event.time, style = Type.sum, color = palette.cool)
         Text(event.title, Modifier.weight(1f), style = Type.strong, color = palette.bright)
         Text(event.told, style = Type.note, color = palette.muted)
+    }
+}
+
+@Composable
+private fun AskedLook(conversation: Conversation, onOpen: () -> Unit) {
+    val needing = conversation.lines.filter { it.state.needsThePerson }
+    val first = conversation.question ?: needing.firstOrNull() ?: return
+    val palette = LifeTheme.palette
+    val more = needing.size - 1
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(start = Space.gap, end = Space.gap, top = Space.tiny, bottom = Space.gap)
+            .clip(Shape.box)
+            .background(palette.selection)
+            .clickable(onClickLabel = "Look", role = Role.Button, onClick = onOpen)
+            .heightIn(min = Space.tallRow)
+            .padding(horizontal = Space.wide, vertical = Space.gap),
+        horizontalArrangement = Arrangement.spacedBy(Space.apart),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Picture(Icons.Bell, palette.warn)
+        Column(Modifier.weight(1f)) {
+            Text(
+                first.state.told + if (more > 0) ", and $more more" else "",
+                style = Type.head,
+                color = palette.bright,
+            )
+            Text(
+                "\u201C${first.words}\u201D",
+                style = Type.note,
+                color = palette.text,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Picture(Icons.Next, palette.accent, size = Size.icon)
     }
 }
 

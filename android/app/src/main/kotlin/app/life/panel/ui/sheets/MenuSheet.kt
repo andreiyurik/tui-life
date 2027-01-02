@@ -27,6 +27,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.life.core.LinkException
 import app.life.core.PlaceFound
 import app.life.core.PlaceLine
+import app.life.panel.data.Conversation
 import app.life.panel.data.Partner
 import app.life.panel.data.ReminderChoice
 import app.life.panel.data.Shown
@@ -39,6 +40,7 @@ import app.life.panel.ui.parts.Picture
 import app.life.panel.ui.parts.Rule
 import app.life.panel.ui.parts.SheetTitle
 import app.life.panel.ui.parts.changesWait
+import app.life.panel.ui.parts.needsThePerson
 import app.life.panel.ui.parts.told
 import app.life.panel.ui.theme.LifeTheme
 import app.life.panel.ui.theme.Space
@@ -51,6 +53,7 @@ fun MenuSheet(shown: Shown, actions: LifeActions) {
     val context = LocalContext.current
     val version = remember { context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty() }
     val partner by desk.laptops.partner.collectAsStateWithLifecycle()
+    val conversation by desk.asked.conversation.collectAsStateWithLifecycle()
     val isReminded = shown.reminder == ReminderChoice.On
     Column {
         MenuRow(Icons.Days, "Days") { route.go(Stop.Days) }
@@ -58,6 +61,13 @@ fun MenuSheet(shown: Shown, actions: LifeActions) {
         MenuRow(Icons.Body, "Health") { route.go(Stop.Health) }
         MenuRow(Icons.Books, "Books and films") { route.go(Stop.Library) }
         MenuRow(Icons.Note, "The week") { route.go(Stop.Review) }
+        if (!shown.showsSamples) {
+            MenuRowFrame(
+                Icons.Mic,
+                "Asked",
+                Modifier.clickable(role = Role.Button) { route.go(Stop.Asked) },
+            ) { conversation.inAWord?.let { Text(it, style = Type.note, color = palette.muted) } }
+        }
         Rule(Modifier.padding(vertical = Space.tiny))
         shown.now?.place?.let { place ->
             MenuRow(Icons.Sun, "Sun times for ${place.name}") { route.open(Sheet.Place) }
@@ -90,6 +100,13 @@ fun MenuSheet(shown: Shown, actions: LifeActions) {
     val places = partner.laptop?.takeIf { !shown.showsSamples }?.let { "is on this phone and on ${it.name}" }
     Text("Life $version. Your data ${places ?: "stays on this phone"}.", style = Type.note, color = palette.muted)
 }
+
+private val Conversation.inAWord: String?
+    get() = when {
+        lines.any { it.state.needsThePerson } -> "needs you"
+        lines.any { it.mayTakeBack } -> "waiting"
+        else -> null
+    }
 
 private val Partner.inAWord: String
     get() = when {

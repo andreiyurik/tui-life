@@ -32,11 +32,18 @@ import app.life.panel.ui.theme.Shape
 import app.life.panel.ui.theme.Space
 import app.life.panel.ui.theme.TextNoLargerThan
 import app.life.panel.ui.theme.Type
+import app.life.panel.ui.theme.isTextLarge
 
 private const val LARGEST_LABEL = 1.15f
 
 @Composable
-fun LifeBar(route: Route) = TextNoLargerThan(LARGEST_LABEL) {
+fun LifeBar(route: Route) {
+    val hasRoomForIcons = !isTextLarge()
+    TextNoLargerThan(LARGEST_LABEL) { Bar(route, hasRoomForIcons) }
+}
+
+@Composable
+private fun Bar(route: Route, hasRoomForIcons: Boolean) {
     Column(
         Modifier
             .fillMaxWidth()
@@ -50,7 +57,21 @@ fun LifeBar(route: Route) = TextNoLargerThan(LARGEST_LABEL) {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Tab("Today", Icons.Today, !route.isInGoals, route::toToday)
-            LifeButton("Write", { route.open(Sheet.Write()) }, Modifier.weight(1f), icon = Icons.Pen)
+            LifeButton(
+                "Write",
+                { route.open(Sheet.Write()) },
+                Modifier.weight(1f),
+                ButtonLook.Soft,
+                Icons.Pen.takeIf { hasRoomForIcons },
+                inside = Space.small,
+            )
+            LifeButton(
+                "Speak",
+                { route.open(Sheet.Speak()) },
+                Modifier.weight(1f),
+                icon = Icons.Mic.takeIf { hasRoomForIcons },
+                inside = Space.small,
+            )
             Tab("Goals", Icons.Goals, route.isInGoals) { route.toGoals() }
         }
     }
@@ -64,7 +85,7 @@ private fun Tab(name: String, icon: ImageVector, isChosen: Boolean, onChoose: ()
         Modifier
             .clip(Shape.box)
             .selectable(isChosen, role = Role.Tab, onClick = onChoose)
-            .widthIn(min = 72.dp)
+            .widthIn(min = 56.dp)
             .heightIn(min = Space.button),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,

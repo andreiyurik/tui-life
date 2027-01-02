@@ -35,7 +35,7 @@ private val TimeSignals = listOf(
 fun KeepCurrent(desk: LifeDesk) {
     val context = LocalContext.current
     LifecycleStartEffect(desk) {
-        desk.refresh()
+        desk.comeToTheFront()
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) = desk.refresh()
         }
