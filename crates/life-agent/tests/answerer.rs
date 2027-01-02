@@ -5,7 +5,7 @@ use life_agent::on_this_computer::OnThisComputer;
 use life_agent::preferences::Preferences;
 use life_agent::session::Link;
 use life_core::location::Location;
-use life_core::{Change, Store, fields};
+use life_core::{Author, Change, Origin, Store, fields};
 use life_tools::describe::before_and_after;
 use life_tools::errands::shelf::{Errand, Shelf};
 use life_tools::errands::{Agreed, Asked, CardState, Carried, Decision, Hold, Stage, new_id};
@@ -493,4 +493,20 @@ fn the_window_hears_the_end_of_work_whose_phone_was_forgotten() {
         assert!(began.elapsed() < PATIENCE, "the end was never told");
         sleep(Duration::from_millis(20));
     }
+}
+
+#[test]
+fn a_request_that_saved_something_once_is_not_done_again_after_pairing_anew() {
+    let laptop = Laptop::new(adds_a_task);
+    let asked =
+        Asked { id: new_id(), words: "Call Anna".to_owned(), said_at: Zoned::now(), goes: GOES.to_owned() };
+    let id = asked.id.clone();
+    let task = Change::create("entry", fields! { "type": "task", "text": "Call Anna", "state": "open" });
+    let origin = Origin::of("test").said_in(Some(&id));
+    laptop.store().commit_from(Author::Llm, Some(origin), |_| Ok(vec![task])).unwrap();
+    laptop.take(&Carried { asked: vec![asked], ..Carried::default() });
+    let _open = laptop.open();
+    let errand = laptop.wait_for(&id, Stage::CutOff);
+    assert!(!errand.facts.is_empty() && laptop.prompts().is_empty());
+    assert_eq!(laptop.store().records("entry").count(), 1);
 }

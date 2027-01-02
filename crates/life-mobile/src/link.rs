@@ -166,6 +166,7 @@ impl Link {
         let code: Code = code.parse()?;
         let joined = unless_left_here(self.talk(async |post| post.join(&code, Company::One).await))?;
         let Some(joined) = joined else { return Ok(None) };
+        self.pocket.lose_what_was_never_answered().map_err(Error::from)?;
         Ok(match unless_left_here(joined.first) {
             Ok(None) => None,
             Ok(Some(met)) => Some(Joined { trouble: Met::of(&met).err(), clock: clock_of(&met) }),

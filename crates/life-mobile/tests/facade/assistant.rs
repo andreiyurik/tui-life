@@ -1,5 +1,5 @@
 use crate::phone::{DEVICE, Phone, TODAY, moment_in};
-use jiff::{SignedDuration, Zoned};
+use jiff::{SignedDuration, Timestamp, Zoned};
 use life_core::{Author, Change, Origin, Store, fields};
 use life_mobile::{
     AskedLine, Assistant, CardState, Link, LinkError, Moment, RequestState, StepBack, UndoState,
@@ -246,6 +246,22 @@ fn a_long_talk_lets_data_through_and_ends_at_once_when_the_phone_is_put_away() {
     assert_eq!(waiting.join().unwrap(), Ok(true));
     assert!(began.elapsed() < Duration::from_secs(3));
     hand.link.sync().unwrap();
+}
+
+#[test]
+fn a_request_nobody_answered_is_not_sent_by_itself_after_pairing_anew() {
+    let laptop = Laptop::stays();
+    let hand = Hand::joined_to(&laptop);
+    let id = hand.ask("Move the dentist");
+    let pocket = Pocket::in_folder(hand.phone.state().join("errands"));
+    let known = State::in_folder(hand.phone.state().join("sync")).devices().unwrap()[0].id.to_string();
+    assert_eq!(pocket.carry(&known, Timestamp::now(), false).unwrap().asked.len(), 1);
+    hand.link.forget().unwrap();
+    hand.join(&laptop);
+    hand.talk();
+    assert!(laptop.shelf().all().unwrap().is_empty());
+    let line = hand.line(&id);
+    assert_eq!((line.state, line.may_ask_again), (RequestState::Lost, true));
 }
 
 #[test]
