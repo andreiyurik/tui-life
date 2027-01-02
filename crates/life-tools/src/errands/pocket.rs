@@ -283,9 +283,7 @@ impl Pocket {
         }
         kept.is_stopping = !kept.stage().is_some_and(Stage::is_over);
         kept.is_thrown_away = is_thrown_away;
-        if is_thrown_away {
-            kept.refuse_what_is_open();
-        }
+        kept.refuse_what_is_open();
         self.has_news_for_the_laptop();
         self.write(&kept)
     }

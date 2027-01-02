@@ -46,6 +46,16 @@ impl Destination {
         }
     }
 
+    pub fn is_agreed_by(&self, told: &str, planned: &Self) -> bool {
+        *self == Self::StaysHere
+            || told == self.told_on_the_phone()
+            || (told == planned.told_on_the_phone() && *self != Self::OllamasCloud)
+    }
+
+    pub fn is_told_roughly(&self, agent: Agent) -> bool {
+        agent == Agent::OpenCode || *self == Self::StaysUnlessCloud
+    }
+
     pub fn may_cost(&self, agent: Agent) -> bool {
         agent != Agent::Local || *self == Self::OllamasCloud
     }

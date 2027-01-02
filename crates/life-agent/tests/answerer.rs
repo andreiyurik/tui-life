@@ -58,7 +58,10 @@ fn stand_in(server: &ToolServer, script: Script, heard: Arc<Mutex<Vec<String>>>)
             let message: Value = serde_json::from_str(&line).unwrap();
             let result = match message["method"].as_str().unwrap_or_default() {
                 "initialize" => json!({ "protocolVersion": 1 }),
-                "session/new" => json!({ "sessionId": "s1" }),
+                "session/new" => json!({ "sessionId": "s1", "configOptions": [{
+                    "id": "model", "category": "model", "currentValue": "deep", "_place": "127.0.0.1:11434",
+                    "options": [{ "value": "deep", "name": "Deep one", "_cloud": true }]
+                }] }),
                 "session/cancel" => {
                     is_stopped.store(true, Ordering::SeqCst);
                     continue;
@@ -275,6 +278,21 @@ fn nothing_is_sent_before_somebody_is_chosen_and_the_place_is_agreed() {
     assert_eq!((held.goes.as_str(), laptop.prompts().len()), (GOES, 0));
     let agreed = Agreed { id: id.clone(), goes: GOES.to_owned() };
     laptop.take(&Carried { agreed: vec![agreed], ..Carried::default() });
+    laptop.wait_for(&id, Stage::Done);
+    assert_eq!(laptop.prompts().len(), 1);
+}
+
+#[test]
+fn a_model_that_turns_out_to_run_in_a_cloud_is_asked_about_before_any_word_is_sent() {
+    let laptop = Laptop::with_nobody(adds_a_task);
+    laptop.prefer(Agent::Local);
+    let _open = laptop.open();
+    let planned = "stays on your laptop, unless a cloud model";
+    let id = laptop.ask_at("Call Anna", planned, Zoned::now());
+    let held = laptop.wait(&id, "the question", |errand| errand.hold == Some(Hold::GoesElsewhere));
+    assert!(held.goes.contains("cloud") && held.goes != planned, "{}", held.goes);
+    assert!(laptop.prompts().is_empty());
+    laptop.take(&Carried { agreed: vec![Agreed { id: id.clone(), goes: held.goes }], ..Carried::default() });
     laptop.wait_for(&id, Stage::Done);
     assert_eq!(laptop.prompts().len(), 1);
 }
