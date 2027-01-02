@@ -32,6 +32,7 @@ pub enum Undone {
 
 const MORE: &str = "  ▸ more ";
 const STOPPED: &str = "Stopped";
+const STOPPED_HALFWAY: &str = "Stopped. What is saved already stays, and you can undo it";
 
 enum NotSaved {
     Declined(Vec<BeforeAndAfter>),
@@ -139,7 +140,9 @@ impl Turn {
 
     pub fn stop(&mut self) {
         self.is_stopped = true;
-        self.facts.push((STOPPED.to_owned(), Tone::Quiet));
+        let stays = !self.saved.is_empty() && self.undone != Undone::Wholly;
+        let told = if stays { STOPPED_HALFWAY } else { STOPPED };
+        self.facts.push((told.to_owned(), Tone::Quiet));
     }
 
     pub fn hear(&mut self, chunk: &str) -> bool {

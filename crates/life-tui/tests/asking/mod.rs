@@ -213,8 +213,20 @@ fn a_request_that_is_still_at_work_is_stopped_before_it_is_taken_back() {
     assert_eq!(open_tasks(&stage).len(), 1);
     stage.press(&["ctrl+c"]);
     stage.wait_for_the_end();
+    stage.must_show(&["Stopped. What is saved already stays, and you can undo it"]);
     stage.press(&["ctrl+z"]);
     assert!(open_tasks(&stage).is_empty());
+}
+
+#[test]
+fn a_stop_before_anything_was_saved_promises_nothing() {
+    let stage = Stage::new(150, 44, never_end);
+    stage.press(&["c"]);
+    stage.ask("Begin");
+    stage.press(&["ctrl+c"]);
+    stage.wait_for_the_end();
+    stage.must_show(&["Stopped"]);
+    assert!(!stage.shows("saved already"));
 }
 
 #[test]
