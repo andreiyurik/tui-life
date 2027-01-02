@@ -9,6 +9,7 @@ import app.life.core.Moment
 import app.life.core.RequestState
 import app.life.core.UndoState
 import java.io.Serializable
+import java.time.LocalDate
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
 import kotlinx.coroutines.CoroutineScope
@@ -58,7 +59,9 @@ class AssistantDesk(
     fun stayInTouch() {
         if (talking?.isActive == true) return
         talking = scope.launch {
-            laptops.partner.map { it.laptop?.name }.distinctUntilChanged().collectLatest { if (it != null) talkOn() }
+            laptops.partner.map { it.laptop?.name }.distinctUntilChanged().collectLatest {
+                if (it != null) talkOn() else talk(waits = false)
+            }
         }
     }
 
@@ -90,11 +93,16 @@ class AssistantDesk(
         if (conversationNow.value.lines.any { it.isStillOpen }) talk(waits = false)
     }
 
-    fun send(draft: Draft, corrects: Correction?, onSent: () -> Unit, onRefused: (String) -> Unit) =
-        act(AskedLine::class, onSent, onRefused) {
-            ask(draft.id, draft.words, conversationNow.value.destination?.goes.orEmpty(), moment())
-            corrects?.let { answerCard(it.request, it.card, isYes = false, sawWhole = true) }
-        }
+    fun send(
+        draft: Draft,
+        planned: LocalDate?,
+        corrects: Correction?,
+        onSent: () -> Unit,
+        onRefused: (String) -> Unit,
+    ) = act(AskedLine::class, onSent, onRefused) {
+        ask(draft.id, draft.words, planned, conversationNow.value.destination?.goes.orEmpty(), moment())
+        corrects?.let { answerCard(it.request, it.card, isYes = false, sawWhole = true) }
+    }
 
     fun act(
         what: Any,

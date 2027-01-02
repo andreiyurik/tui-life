@@ -94,7 +94,7 @@ class SpeakTest {
         val draft = desk.draft.copy(words = "Move the dentist")
         desk.keep(draft)
         assertEquals("Move the dentist", phone.app.desk.draft.words)
-        phone.app.vault.assistant().ask(draft.id, draft.words, "", Moment(phone.today, 720, "Europe/London", 0))
+        phone.app.vault.assistant().ask(draft.id, draft.words, null, "", Moment(phone.today, 720, "Europe/London", 0))
         phone.app.begin()
         assertEquals("", phone.app.desk.draft.words)
         assertNotEquals(draft.id, phone.app.desk.draft.id)

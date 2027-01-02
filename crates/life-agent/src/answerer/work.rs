@@ -225,7 +225,7 @@ impl AtTheShelf {
         }
         let with = agent.hears_as(models);
         let before = with.as_deref().and_then(|with| what_was_said(&all, errand, with));
-        let whereabouts = whereabouts(&errand.asked.said_at, now.timestamp());
+        let whereabouts = whereabouts(&errand.asked.said_at, errand.asked.planned, now.timestamp());
         let parts = [before, note, Some(whereabouts), Some(errand.asked.words.clone())];
         let prompt = parts.into_iter().flatten().collect::<Vec<_>>().join("\n\n");
         work.is_sent = true;

@@ -32,6 +32,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleStartEffect
+import app.life.core.CameFrom
 import app.life.core.newIdOfARequest
 import app.life.panel.LifeApp
 import app.life.panel.data.Draft
@@ -203,7 +204,7 @@ fun SpeakSheet(sheet: Sheet.Speak, today: LocalDate, actions: LifeActions) {
         Step.Consent -> SheetBody { AboutTheService(hearing, begin) }
         Step.Words -> LineSheet(
             if (corrected != null) "Say it better" else if (isSpoken) "You said" else "Ask",
-            YourLine(Draft(id, typed), today, isSpoken, sheet.corrects),
+            YourLine(Draft(id, typed), today, if (isSpoken) CameFrom.VOICE else CameFrom.SPEAK, sheet.corrects),
             today,
             actions,
             ::write,

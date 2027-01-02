@@ -4,12 +4,12 @@ use crate::moment::Moment;
 use crate::typing::{Suggested, example_for, is_unfinished_command, suggestions};
 use jiff::Timestamp;
 use jiff::civil::Date;
+use life_core::Change;
 use life_core::action::one_star_a_day;
 use life_core::capture::{
-    Capture, CaptureKind, parse_for, understood_where_all_is_shown, without_the_last_dot,
+    Capture, CaptureKind, parse_for, task_as_written, understood_where_all_is_shown, without_the_last_dot,
 };
 use life_core::store::Store;
-use life_core::{Change, fields};
 use life_sync::{Device, Error, OpenPost};
 use life_tools::before_and_after::{
     self as shown, BeforeAndAfter, answers_to, question_about, sums_together, told_as_declined,
@@ -52,9 +52,17 @@ impl ChangeShown {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum CameFrom {
+    Write,
+    Speak,
+    Voice,
+}
+
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
 pub struct Reading {
     pub understood: Option<Vec<ChangeShown>>,
+    pub is_a_plain_task: bool,
     pub kind: String,
     pub is_unfinished: bool,
     pub has_several_sums: bool,
@@ -121,6 +129,7 @@ pub struct AskedLine {
     pub id: String,
     pub words: String,
     pub said_at: String,
+    pub planned: Option<Date>,
     pub state: RequestState,
     pub answer: String,
     pub looked: i32,
@@ -152,6 +161,7 @@ struct Understood {
     capture: Capture,
     changes: Vec<Change>,
     shown: Vec<BeforeAndAfter>,
+    is_a_plain_task: bool,
 }
 
 #[derive(uniffi::Object)]
@@ -163,8 +173,8 @@ pub struct Assistant {
     times_left: AtomicU64,
 }
 
-fn as_written(words: &str, is_spoken: bool) -> &str {
-    if is_spoken { without_the_last_dot(words) } else { words }
+fn as_written(words: &str, came_from: CameFrom) -> &str {
+    if came_from == CameFrom::Voice { without_the_last_dot(words) } else { words }
 }
 
 fn numbers_in(words: &str) -> usize {
@@ -186,6 +196,7 @@ fn card_of(kept: &Kept, card: &errands::CardShown) -> CardToAnswer {
         errands::CardState::Open => match kept.decisions.get(&card.fingerprint) {
             Some(true) => CardState::YesIsOnItsWay,
             Some(false) => CardState::NoIsOnItsWay,
+            None if kept.is_on_the_way_to_be_a_task() => CardState::NoIsOnItsWay,
             None => CardState::Open,
         },
         errands::CardState::Saved => CardState::Saved,
@@ -208,10 +219,12 @@ fn card_of(kept: &Kept, card: &errands::CardShown) -> CardToAnswer {
 }
 
 fn tasks(words: &str, day: Date) -> Vec<Change> {
-    let task = |line: &str| {
-        Change::create("entry", fields! { "type": "task", "text": line, "state": "open", "day": day })
-    };
-    words.lines().map(str::trim).filter(|line| !line.is_empty()).map(task).collect()
+    let lines = words.lines().map(str::trim).filter(|line| !line.is_empty());
+    lines.flat_map(|line| task_as_written(line, day).changes).collect()
+}
+
+fn is_one_line_without_a_number(words: &str) -> bool {
+    !words.trim().is_empty() && words.trim().lines().count() == 1 && numbers_in(words) == 0
 }
 
 impl Assistant {
@@ -278,6 +291,7 @@ impl Assistant {
             matches!(state, RequestState::WaitsForTheLaptop | RequestState::WaitsForLifeToOpen)
                 || kept.may_be_kept_as_a_task(laptop, now);
         AskedLine {
+            planned: kept.asked.planned,
             said_at: kept.asked.said_at.strftime("%Y-%m-%dT%H:%M").to_string(),
             state,
             answer: told.text,
@@ -309,14 +323,28 @@ impl Assistant {
         Ok(Said::without_a_change(back.told()))
     }
 
-    fn understood(&self, words: &str, planned: Date, today: Date) -> Result<Option<Understood>, LifeError> {
+    fn understood(
+        &self,
+        words: &str,
+        came_from: CameFrom,
+        planned: Date,
+        today: Date,
+    ) -> Result<Option<Understood>, LifeError> {
+        let words = as_written(words, came_from);
+        if is_unfinished_command(words) {
+            return Ok(None);
+        }
         let mut desk = self.life.desk();
         let known = &desk.data(today)?.known;
+        let may_be_a_plain_task = came_from == CameFrom::Write && is_one_line_without_a_number(words);
+        let plain = may_be_a_plain_task.then(|| task_as_written(words.trim(), planned));
         let capture = understood_where_all_is_shown(words, planned, today, known);
-        let Some(capture) = capture.filter(|_| !is_unfinished_command(words)) else { return Ok(None) };
+        let Some(capture) = capture.or_else(|| plain.clone()) else { return Ok(None) };
         let changes = one_star_a_day(&desk.store, capture.changes.clone(), today);
         let shown = before_and_after(&changes, &desk.store);
-        Ok(Some(Understood { capture, changes, shown }))
+        let is_a_plain_task =
+            plain.is_some_and(|plain| before_and_after(&plain.changes, &desk.store) == shown);
+        Ok(Some(Understood { capture, changes, shown, is_a_plain_task }))
     }
 
     fn keep_what_the_laptop_let_go(&self, today: Date) -> Result<(), LifeError> {
@@ -338,25 +366,24 @@ impl Assistant {
     pub fn understand(
         &self,
         words: String,
-        is_spoken: bool,
+        came_from: CameFrom,
         planned: Date,
         today: Date,
     ) -> Result<Reading, LifeError> {
-        let words = as_written(&words, is_spoken);
-        let understood = self.understood(words, planned, today)?;
+        let understood = self.understood(&words, came_from, planned, today)?;
+        let words = as_written(&words, came_from);
         let mut desk = self.life.desk();
         let known = &desk.data(today)?.known;
-        let kind = match &understood {
-            Some(understood) => Some(understood.capture.kind),
-            None => parse_for(words, planned, today, known).map(|capture| capture.kind),
-        };
+        let guessed = parse_for(words, planned, today, known).map(|capture| capture.kind);
+        let kind = understood.as_ref().map(|understood| understood.capture.kind).or(guessed);
         let is_about_money = matches!(kind, Some(CaptureKind::Expense | CaptureKind::Income));
         Ok(Reading {
             is_unfinished: is_unfinished_command(words),
             has_several_sums: understood.is_none() && is_about_money && numbers_in(words) > 1,
             kind: kind.map(|kind| kind.name().to_owned()).unwrap_or_default(),
-            hint: example_for(words, kind),
+            hint: example_for(words, guessed),
             suggestions: suggestions(words, today, known),
+            is_a_plain_task: understood.as_ref().is_some_and(|understood| understood.is_a_plain_task),
             understood: understood.map(|understood| ChangeShown::all(&understood.shown)),
         })
     }
@@ -364,13 +391,13 @@ impl Assistant {
     pub fn save_as_understood(
         &self,
         words: String,
-        is_spoken: bool,
+        came_from: CameFrom,
         planned: Date,
         seen: Vec<ChangeShown>,
         today: Date,
     ) -> Answered {
-        let understood = self.understood(as_written(&words, is_spoken), planned, today)?;
-        let Understood { capture, changes, shown } =
+        let understood = self.understood(&words, came_from, planned, today)?;
+        let Understood { capture, changes, shown, .. } =
             understood.ok_or_else(|| LifeError::new(CHANGED_MEANWHILE))?;
         if ChangeShown::all(&shown) != seen {
             return Err(LifeError::new(CHANGED_MEANWHILE));
@@ -383,8 +410,8 @@ impl Assistant {
         self.life.desk().save_for(Some(&errands::new_id()), changes, KEPT_AS_A_TASK.to_owned())
     }
 
-    pub fn has_asked(&self, id: String) -> Result<bool, LifeError> {
-        Ok(self.pocket.find(&id)?.is_some())
+    pub fn has_asked(&self, id: String, words: String) -> Result<bool, LifeError> {
+        Ok(self.pocket.has_asked(&id, &words)?)
     }
 
     pub fn destination(&self) -> Result<Option<Destination>, LinkError> {
@@ -401,9 +428,16 @@ impl Assistant {
         }))
     }
 
-    pub fn ask(&self, id: String, words: String, goes: String, moment: Moment) -> Result<(), LifeError> {
+    pub fn ask(
+        &self,
+        id: String,
+        words: String,
+        planned: Option<Date>,
+        goes: String,
+        moment: Moment,
+    ) -> Result<(), LifeError> {
         let said_at = Timestamp::now().to_zoned(moment.zone());
-        Ok(self.pocket.ask(&id, &words, &goes, said_at)?)
+        Ok(self.pocket.ask(errands::Asked { id, words, said_at, goes, planned })?)
     }
 
     pub fn lines(&self, today: jiff::civil::Date) -> Result<Vec<AskedLine>, LifeError> {
@@ -435,7 +469,8 @@ impl Assistant {
     }
 
     pub fn hide(&self, id: String, is_hidden: bool) -> Result<(), LifeError> {
-        Ok(self.pocket.hide(&id, is_hidden)?)
+        let is_here = self.pocket.hide(&id, is_hidden)?;
+        is_here.then_some(()).ok_or_else(|| LifeError::new(NOT_ANY_MORE))
     }
 
     pub fn ask_again(&self, id: String) -> Result<String, LifeError> {
@@ -450,8 +485,8 @@ impl Assistant {
 
     pub fn keep_as_task(&self, id: String, today: Date) -> Answered {
         let laptop = self.laptop().map_err(LifeError::new)?;
-        let words = self.pocket.begin_to_keep_as_a_task(&id, laptop.as_deref(), Timestamp::now())?;
-        let Some(words) = words else {
+        let asked = self.pocket.begin_to_keep_as_a_task(&id, laptop.as_deref(), Timestamp::now())?;
+        let Some(asked) = asked else {
             let is_on_its_way = self.pocket.find(&id)?.is_some_and(|kept| kept.is_on_the_way_to_be_a_task());
             return match is_on_its_way {
                 true => Ok(Said::without_a_change(A_TASK_COMES.to_owned())),
@@ -461,7 +496,7 @@ impl Assistant {
         let mut desk = self.life.desk();
         desk.store.refresh()?;
         let is_kept = desk.store.has_saved_for(&id);
-        let changes = if is_kept { Vec::new() } else { tasks(&words, today) };
+        let changes = if is_kept { Vec::new() } else { tasks(&asked.words, asked.planned.unwrap_or(today)) };
         let said = desk.save_for(Some(&id), changes, KEPT_AS_A_TASK.to_owned())?;
         self.pocket.throw_away(&id)?;
         Ok(said)
@@ -476,6 +511,24 @@ impl Assistant {
     }
 
     pub fn talk(&self, waits: bool, today: Date) -> Result<bool, LinkError> {
+        let talked = self.talk_with_the_laptop(waits);
+        let kept = self.keep_what_the_laptop_let_go(today);
+        let has_reached = talked?;
+        kept.map(|()| has_reached).map_err(|LifeError::Refused { reason }| LinkError::Broken { reason })
+    }
+
+    pub fn leave(&self) {
+        let mut held = self.held.lock().unwrap_or_else(PoisonError::into_inner);
+        self.times_left.fetch_add(1, Ordering::SeqCst);
+        self.pocket.end_a_wait();
+        let post = held.take();
+        drop(held);
+        drop(post);
+    }
+}
+
+impl Assistant {
+    fn talk_with_the_laptop(&self, waits: bool) -> Result<bool, LinkError> {
         let Some(device) = self.link.device()? else {
             self.leave();
             return Ok(false);
@@ -489,21 +542,9 @@ impl Assistant {
         *held = keeps.then_some(post);
         drop(held);
         match talked {
-            Ok(()) => {
-                let kept = self.keep_what_the_laptop_let_go(today);
-                kept.map(|()| true).map_err(|LifeError::Refused { reason }| LinkError::Broken { reason })
-            }
+            Ok(()) => Ok(true),
             Err(Error::Forgotten(_)) => Ok(false),
             Err(error) => Err(error.into()),
         }
-    }
-
-    pub fn leave(&self) {
-        let mut held = self.held.lock().unwrap_or_else(PoisonError::into_inner);
-        self.times_left.fetch_add(1, Ordering::SeqCst);
-        self.pocket.end_a_wait();
-        let post = held.take();
-        drop(held);
-        drop(post);
     }
 }

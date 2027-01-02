@@ -1,3 +1,4 @@
+use jiff::civil::date;
 use jiff::{SignedDuration, Timestamp, Zoned};
 use life_agent::agent::{Agent, ToolServer};
 use life_agent::answerer::{Answerer, Connects, News, Staying};
@@ -165,7 +166,8 @@ impl Laptop {
     }
 
     fn ask_at(&self, words: &str, goes: &str, said_at: Zoned) -> String {
-        let asked = Asked { id: new_id(), words: words.to_owned(), said_at, goes: goes.to_owned() };
+        let asked =
+            Asked { id: new_id(), words: words.to_owned(), said_at, goes: goes.to_owned(), planned: None };
         let id = asked.id.clone();
         self.take(&Carried { asked: vec![asked], ..Carried::default() });
         id
@@ -206,6 +208,7 @@ impl Laptop {
             words: "Pay for coffee".to_owned(),
             said_at: Zoned::now().checked_sub(SignedDuration::from_hours(24 * said)).unwrap(),
             goes: GOES.to_owned(),
+            planned: None,
         };
         let id = asked.id.clone();
         let carried = Carried { asked: vec![asked], ..Carried::default() };
@@ -264,6 +267,27 @@ fn never_ends(_: &str, voice: &mut Voice) {
     loop {
         sleep(Duration::from_millis(50));
     }
+}
+
+#[test]
+fn the_day_of_the_page_a_line_was_written_on_is_told_beside_its_words() {
+    let desk = Laptop::new(adds_a_task);
+    let _open = desk.open();
+    let asked = Asked {
+        id: new_id(),
+        words: "Buy flowers".to_owned(),
+        said_at: Zoned::now(),
+        goes: GOES.to_owned(),
+        planned: Some(date(2027, 1, 1)),
+    };
+    let id = asked.id.clone();
+    desk.take(&Carried { asked: vec![asked], ..Carried::default() });
+    desk.wait_for(&id, Stage::Done);
+    let plain = desk.ask("Buy bread");
+    desk.wait_for(&plain, Stage::Done);
+    let prompts = desk.prompts();
+    assert!(prompts[0].contains("on the page of Friday 2027-01-01") && prompts[0].ends_with("Buy flowers"));
+    assert!(!prompts[1].contains("on the page of"), "{prompts:?}");
 }
 
 #[test]
@@ -498,8 +522,13 @@ fn the_window_hears_the_end_of_work_whose_phone_was_forgotten() {
 #[test]
 fn a_request_that_saved_something_once_is_not_done_again_after_pairing_anew() {
     let laptop = Laptop::new(adds_a_task);
-    let asked =
-        Asked { id: new_id(), words: "Call Anna".to_owned(), said_at: Zoned::now(), goes: GOES.to_owned() };
+    let asked = Asked {
+        id: new_id(),
+        words: "Call Anna".to_owned(),
+        said_at: Zoned::now(),
+        goes: GOES.to_owned(),
+        planned: None,
+    };
     let id = asked.id.clone();
     let task = Change::create("entry", fields! { "type": "task", "text": "Call Anna", "state": "open" });
     let origin = Origin::of("test").said_in(Some(&id));

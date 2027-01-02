@@ -1,16 +1,16 @@
 use crate::phone::{DEVICE, Phone, TODAY, moment_in, texts};
-use jiff::civil::date;
+use jiff::civil::{Date, date};
 use jiff::{SignedDuration, Timestamp, Zoned};
 use life_core::{Author, Change, Origin, Store, fields};
 use life_mobile::{
-    AskedLine, Assistant, CardState, Link, LinkError, Moment, RequestState, StepBack, UndoState,
+    AskedLine, Assistant, CameFrom, CardState, Link, LinkError, Moment, RequestState, StepBack, UndoState,
     new_id_of_a_request,
 };
 use life_sync::{Home, Post, Reach, State};
 use life_tools::describe::before_and_after;
 use life_tools::errands::pocket::Pocket;
 use life_tools::errands::shelf::{Errand, Shelf};
-use life_tools::errands::{Hold, Stage, Standing};
+use life_tools::errands::{Asked, Hold, Stage, Standing};
 use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -95,7 +95,7 @@ impl Hand {
 
     fn ask(&self, words: &str) -> String {
         let id = new_id_of_a_request();
-        self.assistant.ask(id.clone(), words.to_owned(), String::new(), moment()).unwrap();
+        self.assistant.ask(id.clone(), words.to_owned(), None, String::new(), moment()).unwrap();
         id
     }
 
@@ -108,6 +108,10 @@ impl Hand {
     }
 }
 
+fn asked(id: &str, words: &str, said_at: Zoned) -> Asked {
+    Asked { id: id.to_owned(), words: words.to_owned(), said_at, goes: String::new(), planned: None }
+}
+
 fn moment() -> Moment {
     moment_in("Europe/London", 14, 20)
 }
@@ -116,22 +120,23 @@ fn moment() -> Moment {
 fn a_plain_line_is_saved_by_the_phone_itself_and_taken_back() {
     let hand = Hand::new();
     let line = "coffee 4.50 usd".to_owned();
-    let seen = hand.assistant.understand(line.clone(), false, TODAY, TODAY).unwrap().understood.unwrap();
+    let seen =
+        hand.assistant.understand(line.clone(), CameFrom::Speak, TODAY, TODAY).unwrap().understood.unwrap();
     assert!(seen[0].rows[0].told.contains("4.50 USD"), "{seen:?}");
     let other = hand
         .assistant
-        .understand("coffee 5 usd".to_owned(), false, TODAY, TODAY)
+        .understand("coffee 5 usd".to_owned(), CameFrom::Speak, TODAY, TODAY)
         .unwrap()
         .understood
         .unwrap();
-    assert!(hand.assistant.save_as_understood(line.clone(), false, TODAY, other, TODAY).is_err());
-    let said = hand.assistant.save_as_understood(line, false, TODAY, seen, TODAY).unwrap();
+    assert!(hand.assistant.save_as_understood(line.clone(), CameFrom::Speak, TODAY, other, TODAY).is_err());
+    let said = hand.assistant.save_as_understood(line, CameFrom::Speak, TODAY, seen, TODAY).unwrap();
     assert!(matches!(said.back, StepBack::Undo { .. }), "{said:?}");
     hand.phone.undo();
-    for (words, is_spoken) in [("вес 81.4.", true), ("weight 81.4", false)] {
+    for (words, came_from) in [("вес 81.4.", CameFrom::Voice), ("weight 81.4", CameFrom::Speak)] {
         assert!(
             hand.assistant
-                .understand(words.to_owned(), is_spoken, TODAY, TODAY)
+                .understand(words.to_owned(), came_from, TODAY, TODAY)
                 .unwrap()
                 .understood
                 .is_some()
@@ -139,7 +144,7 @@ fn a_plain_line_is_saved_by_the_phone_itself_and_taken_back() {
     }
     for words in ["move the dentist to Friday", "how much did I spend on coffee?"] {
         assert_eq!(
-            hand.assistant.understand(words.to_owned(), false, TODAY, TODAY).unwrap().understood,
+            hand.assistant.understand(words.to_owned(), CameFrom::Speak, TODAY, TODAY).unwrap().understood,
             None
         );
     }
@@ -156,8 +161,53 @@ fn a_line_with_two_sums_is_never_one_expense_and_is_kept_as_it_is_written() {
     let friday = date(2027, 1, 1);
     hand.assistant.save_as_a_task(line.to_owned(), friday).unwrap();
     assert_eq!(texts(&hand.phone.day(friday)), [line]);
-    let of_a_day = hand.assistant.understand("Buy film".to_owned(), false, friday, TODAY).unwrap();
+    let of_a_day = hand.assistant.understand("Buy film".to_owned(), CameFrom::Speak, friday, TODAY).unwrap();
     assert!(of_a_day.understood.is_some() && hand.phone.read("Buy film").understood.is_none());
+}
+
+#[test]
+fn a_written_line_without_a_number_is_a_task_of_the_day_in_one_tap() {
+    let hand = Hand::new();
+    let friday = date(2027, 1, 1);
+    let read = |line: &str, day: Date| {
+        hand.assistant.understand(line.to_owned(), CameFrom::Write, day, TODAY).unwrap()
+    };
+    for line in ["Buy milk", "Move the dentist to Friday", "Позвонить маме"] {
+        for day in [TODAY, friday] {
+            let reading = read(line, day);
+            assert!(reading.is_a_plain_task && reading.kind == "task", "{reading:?}");
+            assert_eq!(reading.understood.unwrap()[0].name, line);
+        }
+    }
+    let seen = read("Move the dentist to Friday", TODAY).understood.unwrap();
+    let line = "Move the dentist to Friday".to_owned();
+    let said = hand.assistant.save_as_understood(line.clone(), CameFrom::Write, TODAY, seen, TODAY).unwrap();
+    assert_eq!(said.text, "Added task: Move the dentist to Friday, today");
+    assert_eq!(texts(&hand.phone.day(TODAY)), [line]);
+}
+
+#[test]
+fn a_written_line_with_a_number_that_is_not_understood_is_no_plain_task() {
+    let hand = Hand::new();
+    for (line, has_several_sums) in
+        [("spent 20 on lunch and 5 on the bus", true), ("ask Anna about the 3 flats", false)]
+    {
+        let reading = hand.assistant.understand(line.to_owned(), CameFrom::Write, TODAY, TODAY).unwrap();
+        assert!(reading.understood.is_none() && !reading.is_a_plain_task, "{reading:?}");
+        assert_eq!(reading.has_several_sums, has_several_sums);
+    }
+    let note = "note the keys are at Anna's".to_owned();
+    let reading = hand.assistant.understand(note, CameFrom::Write, TODAY, TODAY).unwrap();
+    assert!(reading.understood.is_some() && !reading.is_a_plain_task, "{reading:?}");
+}
+
+#[test]
+fn a_spoken_line_is_first_of_all_a_request() {
+    let hand = Hand::new();
+    for came_from in [CameFrom::Speak, CameFrom::Voice] {
+        let reading = hand.assistant.understand("Buy milk".to_owned(), came_from, TODAY, TODAY).unwrap();
+        assert!(reading.understood.is_none() && !reading.is_a_plain_task, "{reading:?}");
+    }
 }
 
 #[test]
@@ -224,6 +274,44 @@ fn an_answer_is_undone_as_a_whole_on_the_phone_once_it_has_come() {
     assert!(hand.assistant.lines(TODAY).unwrap().is_empty());
     hand.assistant.hide(id.clone(), false).unwrap();
     assert_eq!(hand.line(&id).undo, UndoState::Undo);
+}
+
+#[test]
+fn a_line_of_another_day_becomes_a_task_of_that_day_by_a_tap_and_by_itself() {
+    let laptop = Laptop::stays();
+    let hand = Hand::joined_to(&laptop);
+    let friday = date(2027, 1, 1);
+    let ask = |words: &str| {
+        let id = new_id_of_a_request();
+        hand.assistant.ask(id.clone(), words.to_owned(), Some(friday), String::new(), moment()).unwrap();
+        id
+    };
+    let by_a_tap = ask("Buy flowers");
+    assert_eq!(hand.line(&by_a_tap).words, "Buy flowers");
+    assert_eq!(hand.line(&by_a_tap).planned, Some(friday));
+    hand.assistant.keep_as_task(by_a_tap, TODAY).unwrap();
+    assert_eq!(texts(&hand.phone.day(friday)), ["Buy flowers"]);
+    let by_itself = ask("Bring the candles");
+    hand.talk();
+    hand.assistant.keep_as_task(by_itself.clone(), TODAY).unwrap();
+    assert!(hand.line(&by_itself).becomes_a_task);
+    hand.talk();
+    assert_eq!(texts(&hand.phone.day(friday)), ["Buy flowers", "Bring the candles"]);
+    assert!(texts(&hand.phone.day(TODAY)).is_empty());
+}
+
+#[test]
+fn what_becomes_a_task_does_so_by_itself_when_the_laptop_is_forgotten() {
+    let laptop = Laptop::stays();
+    let hand = Hand::joined_to(&laptop);
+    let id = hand.ask("Move the dentist");
+    hand.talk();
+    hand.assistant.keep_as_task(id.clone(), TODAY).unwrap();
+    assert!(hand.line(&id).becomes_a_task);
+    hand.link.forget().unwrap();
+    assert_eq!(hand.assistant.talk(false, TODAY), Ok(false));
+    assert_eq!(texts(&hand.phone.day(TODAY)), ["Move the dentist"]);
+    assert!(hand.assistant.hide(new_id_of_a_request(), false).is_err());
 }
 
 #[test]
@@ -365,9 +453,15 @@ fn an_answer_that_only_names_facts_has_nothing_to_undo_and_waits_for_nothing() {
 fn a_second_weight_of_a_day_shows_the_one_it_replaces() {
     let hand = Hand::new();
     let weigh = |words: &str| {
-        let seen =
-            hand.assistant.understand(words.to_owned(), false, TODAY, TODAY).unwrap().understood.unwrap();
-        hand.assistant.save_as_understood(words.to_owned(), false, TODAY, seen.clone(), TODAY).unwrap();
+        let seen = hand
+            .assistant
+            .understand(words.to_owned(), CameFrom::Speak, TODAY, TODAY)
+            .unwrap()
+            .understood
+            .unwrap();
+        hand.assistant
+            .save_as_understood(words.to_owned(), CameFrom::Speak, TODAY, seen.clone(), TODAY)
+            .unwrap();
         seen
     };
     weigh("weight 81.4");
@@ -409,7 +503,7 @@ fn words_of_another_laptop_or_of_last_week_are_offered_and_never_dropped() {
     let week_ago = Zoned::now().checked_sub(SignedDuration::from_hours(8 * 24)).unwrap();
     let pocket = Pocket::in_folder(hand.phone.state().join("errands"));
     let old = new_id_of_a_request();
-    pocket.ask(&old, "Said last week", "", week_ago).unwrap();
+    pocket.ask(asked(&old, "Said last week", week_ago)).unwrap();
     hand.talk();
     let line = hand.line(&old);
     assert_eq!((line.state, line.may_ask_again), (RequestState::TooOld, false));

@@ -9,6 +9,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import app.life.core.BigGoalLine
+import app.life.core.CameFrom
 import app.life.core.newIdOfARequest
 import app.life.panel.data.Draft
 import app.life.panel.ui.LifeActions
@@ -35,7 +36,7 @@ fun WriteSheet(sheet: Sheet.Write, today: LocalDate, actions: LifeActions) {
     }
     LineSheet(
         if (planned == today) "Write" else planned.told(today),
-        YourLine(Draft(id, typed), planned),
+        YourLine(Draft(id, typed), planned, CameFrom.WRITE),
         today,
         actions,
         ::write,

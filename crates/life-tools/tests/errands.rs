@@ -42,7 +42,7 @@ impl Pair {
 
     fn ask_at(&self, words: &str, said_at: Zoned) -> String {
         let id = new_id();
-        self.pocket.ask(&id, words, "", said_at).unwrap();
+        self.pocket.ask(Asked { id: id.clone(), said_at, ..asked(words) }).unwrap();
         id
     }
 
@@ -101,7 +101,7 @@ fn payment(store: &Store, price: u32) -> (Vec<Change>, Vec<BeforeAndAfter>) {
 }
 
 fn asked(words: &str) -> Asked {
-    Asked { id: new_id(), words: words.to_owned(), said_at: Zoned::now(), goes: String::new() }
+    Asked { id: new_id(), words: words.to_owned(), said_at: Zoned::now(), goes: String::new(), planned: None }
 }
 
 fn carrying(asked: Asked) -> Carried {
@@ -443,7 +443,7 @@ fn words_that_wait_on_the_laptop_become_a_task_only_after_it_let_them_go() {
     assert!(keep().is_none() && pair.kept(&id).is_on_the_way_to_be_a_task());
     pair.talk();
     assert!(pair.kept(&id).is_over() && pair.kept(&id).is_on_the_way_to_be_a_task());
-    assert_eq!(keep().as_deref(), Some("Move the dentist"));
+    assert_eq!(keep().unwrap().words, "Move the dentist");
     assert!(pair.shelf.all().unwrap().iter().all(|held| held.stage.is_over()));
 }
 
@@ -451,13 +451,73 @@ fn words_that_wait_on_the_laptop_become_a_task_only_after_it_let_them_go() {
 fn a_request_is_written_once_under_its_id_and_a_hidden_one_comes_back() {
     let pair = Pair::new();
     let id = pair.ask("Move the dentist");
-    pair.pocket.ask(&id, "Move the dentist", "", Zoned::now()).unwrap();
+    pair.pocket.ask(Asked { id: id.clone(), ..asked("Move the dentist") }).unwrap();
     assert_eq!(pair.pocket.all().unwrap().len(), 1);
     pair.pocket.hide(&id, true).unwrap();
     assert!(pair.kept(&id).is_thrown_away);
     pair.pocket.hide(&id, false).unwrap();
     assert!(!pair.kept(&id).is_thrown_away && !pair.kept(&id).is_stopping);
-    assert!(pair.pocket.ask("no id", "Move the dentist", "", Zoned::now()).is_err());
+    assert!(pair.pocket.ask(Asked { id: "no id".to_owned(), ..asked("Move the dentist") }).is_err());
+}
+
+#[test]
+fn a_known_id_with_other_words_is_another_request_and_each_is_written_once() {
+    let pair = Pair::new();
+    let id = pair.ask("Move the dentist");
+    let said = |words: &str| pair.pocket.ask(Asked { id: id.clone(), ..asked(words) }).unwrap();
+    assert!(!pair.pocket.has_asked(&id, "Move the dentist to Friday").unwrap());
+    for words in ["Move the dentist to Friday", " Move the dentist to Friday", "Move the dentist"] {
+        said(words);
+        assert!(pair.pocket.has_asked(&id, words).unwrap());
+    }
+    let words: Vec<_> = pair.pocket.all().unwrap().into_iter().map(|kept| kept.asked.words).collect();
+    assert_eq!(words.len(), 2, "{words:?}");
+    assert!(words.iter().any(|words| words == "Move the dentist to Friday"));
+}
+
+#[test]
+fn tidying_leaves_a_request_that_has_yet_to_become_its_task() {
+    let pair = Pair::new();
+    let id = pair.ask("Move the dentist");
+    pair.talk();
+    let in_a_week = Timestamp::now() + SignedDuration::from_hours(7 * 24 + 1);
+    let keep = || pair.pocket.begin_to_keep_as_a_task(&id, Some(LAPTOP), Timestamp::now()).unwrap();
+    assert!(keep().is_none());
+    pair.talk();
+    assert!(pair.kept(&id).is_over());
+    pair.pocket.tidy(in_a_week).unwrap();
+    assert_eq!(keep().unwrap().words, "Move the dentist");
+    pair.pocket.throw_away(&id).unwrap();
+    assert!(pair.pocket.all().unwrap().is_empty());
+}
+
+#[test]
+fn a_card_that_comes_while_the_words_become_a_task_asks_for_nothing() {
+    let pair = Pair::new();
+    let id = pair.ask("Pay the rent");
+    pair.talk();
+    let keep = || pair.pocket.begin_to_keep_as_a_task(&id, Some(LAPTOP), Timestamp::now()).unwrap();
+    let carried = pair.pocket.carry(LAPTOP, Timestamp::now(), false).unwrap();
+    pair.put_a_card(&id, 900);
+    assert!(keep().is_none());
+    pair.shelf.change(PHONE, &id, |errand| errand.stage = Stage::Working).unwrap();
+    pair.pocket.hear(LAPTOP, pair.shelf.told(PHONE, &carried, &Vec::new()).unwrap()).unwrap();
+    assert!(!pair.kept(&id).waits_for_a_yes());
+    assert!(!pair.pocket.decide(&id, &pair.card(&id), true, true).unwrap());
+}
+
+#[test]
+fn a_hidden_request_can_come_back_after_the_laptop_spoke_of_it_again() {
+    let pair = Pair::new();
+    let id = pair.ask("Move the dentist");
+    pair.talk();
+    pair.shelf.change(PHONE, &id, |errand| errand.stage = Stage::Done).unwrap();
+    pair.talk();
+    assert!(pair.pocket.hide(&id, true).unwrap());
+    pair.shelf.change(PHONE, &id, |errand| errand.looked += 1).unwrap();
+    pair.talk();
+    assert!(pair.pocket.hide(&id, false).unwrap() && !pair.kept(&id).is_thrown_away);
+    assert!(!pair.pocket.hide(&new_id(), false).unwrap());
 }
 
 #[test]
@@ -465,7 +525,7 @@ fn words_kept_as_a_task_do_not_also_go_to_the_laptop() {
     let pair = Pair::new();
     let id = pair.ask("Move the dentist");
     let words = pair.pocket.begin_to_keep_as_a_task(&id, Some(LAPTOP), Timestamp::now()).unwrap();
-    assert_eq!(words.as_deref(), Some("Move the dentist"));
+    assert_eq!(words.unwrap().words, "Move the dentist");
     pair.talk();
     assert!(pair.shelf.all().unwrap().is_empty());
     pair.pocket.throw_away(&id).unwrap();

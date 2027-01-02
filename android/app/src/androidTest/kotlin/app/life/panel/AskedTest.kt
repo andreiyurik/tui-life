@@ -91,9 +91,15 @@ class AskedTest {
 
     private fun openCards() = lines().flatMap { it.cards }.filter { it.state == CardState.OPEN }
 
-    private fun sendInTheBackground(words: String) = phone.scenario.onActivity {
-        phone.app.desk.asked.send(Draft(newIdOfARequest(), words), null, {}, {})
-    }.also { Thread.sleep(2 * SECOND_TAP) }
+    private fun sendInTheBackground(words: String) {
+        val draft = Draft(newIdOfARequest(), words)
+        phone.wait("the send of $words") {
+            var isTaken = false
+            phone.scenario.onActivity { isTaken = phone.app.desk.asked.send(draft, null, null, {}, {}) }
+            isTaken
+        }
+        Thread.sleep(2 * SECOND_TAP)
+    }
 
     private fun isInSight(text: String) =
         phone.compose.onAllNodes(hasText(text)).fetchSemanticsNodes().any { it.boundsInRoot.height > 0 }
@@ -209,6 +215,24 @@ class AskedTest {
     }
 
     @Test
+    fun aLineSentFromAnotherDayKeepsItsDayBesideItAndLeavesTheUnfinishedLineAlone() {
+        phone.tap("Write")
+        phone.type("Ask Anna about the 3")
+        phone.closeSheet()
+        phone.go("Days")
+        phone.tapNamed("Wednesday, 30 December")
+        phone.tap("Add on this day")
+        phone.type("Put the 2 big boxes and the 3 small ones away")
+        phone.tapExactly("Send")
+        phone.see("Asked")
+        phone.see("Put the 2 big boxes and the 3 small ones away")
+        phone.see("for Wednesday, 30 December")
+        phone.goTab("Today")
+        phone.tap("Write")
+        phone.see("Ask Anna about the 3")
+    }
+
+    @Test
     fun aSecondQuestionPointsToTheFirstAndIsShort() {
         openLife()
         send("A coffee, I think")
@@ -262,7 +286,7 @@ class AskedTest {
         val unfinished = Draft(newIdOfARequest(), "only the bread")
         phone.scenario.onActivity {
             desk.keepCorrection(first.card, unfinished)
-            desk.send(Draft(newIdOfARequest(), "A dentist"), Correction(lines().first().id, second.card), {}, {})
+            desk.send(Draft(newIdOfARequest(), "A dentist"), null, Correction(lines().first().id, second.card), {}, {})
             desk.keepCorrection(second.card, Draft(newIdOfARequest(), ""))
         }
         waitLong("the refused card") { openCards().map { it.card } == listOf(first.card) }

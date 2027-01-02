@@ -187,7 +187,7 @@ fn a_request_lies_beside_the_state_of_the_laptop_until_the_phone_is_forgotten() 
     let moment =
         Moment { day: *TODAY, minute: 600, zone: "Europe/London".to_owned(), minutes_from_greenwich: 0 };
     let id = life_mobile::new_id_of_a_request();
-    assistant.ask(id, "Move the dentist to Friday".to_owned(), String::new(), moment).unwrap();
+    assistant.ask(id, "Move the dentist to Friday".to_owned(), None, String::new(), moment).unwrap();
     assert_eq!(assistant.talk(false, *TODAY), Ok(true));
     assert_eq!(assistant.lines(*TODAY).unwrap()[0].state, RequestState::WaitsForLifeToOpen);
     let requests = desk.folder.path().join("state/life/assistant/requests");

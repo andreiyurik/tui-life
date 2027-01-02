@@ -30,7 +30,7 @@ fn answers_the_phone(script: Script) -> Stage {
 
 fn ask_on_the_phone(stage: &Stage, words: &str) -> String {
     let goes = "goes to Anthropic".to_owned();
-    let asked = Asked { id: new_id(), words: words.to_owned(), said_at: Zoned::now(), goes };
+    let asked = Asked { id: new_id(), words: words.to_owned(), said_at: Zoned::now(), goes, planned: None };
     let id = asked.id.clone();
     shelf(stage).take(PHONE, &Carried { asked: vec![asked], ..Carried::default() }).unwrap();
     id

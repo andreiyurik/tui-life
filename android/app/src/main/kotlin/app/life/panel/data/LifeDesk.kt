@@ -97,14 +97,20 @@ class LifeDesk(
         settings.corrections = if (draft.words.isBlank()) known - card else known + (card to draft)
     }
 
-    fun send(draft: Draft, corrects: Correction?, onSent: () -> Unit, onRefused: (String) -> Unit): Boolean {
-        if (corrects == null) keep(draft) else keepCorrection(corrects.card, draft)
+    fun send(
+        draft: Draft,
+        planned: LocalDate?,
+        corrects: Correction?,
+        onSent: () -> Unit,
+        onRefused: (String) -> Unit,
+    ): Boolean {
+        corrects?.let { keepCorrection(it.card, draft) }
         settings.putOnTheDisk()
-        return asked.send(draft, corrects, onSent, onRefused)
+        return asked.send(draft, planned, corrects, onSent, onRefused)
     }
 
     private fun hasAsked(draft: Draft): Boolean = try {
-        vault.assistant().hasAsked(draft.id)
+        vault.assistant().hasAsked(draft.id, draft.words)
     } catch (_: LifeException.Refused) {
         false
     }
