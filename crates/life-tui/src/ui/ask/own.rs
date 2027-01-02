@@ -3,7 +3,7 @@ use crate::ask::Tone;
 use crate::ui::talk::{CHANGED_MEANWHILE, Written};
 use life_agent::talk::new_request;
 use life_core::action::one_star_a_day;
-use life_core::capture::understood_alone;
+use life_core::capture::{understood_alone, without_the_last_dot};
 use life_core::event::Origin;
 use life_core::{Author, Change, Error, fields};
 use life_tools::before_and_after::BeforeAndAfter;
@@ -15,11 +15,6 @@ const SAVED_WITHOUT: &str = "Saved without the assistant";
 pub(in crate::ui) struct Understood {
     changes: Vec<Change>,
     shown: Vec<BeforeAndAfter>,
-}
-
-fn without_the_last_dot(text: &str) -> &str {
-    let text = text.trim_end();
-    text.strip_suffix('.').filter(|rest| !rest.ends_with('.')).unwrap_or(text)
 }
 
 impl Ui {
