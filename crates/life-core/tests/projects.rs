@@ -189,6 +189,15 @@ fn brief(desk: &Desk, which: &str) -> Brief {
     brief::read(&desk.seen(), Some(which)).unwrap()
 }
 
+#[test]
+fn lately_a_project_tells_of_monk_mode_and_programs_still_read_focus() {
+    let brief = brief(&full_desk(), "site");
+    let told = brief.markdown();
+    assert!(told.contains(": Monk mode Pricing") && !told.contains(": focus "), "{told}");
+    let read = serde_json::to_value(&brief).unwrap();
+    assert!(read["lately"].as_array().unwrap().iter().any(|line| line["what"] == "focus"), "{read}");
+}
+
 fn every_fact(value: &Value, name: &str, found: &mut Vec<String>) {
     match value {
         Value::Object(fields) => {
@@ -199,6 +208,7 @@ fn every_fact(value: &Value, name: &str, found: &mut Vec<String>) {
             }
         }
         Value::Array(values) => values.iter().for_each(|value| every_fact(value, name, found)),
+        Value::String(what) if name == "what" && what == "focus" => found.push("Monk mode".to_owned()),
         Value::String(text) if name != "next_step" => {
             found.extend(text.lines().map(|line| line.trim().to_owned()))
         }

@@ -5,7 +5,7 @@ pub mod timeline;
 pub use lanes::{is_low, lists_told, title_of_list};
 
 use crate::canvas::{Area, Canvas, Ink};
-use crate::details::{self, CHANGE, Detail, DetailRow, Look, Measure, Tone};
+use crate::details::{self, CHANGE, Detail, DetailRow, LABEL, Look, Measure, Tone};
 use crate::goals::color_of;
 use crate::keys::Act;
 use crate::list;
@@ -26,7 +26,6 @@ const TWO_COLUMNS_FROM: i32 = 80;
 const LISTS_WIDTH: i32 = 28;
 const GAP: i32 = 2;
 const SIDE: i32 = 3;
-const LABEL: i32 = 10;
 const ROOM_FOR_FACTS: i32 = 34;
 const SHORT_GOAL: i32 = 10;
 const LEAST_TITLE: i32 = 16;
