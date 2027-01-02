@@ -1,11 +1,11 @@
 use crate::life::THIS;
 use crate::panel::count;
 use jiff::Timestamp;
-use life_sync::{Code, Company, Device, Error, Home, Post, Reach, Refusal, State, ago, wait_for};
+use life_sync::{Code, Company, Device, Error, Home, OpenPost, Post, Reach, Refusal, State, ago};
 use std::collections::BTreeSet;
 use std::fmt;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 #[derive(Clone, Debug, PartialEq, uniffi::Error)]
 pub enum LinkError {
@@ -115,16 +115,17 @@ pub struct Link {
     home: Home,
     reach: Reach,
     one_at_a_time: Mutex<()>,
+    shared: Mutex<Weak<OpenPost>>,
 }
 
 impl Link {
     pub fn reaching(reach: Reach, folder: String, device: String, state: String) -> Arc<Self> {
         let state = State::in_folder(PathBuf::from(state).join("sync"));
         let home = Home::new(folder, &device, state);
-        Arc::new(Self { home, reach, one_at_a_time: Mutex::default() })
+        Arc::new(Self { home, reach, one_at_a_time: Mutex::default(), shared: Mutex::default() })
     }
 
-    fn device(&self) -> Result<Option<Device>, LinkError> {
+    pub(crate) fn device(&self) -> Result<Option<Device>, LinkError> {
         Ok(self.home.state.devices()?.into_iter().next())
     }
 
@@ -133,12 +134,17 @@ impl Link {
         talk: impl AsyncFnOnce(&Post) -> life_sync::Result<Told>,
     ) -> life_sync::Result<Told> {
         let _turn = self.one_at_a_time.lock().unwrap_or_else(PoisonError::into_inner);
-        wait_for(async {
-            let post = Post::open(self.home.clone(), self.reach).await?;
-            let told = talk(&post).await;
-            post.close().await;
-            told
-        })?
+        self.post()?.wait_for(talk)
+    }
+
+    pub(crate) fn post(&self) -> life_sync::Result<Arc<OpenPost>> {
+        let mut shared = self.shared.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(open) = shared.upgrade() {
+            return Ok(open);
+        }
+        let open = Arc::new(OpenPost::open(self.home.clone(), self.reach)?);
+        *shared = Arc::downgrade(&open);
+        Ok(open)
     }
 }
 
@@ -171,7 +177,9 @@ impl Link {
     }
 
     pub fn forget(&self) -> Result<(), LinkError> {
-        Ok(self.home.state.forget_everyone()?)
+        self.home.state.forget_everyone()?;
+        *self.shared.lock().unwrap_or_else(PoisonError::into_inner) = Weak::new();
+        Ok(())
     }
 }
 
