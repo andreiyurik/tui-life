@@ -25,6 +25,12 @@ fun rememberCameraQuestion(onAnswer: (Boolean) -> Unit): () -> Unit {
 }
 
 @Composable
+fun rememberMicrophoneQuestion(onAnswer: (Boolean) -> Unit): () -> Unit {
+    val context = LocalContext.current
+    return rememberQuestion(Manifest.permission.RECORD_AUDIO, { !context.mayUse(it) }, onAnswer)
+}
+
+@Composable
 fun rememberDevicesNearbyQuestion(onAnswer: (Boolean) -> Unit): () -> Unit {
     val context = LocalContext.current
     return rememberQuestion(LOCAL_NETWORK, { context.mustAskAboutDevicesNearby() }, onAnswer)
