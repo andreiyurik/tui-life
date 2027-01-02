@@ -23,7 +23,7 @@ use tokio::runtime::Builder;
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 use tokio::task::spawn_blocking;
 
-use claude::PLACE as CLAUDE_PLACE;
+pub(crate) use claude::{PLACE as CLAUDE_PLACE, place_in_the_environment as place_of_claude};
 
 const LOGIN_NEEDED: i64 = -32000;
 const METHOD_NOT_FOUND: i64 = -32601;
@@ -143,7 +143,7 @@ impl Brain {
 
     fn place(&self) -> String {
         match self {
-            Self::Claude(_) => CLAUDE_PLACE.to_owned(),
+            Self::Claude(claude) => claude.place(),
             Self::Chat(chat) => chat.place(),
         }
     }

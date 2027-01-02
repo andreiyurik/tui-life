@@ -1,5 +1,6 @@
 use crate::keys::{Keys, Secret};
-use crate::provider::look::{Obstacle, Offer};
+use crate::provider::address::Address;
+use crate::provider::look::{Obstacle, Offer, told_of_another_address};
 use crate::provider::{CUT_SHORT, Call, DECLINED, DONE, Outcome, Piece, Step};
 use anthropic::error::{ApiErrorKind, CallError, RequestError, StreamError};
 use anthropic::types::beta::messages::{
@@ -11,9 +12,12 @@ use anthropic::types::beta::models::{BetaModelInfo, ModelListParams};
 use anthropic::{Client, ClientBuilder};
 use life_core::guide;
 use life_tools::tools::in_life;
+use reqwest::Url;
 use serde_json::{Map, Value};
+use std::env;
 
 pub const PLACE: &str = "api.anthropic.com";
+const BASE_ADDRESS: &str = "ANTHROPIC_BASE_URL";
 const USUAL_MODEL: &str = "claude-opus-5-6";
 const FALLBACK: &str = "server-side-fallback-2026-07-01";
 const MOST_WRITTEN: i64 = 64_000;
@@ -41,17 +45,26 @@ pub struct Claude {
 
 pub fn client(keys: &Keys) -> Result<Client, Obstacle> {
     let built = match keys.saved(PLACE).as_ref().map(Secret::reveal) {
-        Some(key) => Client::builder().api_key(key).build(),
-        None => ClientBuilder::from_env().build(),
+        Some(key) => Client::builder().api_key(key).max_redirects(0).build(),
+        None => ClientBuilder::from_env().max_redirects(0).build(),
     };
     built.map_err(|error| Obstacle::Problem(error.to_string()))
+}
+
+fn place_at(address: &str) -> String {
+    Address::read(address).map_or_else(|| format!("the address in {BASE_ADDRESS}"), |address| address.place())
+}
+
+pub fn place_in_the_environment() -> String {
+    let address = env::var(BASE_ADDRESS).unwrap_or_default();
+    if address.trim().is_empty() { PLACE.to_owned() } else { place_at(&address) }
 }
 
 impl Claude {
     pub async fn connect(client: Client, wanted: Option<&str>) -> Result<Self, Obstacle> {
         let listing = client.beta().models().list(ModelListParams::new().limit(MODELS_ON_A_PAGE)).await;
         let models: Vec<Model> =
-            listing.map_err(|error| obstacle(&error))?.data.into_iter().map(described).collect();
+            listing.map_err(|error| obstacle(&client, &error))?.data.into_iter().map(described).collect();
         let at = |id: &str| models.iter().position(|model| model.offer.id == id);
         let chosen = wanted.and_then(at).or_else(|| at(USUAL_MODEL)).unwrap_or(0);
         if models.is_empty() {
@@ -74,6 +87,10 @@ impl Claude {
             said: String::new(),
             was_stopped: false,
         })
+    }
+
+    pub fn place(&self) -> String {
+        place_at(self.client.base_url())
     }
 
     pub fn offers(&self) -> &[Offer] {
@@ -103,8 +120,8 @@ impl Claude {
     pub async fn think(&mut self, tell: &dyn Fn(Piece<'_>)) -> Result<Step, Obstacle> {
         self.said.clear();
         let call = self.client.beta().messages().create_stream(self.request());
-        let mut stream = call.accumulate().await.map_err(|error| obstacle(&error))?;
-        while let Some(event) = stream.try_next().await.map_err(|error| cut_off(&error))? {
+        let mut stream = call.accumulate().await.map_err(|error| obstacle(&self.client, &error))?;
+        while let Some(event) = stream.try_next().await.map_err(|error| cut_off(&self.client, &error))? {
             match event.text_delta() {
                 Some(text) => {
                     self.said.push_str(text);
@@ -116,7 +133,7 @@ impl Claude {
                 None => {}
             }
         }
-        let mut message = stream.final_message().await.map_err(|error| cut_off(&error))?;
+        let mut message = stream.final_message().await.map_err(|error| cut_off(&self.client, &error))?;
         self.said.clear();
         match message.stop_reason {
             Some(BetaStopReason::EndTurn | BetaStopReason::StopSequence) => {
@@ -233,28 +250,37 @@ fn described(info: BetaModelInfo) -> Model {
     }
 }
 
-fn obstacle(error: &CallError) -> Obstacle {
+fn obstacle(client: &Client, error: &CallError) -> Obstacle {
+    let place = place_at(client.base_url());
     match error {
-        CallError::Api(error) => told(error.kind(), error.message()),
+        CallError::Api(error) => {
+            let another = error.header("location").filter(|_| error.status().is_redirection());
+            let another = another.and_then(|location| {
+                let base = Url::parse(client.base_url()).ok()?;
+                told_of_another_address(&place, client.base_url(), &base, location)
+            });
+            another.map_or_else(|| told(&place, error.kind(), error.message()), Obstacle::Problem)
+        }
         CallError::Request(RequestError::Credentials(_)) => Obstacle::NeedsKey,
-        CallError::Timeout(_) | CallError::Connection(_) => Obstacle::Closed(PLACE.to_owned()),
+        CallError::Timeout(_) | CallError::Connection(_) => Obstacle::Closed(place),
         other => Obstacle::Problem(other.to_string()),
     }
 }
 
-fn cut_off(error: &StreamError) -> Obstacle {
+fn cut_off(client: &Client, error: &StreamError) -> Obstacle {
+    let place = place_at(client.base_url());
     match error {
-        StreamError::Event(event) => told(event.kind(), event.message()),
+        StreamError::Event(event) => told(&place, event.kind(), event.message()),
         StreamError::Timeout(_) | StreamError::Connection(_) => {
-            Obstacle::Problem(format!("The connection to {PLACE} was lost."))
+            Obstacle::Problem(format!("The connection to {place} was lost."))
         }
         other => Obstacle::Problem(other.to_string()),
     }
 }
 
-fn told(kind: ApiErrorKind, message: Option<&str>) -> Obstacle {
+fn told(place: &str, kind: ApiErrorKind, message: Option<&str>) -> Obstacle {
     match kind {
-        ApiErrorKind::Authentication => Obstacle::WrongKey(PLACE.to_owned()),
+        ApiErrorKind::Authentication => Obstacle::WrongKey(place.to_owned()),
         ApiErrorKind::RateLimit => {
             Obstacle::Problem("Too many requests right now. Wait a minute and try again.".to_owned())
         }

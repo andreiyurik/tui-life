@@ -1,6 +1,7 @@
 use crate::agent::Agent;
 use crate::preferences::Preferences;
 use crate::provider::address::Address;
+use crate::provider::{CLAUDE_PLACE, place_of_claude};
 use crate::session::Models;
 use std::fmt;
 
@@ -29,7 +30,9 @@ impl Destination {
     pub fn of(agent: Agent, models: Option<&Models>, preferences: &Preferences) -> Self {
         let goes = |place: &str| Self::Goes(place.to_owned());
         match agent {
-            Agent::Claude | Agent::ClaudeApi => goes("Anthropic"),
+            Agent::Claude | Agent::ClaudeApi => {
+                goes(other_place_of_claude(agent, models).as_deref().unwrap_or("Anthropic"))
+            }
             Agent::OpenCode => {
                 let provider = models.and_then(|models| models.current.split_once('/'));
                 goes(provider.map_or("the service chosen in it", |(name, _)| name))
@@ -79,6 +82,12 @@ impl Destination {
             (_, false, _) => Self::Goes("its service".to_owned()),
         }
     }
+}
+
+pub(crate) fn other_place_of_claude(agent: Agent, models: Option<&Models>) -> Option<String> {
+    let known = models.filter(|_| agent == Agent::ClaudeApi).and_then(|models| models.place.clone());
+    let place = known.unwrap_or_else(place_of_claude);
+    (place != CLAUDE_PLACE).then_some(place)
 }
 
 pub(crate) fn is_named_as_cloud(model: &str) -> bool {
