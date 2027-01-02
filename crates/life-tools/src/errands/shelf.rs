@@ -157,6 +157,7 @@ impl Errand {
 
     fn become_gone(&mut self) {
         let problem = match () {
+            () if self.cards.iter().any(|card| card.is_being_saved) => ITS_ANSWER_IS_ERASED,
             () if self.cards.iter().any(Card::waits_to_be_carried_out) => A_YES_CAME_TOO_LATE,
             () if self.begun_on.is_some() => ITS_ANSWER_IS_ERASED,
             () => "",
@@ -327,14 +328,18 @@ impl Shelf {
 
     pub fn carry_out(&self, from: &str, id: &str, store: &mut Store) -> Result<Vec<Vec<BeforeAndAfter>>> {
         let now = (self.clock)();
-        let saved = self.change(from, id, |errand| {
+        let _lock = self.lock()?;
+        let mut all_saved = self.settle_what_was_being_saved(from, id, store)?;
+        self.change_under_the_lock(from, id, |errand| {
+            let may_save = !errand.has_lasted(now, A_REQUEST_IS_KEPT_FOR);
+            let waiting = errand.cards.iter_mut().filter(|card| may_save && card.waits_to_be_carried_out());
+            waiting.for_each(|card| card.is_being_saved = true);
+        })?;
+        let saved = self.change_under_the_lock(from, id, |errand| {
             let mut saved = Vec::new();
-            if errand.has_lasted(now, A_REQUEST_IS_KEPT_FOR) {
-                return saved;
-            }
             for place in 0..errand.cards.len() {
                 let card = errand.cards[place].clone();
-                if !card.waits_to_be_carried_out() {
+                if !card.is_being_saved {
                     continue;
                 }
                 let origin = Origin::of(IN_THE_CHAT).said_in(Some(id));
@@ -349,11 +354,38 @@ impl Shelf {
                     },
                     Err(NotSaved::Problem(error)) => (CardState::Failed, error.to_string()),
                 };
-                (errand.cards[place].state, errand.cards[place].problem) = (state, problem);
+                let card = &mut errand.cards[place];
+                (card.state, card.problem, card.is_being_saved) = (state, problem, false);
             }
             saved
         })?;
-        Ok(saved.unwrap_or_default())
+        all_saved.extend(saved.unwrap_or_default());
+        Ok(all_saved)
+    }
+
+    fn settle_what_was_being_saved(
+        &self,
+        from: &str,
+        id: &str,
+        store: &mut Store,
+    ) -> Result<Vec<Vec<BeforeAndAfter>>> {
+        let settled = self.change_under_the_lock(from, id, |errand| {
+            let mut saved = Vec::new();
+            for card in errand.cards.iter_mut().filter(|card| card.is_being_saved) {
+                let is_saved = card.is_saved_in(store)?;
+                card.is_being_saved = false;
+                match card.decision {
+                    _ if is_saved => {
+                        card.state = CardState::Saved;
+                        saved.push(card.shown.clone());
+                    }
+                    Some(true) => {}
+                    _ => card.refuse(),
+                }
+            }
+            Ok(saved)
+        })?;
+        settled.unwrap_or(Ok(Vec::new()))
     }
 
     pub fn take(&self, from: &str, carried: &Carried) -> Result<Vec<Answered>> {
