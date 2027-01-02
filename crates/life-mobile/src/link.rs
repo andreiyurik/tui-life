@@ -7,8 +7,10 @@ use std::collections::BTreeSet;
 use std::fmt;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError, Weak};
+use std::thread;
 use std::time::{Duration, Instant};
 
+const LET_OTHERS_IN: Duration = Duration::from_millis(50);
 const UNTIL_THE_ONE_BEFORE_IS_CLOSED: Duration = Duration::from_secs(20);
 
 #[derive(Clone, Debug, PartialEq, uniffi::Error)]
@@ -144,23 +146,25 @@ impl Link {
     }
 
     pub(crate) fn post(&self) -> life_sync::Result<Arc<OpenPost>> {
+        let began = Instant::now();
+        loop {
+            match self.post_if_the_one_before_is_closed() {
+                Err(Error::AlreadyRunning) if began.elapsed() < UNTIL_THE_ONE_BEFORE_IS_CLOSED => {
+                    thread::sleep(LET_OTHERS_IN);
+                }
+                opened => return opened,
+            }
+        }
+    }
+
+    fn post_if_the_one_before_is_closed(&self) -> life_sync::Result<Arc<OpenPost>> {
         let mut shared = self.shared.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(open) = shared.upgrade() {
             return Ok(open);
         }
-        let open = Arc::new(self.open_after_the_one_before()?);
+        let open = Arc::new(OpenPost::open(self.home.clone(), self.reach)?);
         *shared = Arc::downgrade(&open);
         Ok(open)
-    }
-
-    fn open_after_the_one_before(&self) -> life_sync::Result<OpenPost> {
-        let began = Instant::now();
-        loop {
-            match OpenPost::open(self.home.clone(), self.reach) {
-                Err(Error::AlreadyRunning) if began.elapsed() < UNTIL_THE_ONE_BEFORE_IS_CLOSED => {}
-                opened => return opened,
-            }
-        }
     }
 }
 
@@ -220,12 +224,31 @@ mod tests {
         let path = |name: &str| folder.path().join(name).to_str().unwrap().to_owned();
         let link = || Link::reaching(Reach::Nearby, path("life"), "phone".to_owned(), path("state"));
         let before = link().post().unwrap();
-        let closing = std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(1500));
+        let closing = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(1500));
             drop(before);
         });
         assert!(link().post().is_ok());
         closing.join().unwrap();
+    }
+
+    #[test]
+    fn a_laptop_is_forgotten_at_once_while_another_line_is_still_waited_for() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = |name: &str| folder.path().join(name).to_str().unwrap().to_owned();
+        let link = || Link::reaching(Reach::Nearby, path("life"), "phone".to_owned(), path("state"));
+        let before = link().post().unwrap();
+        let waiting = link();
+        let opening = {
+            let waiting = waiting.clone();
+            thread::spawn(move || waiting.post().is_ok())
+        };
+        thread::sleep(Duration::from_millis(300));
+        let began = Instant::now();
+        waiting.forget().unwrap();
+        assert!(began.elapsed() < Duration::from_secs(3), "{:?}", began.elapsed());
+        drop(before);
+        assert!(opening.join().unwrap());
     }
 
     #[test]
