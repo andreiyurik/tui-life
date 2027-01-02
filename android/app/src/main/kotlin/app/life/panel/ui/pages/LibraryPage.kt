@@ -18,6 +18,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -43,6 +44,7 @@ import app.life.panel.ui.parts.PageHead
 import app.life.panel.ui.parts.Picture
 import app.life.panel.ui.parts.Rule
 import app.life.panel.ui.parts.SectionHead
+import app.life.panel.ui.parts.StayAtTheEnd
 import app.life.panel.ui.parts.fadedWhileLeaving
 import app.life.panel.ui.parts.title
 import app.life.panel.ui.theme.LifeTheme
@@ -60,7 +62,9 @@ private const val SPINE_PALENESS = 0.3f
 fun ColumnScope.LibraryPage(library: LibraryPage, actions: LifeActions) {
     val shelves = library.items.groupBy { it.shelf }
     PageHead("Books and films", actions::back)
-    LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(bottom = Space.side)) {
+    val scroll = rememberLazyListState()
+    StayAtTheEnd(scroll) { scroll.layoutInfo.viewportSize.height }
+    LazyColumn(Modifier.weight(1f).fillMaxWidth(), scroll, contentPadding = PaddingValues(bottom = Space.side)) {
         if (library.items.isEmpty()) {
             item { AskToWrite("What do you want to read or watch?", actions, "book ") }
         }

@@ -7,12 +7,15 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pressKey
+import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
 import androidx.core.view.ViewCompat
@@ -116,6 +119,23 @@ class LayoutTest {
         val notice = node(hasText("Finished: Buy bread")).boundsInRoot
         val covered = nodes(hasClickAction()).filter { it.boundsInRoot.overlaps(notice) && it.boundsInRoot.height > 0 }
         assertEquals(emptyList<String>(), covered.map { it.config.toString() })
+    }
+
+    @Test
+    fun aNoticeNeverHidesTheLastRowOfAPageThatWasAtItsEnd() {
+        phone.has("Buy bread", "Buy milk", "Buy tea")
+        phone.launch()
+        phone.see("Buy tea")
+        repeat(3) { phone.compose.onAllNodes(hasScrollAction()).onFirst().performTouchInput { swipeUp() } }
+        phone.tap("Write")
+        phone.type("Buy ham tomorrow")
+        phone.tap("Save")
+        phone.see("Added task: Buy ham")
+        phone.compose.waitForIdle()
+        val notice = node(hasText("Added task: Buy ham", substring = true)).boundsInRoot
+        val last = nodes(hasText("Choose")).maxBy { it.positionInRoot.y }
+        assertTrue("the last row is under the notice", last.positionInRoot.y + last.size.height <= notice.top)
+        assertTrue("the last row is in sight", last.boundsInRoot.height >= last.size.height - 1)
     }
 
     @Test
