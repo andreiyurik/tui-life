@@ -5,9 +5,9 @@ use crate::ui::{Ui, row_for};
 use life_agent::desk::{Note, Reply};
 use life_core::need::NeedType;
 use life_core::store::TakenBack;
-use life_core::{Author, Change, Error, Origin};
+use life_core::{Change, Origin};
 use life_tools::before_and_after::BeforeAndAfter;
-use life_tools::describe::before_and_after;
+use life_tools::errands::card::{NotSaved, save_approved};
 use life_tools::outside::IN_THE_CHAT;
 use life_tools::person::Answer;
 use std::time::Duration;
@@ -88,29 +88,21 @@ impl Ui {
             return;
         }
         let Some(proposal) = talk.proposals.borrow_mut().pop_front() else { return };
-        let origin = Origin::of(IN_THE_CHAT).approved().said_in(Some(&proposal.said));
-        let mut looks_different = None;
-        let saved = self.0.store.borrow_mut().commit_from(Author::Llm, Some(origin), |store| {
-            let now = before_and_after(&proposal.changes, store);
-            if now != proposal.shown {
-                looks_different = Some(now);
-                return Err(Error::invalid(CHANGED_MEANWHILE));
-            }
-            Ok(proposal.changes.clone())
-        });
-        if let Some(shown) = looks_different {
-            talk.window.tell(CHANGED_MEANWHILE, Tone::Problem);
-            talk.proposals.borrow_mut().push_front(Proposal { shown, ..proposal });
-            self.reload();
-            self.show_the_next_proposal();
-            return;
-        }
+        let origin = Origin::of(IN_THE_CHAT).said_in(Some(&proposal.said));
+        let saved = save_approved(&mut self.0.store.borrow_mut(), &proposal.changes, &proposal.shown, origin);
         let answer = match saved {
+            Err(NotSaved::LooksDifferent(shown)) => {
+                talk.window.tell(CHANGED_MEANWHILE, Tone::Problem);
+                talk.proposals.borrow_mut().push_front(Proposal { shown, ..proposal });
+                self.reload();
+                self.show_the_next_proposal();
+                return;
+            }
             Ok(references) => {
                 self.show_what_was_saved(&proposal.said, &proposal.shown);
                 Answer::Saved(references)
             }
-            Err(error) => {
+            Err(NotSaved::Problem(error)) => {
                 talk.window.fail_to_save(&proposal.said, &format!("Not saved: {error}"));
                 Answer::Failed(error.to_string())
             }
