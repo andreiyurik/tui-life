@@ -66,7 +66,7 @@ On the phone **Speak** or "Ask the assistant instead" takes your words, and the 
 The phone says which of the two is missing and what to do. Until then your words wait on the phone, and you can take them back or keep them as a task.
 
 - Before you send, the phone says who will answer and where your words go. If the laptop has changed to another place by the time they arrive, or the phone did not know it yet, nothing goes on until you tap "Send it on".
-- The rules are the same as in the window: small things are saved at once, and money, goals, deletions and the other big changes come back as a question. "Save" stands there only after the whole question was on the screen. "Do not" refuses, and "Correct" lets you say it better.
+- The rules are the same as in the window: small things are saved at once, and money, goals, deletions and the other big changes come back as a question. "Save" stands there only after the whole question was on the screen. "Do not" refuses, and "Correct" lets you say it better. What the same request said and saved already stands below the question.
 - "Undo" under a request takes back all that it changed, on the phone as well as with `Ctrl+Z` on the laptop.
 - The laptop takes 20 requests a day from the phone, so that a paid service brings no surprise. Claude Code and OpenCode count too, a model on the laptop does not. `s` and then "Requests from your phone" changes it to 5, 10, 20, 50 or 100.
 - Nothing is asked twice by itself. When the laptop was cut off in the middle, the phone says so, and only your tap asks again.
