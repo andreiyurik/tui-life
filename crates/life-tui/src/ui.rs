@@ -43,7 +43,7 @@ mod writing;
 
 use crate::bookcase::Thought;
 use crate::choices::{Choice, Pick};
-use crate::form::{Context, Form};
+use crate::form::{Context, Form, name_of};
 use crate::history::{History, Turn};
 use crate::keys::{SHORTCUTS, on_us_layout, turns_the_window};
 use crate::lanes::takes_new;
@@ -1464,11 +1464,7 @@ impl Ui {
                 let new = own.and_then(|reference| row_for(&change, reference));
                 self.select(new.filter(|id| self.shows(id)));
                 let saved = if is_only_this_one { "Saved only this one" } else { "Saved the" };
-                let name = if form.kind() == "focus" {
-                    "Monk mode record".to_owned()
-                } else {
-                    form.kind().replace('_', " ")
-                };
+                let name = name_of(form.kind());
                 self.say(&format!("{saved} {name}"));
             }
             Err(problem) => form.complain(&problem),

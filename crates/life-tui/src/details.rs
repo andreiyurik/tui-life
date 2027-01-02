@@ -1,5 +1,4 @@
 use crate::focus::progress_lines;
-use crate::panel::LABEL;
 use crate::screen::Screen;
 use crate::tasks::Scroll;
 use life_core::arrange::{Span, day_title};
@@ -211,6 +210,8 @@ pub fn missing(screen: &Screen, entry: &Entry) -> Vec<Detail> {
     .filter_map(|(is_missing, detail)| is_missing.then_some(detail))
     .collect()
 }
+
+pub const LABEL: i32 = 10;
 
 pub fn rows(screen: &Screen, entry: &Entry, room: Room<'_>, measure: Measure<'_>) -> Vec<DetailRow> {
     let field = |id: Detail, label: &'static str, value: String, tone: Tone| {

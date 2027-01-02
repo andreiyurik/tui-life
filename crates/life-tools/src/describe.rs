@@ -56,7 +56,7 @@ fn drawn(change: &Change, store: &Store) -> BeforeAndAfter {
         }
     };
     let Some(fields) = fields else {
-        let noun = kind.replace('_', " ");
+        let noun = noun(kind, &Fields::new());
         let gone =
             BeforeAndAfter { does, kind: kind.to_owned(), noun, name: reference, on, parts: Vec::new() };
         return gone.told_plainly();
@@ -121,7 +121,7 @@ pub fn sum_of(changes: &[Change], store: &Store) -> String {
             (Change::Set { fields, .. }, None) => ("new", Some(fields)),
             (Change::Set { .. }, known) => ("change", known),
         };
-        let noun = fields.map_or_else(|| change.kind().to_owned(), |fields| noun(change.kind(), fields));
+        let noun = noun(change.kind(), fields.unwrap_or(&Fields::new()));
         let alike = groups.entry((does, noun)).or_default();
         alike.count += 1;
         if let Some((currency, amount)) = fields.and_then(amount_of) {

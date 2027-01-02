@@ -819,7 +819,7 @@ impl Page<'_> {
 
     fn lately(&mut self, line: &Lately) {
         let what = match line.what {
-            What::Focus => "focus",
+            What::Focus => "Monk mode",
             What::Done => "done",
         };
         let facts = self.reference(&line.reference).into_iter().chain(line.minutes.map(length_text));

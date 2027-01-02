@@ -62,6 +62,13 @@ pub struct Context<'a> {
     pub sessions: &'a [Session],
 }
 
+pub fn name_of(kind: &str) -> String {
+    match kind {
+        "focus" => "Monk mode record".to_owned(),
+        kind => kind.replace('_', " "),
+    }
+}
+
 fn is_hidden(kind: &str, field: &str, is_new: bool, is_series: bool, is_one_of_many: bool) -> bool {
     match (kind, field) {
         ("entry", "last_day") => is_series || is_one_of_many,
@@ -259,7 +266,7 @@ impl Form {
         let own_type = values.get("type").and_then(|own_type| own_type.as_str()).filter(|_| kind == "entry");
         let text = |name: &str| values.get(name).and_then(|value| value.as_str());
         let measured = text("name").zip(text("day")).filter(|_| kind == "measure");
-        let named = kind.replace('_', " ");
+        let named = name_of(kind);
         let name = match measured {
             Some((name, day)) => {
                 let day = day.parse::<Date>().map(|day| day.strftime("%-d %B %Y").to_string());

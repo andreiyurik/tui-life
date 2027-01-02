@@ -598,6 +598,26 @@ fn an_empty_page_of_statistics_says_how_to_begin() {
 }
 
 #[test]
+fn the_form_of_a_new_record_says_monk_mode() {
+    let stage = Stage::new();
+    stage.press(&["/"]);
+    stage.enter("new monk mode record");
+    stage.must_show(&["New Monk mode record", "How long", "Whole round"]);
+    assert!(!stage.app.text().to_lowercase().contains("focus"), "{}", stage.app.text());
+}
+
+#[test]
+fn the_details_of_a_task_keep_a_space_after_monk_mode() {
+    for size in [SMALL, (100, 30), USUAL, (200, 55)] {
+        let stage = Stage::demo(size);
+        stage.press(&["2"]);
+        stage.ui.screen().update(|screen| screen.select(RowId::Entry("pricing-page".to_owned())));
+        stage.press(&["enter"]);
+        stage.must_show(&["Monk mode 50 min of 1 h 30 min"]);
+    }
+}
+
+#[test]
 fn a_record_is_added_corrected_and_dropped() {
     let stage = Stage::new();
     stage.press(&["f", "tab", "tab", "a"]);
@@ -605,7 +625,8 @@ fn a_record_is_added_corrected_and_dropped() {
     let added = stage.sessions().remove(0);
     assert_eq!((added.minutes, added.entry.as_deref(), added.day), (45, Some(REPORT), TODAY));
     stage.press(&["i"]);
-    stage.must_show(&["How long", "Write the report", "Whole round"]);
+    stage.must_show(&["Monk mode record", "How long", "Write the report", "Whole round"]);
+    assert!(!stage.app.text().to_lowercase().contains("focus"), "{}", stage.app.text());
     stage.press(&["tab", "ctrl+u"]);
     stage.enter("1h");
     let corrected = stage.sessions().remove(0);
