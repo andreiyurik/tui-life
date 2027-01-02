@@ -6,6 +6,8 @@ use std::io;
 use std::path::Path;
 
 const FILE: &str = "assistant.json";
+const LIMITS_A_DAY: [u32; 5] = [5, 10, 20, 50, 100];
+const USUAL_LIMIT_A_DAY: u32 = 20;
 pub const USUAL_API: &str = "https://api.openai.com/v1";
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -15,6 +17,7 @@ pub struct Preferences {
     models: BTreeMap<String, String>,
     addresses: BTreeMap<String, String>,
     pub asks_always: bool,
+    from_the_phone_a_day: Option<u32>,
 }
 
 impl Preferences {
@@ -30,6 +33,16 @@ impl Preferences {
 
     pub fn agent(&self) -> Agent {
         Agent::named(&self.agent).unwrap_or_default()
+    }
+
+    pub fn from_the_phone_a_day(&self) -> u32 {
+        self.from_the_phone_a_day.unwrap_or(USUAL_LIMIT_A_DAY)
+    }
+
+    pub fn take_the_next_limit_a_day(&mut self) {
+        let now = self.from_the_phone_a_day();
+        let next = LIMITS_A_DAY.into_iter().find(|limit| *limit > now).unwrap_or(LIMITS_A_DAY[0]);
+        self.from_the_phone_a_day = Some(next);
     }
 
     pub fn model(&self, agent: Agent) -> Option<&str> {

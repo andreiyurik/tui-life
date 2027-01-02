@@ -36,7 +36,7 @@ pub struct Exchange {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub at_work: Option<AtWork>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub(super) is_forgotten: bool,
+    pub(crate) is_forgotten: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -159,7 +159,7 @@ impl Memory {
         Ok(cut_off)
     }
 
-    pub(super) fn add(&mut self, exchange: Exchange) {
+    pub(crate) fn add(&mut self, exchange: Exchange) {
         let window = self.open_window();
         let at_work = exchange.at_work.clone().zip(window).map(|(work, window)| AtWork { window, ..work });
         self.exchanges.push(Exchange { at_work, ..exchange });
@@ -210,7 +210,7 @@ impl Memory {
         Some(Some(kept.map(|exchange| exchange.said).collect()))
     }
 
-    pub(super) fn told_before(&self, said: &str, with: &str) -> Option<String> {
+    pub(crate) fn told_before(&self, said: &str, with: &str) -> Option<String> {
         let kept = self.still_kept()?;
         let is_kept = |known: &&Exchange| kept.as_ref().is_none_or(|kept| kept.contains(&known.said));
         let before = self.exchanges.iter().rev().filter(is_kept);

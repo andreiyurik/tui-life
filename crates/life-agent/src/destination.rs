@@ -38,6 +38,18 @@ impl Destination {
         }
     }
 
+    pub fn told_on_the_phone(&self) -> String {
+        match self {
+            Self::StaysHere => "stays on your laptop".to_owned(),
+            Self::StaysUnlessCloud => "stays on your laptop, unless a cloud model".to_owned(),
+            Self::Goes(_) | Self::OllamasCloud => self.to_string(),
+        }
+    }
+
+    pub fn may_cost(&self, agent: Agent) -> bool {
+        agent != Agent::Local || *self == Self::OllamasCloud
+    }
+
     fn of_a_server(agent: Agent, models: Option<&Models>, preferences: &Preferences) -> Self {
         let typed = preferences.address(agent).filter(|typed| !typed.trim().is_empty());
         let is_found_by_itself = agent == Agent::Local && typed.is_none();
