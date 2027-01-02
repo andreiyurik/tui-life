@@ -89,9 +89,15 @@ fn only_life_tools_are_allowed_when_the_agent_asks() {
         { "optionId": "yes", "kind": "allow_once" },
         { "optionId": "no", "kind": "reject_once" },
     ]);
-    for (tool, choice) in
-        [("Bash", "no"), ("mcp__life__add", "yes"), ("life_change", "yes"), ("lifeguard", "no")]
-    {
+    for (tool, choice) in [
+        ("Bash", "no"),
+        ("mcp__life__add", "yes"),
+        ("life_change", "yes"),
+        ("lifeguard", "no"),
+        ("life_add and then rm -rf ~", "no"),
+        ("mcp__life__run", "no"),
+        ("life_", "no"),
+    ] {
         let given = json!({ "sessionId": "s1", "toolCall": { "title": tool }, "options": options });
         far.say(
             &json!({ "jsonrpc": "2.0", "id": 7, "method": "session/request_permission", "params": given }),
