@@ -105,11 +105,13 @@ impl Post {
         }
     }
 
-    pub(crate) fn keep_only_requests_of_known_devices(&self) -> Result<()> {
+    pub(crate) fn keep_requests_tidy(&self) -> Result<()> {
         let Some(shelf) = &self.home.shelf else { return Ok(()) };
         let is_known = |from: &str| {
             from.parse::<EndpointId>().is_ok_and(|id| self.home.state.is_known(id).unwrap_or(true))
         };
-        Ok(shelf.keep_only(is_known)?)
+        shelf.keep_only(is_known)?;
+        shelf.tidy()?;
+        Ok(())
     }
 }
