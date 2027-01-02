@@ -605,6 +605,7 @@ impl Ui {
         });
         let ui = self.clone();
         app.on_resize(move |_, _, _| {
+            ui.begin_to_read_again();
             ui.place_windows();
             ui.place_the_line_again_soon();
         });

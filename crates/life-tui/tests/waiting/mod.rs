@@ -470,6 +470,81 @@ fn a_long_one_begins_with_a_sum_and_scrolls() {
     assert!(stage.shows("Delete task"));
 }
 
+fn thirty_coffees_and(last: Change) -> Vec<Change> {
+    (0..30).map(|_| coffee()).chain([last]).collect()
+}
+
+#[test]
+fn a_long_one_is_saved_only_after_its_last_row_was_on_the_screen() {
+    let stage = Stage::new(80, 24, Page::Money, true);
+    let RowId::Entry(gone) = stage.entry("Finish the pricing page") else { panic!("no task") };
+    let question = stage.ask_and_wait(APP, &thirty_coffees_and(Change::drop("entry", gone)));
+    stage.app.type_text("ga");
+    stage.read();
+    let mut presses = 0;
+    while !stage.shows("Delete task") {
+        assert!(stage.shows("Enter down"), "{}", stage.app.text());
+        stage.press(&["enter"]);
+        stage.read();
+        assert!(stage.became(&question).is_none());
+        presses += 1;
+    }
+    assert!((2..12).contains(&presses) && stage.shows("Enter save"), "{presses}\n{}", stage.app.text());
+    stage.press(&["enter"]);
+    assert!(matches!(stage.became(&question), Some(Became::Saved { .. })) && stage.coffees() == 30);
+}
+
+#[test]
+fn neither_the_button_nor_a_held_enter_nor_a_jump_saves_rows_that_were_not_seen() {
+    let stage = Stage::new(80, 24, Page::Money, true);
+    let question = stage.ask_and_wait(APP, &thirty_coffees_and(task(&"Water the fern. ".repeat(60))));
+    stage.app.type_text("ga");
+    stage.read();
+    stage.click(&Hit::Consent(Consent::Save));
+    assert!(stage.became(&question).is_none() && stage.shows(" above"), "{}", stage.app.text());
+    stage.press(&["g", "G"]);
+    stage.read();
+    assert!(stage.shows("the end") && stage.shows("Enter to the unread"), "{}", stage.app.text());
+    stage.press(&["enter"]);
+    assert!(stage.became(&question).is_none() && !stage.shows("the end"), "{}", stage.app.text());
+    for _ in 0..600 {
+        stage.app.press("enter");
+        stage.app.idle(Duration::from_millis(33));
+    }
+    assert!(stage.became(&question).is_none() && stage.shows("the end"), "{}", stage.app.text());
+    stage.read();
+    stage.click(&Hit::Consent(Consent::Save));
+    assert!(matches!(stage.became(&question), Some(Became::Saved { .. })), "{}", stage.app.text());
+}
+
+#[test]
+fn another_width_or_another_question_is_read_from_its_first_row_again() {
+    let stage = Stage::new(80, 24, Page::Money, true);
+    let first = stage.ask(APP, &thirty_coffees_and(task("Water the fern")));
+    stage.clock.set(TODAY.at(12, 41, 0, 0));
+    let second = stage.ask_and_wait(APP, &thirty_coffees_and(task("Call the bank")));
+    let goes_to_the_end = || {
+        stage.press(&["g"]);
+        (0..60).for_each(|_| stage.press(&["j"]));
+        stage.read();
+        assert!(stage.shows("Enter save"), "{}", stage.app.text());
+    };
+    stage.app.type_text("ga");
+    stage.read();
+    goes_to_the_end();
+    stage.app.resize(60, 24);
+    stage.read();
+    assert!(!stage.shows("Enter save"), "{}", stage.app.text());
+    stage.press(&["enter"]);
+    assert!(stage.became(&first).is_none());
+    goes_to_the_end();
+    stage.press(&["l"]);
+    stage.read();
+    assert!(stage.shows("2 of 2") && stage.shows("Enter down"), "{}", stage.app.text());
+    stage.press(&["enter"]);
+    assert!(stage.became(&second).is_none());
+}
+
 #[test]
 fn a_window_too_small_to_read_saves_nothing() {
     let stage = Stage::new(40, 9, Page::Tasks, true);

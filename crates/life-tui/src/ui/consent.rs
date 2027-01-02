@@ -1,7 +1,7 @@
 use super::pointer::Press;
 use super::{Typing, Ui};
 use crate::card::had_time_to_read;
-use crate::consent::{Asking, Consent, Waits};
+use crate::consent::{Asking, Consent, Seen, Waits};
 use crate::history::Turn;
 use crate::keys::on_us_layout;
 use crate::screen::Hit;
@@ -100,6 +100,7 @@ impl Ui {
             count: open.len(),
             from: Cell::new(0),
             is_readable: Cell::new(false),
+            seen: Cell::new(Seen::default()),
         })
     }
 
@@ -114,6 +115,7 @@ impl Ui {
         if now.says_the_same_as(&shown) {
             now.from.set(shown.from.get());
             now.is_readable.set(shown.is_readable.get());
+            now.seen.set(shown.seen.get());
             let now = Asking { has_changed: shown.has_changed, ..now };
             if now != shown {
                 self.0.screen.update(|screen| screen.asking = Some(now));
@@ -170,7 +172,9 @@ impl Ui {
             _ if key.matches("escape") => self.consent(Consent::Later),
             _ if key.matches("ctrl+c") => self.consent(Consent::Later),
             _ if key.matches("ctrl+o") || key.matches("alt+left") => self.turn(Turn::Back),
-            _ if key.matches("return") && self.is_enter_held() => self.begin_to_read_again(),
+            _ if key.matches("return") && self.is_enter_held() && self.is_the_question_read() => {
+                self.begin_to_read_again();
+            }
             _ if key.matches("return") => self.consent(Consent::Save),
             _ if key.matches("u") => {
                 self.take_back_a_refusal();
@@ -190,7 +194,23 @@ impl Ui {
         }
     }
 
+    fn is_the_question_read(&self) -> bool {
+        self.0.screen.with(|screen| screen.asking.as_ref().is_some_and(|asking| asking.seen.get().is_all()))
+    }
+
+    fn go_on_reading(&self) {
+        self.begin_to_read_again();
+        self.0.screen.update(|screen| {
+            if let Some(asking) = &screen.asking {
+                asking.from.set(asking.seen.get().goes_on_from());
+            }
+        });
+    }
+
     fn scroll_question(&self, by: isize) {
+        if !self.is_the_question_read() {
+            self.begin_to_read_again();
+        }
         self.0.screen.update(|screen| {
             if let Some(asking) = &screen.asking {
                 asking.from.set(asking.from.get().saturating_add_signed(by));
@@ -263,8 +283,15 @@ impl Ui {
     }
 
     fn save_question(&self) {
+        let is_read = self.is_the_question_read();
         if !self.may_be_saved() {
-            self.begin_to_read_again();
+            if is_read {
+                self.begin_to_read_again();
+            }
+            return;
+        }
+        if !is_read {
+            self.go_on_reading();
             return;
         }
         if let Err(error) = self.0.store.borrow_mut().refresh() {
