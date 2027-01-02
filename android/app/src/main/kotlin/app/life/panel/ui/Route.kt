@@ -40,7 +40,7 @@ val Stop.isWholeScreen: Boolean
 
 sealed interface Sheet : Serializable {
     data class Write(val words: String = "", val day: LocalDate? = null, val goal: String? = null) : Sheet
-    data class Speak(val words: String = "", val corrects: Correction? = null) : Sheet
+    data class Speak(val words: String = "", val day: LocalDate? = null, val corrects: Correction? = null) : Sheet
     data class Measure(val name: String) : Sheet
     data class Entry(val reference: String) : Sheet
     data class Move(val reference: String) : Sheet
