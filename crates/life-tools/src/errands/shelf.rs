@@ -528,7 +528,7 @@ impl Shelf {
 
     pub fn keep_only(&self, is_known: impl Fn(&str) -> bool) -> Result<()> {
         for from in self.folders()?.into_iter().filter(|from| !is_known(from)) {
-            self.forget(&from)?;
+            let _ = self.forget(&from);
         }
         Ok(())
     }
@@ -542,13 +542,13 @@ impl Shelf {
             if errand.has_lasted(now, AN_ID_IS_KEPT_FOR) {
                 let _lock = self.lock()?;
                 if let Some(path) = self.place(&from, &id) {
-                    remove_if_there(&path)?;
+                    let _ = remove_if_there(&path);
                 }
                 continue;
             }
             let is_worked_on = errand.stage == Stage::Working && is_answered;
             if errand.has_lasted(now, A_REQUEST_IS_KEPT_FOR) && errand.stage != Stage::Gone && !is_worked_on {
-                self.change(&from, &id, Errand::become_gone)?;
+                let _ = self.change(&from, &id, Errand::become_gone);
                 errand.become_gone();
             }
             left.push(errand);

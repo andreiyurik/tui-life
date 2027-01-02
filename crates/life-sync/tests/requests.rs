@@ -7,6 +7,8 @@ use life_tools::errands::shelf::Errand;
 use life_tools::errands::{Asked, Carried, MOST_LETTERS, Stage, Standing, new_id};
 use serde_json::{Value, json};
 use side::{Device, OldLaptop, Stranger, days, framed};
+use std::fs::{Permissions, set_permissions};
+use std::os::unix::fs::PermissionsExt;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::time::{sleep, timeout};
@@ -314,6 +316,27 @@ async fn old_words_are_erased_by_the_sync_program_while_no_window_is_open() {
     };
     timeout(3 * SOON, erased).await.unwrap();
     assert_eq!(laptop.shelf().all().unwrap()[0].asked.words, "");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_request_that_cannot_be_removed_does_not_stop_the_data() {
+    let (laptop, phone) = (Device::new("laptop"), Device::new("phone"));
+    let (_desk, _news) = laptop.stay().await;
+    let (hand, _others) = phone.stay().await;
+    hand.join(&laptop.invite().code, Company::One).await.unwrap().first.unwrap();
+    let from = laptop.state().devices().unwrap()[0].id.to_string();
+    let asked: Asked = serde_json::from_value(json!({
+        "id": new_id(), "words": "Private words", "said_at": said(days(8)).to_string(), "goes": ""
+    }))
+    .unwrap();
+    let folder = laptop.root().parent().unwrap().join("requests").join(&from);
+    let then = laptop.shelf().with_clock(|| Timestamp::now() - days(5));
+    then.take(&from, &Carried { asked: vec![asked], ..Carried::default() }).unwrap();
+    set_permissions(&folder, Permissions::from_mode(0o500)).unwrap();
+    laptop.add("Written on the laptop");
+    let passed = timeout(3 * SOON, phone.wait_for_text("Written on the laptop")).await;
+    set_permissions(&folder, Permissions::from_mode(0o700)).unwrap();
+    passed.unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread")]
