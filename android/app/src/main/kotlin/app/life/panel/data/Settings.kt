@@ -8,6 +8,8 @@ private const val SHOWS_SAMPLES = "shows_samples"
 private const val REMINDER = "reminder"
 private const val REMINDED_ON = "reminded_on"
 private const val DRAFT = "draft"
+private const val CORRECTED_CARD = "corrected_card"
+private const val CORRECTION = "correction"
 private const val ALLOWS_A_SPEECH_SERVICE = "allows_a_speech_service"
 private const val SPOKEN_LANGUAGE = "spoken_language"
 
@@ -28,6 +30,13 @@ class Settings(context: Context) {
     var draft: String
         get() = store.getString(DRAFT, null).orEmpty()
         set(value) = store.edit { putString(DRAFT, value) }
+
+    var correction: Pair<String, String>?
+        get() = store.getString(CORRECTED_CARD, null)?.let { it to store.getString(CORRECTION, null).orEmpty() }
+        set(value) = store.edit {
+            putString(CORRECTED_CARD, value?.first)
+            putString(CORRECTION, value?.second)
+        }
 
     var allowsASpeechService: Boolean
         get() = store.getBoolean(ALLOWS_A_SPEECH_SERVICE, false)

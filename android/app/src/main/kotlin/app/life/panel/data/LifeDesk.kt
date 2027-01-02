@@ -76,6 +76,13 @@ class LifeDesk(
         get() = if (visit.isInSamples) sampleDraft else settings.draft
         set(value) = if (visit.isInSamples) sampleDraft = value else settings.draft = value
 
+    fun correctionOf(card: String): String? =
+        settings.correction?.let { (corrected, words) -> words.takeIf { corrected == card && it.isNotBlank() } }
+
+    fun keepCorrection(card: String, words: String) {
+        settings.correction = (card to words).takeIf { words.isNotBlank() }
+    }
+
     var visit = Visit(0, settings.showsSamples)
         private set
 
