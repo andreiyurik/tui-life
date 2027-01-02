@@ -63,6 +63,7 @@ class LaptopTest {
         phone.tap("Type the code")
         joinWith(SampleLaptop.ask("code"))
         waitUntilJoined()
+        phone.see("keep Life open there too")
     }
 
     private fun joinAndOpenToday() {
