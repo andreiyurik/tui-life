@@ -5,8 +5,12 @@ use serde::de::DeserializeOwned;
 use std::env;
 use std::fs::{self, DirBuilder, File, OpenOptions};
 use std::io::{ErrorKind, Write};
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
+
+pub(crate) const ONLY_FOR_THIS_PERSON: u32 = 0o600;
+const OTHERS_MAY_LOOK_IN: u32 = 0o055;
+const OTHERS_MAY_PASS: u32 = 0o011;
 
 pub fn own_folder(variable: &str, usual: &str) -> PathBuf {
     env::var_os(variable)
@@ -21,8 +25,9 @@ pub fn state_folder() -> PathBuf {
 }
 
 pub fn locked(path: &Path) -> Result<File> {
-    let file =
-        OpenOptions::new().create(true).truncate(false).write(true).open(path).map_err(Error::io(path))?;
+    let mut options = OpenOptions::new();
+    let options = options.create(true).truncate(false).write(true).mode(ONLY_FOR_THIS_PERSON);
+    let file = options.open(path).map_err(Error::io(path))?;
     file.lock().map_err(Error::io(path))?;
     Ok(file)
 }
@@ -32,7 +37,7 @@ pub fn private_folder(folder: &Path) -> Result<()> {
 }
 
 pub(crate) fn private_file(path: &Path) -> std::io::Result<File> {
-    OpenOptions::new().create(true).truncate(true).write(true).mode(0o600).open(path)
+    OpenOptions::new().create(true).truncate(true).write(true).mode(ONLY_FOR_THIS_PERSON).open(path)
 }
 
 pub fn replace_private_file(folder: &Path, name: &str, text: &str) -> Result<()> {
@@ -70,7 +75,20 @@ pub fn remove_if_there(path: &Path) -> Result<()> {
 
 pub(crate) fn replace_file(folder: &Path, name: &str, text: &str) -> Result<()> {
     let (path, fresh) = (folder.join(name), folder.join(format!(".{name}.new")));
-    fs::write(&fresh, text).and_then(|()| fs::rename(&fresh, &path)).map_err(Error::io(&path))
+    let written = private_file(&fresh).and_then(|mut file| {
+        if let Ok(present) = fs::metadata(&path) {
+            file.set_permissions(present.permissions())?;
+        }
+        file.write_all(text.as_bytes())
+    });
+    written.and_then(|()| fs::rename(&fresh, &path)).map_err(Error::io(&path))
+}
+
+pub fn may_others_look_in(folder: &Path) -> bool {
+    let Ok(folder) = fs::canonicalize(folder) else { return false };
+    let rights = |path: &Path| fs::metadata(path).map_or(0, |path| path.permissions().mode());
+    rights(&folder) & OTHERS_MAY_LOOK_IN != 0
+        && folder.ancestors().all(|above| rights(above) & OTHERS_MAY_PASS != 0)
 }
 
 #[derive(Clone, Debug)]

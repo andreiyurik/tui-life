@@ -3,7 +3,7 @@ use crate::clock::Stamp;
 use crate::error::{Error, Result};
 use crate::event::{Action, Author, Change, Fields, Origin, Value};
 use crate::link::told_to_an_assistant;
-use crate::location::{locked, replace_file};
+use crate::location::{locked, private_folder, replace_file};
 use crate::need::counted;
 use crate::private::Private;
 use crate::series::readings_in;
@@ -368,7 +368,7 @@ impl Waiting {
     }
 
     pub fn ask(&self, store: &Store, asked: Asked<'_>) -> Result<Taken> {
-        fs::create_dir_all(&self.folder).map_err(Error::io(&self.folder))?;
+        private_folder(&self.folder)?;
         let _lock = self.lock()?;
         let (now, all) = (asked.now, self.all());
         for forgotten in all.iter().filter(|question| question.is_forgotten(now)) {

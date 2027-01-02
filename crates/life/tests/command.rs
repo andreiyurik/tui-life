@@ -2,6 +2,7 @@ use jiff::ToSpan;
 use life_core::remind::moment_text;
 use life_core::{Author, Change, Store, fields};
 use serde_json::{Value, json};
+use std::fs::Permissions;
 use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -777,4 +778,55 @@ fn garmin_is_not_asked_before_the_person_connected_it_and_never_for_an_assistant
     assert!(!asked.status.success() && told.contains("Garmin is not connected"), "{told}");
     let asked = life(folder.path(), &["garmin", "check", "--llm"]);
     assert!(String::from_utf8_lossy(&asked.stderr).contains("only the person asks Garmin"));
+}
+
+fn rights(path: &Path) -> u32 {
+    std::fs::metadata(path).unwrap().permissions().mode() & 0o777
+}
+
+fn everything_in(folder: &Path) -> Vec<PathBuf> {
+    let mut all = vec![folder.to_owned()];
+    let mut next = 0;
+    while let Some(path) = all.get(next).cloned() {
+        next += 1;
+        if path.is_dir() {
+            all.extend(std::fs::read_dir(path).unwrap().map(|entry| entry.unwrap().path()));
+        }
+    }
+    all
+}
+
+#[test]
+fn a_new_life_is_only_for_its_person() {
+    let beside = TempDir::new().unwrap();
+    let life_folder = beside.path().join("new/life");
+    assert!(life(&life_folder, &["add", "Write"]).status.success());
+    assert!(life(&life_folder, &["--llm", "add", "coffee 4 usd"]).status.success());
+    let all = everything_in(&life_folder);
+    assert!(all.len() > 6, "{all:?}");
+    for path in all {
+        let expected = if path.is_dir() { 0o700 } else { 0o600 };
+        assert_eq!(rights(&path), expected, "{}", path.display());
+    }
+    assert!(!text(&life(&life_folder, &["check"])).contains("chmod"));
+}
+
+#[test]
+fn a_life_that_others_can_open_is_told_and_left_as_it_is() {
+    let beside = TempDir::new().unwrap();
+    let folder = beside.path().join("life");
+    life(&folder, &["add", "Write"]);
+    let month = month_of(&folder);
+    let open = |path: &Path, mode| std::fs::set_permissions(path, Permissions::from_mode(mode)).unwrap();
+    for (path, mode) in [(beside.path(), 0o700), (&folder, 0o755), (&month, 0o644)] {
+        open(path, mode);
+    }
+    life(&folder, &["add", "Read"]);
+    assert_eq!((rights(&folder), rights(&month)), (0o755, 0o644));
+    assert!(!text(&life(&folder, &["check"])).contains("chmod"), "the folder above is closed");
+    open(beside.path(), 0o755);
+    let check = life(&folder, &["check"]);
+    assert!(check.status.success());
+    assert!(text(&check).contains(&format!("chmod 700 {}", folder.display())), "{}", text(&check));
+    assert_eq!((rights(&folder), rights(&month)), (0o755, 0o644));
 }

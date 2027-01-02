@@ -2,7 +2,7 @@ use crate::capture::clock_time;
 use crate::countdown::{Countdown, Countdowns};
 use crate::error::{Error, Result};
 use crate::habit::{DailyAmount, HabitToday, every_habit};
-use crate::location::{locked, replace_file};
+use crate::location::{locked, private_folder, replace_file};
 use crate::occurrence::occurrence_ref;
 use crate::schema::{is_clock_time, minutes_from_text};
 use crate::store::Store;
@@ -447,7 +447,7 @@ impl Told {
     }
 
     fn with_known<T>(&self, change: impl FnOnce(&mut BTreeMap<String, Timestamp>) -> T) -> Result<T> {
-        fs::create_dir_all(&self.folder).map_err(Error::io(&self.folder))?;
+        private_folder(&self.folder)?;
         let _lock = locked(&self.folder.join(".reminders.lock"))?;
         let path = self.path();
         let before: BTreeMap<String, Timestamp> = match fs::read_to_string(&path) {

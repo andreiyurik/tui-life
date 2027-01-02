@@ -2,7 +2,7 @@ use super::{Plan, SIGNS, Tied, by_from_text, unclear_day};
 use crate::capture::{Capture, Known, Target, parse_into};
 use crate::error::{Error, Result};
 use crate::event::Change;
-use crate::location::replace_file;
+use crate::location::{private_folder, replace_file};
 use crate::schema::slug;
 use crate::snapshot::Snapshot;
 use crate::text::one_line;
@@ -68,7 +68,7 @@ impl Draft {
         if !self.has_a_name() {
             return Self::forget_in(folder);
         }
-        std::fs::create_dir_all(folder).map_err(Error::io(folder))?;
+        private_folder(folder)?;
         replace_file(folder, FILE, &serde_json::to_string_pretty(self).map_err(Error::Encode)?)
     }
 

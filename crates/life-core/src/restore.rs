@@ -4,6 +4,7 @@ use crate::backup::{
 };
 use crate::error::{Error, Result};
 use crate::files::from_home as told;
+use crate::location::private_folder;
 use crate::parcel::{place_of, take_in, whole_logs};
 use crate::sealed::has_seal;
 use crate::store::{Differences, Store, log_paths};
@@ -236,7 +237,7 @@ fn bring_back(
     let logs = whole_logs(&data)?;
     let written = written.insert(Written::default());
     let events = root.join("events");
-    fs::create_dir_all(&events).map_err(Error::io(&events))?;
+    private_folder(&events)?;
     let nothing_is_too_far_ahead = Timestamp::MAX;
     let mut changes_left_alone = 0;
     for log in logs {
@@ -311,7 +312,7 @@ impl FileOfTheCopy {
         if is_in_the_way || !(is_inside || is_part_of_life(&self.relative)) {
             return Ok(false);
         }
-        fs::create_dir_all(folder).map_err(Error::io(folder))?;
+        private_folder(folder)?;
         let fresh = folder.join(FRESH);
         let set_rights = || match self.rights {
             Some(rights) => fs::set_permissions(&fresh, Permissions::from_mode(rights)),
