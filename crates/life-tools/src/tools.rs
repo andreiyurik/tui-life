@@ -1,7 +1,7 @@
 use crate::before_and_after::BeforeAndAfter;
 use crate::consent::{needs_consent, never_from_an_assistant};
 use crate::describe::before_and_after;
-use crate::outside::{self, Client, IN_THE_CHAT};
+use crate::outside::{self, Client, IN_THE_CHAT, Judged};
 use crate::person::{Answer, Person, View};
 use jiff::Zoned;
 use jiff::civil::Date;
@@ -522,12 +522,15 @@ impl Tools {
             let now = (self.clock)().timestamp();
             loop {
                 store.refresh().map_err(|error| error.to_string())?;
-                let waits = outside::waits_instead(store, &changes, client, (self.asks_always)(), now);
-                if let Some(question) = waits.map_err(|error| error.to_string())? {
-                    return Ok(outside::told_that_it_waits(&question, Caller::Tool));
-                }
-                let all = one_star_a_day(store, changes.clone(), day);
-                if let Some(told) = self.commit(store, client, &all)? {
+                let asks_always = (self.asks_always)();
+                let judged = outside::judged(store, &changes, client, asks_always, (now, day));
+                let small = match judged.map_err(|error| error.to_string())? {
+                    Judged::Waits(question) => {
+                        return Ok(outside::told_that_it_waits(&question, Caller::Tool));
+                    }
+                    Judged::Small(all) => all,
+                };
+                if let Some(told) = self.commit(store, client, &small)? {
                     return Ok(told);
                 }
             }

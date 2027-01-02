@@ -30,7 +30,7 @@ use life_core::store::SetAside;
 use life_core::waiting::{ON_THE_COMMAND_LINE, Waiting, in_one_line};
 use life_core::{Author, Change, Snapshot, Store, schema, short};
 use life_tools::outside::{
-    self, ANSWER_IN_LIFE, Client, all_that_waits, told_of_waiting, told_that_it_waits,
+    self, ANSWER_IN_LIFE, Client, Judged, all_that_waits, told_of_waiting, told_that_it_waits,
 };
 use output::{complain, say, say_as_it_is_laid_out, say_json, say_json_line};
 use std::error::Error;
@@ -69,11 +69,13 @@ fn save(store: &mut Store, author: Author, changes: Vec<Change>, day: Date) -> R
     let client = Client::named(ON_THE_COMMAND_LINE);
     loop {
         store.refresh()?;
-        let waits = outside::waits_instead(store, &changes, client, asks_always, Timestamp::now())?;
-        if let Some(taken) = waits {
-            return Ok(Saved::Waits(told_that_it_waits(&taken, Caller::Command)));
-        }
-        let all = one_star_a_day(store, changes.clone(), day);
+        let now = Timestamp::now();
+        let all = match outside::judged(store, &changes, client, asks_always, (now, day))? {
+            Judged::Waits(taken) => {
+                return Ok(Saved::Waits(told_that_it_waits(&taken, Caller::Command)));
+            }
+            Judged::Small(all) => all,
+        };
         if let Some(mut references) = outside::save_while_small(store, &all, client, || Ok(()))? {
             return Ok(Saved::Now(references.split_off(all.len() - asked)));
         }
