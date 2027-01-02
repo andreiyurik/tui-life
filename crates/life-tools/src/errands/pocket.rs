@@ -14,6 +14,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 const A_STOP_IS_KEPT_FOR: SignedDuration = SignedDuration::from_hours(8 * 24);
+const NOT_KNOWN_THERE: u64 = 0;
 const LOCK: &str = ".lock";
 const STANDING: &str = ".standing";
 const ENDING: &str = ".json";
@@ -78,7 +79,7 @@ impl Kept {
     }
 
     pub fn is_over(&self) -> bool {
-        self.last.as_ref().is_some_and(|last| last.stage.is_over() && !last.asks())
+        self.last.as_ref().is_some_and(Answered::is_over)
     }
 
     pub fn is_too_old(&self, now: Timestamp) -> bool {
@@ -108,8 +109,8 @@ impl Kept {
         self.may_be_with.is_some() && self.may_be_with.as_deref() != laptop && !self.is_over()
     }
 
-    fn was_refused_at_the_door(&self) -> bool {
-        self.last.as_ref().is_some_and(|last| last.revision == 0)
+    fn is_not_known_there(&self) -> bool {
+        self.last.as_ref().is_some_and(|last| last.revision == NOT_KNOWN_THERE)
     }
 
     pub fn is_undelivered(&self) -> bool {
@@ -331,7 +332,7 @@ impl Pocket {
             if is_given_up && !kept.is_over() && carried.stop.len() < MOST_IN_ONE_TALK {
                 carried.stop.push(id.clone());
             }
-            if kept.was_refused_at_the_door() {
+            if kept.is_not_known_there() {
                 continue;
             }
             if let Some(last) = &kept.last {
@@ -379,10 +380,11 @@ impl Pocket {
         }
         for id in told.unknown {
             let Some(mut kept) = self.find(&id)?.filter(is_from) else { continue };
-            if !kept.is_over() {
-                kept.is_lost = true;
-                self.write(&kept)?;
+            match &mut kept.last {
+                Some(last) if last.is_over() => last.revision = NOT_KNOWN_THERE,
+                _ => kept.is_lost = true,
             }
+            self.write(&kept)?;
         }
         Ok(())
     }

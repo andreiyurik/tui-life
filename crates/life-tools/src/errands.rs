@@ -161,6 +161,10 @@ pub struct Answered {
 }
 
 impl Answered {
+    pub fn is_over(&self) -> bool {
+        self.stage.is_over() && !self.asks()
+    }
+
     pub fn asks(&self) -> bool {
         self.cards.iter().any(|card| card.state == CardState::Open)
     }
