@@ -197,7 +197,7 @@ fn a_request_lies_beside_the_state_of_the_laptop_until_the_phone_is_forgotten() 
     assert_eq!((kept.len(), kept[0].metadata().unwrap().mode() & 0o777), (1, 0o600));
     assert!(!desk.has("dentist"));
     desk.says(&["devices", "forget", "phone-one"]);
-    assert_eq!((of_phones().count(), assistant.talk(false)), (0, Err(LinkError::Forgotten)));
+    assert_eq!((of_phones().count(), assistant.talk(false, *TODAY)), (0, Err(LinkError::Forgotten)));
 }
 
 #[test]
