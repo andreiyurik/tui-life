@@ -17,6 +17,8 @@ pub struct Card {
     pub problem: String,
     #[serde(default)]
     pub decision: Option<bool>,
+    #[serde(default)]
+    pub is_being_saved: bool,
 }
 
 #[derive(Debug)]
@@ -35,6 +37,7 @@ impl Card {
             state: CardState::Open,
             problem: String::new(),
             decision: None,
+            is_being_saved: false,
         }
     }
 
@@ -48,18 +51,23 @@ impl Card {
     }
 
     pub fn waits_to_be_carried_out(&self) -> bool {
-        self.state == CardState::Open && self.decision == Some(true)
+        self.state == CardState::Open && (self.decision == Some(true) || self.is_being_saved)
     }
 
     pub fn refuse(&mut self) {
         if self.state == CardState::Open {
-            (self.state, self.decision) = (CardState::Refused, Some(false));
+            self.decision = Some(false);
+            self.state = if self.is_being_saved { CardState::Open } else { CardState::Refused };
         }
     }
 
+    pub fn is_saved_in(&self, store: &mut Store) -> Result<bool, Error> {
+        store.refresh()?;
+        Ok(!store.answers_to(&self.fingerprint).is_empty())
+    }
+
     pub fn save(&self, store: &mut Store, origin: Origin) -> Result<(), NotSaved> {
-        store.refresh().map_err(NotSaved::Problem)?;
-        if !store.answers_to(&self.fingerprint).is_empty() {
+        if self.is_saved_in(store).map_err(NotSaved::Problem)? {
             return Ok(());
         }
         save_approved(store, &self.changes, &self.shown, origin.answering(&self.fingerprint)).map(|_| ())

@@ -57,6 +57,19 @@ impl Pair {
             .unwrap();
     }
 
+    fn is_killed_while_saving(&self, id: &str, store: &mut Store, has_saved: bool) {
+        self.shelf
+            .change(PHONE, id, |errand| {
+                for card in errand.cards.iter_mut().filter(|card| card.decision == Some(true)) {
+                    card.is_being_saved |= card.state == CardState::Open;
+                    if card.is_being_saved && has_saved {
+                        card.save(store, Origin::of("test").said_in(Some(id))).unwrap();
+                    }
+                }
+            })
+            .unwrap();
+    }
+
     fn kept(&self, id: &str) -> Kept {
         self.pocket.find(id).unwrap().unwrap()
     }
@@ -288,6 +301,60 @@ fn taking_back_refuses_a_yes_the_laptop_has_and_a_card_the_phone_has_not_seen() 
 }
 
 #[test]
+fn a_save_cut_by_a_kill_is_never_told_as_refused() {
+    for has_saved in [true, false] {
+        let pair = Pair::new();
+        let id = pair.ask("Pay the rent");
+        pair.talk();
+        pair.put_a_card(&id, 900);
+        pair.talk();
+        pair.pocket.decide(&id, &pair.card(&id), true, true).unwrap();
+        pair.talk();
+        let mut store = pair.store();
+        pair.is_killed_while_saving(&id, &mut store, has_saved);
+        pair.pocket.take_back(&id).unwrap();
+        pair.talk();
+        let state = |pair: &Pair| pair.kept(&id).last.unwrap().cards[0].state;
+        assert_eq!(state(&pair), CardState::Open);
+        let told = pair.shelf.carry_out(PHONE, &id, &mut store).unwrap();
+        assert_eq!(told.len(), usize::from(has_saved));
+        pair.talk();
+        assert_eq!(state(&pair), if has_saved { CardState::Saved } else { CardState::Refused });
+        assert_eq!(store.changed_for(&id).len(), usize::from(has_saved));
+    }
+}
+
+#[test]
+fn the_mark_of_a_save_is_written_to_the_shelf_by_itself() {
+    let pair = Pair::new();
+    let id = pair.ask("Pay the rent");
+    pair.talk();
+    pair.put_a_card(&id, 900);
+    pair.talk();
+    pair.pocket.decide(&id, &pair.card(&id), true, true).unwrap();
+    pair.talk();
+    let mut store = pair.store();
+    let revision = || pair.shelf.all().unwrap()[0].revision;
+    let before = revision();
+    assert_eq!(pair.shelf.carry_out(PHONE, &id, &mut store).unwrap().len(), 1);
+    assert_eq!(revision(), before + 2);
+}
+
+#[test]
+fn an_answered_request_the_laptop_lost_is_not_named_to_it_again() {
+    let pair = Pair::new();
+    let id = pair.ask("Move the dentist");
+    pair.talk();
+    pair.shelf.change(PHONE, &id, |errand| errand.stage = Stage::Done).unwrap();
+    pair.talk();
+    pair.shelf.forget(PHONE).unwrap();
+    pair.talk();
+    assert!(pair.kept(&id).is_over() && !pair.kept(&id).is_lost);
+    let carried = pair.pocket.carry(LAPTOP, Timestamp::now(), true).unwrap();
+    assert!(carried.seen.is_empty() && carried.asked.is_empty() && carried.stop.is_empty());
+}
+
+#[test]
 fn a_request_thrown_away_too_late_comes_back_with_what_it_saved() {
     let pair = Pair::new();
     let id = pair.ask("Pay the rent");
@@ -489,7 +556,6 @@ struct World {
     kept_as_a_task: BTreeSet<String>,
     saved: BTreeMap<String, String>,
     seen_as_saved: BTreeSet<String>,
-    cut_while_saving: BTreeSet<String>,
     on_the_way: Vec<Carried>,
 }
 
@@ -510,7 +576,6 @@ impl World {
             kept_as_a_task: BTreeSet::new(),
             saved: BTreeMap::new(),
             seen_as_saved: BTreeSet::new(),
-            cut_while_saving: BTreeSet::new(),
             on_the_way: Vec::new(),
         }
     }
@@ -521,17 +586,14 @@ impl World {
         !is_too_old && !self.kept_as_a_task.contains(id) && !self.stopped_on_the_laptop.contains(id)
     }
 
-    fn carry_out(&mut self, id: &str, is_cut_before_it_is_written: bool) {
+    fn carry_out(&mut self, id: &str, killed_after_the_save: Option<bool>) {
         let mut store = self.pair.store();
         let before = store.changed_for(id).len();
         let errand = self.pair.shelf.all().unwrap().into_iter().find(|errand| errand.asked.id == id).unwrap();
         let waiting = errand.cards.iter().filter(|card| card.waits_to_be_carried_out());
         let waiting: Vec<Card> = waiting.cloned().collect();
-        if is_cut_before_it_is_written {
-            for card in &waiting {
-                card.save(&mut store, Origin::of("test").said_in(Some(id))).unwrap();
-                self.cut_while_saving.insert(card.fingerprint.clone());
-            }
+        if let Some(has_saved) = killed_after_the_save {
+            self.pair.is_killed_while_saving(id, &mut store, has_saved);
         } else {
             self.pair.shelf.carry_out(PHONE, id, &mut store).unwrap();
         }
@@ -548,7 +610,8 @@ impl World {
     fn work_on_the_laptop(&mut self, random: &mut Random, may_be_cut: bool) {
         let Some(errand) = random.one_of(&self.pair.shelf.tidy().unwrap()) else { return };
         let id = errand.asked.id.clone();
-        self.carry_out(&id, may_be_cut && random.below(3) == 0);
+        let is_killed = may_be_cut && random.below(3) == 0;
+        self.carry_out(&id, is_killed.then(|| random.below(2) == 0));
         let change = |change: fn(&mut Errand)| {
             self.pair.shelf.change(PHONE, &id, change).unwrap().unwrap();
         };
@@ -711,8 +774,7 @@ fn both_sides_agree_after_any_order_of_losses_doubles_presses_and_days() {
         let saved: usize = world.asked.iter().map(|id| store.changed_for(id).len()).sum();
         assert_eq!(saved, world.saved.len(), "seed {seed}: a card was saved twice");
         if !days_pass {
-            let told = world.seen_as_saved.union(&world.cut_while_saving).cloned().collect::<BTreeSet<_>>();
-            let unseen = world.saved.keys().filter(|card| !told.contains(*card));
+            let unseen = world.saved.keys().filter(|card| !world.seen_as_saved.contains(*card));
             assert_eq!(unseen.count(), 0, "seed {seed}: something was saved and never told");
         }
         (saves, tasks) = (saves + saved, tasks + world.kept_as_a_task.len());
