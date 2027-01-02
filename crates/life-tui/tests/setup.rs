@@ -434,7 +434,7 @@ fn the_mouse_can_do_the_whole_setup() {
     while stage.step() < ASSISTANT {
         stage.click(Spot::Next);
     }
-    stage.click(Spot::Item(11));
+    stage.click(Spot::Item(12));
     stage.must_show(&["Launch the shop, counted in percent"]);
     stage.click(Spot::Step(HEALTH));
     assert_eq!(stage.step(), HEALTH);
@@ -479,7 +479,7 @@ fn a_service_is_connected_with_its_address_and_key() {
 fn a_local_server_needs_no_key_and_a_failed_try_changes_nothing() {
     let address = service("");
     let stage = Stage::new(120, 40, true);
-    stage.press(&["s", "k", "k", "k", "k", "k", "k", "k", "k", "enter"]);
+    stage.press(&["s", "k", "k", "k", "k", "k", "k", "k", "k", "k", "enter"]);
     stage.must_show(&[
         "Local model",
         "found automatically",
@@ -526,10 +526,23 @@ fn a_key_that_cannot_be_deleted_is_told_and_stays_on_the_page() {
 #[test]
 fn asking_before_every_change_is_remembered() {
     let stage = Stage::new(120, 40, true);
-    stage.press(&["s", "k", "k", "k", "k", "k", "k", "k", "space"]);
+    stage.press(&["s", "k", "k", "k", "k", "k", "k", "k", "k", "space"]);
     assert!(stage.preferences().asks_always);
     stage.press(&["space"]);
     assert!(!stage.preferences().asks_always);
+}
+
+#[test]
+fn the_limit_of_the_phone_is_seen_and_changed_by_a_key_and_by_a_click() {
+    let stage = Stage::new(120, 40, true);
+    stage.press(&["s"]);
+    stage.must_show(&["Requests from your phone", "20 a day"]);
+    stage.press(&["k", "k", "k", "k", "k", "k", "k", "space"]);
+    stage.must_show(&["50 a day"]);
+    stage.click(Spot::Item(6));
+    stage.must_show(&["100 a day"]);
+    stage.click(Spot::Item(6));
+    assert_eq!(stage.preferences().from_the_phone_a_day(), 5);
 }
 
 #[test]
