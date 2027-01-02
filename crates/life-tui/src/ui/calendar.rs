@@ -327,7 +327,7 @@ impl Ui {
                 choice("Finished", Layer::Finished, "■", palette.good),
                 choice("Bills", Layer::Bills, "▲", palette.warn),
                 choice("Goal deadlines", Layer::Goals, "▲", palette.warn),
-                choice("Focus time", Layer::Focus, "▌", palette.accent),
+                choice("Monk mode", Layer::Focus, "▌", palette.accent),
                 choice(INBOX, Layer::Inbox, "▽", palette.muted),
             ];
             if !screen.data.countdowns.is_empty() {

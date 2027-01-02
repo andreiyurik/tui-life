@@ -488,7 +488,7 @@ impl Life {
         }
         let changes = habit::press(&desk.store, &pressed, today);
         if changes.is_empty() {
-            return Ok(Said::without_a_change(format!("Done with focus time: {}", pressed.title)));
+            return Ok(Said::without_a_change(format!("Done in Monk mode: {}", pressed.title)));
         }
         let said = desk.save(changes, pressed.title)?;
         let now = find(desk.data(today)?).ok_or_else(gone)?;

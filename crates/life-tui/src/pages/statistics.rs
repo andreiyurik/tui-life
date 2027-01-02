@@ -152,7 +152,7 @@ fn paint_top(canvas: &mut Canvas<'_, '_>, page: Area, screen: &Screen, numbers: 
     }
     let sign = screen.focus.sign(screen.rhythm());
     let name = match screen.focus.view {
-        FocusView::Everything => "focus time".to_owned(),
+        FocusView::Everything => "Monk mode".to_owned(),
         _ => sign.unwrap_or_else(|| "timer".to_owned()),
     };
     let start = page.right() - canvas.width_of(&name) - 4;
@@ -222,7 +222,10 @@ fn paint_nothing(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen, numbe
     let text = if is_new {
         "Press f on a task and Enter to begin, or a to write down time that has passed".to_owned()
     } else {
-        format!("No focus time {when}. Press a to add some, h for the {} before", numbers.period.name())
+        format!(
+            "No time in Monk mode {when}. Press a to add some, h for the {} before",
+            numbers.period.name()
+        )
     };
     let lines = wrapped(canvas, &text, area.width);
     let top = area.y + (area.height - lines.len() as i32) / 2;

@@ -180,7 +180,7 @@ impl Ui {
         match what {
             OnHabit::More | OnHabit::Fill => "This day is full already",
             _ if habit.on(day) == HabitDay::default() => "There is nothing to take back on this day",
-            _ => "Focus time fills this day. Correct it in Focus: f, then Tab",
+            _ => "Time in Monk mode fills this day. Correct it in Monk mode: f, then Tab",
         }
     }
 
@@ -232,7 +232,7 @@ impl Ui {
         };
         let changes = habit::log(&self.0.store.borrow(), &habit, day, logged);
         if changes.is_empty() {
-            self.say("Nothing changes with that. Focus time stays as it is");
+            self.say("Nothing changes with that. Time in Monk mode stays as it is");
             return;
         }
         let is_day = self.selected().is_some_and(|id| matches!(id, RowId::HabitDay(..)));

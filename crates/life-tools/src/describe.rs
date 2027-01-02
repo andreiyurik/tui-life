@@ -79,7 +79,7 @@ fn drawn(change: &Change, store: &Store) -> BeforeAndAfter {
 
 fn many(count: usize, noun: &str) -> String {
     let noun = match noun {
-        "focus time" => "focus record",
+        "time in Monk mode" => "Monk mode record",
         "field of the matrix" => "matrix rule",
         "line about you" => "note line",
         noun => noun,
@@ -260,7 +260,7 @@ fn noun(kind: &str, fields: &Fields) -> String {
         ("entry" | "transaction" | "item", Some(own_type)) => own_type.to_owned(),
         ("account", Some(own_type)) => format!("{own_type} account"),
         ("countdown", Some(own_type @ ("birthday" | "anniversary"))) => own_type.to_owned(),
-        ("focus", _) => "focus time".to_owned(),
+        ("focus", _) => "time in Monk mode".to_owned(),
         ("matrix", _) => "field of the matrix".to_owned(),
         ("big_goal", _) => "big goal".to_owned(),
         (ABOUT, _) => "line about you".to_owned(),
@@ -571,13 +571,16 @@ mod tests {
         let record = Change::set("focus", "one", fields);
         assert_eq!(
             describe(&record, &store),
-            "New focus time: Finish the pricing page, Sun 27 Dec 2026, 45 min, 09:00, a whole round"
+            "New time in Monk mode: Finish the pricing page, Sun 27 Dec 2026, 45 min, 09:00, a whole round"
         );
         store.commit(Author::Me, vec![record]).unwrap();
         let longer = Change::set("focus", "one", fields! { "minutes": 60 });
-        assert_eq!(describe(&longer, &store), "Focus time Finish the pricing page: minutes 45 min → 1 h");
+        assert_eq!(
+            describe(&longer, &store),
+            "Time in Monk mode Finish the pricing page: minutes 45 min → 1 h"
+        );
         let free = Change::create("focus", fields! { "day": "2026-12-27", "minutes": 20 });
-        assert_eq!(describe(&free, &store), "New focus time: no task, Sun 27 Dec 2026, 20 min");
+        assert_eq!(describe(&free, &store), "New time in Monk mode: no task, Sun 27 Dec 2026, 20 min");
         let water = fields! { "day": "2026-12-27", "minutes": 20, "entry": "water-plants/2026-12-31" };
         assert!(describe(&Change::create("focus", water), &store).contains("Water the plants"));
     }

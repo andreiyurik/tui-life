@@ -84,7 +84,7 @@ fn noun(id: &RowId) -> &'static str {
         RowId::Bill(_) => "bill",
         RowId::Budget(_) => "budget",
         RowId::Transaction(_) => "transaction",
-        RowId::Session(_) => "focus record",
+        RowId::Session(_) => "Monk mode record",
         RowId::Item(_) => "item",
         RowId::Review(_) => "review",
         RowId::Project(_) => "project",

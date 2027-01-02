@@ -523,7 +523,7 @@ fn a_long_title_in_large_letters_leaves_the_buttons_in_sight() {
         for title in titles {
             let stage = Stage::with_tasks((width, height), &[title]);
             stage.press(&["!"]);
-            for text in ["f focus", "Space done", "! another one"] {
+            for text in ["f Monk mode", "Space done", "! another one"] {
                 assert!(stage.shows(text), "{width}x{height} {text}\n{}", stage.app.text());
             }
         }
@@ -544,7 +544,7 @@ fn a_long_russian_title_takes_three_large_lines_and_nothing_below_it_moves() {
         assert!(long.shows(rows[1].trim()), "{word}\n{}", long.app.text());
     }
     assert_eq!(row_of(&long, "Tasks  "), row_of(&short, "Tasks  "));
-    assert!(long.shows("f focus") && long.shows("another one"));
+    assert!(long.shows("f Monk mode") && long.shows("another one"));
 }
 
 #[test]

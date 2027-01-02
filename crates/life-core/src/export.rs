@@ -89,7 +89,7 @@ const FILES: &[File] = &[
         overviews: &[],
         records: &[ABOUT],
     },
-    File { name: "focus.md", about: "focused time", overviews: &["statistics"], records: &["focus"] },
+    File { name: "focus.md", about: "time in Monk mode", overviews: &["statistics"], records: &["focus"] },
 ];
 
 struct File {

@@ -675,9 +675,9 @@ fn effort_items<'a>(measure: Measure<'_>, width: i32, screen: &Screen, review: &
     let effort = &review.effort;
     if effort.is_empty() {
         let text = if screen.is_long_ago(review.week) {
-            "No time in Focus that week"
+            "No time in Monk mode that week"
         } else {
-            "Time from Focus will be here, on goals and the rest"
+            "Time in Monk mode will be here, on goals and the rest"
         };
         return told_in_lines(measure, text, width, Paper::Muted);
     }
@@ -701,7 +701,7 @@ fn effort_items<'a>(measure: Measure<'_>, width: i32, screen: &Screen, review: &
         canvas.text(x, line.y, &"▀".repeat((line.width - part) as usize), Ink::new(tone_of_rest(palette)));
     }));
     if effort.counted_in == CountedIn::Tasks {
-        items.push(plain_item("Tasks done, no focus time".to_owned(), Paper::Muted));
+        items.push(plain_item("Tasks done, no Monk mode".to_owned(), Paper::Muted));
     }
     let is_running = review.last_day >= screen.data.today.day;
     let without = without_told(effort, !review.goals.is_empty(), is_running).unwrap_or_default();
@@ -1023,7 +1023,7 @@ fn paint_lists(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen, review:
     };
     row("Tasks done", tasks_told(review), Paper::Text, statistics_of(review));
     if review.focus.minutes > 0 {
-        row("Focus", focus_told(review), Paper::Text, statistics_of(review));
+        row("Monk mode", focus_told(review), Paper::Text, statistics_of(review));
     }
     if let Some(change) = review.weight_change {
         row("Weight", weight_told(screen, change), Paper::Text, visit(Page::Health));

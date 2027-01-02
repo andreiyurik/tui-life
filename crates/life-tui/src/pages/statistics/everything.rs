@@ -110,7 +110,7 @@ fn paint_big_numbers(canvas: &mut Canvas<'_, '_>, page: Area, y: i32, numbers: &
             minutes @ LONG_IN_MINUTES.. => format!("{}h", minutes / 60),
             minutes => short_length(minutes),
         };
-        blocks.push((total, "in focus", focus_compared(numbers), palette.accent));
+        blocks.push((total, "in Monk mode", focus_compared(numbers), palette.accent));
     }
     let width = page.width / blocks.len() as i32;
     for (x, (number, name, aside, color)) in (page.x..).step_by(width as usize).zip(blocks) {
@@ -131,7 +131,7 @@ fn paint_nothing(canvas: &mut Canvas<'_, '_>, area: Area, screen: &Screen, numbe
         && screen.data.today.habits.iter().all(|habit| habit.days.is_empty());
     let name = numbers.period.name();
     let text = match numbers.period {
-        _ if is_new => "Nothing to count yet. Finished tasks, habits and focus time will be here".to_owned(),
+        _ if is_new => "Nothing to count yet. Finished tasks, habits and Monk mode will be here".to_owned(),
         Period::Day if numbers.first == today => "Nothing yet today. h shows the day before".to_owned(),
         Period::Day => "Nothing on this day. h shows the day before".to_owned(),
         _ => format!("Nothing in this {name}. h shows the {name} before"),
@@ -382,14 +382,19 @@ fn paint_focus(
 ) {
     let focus = &numbers.focus;
     let aside = if is_told_above { "Tab more".to_owned() } else { length_text(focus.total.minutes) };
-    let inner = panel(canvas, area, "Focus time", &aside, false);
+    let inner = panel(canvas, area, "Monk mode", &aside, false);
     screen.mark(Area::new(area.x, area.y + 1, area.width, 1), Hit::FocusTime);
     let palette = canvas.palette;
     if inner.height < 1 {
         return;
     }
     if focus.total.minutes == 0 {
-        canvas.text(inner.x, inner.y, &canvas.fit("No focus time", inner.width), Ink::new(palette.muted));
+        canvas.text(
+            inner.x,
+            inner.y,
+            &canvas.fit("No time in Monk mode", inner.width),
+            Ink::new(palette.muted),
+        );
         return;
     }
     if numbers.period == Period::Day {

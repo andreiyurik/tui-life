@@ -201,7 +201,7 @@ impl Ui {
             Act::Target => self.say("That key sets a target on the Health page. Press 6 to open it"),
             Act::StopTimer => self.go(Page::Projects),
             Act::OpenFolder => self.say("That key works on the Projects page. Press 0 to open it"),
-            Act::TakeBreak => self.say("That key works in Focus. Press f to open it"),
+            Act::TakeBreak => self.say("That key works in Monk mode. Press f to open it"),
             Act::PickUp if self.is_on_tasks() => self.say("Choose a task first, then w carries it"),
             Act::Longer | Act::Shorter | Act::PickUp | Act::NoDay | Act::ToPlan if !self.is_on_tasks() => {
                 self.say("That key works in the Calendar. Press 3 to open it");

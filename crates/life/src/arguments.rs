@@ -26,11 +26,11 @@ life show matrix [which]          open tasks in the four fields of what is impor
 life show timeline [days]         open tasks from their first to their last day; without days, the next 14
 life show calendar [days]         what is planned on some days and the free time between, like mon..fri or
                                   2026-12-28..2027-01-03; without days, the next 7
-life show focus [period]          where focused time went, by list, tag and task: today, week, month, year,
-                                  \"last week\" or \"week 2026-12-20\"; without a period, this week
+life show focus [period]          where time in Monk mode went, by list, tag and task: today, week, month,
+                                  year, \"last week\" or \"week 2026-12-20\"; without a period, this week
 life show habits [period]         every habit and its days in a period, with amounts; periods as for focus
 life show statistics [period]     tasks finished, on time or late, by list, tag and priority, compared with
-                                  the time before, habits kept and focused time; periods as for focus
+                                  the time before, habits kept and time in Monk mode; periods as for focus
 life find <words> [--json]        look everywhere: tasks, notes, events, lists, goals, books, money, reviews
 life status [--json]              the days of your life and the free ones left, also for a bar widget
 life due [--notify]               rare things that wait for you, also as a desktop notification

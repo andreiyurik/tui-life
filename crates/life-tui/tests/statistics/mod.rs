@@ -48,13 +48,13 @@ fn one_look_answers_what_was_finished_kept_and_focused() {
         "tasks finished",
         "5 more than last week by this",
         "habit days",
-        "in focus",
+        "in Monk mode",
         "Finished per day",
         "on time",
         "late",
         "By list",
         "Habits, days kept",
-        "Focus time",
+        "Monk mode",
     ]);
     stage.press(&["v"]);
     stage.must_show(&["December 2026", "without a date"]);
@@ -168,7 +168,7 @@ fn without_any_data_it_says_so_in_one_calm_line() {
     for size in [(130, 44), (80, 24)] {
         let stage = Stage::working(Page::Cockpit, size);
         stage.open_statistics();
-        stage.must_show(&["Nothing to count yet. Finished tasks, habits and focus time will be here"]);
+        stage.must_show(&["Nothing to count yet. Finished tasks, habits and Monk mode will be here"]);
         for _ in Period::ALL {
             stage.press(&["v"]);
             stage.must_show(&["Nothing to count yet"]);
@@ -184,7 +184,11 @@ fn a_person_with_tasks_only_sees_no_empty_panels() {
     stage.press(&["space"]);
     stage.open_statistics();
     stage.must_show(&["1 task finished   None last week by this time", "Finished per day", "By list"]);
-    assert!(!stage.shows("Habits") && !stage.shows("Focus time"), "{}", stage.app.text());
+    assert!(
+        !stage.shows("Habits") && stage.app.text().matches("Monk mode").count() == 1,
+        "{}",
+        stage.app.text()
+    );
 }
 
 #[test]
@@ -197,12 +201,13 @@ fn a_small_window_still_answers_everything() {
         "on time",
         "By list",
         "Habits, days kept",
-        "Focus time",
+        "Monk mode",
     ]);
     stage.must_show(&["Water", "Train"]);
     stage.press(&["v"]);
     stage.must_show(&["on time", "late", "1 no date"]);
-    let focus = stage.app.text().lines().position(|line| line.contains("Focus time")).unwrap();
+    let below_the_top = |(at, line): &(usize, &str)| *at > 1 && line.contains("Monk mode");
+    let focus = stage.app.text().lines().enumerate().find(below_the_top).unwrap().0;
     let text = stage.app.text();
     let days = text.lines().skip(focus).find(|line| line.trim_end().ends_with("28")).unwrap();
     assert!(days.contains("1   7   14  21  28"), "{days}");

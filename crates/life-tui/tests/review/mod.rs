@@ -123,7 +123,7 @@ fn the_time_on_goals_comes_from_focus_through_tasks_subtasks_and_habits() {
 #[test]
 fn without_focus_the_finished_tasks_are_counted_and_the_page_says_so() {
     let stage = Stage::empty(Page::Review);
-    assert!(stage.shows("Time from Focus will be"));
+    assert!(stage.shows("Time in Monk mode will be"));
     stage.commit(vec![
         Change::set(
             "goal",
@@ -137,7 +137,7 @@ fn without_focus_the_finished_tasks_are_counted_and_the_page_says_so() {
         ),
         Change::create("entry", fields! { "type": "task", "text": "Clean", "state": "done", "day": DUE }),
     ]);
-    for text in ["1 task for goals", "Tasks done, no focus time", "Every goal had a task"] {
+    for text in ["1 task for goals", "Tasks done, no Monk mode", "Every goal had a task"] {
         assert!(stage.shows(text), "{text}\n{}", stage.app.text());
     }
 }

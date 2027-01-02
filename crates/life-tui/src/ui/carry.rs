@@ -280,7 +280,7 @@ impl Ui {
                 act("Priority", "p", Act::Priority),
                 act("Tags", "#", Act::Tag),
                 act("Top task", "!", Act::Star),
-                act("Focus on it", "f", Act::Focus),
+                act("Monk mode", "f", Act::Focus),
                 act("Drop", "dd", Act::Drop),
             ],
             RowId::Project(list) if self.is_on_board() => {
@@ -298,7 +298,7 @@ impl Ui {
                     act("Its tasks", "Enter", Act::Open),
                     act("Look closer", "Space", Act::Toggle),
                     act("Add a step", "a", Act::Add),
-                    act("Focus on its next step", "f", Act::Focus),
+                    act("Monk mode on its next step", "f", Act::Focus),
                     act("Stage, purpose, waiting for", "e", Act::EditAll),
                     act("Rename", "i", Act::Edit),
                     act("Archive or delete", "dd", Act::Drop),

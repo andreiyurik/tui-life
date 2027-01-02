@@ -734,7 +734,7 @@ impl Page<'_> {
         self.say(Role::Item, 0, format!("Tasks: {} done, {} open", brief.tasks_done, brief.tasks_open));
         if brief.focus_minutes_in_all > 0 {
             let (week, all) = (brief.focus_minutes_this_week, brief.focus_minutes_in_all);
-            let told = format!("Focus: {} this week, {} in all", length_text(week), length_text(all));
+            let told = format!("Monk mode: {} this week, {} in all", length_text(week), length_text(all));
             self.say(Role::Item, 0, told);
         }
     }

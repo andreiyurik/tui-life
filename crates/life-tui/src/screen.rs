@@ -1431,7 +1431,7 @@ impl Screen {
                 ("S", "lists, tags, priority"),
                 ("t", "now"),
                 ("gd", "a day"),
-                ("Tab", "focus time"),
+                ("Tab", "Monk mode"),
                 ("Esc", back),
             ];
         }
@@ -1534,7 +1534,7 @@ impl Screen {
                     ("A", "subtask"),
                     ("dd", "drop"),
                     ("u", "undo"),
-                    ("f", "focus"),
+                    ("f", "Monk mode"),
                 ]);
             }
             Some(RowId::Calendar) => {
@@ -1841,7 +1841,8 @@ impl Screen {
     fn paint_help(&self, canvas: &mut Canvas<'_, '_>, area: Area) {
         const GAP: i32 = WIDTH_OF_KEYS as i32;
         const KEYS_WIDTH: i32 = GAP + WIDTH_OF_HELP as i32 + 1;
-        const RECIPES_WIDTH: i32 = 60;
+        const RECIPES_GAP: i32 = 17;
+        const RECIPES_WIDTH: i32 = 62;
         const BESIDE_FROM: i32 = 90;
         let palette = canvas.palette;
         let keys = help_lines(|told| self.is_told(told));
@@ -1888,7 +1889,7 @@ impl Screen {
             let x = window.x + 3 + KEYS_WIDTH;
             canvas.text(x, top, "Press a and type", Ink::new(palette.accent).bold());
             for (index, (makes, example)) in recipes.iter().enumerate() {
-                line(canvas, (x, top + 2 + index as i32), [makes, example], 15);
+                line(canvas, (x, top + 2 + index as i32), [makes, example], RECIPES_GAP);
             }
         }
     }

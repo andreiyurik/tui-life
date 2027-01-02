@@ -184,7 +184,7 @@ impl Ui {
             *self.0.finished.borrow_mut() = Some(Finished { subject, before, after, at });
             references.truncate(count);
             let minutes =
-                outcome.piece().map(|piece| format!("{} of focus saved", length_text(piece.minutes)));
+                outcome.piece().map(|piece| format!("{} of Monk mode saved", length_text(piece.minutes)));
             let is_too_short = outcome.news.contains(&News::TooShort);
             *self.0.focus_note.borrow_mut() = minutes.or(is_too_short.then(|| TOO_SHORT.to_owned()));
             references
@@ -255,7 +255,7 @@ impl Ui {
         let minutes = length_text(piece.minutes);
         Some(match &piece.subject {
             Some(subject) => format!("Saved {minutes} on {}", self.name_of(subject)),
-            None => format!("Saved {minutes} of focus"),
+            None => format!("Saved {minutes} of Monk mode"),
         })
     }
 
@@ -358,7 +358,7 @@ impl Ui {
     pub(super) fn keep_time(&self, kept: Kept) {
         self.step_timer(Step::Keep(kept));
         if self.stage() == Stage::Paused {
-            self.say("Kept, and paused. In Focus Enter goes on and 0 stops and saves it");
+            self.say("Kept, and paused. In Monk mode Enter goes on and 0 stops and saves it");
         }
     }
 
@@ -607,7 +607,7 @@ impl Ui {
             Act::Add if !has_records => return false,
             Act::Open if !has_records => self.show_look(FocusView::FocusTime),
             Act::Toggle | Act::Edit | Act::EditAll | Act::Drop | Act::Down | Act::Up if !has_records => {
-                self.say("Nothing to change here. Tab shows the records of your focus time");
+                self.say("Nothing to change here. Tab shows the records of your time in Monk mode");
             }
             Act::Left | Act::PreviousPeriod => self.step_statistics(-1),
             Act::Right | Act::NextPeriod => self.step_statistics(1),
@@ -667,7 +667,7 @@ impl Ui {
             };
             Choice::new(part.title(), pick).aside(part.told(&rhythm))
         };
-        self.choose("Focus timer", Vec::new(), RhythmPart::ALL.map(choice).into(), None);
+        self.choose("Monk mode timer", Vec::new(), RhythmPart::ALL.map(choice).into(), None);
         self.hint_in_chooser("Enter changes it, Esc closes");
         let at = RhythmPart::ALL.iter().position(|part| Some(*part) == stand_on);
         self.stand_in_chooser(&choice(RhythmPart::ALL[at.unwrap_or(0)]).pick);
